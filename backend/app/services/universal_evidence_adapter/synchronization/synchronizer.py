@@ -455,21 +455,29 @@ class EvidenceSynchronizer:
         metrics: SynchronizationMetrics,
     ) -> bool:
         """
-        Determine whether the supplied evidence
-        has already been synchronized.
+        Determine whether the supplied evidence is already synchronized.
+
+        The deduplicator is incremental: it checks both its local cache and
+        the durable V2 Evidence Registry. Existing evidence is skipped
+        entirely and never enters Registry/Provenance/Canonicalization/
+        Publication again.
         """
 
-        should_continue = (
-            self.deduplicator.process(
-                context.raw
-            )
+        return not self.deduplicator.process(
+            context.raw
         )
 
-        if not should_continue:
-            metrics.duplicates += 1
-            return True
+    # ------------------------------------------------------------------
 
-        return False
+    def _mark_synchronized(
+        self,
+        evidence: RawEvidence,
+    ) -> None:
+        """
+        Commit the fingerprint to the local deduplication cache only after
+        the complete synchronization path has succeeded.
+        """
+        self.deduplicator.register_success(evidence)
 
     # ------------------------------------------------------------------
 
@@ -541,6 +549,32 @@ class EvidenceSynchronizer:
 
     # ------------------------------------------------------------------
 
+    def _validate_canonical(
+        self,
+        context: SynchronizationContext,
+    ) -> None:
+        """
+        Enforce the canonical evidence contract before publication.
+
+        The canonicalizer owns semantic validation policy; the synchronizer
+        owns the stage boundary and prevents invalid evidence from publishing
+        or being durably persisted.
+        """
+        if context.canonical is None:
+            raise ValueError(
+                "Canonical evidence was not produced."
+            )
+
+        issues = self._canonicalizer.validate(
+            context.canonical
+        )
+
+        if issues:
+            raise ValueError(
+                "Canonical evidence validation failed: "
+                + "; ".join(issues)
+            )
+
     def _publish(
         self,
         context: SynchronizationContext,
@@ -586,6 +620,12 @@ class EvidenceSynchronizer:
         registry stage; canonical and provenance payloads are
         persisted when those stages have completed.
         """
+
+        if result.has_errors:
+            # Never persist a Registry-only shell when canonicalization,
+            # validation or publication failed. This prevents durable records
+            # with canonical_payload=None / partial downstream state.
+            return None
 
         if not result.registry_records:
             return None
@@ -825,6 +865,14 @@ class EvidenceSynchronizer:
             )
 
             # ----------------------------------------------------------
+            # Canonical semantic validation
+            # ----------------------------------------------------------
+
+            self._validate_canonical(
+                context,
+            )
+
+            # ----------------------------------------------------------
             # Publication
             # ----------------------------------------------------------
 
@@ -858,10 +906,12 @@ class EvidenceSynchronizer:
             )
 
         if persist:
-            self._persist_result(
-                evidence=evidence,
-                result=result,
-            )
+            if not result.has_errors and result.registry_records:
+                self._persist_result(
+                    evidence=evidence,
+                    result=result,
+                )
+                self._mark_synchronized(evidence)
 
         return result
 
@@ -976,6 +1026,16 @@ class EvidenceSynchronizer:
             item_results
         )
 
+        # Mark fingerprints only after the durable batch transaction has
+        # completed successfully. Duplicate items have no registry records
+        # and therefore are never added to the local unique cache.
+        for evidence, item_result in item_results:
+            if (
+                not item_result.has_errors
+                and item_result.registry_records
+            ):
+                self._mark_synchronized(evidence)
+
         self._finish_metrics(
             metrics,
             started=started,
@@ -1025,10 +1085,18 @@ class UniversalEvidenceSynchronizer(EvidenceSynchronizer):
         from .provenance_builder import EvidenceProvenanceBuilder
         from .canonicalizer import EvidenceCanonicalizer
         from .publisher import EvidencePublisher
+        from app.services.evidence_registry_v2.persistence.database import (
+            database_evidence_registry_persistence,
+        )
 
         super().__init__(
             buffer=EvidenceBuffer(),
-            deduplicator=EvidenceDeduplicator(),
+            deduplicator=EvidenceDeduplicator(
+                persistent_exists=(
+                    database_evidence_registry_persistence
+                    .exists_by_evidence_hash
+                )
+            ),
             registry=EvidenceRegistry(),
             provenance_builder=EvidenceProvenanceBuilder(),
             canonicalizer=EvidenceCanonicalizer(),

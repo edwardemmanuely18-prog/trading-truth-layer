@@ -184,38 +184,38 @@ export default function DesktopTradingEnginePage() {
 
                     <EngineMetricCard
                         title="Supported Providers"
-                        value="0"
-                        subtitle="Desktop platforms"
+                        value={String(overview?.providers.total ?? 0)}
+                        subtitle="Registered providers"
                     />
 
                     <EngineMetricCard
                         title="Configured Connections"
-                        value="0"
-                        subtitle="Workspace connections"
+                        value={String(overview?.runtime.active_connections ?? 0)}
+                        subtitle="Active connections"
                     />
 
                     <EngineMetricCard
                         title="Healthy Connections"
-                        value="0"
-                        subtitle="Operational"
+                        value={String(overview?.providers.active ?? 0)}
+                        subtitle="Active provider sources"
                     />
 
                     <EngineMetricCard
                         title="Synchronizations"
-                        value="0"
-                        subtitle="Running"
+                        value={String(overview?.summary.active_synchronizations ?? 0)}
+                        subtitle="Active synchronization jobs"
                     />
 
                     <EngineMetricCard
                         title="Evidence Packages"
-                        value="0"
-                        subtitle="Generated"
+                        value={String(overview?.summary.evidence_packages ?? 0)}
+                        subtitle="Generated packages"
                     />
 
                     <EngineMetricCard
                         title="Runtime State"
-                        value="READY"
-                        subtitle="Engine lifecycle"
+                        value={overview?.runtime.state ?? "Unknown"}
+                        subtitle="Actual runtime state"
                     />
 
                 </div>

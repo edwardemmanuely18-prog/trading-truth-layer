@@ -224,7 +224,7 @@ export default function EvidencePackagesPage() {
                             registered during the same acquisition cycle.
                             Package governance classifications such as
                             verification, investigation, or reporting are
-                            not yet assigned by the V2 registry.
+                            not yet assigned by the registry.
                         </div>
 
                         {loading ? (

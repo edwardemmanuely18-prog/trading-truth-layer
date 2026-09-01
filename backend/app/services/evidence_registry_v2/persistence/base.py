@@ -1,10 +1,10 @@
 """
 Trading Truth Layer (TTL)
 
-V2 Evidence Registry Persistence Contract
+V2 Evidence Registry Persistence Contract.
 
-Defines the canonical persistence interface for durable
-V2 evidence registry records.
+Defines the canonical persistence interface for durable V2 evidence
+registry records and synchronization-package summaries.
 """
 
 from __future__ import annotations
@@ -20,21 +20,17 @@ from app.services.universal_evidence_adapter.synchronization.evidence_registry i
 
 @dataclass(slots=True)
 class EvidenceRegistryPersistenceItem:
+    """Complete persistence envelope for one canonical evidence record."""
+
     record: EvidenceRegistryRecord
-
     canonical_payload: dict[str, Any] | None = None
-
     provenance_payload: dict[str, Any] | None = None
-
     payload_hash: str | None = None
-
     evidence_payload_size: int | None = None
 
 
 class BaseEvidenceRegistryPersistence(ABC):
-    """
-    Canonical persistence contract for V2 Evidence Registry records.
-    """
+    """Canonical persistence contract for V2 Evidence Registry records."""
 
     @abstractmethod
     def save(
@@ -50,14 +46,8 @@ class BaseEvidenceRegistryPersistence(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def save_many(
-        self,
-        items: list[EvidenceRegistryPersistenceItem],
-    ) -> None:
-        """
-        Persist multiple V2 evidence registry records
-        in one logical operation.
-        """
+    def save_many(self, items: list[EvidenceRegistryPersistenceItem]) -> None:
+        """Persist multiple V2 evidence registry records atomically."""
         raise NotImplementedError
 
     @abstractmethod
@@ -74,25 +64,17 @@ class BaseEvidenceRegistryPersistence(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get(
-        self,
-        canonical_evidence_id: str,
-    ) -> EvidenceRegistryRecord | None:
+    def get(self, canonical_evidence_id: str) -> EvidenceRegistryRecord | None:
         """Retrieve one V2 evidence registry record."""
         raise NotImplementedError
 
     @abstractmethod
-    def exists(
-        self,
-        canonical_evidence_id: str,
-    ) -> bool:
+    def exists(self, canonical_evidence_id: str) -> bool:
         """Determine whether a durable record exists."""
         raise NotImplementedError
 
     @abstractmethod
-    def all(
-        self,
-    ) -> list[EvidenceRegistryRecord]:
+    def all(self) -> list[EvidenceRegistryRecord]:
         """Return all durable V2 evidence registry records."""
         raise NotImplementedError
 
@@ -100,8 +82,12 @@ class BaseEvidenceRegistryPersistence(ABC):
     def workspace_records(
         self,
         workspace_id: int,
+        *,
+        evidence_type: str | None = None,
+        evidence_types: list[str] | tuple[str, ...] | None = None,
+        include_payload: bool = False,
     ) -> list[EvidenceRegistryRecord]:
-        """Return all durable records belonging to a workspace."""
+        """Return durable records belonging to a workspace."""
         raise NotImplementedError
 
     @abstractmethod
@@ -117,7 +103,6 @@ class BaseEvidenceRegistryPersistence(ABC):
         """Return one paginated workspace slice."""
         raise NotImplementedError
 
-
     @abstractmethod
     def workspace_count(
         self,
@@ -129,16 +114,12 @@ class BaseEvidenceRegistryPersistence(ABC):
         """Return total durable records for a workspace."""
         raise NotImplementedError
 
-    def workspace_package_count(
-        self,
-        workspace_id: int,
-    ) -> int:
-        """
-        Return the number of synchronization batches
-        represented in the workspace.
-        """
-        ...
+    @abstractmethod
+    def workspace_package_count(self, workspace_id: int) -> int:
+        """Return number of synchronization batches represented in workspace."""
+        raise NotImplementedError
 
+    @abstractmethod
     def workspace_packages_page(
         self,
         workspace_id: int,
@@ -146,42 +127,26 @@ class BaseEvidenceRegistryPersistence(ABC):
         offset: int,
         limit: int,
     ) -> list[dict[str, Any]]:
-        """
-        Return one page of synchronization-package summaries.
-        """
-        ...
-
-    @abstractmethod
-    def workspace_summary(
-        self,
-        workspace_id: int,
-    ) -> dict[str, Any]:
-        """
-        Return aggregate summary statistics for a workspace.
-        """
+        """Return one page of synchronization-package summaries."""
         raise NotImplementedError
 
     @abstractmethod
-    def search(
-        self,
-        workspace_id: int,
-        query: str,
-    ) -> list[EvidenceRegistryRecord]:
+    def workspace_summary(self, workspace_id: int) -> dict[str, Any]:
+        """Return aggregate summary statistics for a workspace."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def search(self, workspace_id: int, query: str) -> list[EvidenceRegistryRecord]:
         """Search durable V2 evidence records."""
         raise NotImplementedError
 
     @abstractmethod
-    def delete(
-        self,
-        canonical_evidence_id: str,
-    ) -> None:
-        """Delete one durable V2 evidence registry record."""
+    def delete(self, canonical_evidence_id: str) -> None:
+        """Delete one V2 evidence registry record."""
         raise NotImplementedError
 
     @abstractmethod
-    def clear(
-        self,
-    ) -> None:
+    def clear(self) -> None:
         """Remove all durable V2 evidence registry records."""
         raise NotImplementedError
 

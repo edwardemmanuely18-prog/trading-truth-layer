@@ -890,7 +890,6 @@ export default function WorkspaceEvidencePage() {
             payload={evidencePack}
           />
 
-          
         </SectionCard>
       </main>
     </div>

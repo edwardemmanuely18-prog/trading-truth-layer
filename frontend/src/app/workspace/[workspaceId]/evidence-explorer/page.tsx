@@ -55,6 +55,35 @@ type RegistryPagination = {
   has_next: boolean;
 };
 
+const GATEWAY_EVIDENCE_TYPES = [
+  "GATEWAY",
+  "SESSION",
+  "AUTHENTICATION",
+  "ENDPOINT",
+  "CONNECTION",
+  "INSTRUMENT",
+  "MARKET_DATA",
+  "QUOTE",
+] as const;
+
+const COMMON_EVIDENCE_TYPES = [
+  "ACCOUNT",
+  "BALANCE",
+  "BUYING_POWER",
+  "CUSTOM",
+  "DEAL",
+  "EQUITY",
+  "EXECUTION",
+  "HISTORY",
+  "MARGIN",
+  "ORDER",
+  "POSITION",
+  "PRICE",
+  "SYMBOL",
+  "TRADE",
+] as const;
+
+
 function formatUtcDate(value: string | null) {
   if (!value) {
     return "—";
@@ -249,7 +278,17 @@ export default function EvidenceExplorerPage() {
   }, [summary]);
 
   const evidenceTypes = useMemo(() => {
-    return Object.keys(summary?.evidence_type_counts ?? {}).sort();
+    const discovered = Object.keys(
+      summary?.evidence_type_counts ?? {},
+    );
+
+    return Array.from(
+      new Set([
+        ...COMMON_EVIDENCE_TYPES,
+        ...GATEWAY_EVIDENCE_TYPES,
+        ...discovered,
+      ]),
+    ).sort();
   }, [summary]);
 
   const filteredRecords = useMemo(() => {
@@ -491,11 +530,36 @@ export default function EvidenceExplorerPage() {
               >
                 <option value="ALL">All Evidence Types</option>
 
-                {evidenceTypes.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
-                  </option>
-                ))}
+                <optgroup label="Common Evidence">
+                  {evidenceTypes
+                    .filter(
+                      (type) =>
+                        !GATEWAY_EVIDENCE_TYPES.includes(
+                          type as (typeof GATEWAY_EVIDENCE_TYPES)[number],
+                        ),
+                    )
+                    .map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                        {summary?.evidence_type_counts?.[type] !== undefined
+                          ? ` (${summary.evidence_type_counts[type]})`
+                          : ""}
+                      </option>
+                    ))}
+                </optgroup>
+
+                <optgroup label="Gateway Engine Evidence">
+                  {GATEWAY_EVIDENCE_TYPES.map((type) => {
+                    const count =
+                      summary?.evidence_type_counts?.[type] ?? 0;
+
+                    return (
+                      <option key={type} value={type}>
+                        {type} ({count})
+                      </option>
+                    );
+                  })}
+                </optgroup>
               </select>
             </label>
           </div>

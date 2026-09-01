@@ -427,6 +427,8 @@ export default function ProviderConnectionsPage() {
                                     : "CLEAR"
                             }
                             href={`/workspace/${workspaceId}/provider-connections/gateway`}
+                            newHref={`/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`}
+                            newLabel="New Gateway Connection"
                         />
 
                         <ConnectionEngineCard
@@ -482,16 +484,28 @@ export default function ProviderConnectionsPage() {
 
                         </div>
 
-                        <button
-                            onClick={() =>
-                                router.push(
-                                    `/workspace/${workspaceId}/provider-connections/desktop/new`,
-                                )
-                            }
-                            className="rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
-                        >
-                            New Connection
-                        </button>
+                        <div className="flex flex-wrap gap-3">
+                            <button
+                                onClick={() =>
+                                    router.push(
+                                        `/workspace/${workspaceId}/provider-connections/desktop/new`,
+                                    )
+                                }
+                                className="rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+                            >
+                                New Desktop Connection
+                            </button>
+                            <button
+                                onClick={() =>
+                                    router.push(
+                                        `/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`,
+                                    )
+                                }
+                                className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                                New Gateway Connection
+                            </button>
+                        </div>
 
                     </div>
 
@@ -960,6 +974,8 @@ function ConnectionEngineCard({
     healthy,
     status,
     href,
+    newHref,
+    newLabel,
 }: {
     title: string;
     providers: string;
@@ -967,6 +983,8 @@ function ConnectionEngineCard({
     healthy: string;
     status: string;
     href: string;
+    newHref?: string;
+    newLabel?: string;
 }) {
 
     const router = useRouter();
@@ -1026,12 +1044,23 @@ function ConnectionEngineCard({
 
             </div>
 
-            <button
-                onClick={handleOpen}
-                className="mt-8 w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
-            >
-                Open Engine
-            </button>
+            <div className="mt-8 grid gap-3 sm:grid-cols-2">
+                <button
+                    onClick={handleOpen}
+                    className="w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+                >
+                    Open Engine
+                </button>
+
+                {newHref ? (
+                    <button
+                        onClick={() => router.push(newHref)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                        {newLabel ?? "New Connection"}
+                    </button>
+                ) : null}
+            </div>
 
         </div>
 

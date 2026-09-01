@@ -11,20 +11,6 @@ Every gateway adapter returns native provider objects.
 
 Normalizers transform provider-specific objects into canonical
 normalized dictionaries before translation into GatewayEvidence.
-
-Pipeline
-
-Gateway Adapter
-        │
-Native Provider Object
-        │
-Gateway Normalizer
-        │
-Canonical Dictionary
-        │
-Gateway Translator
-        │
-Gateway Evidence
 """
 
 from __future__ import annotations
@@ -32,24 +18,16 @@ from __future__ import annotations
 from abc import ABC
 from abc import abstractmethod
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field
 
 from typing import Any
 from typing import Dict
-from typing import Type
-
-
-# ============================================================================
-# Normalization Result
-# ============================================================================
+from collections.abc import Mapping
 
 
 @dataclass(slots=True)
 class NormalizationResult:
-    """
-    Result returned by every Gateway normalizer.
-    """
-
     normalized: bool
 
     data: Dict[str, Any] | None = None
@@ -70,42 +48,21 @@ class NormalizationResult:
     def successful(
         self,
     ) -> bool:
-
         return (
             self.normalized
             and not self.errors
         )
 
 
-# ============================================================================
-# Base Normalizer
-# ============================================================================
-
-
 class BaseNormalizer(
     ABC,
 ):
-    """
-    Base class for every Gateway normalizer.
-    """
-
     @property
     @abstractmethod
     def evidence_type(
         self,
     ) -> str:
-        """
-        Canonical evidence category handled by this normalizer.
-
-        Examples
-        --------
-        gateways
-        accounts
-        positions
-        orders
-        executions
-        trades
-        """
+        raise NotImplementedError
 
     @abstractmethod
     def normalize(
@@ -114,25 +71,14 @@ class BaseNormalizer(
         evidence_type: str,
         obj: Any,
     ) -> NormalizationResult:
-        """
-        Normalize a provider object into a canonical dictionary.
-        """
-
-
-# ============================================================================
-# Registry
-# ============================================================================
+        raise NotImplementedError
 
 
 class GatewayNormalizerRegistry:
-    """
-    Registry of Gateway normalizers.
-    """
 
     def __init__(
         self,
     ) -> None:
-
         self._normalizers: dict[
             str,
             BaseNormalizer,
@@ -142,18 +88,20 @@ class GatewayNormalizerRegistry:
         self,
         normalizer: BaseNormalizer,
     ) -> None:
-
         self._normalizers[
-            normalizer.evidence_type
+            str(
+                normalizer.evidence_type
+            ).strip().lower()
         ] = normalizer
 
     def unregister(
         self,
         evidence_type: str,
     ) -> None:
-
         self._normalizers.pop(
-            evidence_type,
+            str(
+                evidence_type
+            ).strip().lower(),
             None,
         )
 
@@ -161,42 +109,37 @@ class GatewayNormalizerRegistry:
         self,
         evidence_type: str,
     ) -> BaseNormalizer | None:
-
         return self._normalizers.get(
-            evidence_type,
+            str(
+                evidence_type
+            ).strip().lower()
         )
 
     def supports(
         self,
         evidence_type: str,
     ) -> bool:
-
-        return evidence_type in self._normalizers
+        return (
+            str(
+                evidence_type
+            ).strip().lower()
+            in self._normalizers
+        )
 
     def registered_types(
         self,
     ) -> list[str]:
-
         return sorted(
-            self._normalizers.keys(),
+            self._normalizers.keys()
         )
 
 
-# ============================================================================
-# Normalization Manager
-# ============================================================================
-
-
 class GatewayNormalizationManager:
-    """
-    Coordinates Gateway normalization.
-    """
 
     def __init__(
         self,
         registry: GatewayNormalizerRegistry,
     ) -> None:
-
         self.registry = registry
 
     def normalize(
@@ -205,48 +148,36 @@ class GatewayNormalizationManager:
         evidence_type: str,
         obj: Any,
     ) -> NormalizationResult:
-        """
-        Normalize a provider object using the canonical evidence type.
-        """
 
         normalizer = self.registry.get(
-            evidence_type,
+            evidence_type
         )
 
         if normalizer is None:
-
             return NormalizationResult(
-
                 normalized=False,
-
                 errors=[
                     (
                         "No Gateway normalizer registered "
                         f"for '{evidence_type}'."
                     )
                 ],
-
             )
 
         return normalizer.normalize(
+            evidence_type=evidence_type,
             obj=obj,
         )
-
-
-# ============================================================================
-# Dictionary Normalizer
-# ============================================================================
 
 
 class DictionaryNormalizer(
     BaseNormalizer,
 ):
     """
-    Base normalizer for provider objects that can be represented
-    as canonical dictionaries.
+    Generic dictionary normalizer.
 
-    Concrete provider normalizers inherit from this class and
-    implement build_dictionary().
+    Provider-specific aliases are expressed only when they represent
+    a semantic mapping into the canonical Gateway vocabulary.
     """
 
     def normalize(
@@ -257,80 +188,332 @@ class DictionaryNormalizer(
     ) -> NormalizationResult:
 
         if obj is None:
-
             return NormalizationResult(
-
                 normalized=False,
-
                 errors=[
                     "Cannot normalize a None object.",
                 ],
-
             )
 
         try:
-
             data = self.build_dictionary(
-                obj,
+                obj
             )
 
             if not isinstance(
                 data,
                 dict,
             ):
-
                 return NormalizationResult(
-
                     normalized=False,
-
                     errors=[
                         "Normalizer did not return a dictionary.",
                     ],
-
                 )
 
             data = self.clean_dictionary(
-                data,
+                data
             )
 
             return NormalizationResult(
-
                 normalized=True,
-
                 data=data,
-
             )
 
         except Exception as exc:
-
             return NormalizationResult(
-
                 normalized=False,
-
                 errors=[
-                    str(
-                        exc,
-                    ),
+                    str(exc),
                 ],
-
             )
-
-    # ------------------------------------------------------------------
-    # Dictionary Construction
-    # ------------------------------------------------------------------
 
     @abstractmethod
     def build_dictionary(
         self,
         obj: Any,
     ) -> Dict[str, Any]:
-        """
-        Convert the native provider object into a canonical dictionary.
-        """
+        raise NotImplementedError
 
-    # ------------------------------------------------------------------
-    # Shared Cleanup
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _nested_value(
+        obj: Any,
+        *path: str,
+    ) -> Any:
+        """Safely resolve a nested mapping/object path."""
+        current = obj
+        for key in path:
+            if current is None:
+                return None
+            if isinstance(current, Mapping):
+                current = current.get(key)
+            else:
+                current = getattr(current, key, None)
+        return current
+
+    @classmethod
+    def _first_non_empty(
+        cls,
+        *values: Any,
+    ) -> Any:
+        for value in values:
+            if value is None:
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            return value
+        return None
+
+    @classmethod
+    def _account_currency(
+        cls,
+        obj: Any,
+    ) -> str | None:
+        """
+        Resolve account currency from direct fields first, then common
+        broker-summary representations such as IBKR accountSummary.
+        """
+        direct = cls._first_non_empty(
+            cls.as_string_from(obj, "currency"),
+            cls.as_string_from(obj, "account_currency"),
+            cls.as_string_from(obj, "base_currency"),
+        )
+        if direct is not None:
+            return direct
+
+        summary = cls._first_non_empty(
+            cls._nested_value(obj, "account_summary"),
+            cls._nested_value(obj, "summary"),
+        )
+
+        if isinstance(summary, Mapping):
+            # IBKR account summary entries typically contain a currency on
+            # individual tag records rather than at the summary root.
+            for value in summary.values():
+                if isinstance(value, Mapping):
+                    currency = cls._first_non_empty(
+                        value.get("currency"),
+                        value.get("Currency"),
+                    )
+                    if currency is not None:
+                        return str(currency).strip()
+
+            currency = cls._first_non_empty(
+                summary.get("currency"),
+                summary.get("Currency"),
+            )
+            if currency is not None:
+                return str(currency).strip()
+
+        return None
+
+    def _environment(
+        self,
+        obj: Any,
+    ) -> str | None:
+        """
+        Resolve provider environment without conflating it with lifecycle
+        state such as ``active``, ``connected`` or ``ready``.
+
+        Only explicit environment fields or a known environment vocabulary
+        are accepted from broader broker-account fields.
+        """
+        known = {
+            "live",
+            "production",
+            "prod",
+            "paper",
+            "demo",
+            "sandbox",
+            "simulation",
+            "simulated",
+            "test",
+            "practice",
+        }
+
+        def normalize_candidate(value: Any) -> str | None:
+            if value is None:
+                return None
+            text = str(value).strip()
+            if not text:
+                return None
+            lowered = text.lower()
+            if lowered in known:
+                return lowered
+            return None
+
+        for value in (
+            self.value(obj, "environment"),
+            self.value(obj, "account_environment"),
+            self.value(obj, "gateway_environment"),
+            self.value(obj, "connection_environment"),
+        ):
+            normalized = normalize_candidate(value)
+            if normalized is not None:
+                return normalized
+
+        context = self._nested_value(
+            obj,
+            "_gateway_context",
+        )
+        if isinstance(context, Mapping):
+            for value in (
+                context.get("environment"),
+                context.get("account_environment"),
+                context.get("gateway_environment"),
+            ):
+                normalized = normalize_candidate(value)
+                if normalized is not None:
+                    return normalized
+
+        # ``account_type`` is accepted only when it explicitly denotes a
+        # known environment value; strings such as "active" are rejected.
+        normalized = normalize_candidate(
+            self.value(obj, "account_type")
+        )
+        if normalized is not None:
+            return normalized
+
+        return None
+
+    @staticmethod
+    def as_string_from(
+        obj: Any,
+        *keys: str,
+    ) -> str | None:
+        for key in keys:
+            if isinstance(obj, Mapping):
+                value = obj.get(key)
+            else:
+                value = getattr(obj, key, None)
+
+            if value is not None:
+                text = str(value).strip()
+                if text:
+                    return text
+        return None
+
+    def project_fields(
+        self,
+        obj: Any,
+        *,
+        target_fields: tuple[str, ...],
+        aliases: Dict[
+            str,
+            tuple[str, ...],
+        ] | None = None,
+    ) -> Dict[str, Any]:
+
+        aliases = aliases or {}
+
+        available = self._object_mapping(
+            obj
+        )
+
+        result: Dict[str, Any] = {}
+
+        consumed: set[str] = set()
+
+        lowered = {
+            str(key).strip().lower(): key
+            for key in available
+        }
+
+        for target in target_fields:
+            candidates = (
+                target,
+                *aliases.get(
+                    target,
+                    (),
+                ),
+            )
+
+            source_key = None
+
+            for candidate in candidates:
+
+                if candidate in available:
+                    source_key = candidate
+                    break
+
+                actual = lowered.get(
+                    str(candidate)
+                    .strip()
+                    .lower()
+                )
+
+                if actual is not None:
+                    source_key = actual
+                    break
+
+            if source_key is not None:
+                result[target] = available[
+                    source_key
+                ]
+
+                consumed.add(
+                    source_key
+                )
+
+        extras = {
+            str(key): value
+            for key, value in available.items()
+            if key not in consumed
+            and key != "_provider_fields"
+            and value is not None
+        }
+
+        if extras:
+            result[
+                "_provider_fields"
+            ] = extras
+
+        return result
+
+    @staticmethod
+    def _object_mapping(
+        obj: Any,
+    ) -> Dict[str, Any]:
+
+        if isinstance(
+            obj,
+            dict,
+        ):
+            return dict(obj)
+
+        if hasattr(
+            obj,
+            "_asdict",
+        ):
+            return dict(
+                obj._asdict()
+            )
+
+        try:
+            from dataclasses import (
+                asdict,
+                is_dataclass,
+            )
+
+            if is_dataclass(obj):
+                return dict(
+                    asdict(obj)
+                )
+
+        except Exception:
+            pass
+
+        if hasattr(
+            obj,
+            "__dict__",
+        ):
+            return dict(
+                vars(obj)
+            )
+
+        return {
+            "value": obj
+        }
 
     def clean_dictionary(
         self,
@@ -342,23 +525,17 @@ class DictionaryNormalizer(
         for key, value in data.items():
 
             if value is None:
-
                 continue
 
             if isinstance(
                 value,
                 str,
             ):
-
                 value = value.strip()
 
             cleaned[key] = value
 
         return cleaned
-
-    # ------------------------------------------------------------------
-    # Shared Helpers
-    # ------------------------------------------------------------------
 
     def as_string(
         self,
@@ -374,25 +551,20 @@ class DictionaryNormalizer(
         if value is None:
             return None
 
-        return str(value).strip()
-
-    # ------------------------------------------------------------------
-    # Dictionary Helpers
-    # ------------------------------------------------------------------
+        return str(
+            value
+        ).strip()
 
     def value(
         self,
         obj: Any,
         key: str,
     ) -> Any:
-        """
-        Read a value from a canonical dictionary.
 
-        Future adapters may provide objects instead of dictionaries.
-        This helper supports both without changing every normalizer.
-        """
-
-        if isinstance(obj, dict):
+        if isinstance(
+            obj,
+            dict,
+        ):
             return obj.get(key)
 
         return getattr(
@@ -400,6 +572,23 @@ class DictionaryNormalizer(
             key,
             None,
         )
+
+    def value_alias(
+        self,
+        obj: Any,
+        *keys: str,
+    ) -> Any:
+
+        for key in keys:
+            value = self.value(
+                obj,
+                key,
+            )
+
+            if value is not None:
+                return value
+
+        return None
 
     def as_float(
         self,
@@ -451,22 +640,19 @@ class DictionaryNormalizer(
 
 
 # ============================================================================
-# Infrastructure Normalizers
+# Infrastructure
 # ============================================================================
 
 
 class GatewayNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical Gateway normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "gateways"
-
 
     def build_dictionary(
         self,
@@ -474,45 +660,103 @@ class GatewayNormalizer(
     ) -> Dict[str, Any]:
 
         return {
+            "gateway_id":
+                self.as_string(
+                    obj,
+                    "gateway_id",
+                ),
 
-            "gateway_id": self.as_string(
-                obj,
-                "gateway_id",
-            ),
+            "gateway_name":
+                self.as_string(
+                    obj,
+                    "gateway_name",
+                ),
 
-            "gateway_name": self.as_string(
-                obj,
-                "gateway_name",
-            ),
+            "gateway_type":
+                self.as_string(
+                    obj,
+                    "gateway_type",
+                ),
 
-            "gateway_type": self.as_string(
-                obj,
-                "gateway_type",
-            ),
+            "environment":
+                self._environment(obj),
 
-            "provider": self.as_string(
-                obj,
-                "provider",
-            ),
+            "provider_reference":
+                self.as_string_from(
+                    obj,
+                    "provider_reference",
+                    "gateway_id",
+                ),
 
-            "version": self.as_string(
-                obj,
-                "version",
-            ),
+            "provider_reference_type":
+                (
+                    "gateway_id"
+                    if self.as_string_from(obj, "gateway_id")
+                    else None
+                ),
 
+            "gateway_version":
+                self.as_string(
+                    obj,
+                    "gateway_version",
+                )
+                or self.as_string(
+                    obj,
+                    "version",
+                ),
+
+            "vendor":
+                self.as_string(
+                    obj,
+                    "vendor",
+                ),
+
+            "host":
+                self.as_string(
+                    obj,
+                    "host",
+                ),
+
+            "port":
+                self.as_integer(
+                    obj,
+                    "port",
+                ),
+
+            "protocol":
+                self.as_string(
+                    obj,
+                    "protocol",
+                ),
+
+            "transport":
+                self.as_string(
+                    obj,
+                    "transport",
+                ),
+
+            "connected_at":
+                self.value(
+                    obj,
+                    "connected_at",
+                ),
+
+            "disconnected_at":
+                self.value(
+                    obj,
+                    "disconnected_at",
+                ),
         }
 
 
 class SessionNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical session normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "sessions"
 
     def build_dictionary(
@@ -521,40 +765,66 @@ class SessionNormalizer(
     ) -> Dict[str, Any]:
 
         return {
+            "session_id":
+                self.as_string(
+                    obj,
+                    "session_id",
+                ),
 
-            "session_id": self.as_string(
-                obj,
-                "session_id",
-            ),
+            "session_status":
+                self.as_string(
+                    obj,
+                    "session_status",
+                )
+                or self.as_string(
+                    obj,
+                    "state",
+                ),
 
-            "state": self.as_string(
-                obj,
-                "state",
-            ),
+            "environment":
+                self._environment(obj),
 
-            "connected": self.as_boolean(
-                obj,
-                "connected",
-            ),
+            "active":
+                self.value_alias(
+                    obj,
+                    "active",
+                    "connected",
+                ),
 
-            "authenticated": self.as_boolean(
-                obj,
-                "authenticated",
-            ),
+            "authenticated":
+                self.as_boolean(
+                    obj,
+                    "authenticated",
+                ),
 
+            "login_time":
+                self.value(
+                    obj,
+                    "login_time",
+                ),
+
+            "logout_time":
+                self.value(
+                    obj,
+                    "logout_time",
+                ),
+
+            "last_heartbeat":
+                self.value(
+                    obj,
+                    "last_heartbeat",
+                ),
         }
 
 
 class AuthenticationNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical authentication normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "authentications"
 
     def build_dictionary(
@@ -562,41 +832,96 @@ class AuthenticationNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        authentication_id = self.as_string_from(
+            obj,
+            "authentication_id",
+        )
+
+        provider_reference = self.as_string_from(
+            obj,
+            "provider_reference",
+        )
+
+        native_identifier = self.as_string_from(
+            obj,
+            "native_identifier",
+        )
+
+        # Authentication identity is provider-native infrastructure identity.
+        # Preserve the identifier fields so they survive normalization and
+        # remain available to the canonical registry/UI.
         return {
+            "environment":
+                self._environment(obj),
 
-            "user": self.as_string(
-                obj,
-                "user",
+            "authentication_id":
+                authentication_id,
+
+            "provider_reference":
+                provider_reference
+                or authentication_id
+                or native_identifier,
+
+            "native_identifier":
+                native_identifier
+                or authentication_id,
+
+            "provider_reference_type": (
+                "authentication_id"
+                if authentication_id
+                else "native_identifier"
+                if native_identifier
+                else None
             ),
 
-            "account": self.as_string(
-                obj,
-                "account",
-            ),
+            "username":
+                self.as_string(
+                    obj,
+                    "username",
+                )
+                or self.as_string(
+                    obj,
+                    "user",
+                ),
 
-            "authenticated": self.as_boolean(
-                obj,
-                "authenticated",
-            ),
+            "account_id":
+                self.as_string(
+                    obj,
+                    "account_id",
+                )
+                or self.as_string(
+                    obj,
+                    "account",
+                ),
 
-            "authentication_method": self.as_string(
-                obj,
-                "authentication_method",
-            ),
+            "authenticated":
+                self.as_boolean(
+                    obj,
+                    "authenticated",
+                ),
 
+            "authentication_method":
+                self.as_string(
+                    obj,
+                    "authentication_method",
+                ),
+
+            "permissions":
+                self.value(
+                    obj,
+                    "permissions",
+                ),
         }
 
 
 class EndpointNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical endpoint normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "endpoints"
 
     def build_dictionary(
@@ -605,40 +930,73 @@ class EndpointNormalizer(
     ) -> Dict[str, Any]:
 
         return {
+            "environment":
+                self._environment(obj),
 
-            "host": self.as_string(
-                obj,
-                "host",
-            ),
+            "endpoint_id":
+                self.as_string(
+                    obj,
+                    "endpoint_id",
+                ),
 
-            "port": self.as_integer(
-                obj,
-                "port",
-            ),
+            "endpoint_name":
+                self.as_string(
+                    obj,
+                    "endpoint_name",
+                ),
 
-            "protocol": self.as_string(
-                obj,
-                "protocol",
-            ),
+            "host":
+                self.as_string(
+                    obj,
+                    "host",
+                ),
 
-            "environment": self.as_string(
-                obj,
-                "environment",
-            ),
+            "port":
+                self.as_integer(
+                    obj,
+                    "port",
+                ),
 
+            "protocol":
+                self.as_string(
+                    obj,
+                    "protocol",
+                ),
+
+            "transport":
+                self.as_string(
+                    obj,
+                    "transport",
+                ),
+
+            "secure":
+                self.as_boolean(
+                    obj,
+                    "secure",
+                ),
+
+            "available":
+                self.as_boolean(
+                    obj,
+                    "available",
+                ),
+
+            "latency_ms":
+                self.as_float(
+                    obj,
+                    "latency_ms",
+                ),
         }
 
 
 class ConnectionNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical connection normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "connections"
 
     def build_dictionary(
@@ -647,40 +1005,77 @@ class ConnectionNormalizer(
     ) -> Dict[str, Any]:
 
         return {
+            "environment":
+                self._environment(obj),
 
-            "status": self.as_string(
-                obj,
-                "status",
-            ),
+            "connection_id":
+                self.as_string(
+                    obj,
+                    "connection_id",
+                ),
 
-            "latency_ms": self.as_float(
-                obj,
-                "latency_ms",
-            ),
+            "provider_connection_id":
+                self.as_string(
+                    obj,
+                    "provider_connection_id",
+                ),
 
-            "healthy": self.as_boolean(
-                obj,
-                "healthy",
-            ),
+            "connection_status":
+                self.as_string(
+                    obj,
+                    "connection_status",
+                )
+                or self.as_string(
+                    obj,
+                    "status",
+                ),
 
-            "last_heartbeat": self.value(
-                obj,
-                "last_heartbeat",
-            ),
+            "latency_ms":
+                self.as_float(
+                    obj,
+                    "latency_ms",
+                ),
 
+            "last_heartbeat":
+                self.value(
+                    obj,
+                    "last_heartbeat",
+                ),
+
+            "established_at":
+                self.value(
+                    obj,
+                    "established_at",
+                ),
+
+            "closed_at":
+                self.value(
+                    obj,
+                    "closed_at",
+                ),
+
+            "encrypted":
+                self.as_boolean(
+                    obj,
+                    "encrypted",
+                ),
+
+            "compression_enabled":
+                self.as_boolean(
+                    obj,
+                    "compression_enabled",
+                ),
         }
 
 
 class AccountNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical account normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "accounts"
 
     def build_dictionary(
@@ -688,51 +1083,109 @@ class AccountNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        account_id = self.as_string_from(
+            obj,
+            "account_id",
+            "gateway_account_id",
+            "account",
+            "acctNumber",
+            "account_number",
+        )
+
+        gateway_account_id = self.as_string_from(
+            obj,
+            "gateway_account_id",
+            "account_id",
+            "account",
+            "acctNumber",
+            "account_number",
+        )
+
+        account_name = self.as_string_from(
+            obj,
+            "account_name",
+            "name",
+        ) or account_id
+
+        currency = self._account_currency(obj)
+
         return {
-
-            "account_id": self.as_string(
+            "gateway_account_id": gateway_account_id,
+            "account_id": account_id,
+            "account_name": account_name,
+            "account_alias": self.as_string_from(
                 obj,
-                "account_id",
+                "account_alias",
+                "alias",
             ),
-
-            "account_name": self.as_string(
+            "organization_id": self.as_string_from(
                 obj,
-                "account_name",
+                "organization_id",
             ),
-
-            "account_type": self.as_string(
+            "organization_name": self.as_string_from(
                 obj,
-                "account_type",
+                "organization_name",
             ),
-
-            "currency": self.as_string(
+            "broker_name": (
+                self.as_string_from(obj, "broker_name")
+                or self.as_string_from(obj, "broker")
+                or self.as_string_from(obj, "vendor")
+            ),
+            "environment": (
+                self.as_string_from(obj, "environment")
+                or self.as_string_from(obj, "account_type")
+            ),
+            "currency": currency,
+            "account_currency": currency,
+            "timezone": self.as_string_from(
                 obj,
-                "currency",
+                "timezone",
             ),
-
-            "broker": self.as_string(
+            "active": self.value_alias(
                 obj,
-                "broker",
+                "active",
+                "connected",
             ),
-
+            "read_only": self.as_boolean(
+                obj,
+                "read_only",
+            ),
+            "permissions": self.value(
+                obj,
+                "permissions",
+            ),
+            "provider_reference": (
+                account_id
+                or gateway_account_id
+            ),
+            "provider_reference_type": (
+                "account_id"
+                if account_id
+                else "gateway_account_id"
+            ) if (account_id or gateway_account_id) else None,
+            "account_summary": self.value_alias(
+                obj,
+                "account_summary",
+                "summary",
+            ),
         }
 
 
+
+
 # ============================================================================
-# Market Normalizers
+# Market
 # ============================================================================
 
 
 class InstrumentNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical instrument normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "instruments"
 
     def build_dictionary(
@@ -740,46 +1193,101 @@ class InstrumentNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        instrument_id = self.as_string_from(
+            obj,
+            "instrument_id",
+            "conId",
+            "con_id",
+        )
+        security_id = self.as_string_from(
+            obj,
+            "security_id",
+            "conId",
+            "con_id",
+        )
+        symbol = self.as_string_from(
+            obj,
+            "symbol",
+            "localSymbol",
+            "local_symbol",
+        )
+
+        currency = self.as_string_from(
+            obj,
+            "currency",
+        )
+
         return {
-
-            "symbol": self.as_string(
-                obj,
-                "symbol",
+            "instrument_id": instrument_id,
+            "security_id": security_id,
+            "symbol": symbol,
+            "symbol_description": (
+                self.as_string_from(obj, "symbol_description")
+                or self.as_string_from(obj, "description")
             ),
-
-            "description": self.as_string(
+            "security_type": self.as_string_from(
                 obj,
-                "description",
+                "security_type",
+                "secType",
+                "securityType",
             ),
-
-            "asset_class": self.as_string(
+            "asset_class": self.as_string_from(
                 obj,
                 "asset_class",
+                "assetClass",
             ),
-
-            "exchange": self.as_string(
+            "exchange": self.as_string_from(
                 obj,
                 "exchange",
+                "primary_exchange",
+                "primaryExchange",
             ),
-
-            "currency": self.as_string(
+            "market": self.as_string_from(
                 obj,
-                "currency",
+                "market",
             ),
-
+            "currency": currency,
+            "environment": self._environment(obj),
+            "base_currency": self.as_string_from(
+                obj,
+                "base_currency",
+                "baseCurrency",
+            ),
+            "quote_currency": self.as_string_from(
+                obj,
+                "quote_currency",
+                "quoteCurrency",
+            ),
+            "trading_enabled": self.value_alias(
+                obj,
+                "trading_enabled",
+                "tradable",
+            ),
+            "provider_reference": (
+                instrument_id
+                or security_id
+                or symbol
+            ),
+            "provider_reference_type": (
+                "instrument_id"
+                if instrument_id
+                else "security_id"
+                if security_id
+                else "symbol"
+            ),
         }
+
+
 
 
 class MarketDataNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical market data normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "market_data"
 
     def build_dictionary(
@@ -787,51 +1295,116 @@ class MarketDataNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        market_data_id = self.as_string_from(
+            obj,
+            "market_data_id",
+        )
+        instrument_id = self.as_string_from(
+            obj,
+            "instrument_id",
+            "security_id",
+        )
+        symbol = self.as_string_from(
+            obj,
+            "symbol",
+        )
+
         return {
-
-            "symbol": self.as_string(
+            "market_data_id": market_data_id,
+            "instrument_id": instrument_id,
+            "security_id": self.as_string_from(
                 obj,
-                "symbol",
+                "security_id",
+                "instrument_id",
             ),
-
+            "symbol": symbol,
+            "security_type": self.as_string_from(
+                obj,
+                "security_type",
+                "secType",
+            ),
+            "asset_class": self.as_string_from(
+                obj,
+                "asset_class",
+            ),
+            "exchange": self.as_string_from(
+                obj,
+                "exchange",
+            ),
+            "market": self.as_string_from(
+                obj,
+                "market",
+                "primary_exchange",
+                "primaryExchange",
+            ),
+            "currency": self.as_string_from(
+                obj,
+                "currency",
+            ),
+            "environment": self._environment(obj),
             "bid": self.as_float(
                 obj,
                 "bid",
             ),
-
             "ask": self.as_float(
                 obj,
                 "ask",
             ),
-
             "last": self.as_float(
                 obj,
                 "last",
             ),
-
+            "open_price": self.as_float(
+                obj,
+                "open_price",
+            ),
+            "high_price": self.as_float(
+                obj,
+                "high_price",
+            ),
+            "low_price": self.as_float(
+                obj,
+                "low_price",
+            ),
+            "close_price": self.as_float(
+                obj,
+                "close_price",
+            ),
             "volume": self.as_float(
                 obj,
                 "volume",
             ),
-
-            "timestamp": self.value(
+            "market_timestamp": self.value_alias(
                 obj,
+                "market_timestamp",
+                "observed_at",
                 "timestamp",
             ),
-
+            "provider_reference": (
+                market_data_id
+                or instrument_id
+                or symbol
+            ),
+            "provider_reference_type": (
+                "market_data_id"
+                if market_data_id
+                else "instrument_id"
+                if instrument_id
+                else "symbol"
+                if symbol
+                else None
+            ),
         }
 
 
 class QuoteNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical quote normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "quotes"
 
     def build_dictionary(
@@ -839,46 +1412,118 @@ class QuoteNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        quote_id = self.as_string_from(
+            obj,
+            "quote_id",
+        )
+        instrument_id = self.as_string_from(
+            obj,
+            "instrument_id",
+            "security_id",
+        )
+        symbol = self.as_string_from(
+            obj,
+            "symbol",
+        )
+        bid_price = (
+            self.as_float(obj, "bid_price")
+            if self.value(obj, "bid_price") is not None
+            else self.as_float(obj, "bid")
+        )
+        ask_price = (
+            self.as_float(obj, "ask_price")
+            if self.value(obj, "ask_price") is not None
+            else self.as_float(obj, "ask")
+        )
+        spread = (
+            self.as_float(obj, "spread")
+            if self.value(obj, "spread") is not None
+            else (
+                ask_price - bid_price
+                if bid_price is not None and ask_price is not None
+                else None
+            )
+        )
+
         return {
-
-            "symbol": self.as_string(
+            "quote_id": quote_id,
+            "instrument_id": instrument_id,
+            "security_id": self.as_string_from(
                 obj,
-                "symbol",
+                "security_id",
+                "instrument_id",
             ),
-
-            "bid": self.as_float(
+            "symbol": symbol,
+            "security_type": self.as_string_from(
                 obj,
-                "bid",
+                "security_type",
+                "secType",
             ),
-
-            "ask": self.as_float(
+            "asset_class": self.as_string_from(
                 obj,
-                "ask",
+                "asset_class",
             ),
-
-            "spread": self.as_float(
+            "exchange": self.as_string_from(
                 obj,
-                "spread",
+                "exchange",
             ),
-
-            "timestamp": self.value(
+            "market": self.as_string_from(
                 obj,
+                "market",
+                "primary_exchange",
+                "primaryExchange",
+            ),
+            "currency": self.as_string_from(
+                obj,
+                "currency",
+            ),
+            "environment": self._environment(obj),
+            "bid_price": bid_price,
+            "ask_price": ask_price,
+            "bid_size": self.as_float(
+                obj,
+                "bid_size",
+            ),
+            "ask_size": self.as_float(
+                obj,
+                "ask_size",
+            ),
+            "spread": spread,
+            "quote_timestamp": self.value_alias(
+                obj,
+                "quote_timestamp",
+                "observed_at",
                 "timestamp",
             ),
-
+            "executable": self.value_alias(
+                obj,
+                "executable",
+            ),
+            "provider_reference": (
+                quote_id
+                or instrument_id
+                or symbol
+            ),
+            "provider_reference_type": (
+                "quote_id"
+                if quote_id
+                else "instrument_id"
+                if instrument_id
+                else "symbol"
+                if symbol
+                else None
+            ),
         }
 
 
 class OrderNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical order normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "orders"
 
     def build_dictionary(
@@ -886,56 +1531,132 @@ class OrderNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        order_id = self.as_string_from(
+            obj,
+            "order_id",
+            "orderId",
+            "broker_order_id",
+        )
+
         return {
-
-            "order_id": self.as_string(
+            "order_id": order_id,
+            "broker_order_id": self.as_string_from(
                 obj,
+                "broker_order_id",
                 "order_id",
+                "orderId",
             ),
-
-            "symbol": self.as_string(
+            "client_order_id": self.as_string_from(
+                obj,
+                "client_order_id",
+            ),
+            "parent_order_id": self.as_string_from(
+                obj,
+                "parent_order_id",
+            ),
+            "account_id": self.as_string_from(
+                obj,
+                "account_id",
+                "account",
+                "acctNumber",
+            ),
+            "symbol": self.as_string_from(
                 obj,
                 "symbol",
             ),
-
-            "side": self.as_string(
-                obj,
-                "side",
+            "side": (
+                self.as_string_from(obj, "side")
+                or self.as_string_from(obj, "action")
             ),
-
-            "order_type": self.as_string(
+            "order_type": self.as_string_from(
                 obj,
                 "order_type",
+                "orderType",
             ),
-
-            "quantity": self.as_float(
-                obj,
-                "quantity",
+            "quantity": (
+                self.as_float(obj, "quantity")
+                if self.value(obj, "quantity") is not None
+                else self.as_float(obj, "totalQuantity")
             ),
-
             "price": self.as_float(
                 obj,
                 "price",
             ),
-
-            "status": self.as_string(
+            "limit_price": self.as_float(
+                obj,
+                "limit_price",
+            ),
+            "stop_price": (
+                self.as_float(obj, "stop_price")
+                if self.value(obj, "stop_price") is not None
+                else self.as_float(obj, "auxPrice")
+            ),
+            "filled_quantity": self.as_float(
+                obj,
+                "filled_quantity",
+            ),
+            "remaining_quantity": self.as_float(
+                obj,
+                "remaining_quantity",
+            ),
+            "average_fill_price": self.as_float(
+                obj,
+                "average_fill_price",
+            ),
+            "status": self.as_string_from(
                 obj,
                 "status",
             ),
-
+            "time_in_force": self.as_string_from(
+                obj,
+                "time_in_force",
+                "tif",
+            ),
+            "routing_destination": self.as_string_from(
+                obj,
+                "routing_destination",
+                "exchange",
+            ),
+            "currency": self.as_string_from(
+                obj,
+                "currency",
+            ),
+            "environment": self._environment(obj),
+            "created_at": self.value_alias(
+                obj,
+                "created_at",
+                "created",
+                "timestamp",
+            ),
+            "updated_at": self.value_alias(
+                obj,
+                "updated_at",
+                "modified_at",
+            ),
+            "provider_reference": (
+                order_id
+                or self.as_string_from(obj, "ticket_id")
+            ),
+            "provider_reference_type": (
+                "order_id"
+                if order_id
+                else "ticket_id"
+                if self.as_string_from(obj, "ticket_id")
+                else None
+            ),
         }
+
+
 
 
 class ExecutionNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical execution normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "executions"
 
     def build_dictionary(
@@ -943,56 +1664,93 @@ class ExecutionNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        execution_id = self.as_string_from(
+            obj,
+            "execution_id",
+            "broker_execution_id",
+            "execId",
+            "exec_id",
+        )
+        order_id = self.as_string_from(
+            obj,
+            "order_id",
+            "orderId",
+        )
+        account_id = self.as_string_from(
+            obj,
+            "account_id",
+            "acctNumber",
+            "account",
+        )
+
         return {
-
-            "execution_id": self.as_string(
-                obj,
-                "execution_id",
+            "execution_id": execution_id,
+            "broker_execution_id": (
+                execution_id
+                or self.as_string_from(obj, "broker_execution_id")
             ),
-
-            "order_id": self.as_string(
-                obj,
-                "order_id",
-            ),
-
-            "symbol": self.as_string(
+            "order_id": order_id,
+            "account_id": account_id,
+            "symbol": self.as_string_from(
                 obj,
                 "symbol",
             ),
-
-            "side": self.as_string(
+            "side": self.as_string_from(
                 obj,
                 "side",
             ),
-
             "price": self.as_float(
                 obj,
                 "price",
             ),
-
-            "quantity": self.as_float(
-                obj,
-                "quantity",
+            "quantity": (
+                self.as_float(obj, "quantity")
+                if self.value(obj, "quantity") is not None
+                else self.as_float(obj, "shares")
             ),
-
-            "timestamp": self.value(
+            "shares": self.as_float(
                 obj,
+                "shares",
+            ),
+            "execution_time": self.value_alias(
+                obj,
+                "execution_time",
                 "timestamp",
+                "time",
             ),
-
+            "exchange": self.as_string_from(
+                obj,
+                "exchange",
+            ),
+            "currency": self.as_string_from(
+                obj,
+                "currency",
+            ),
+            "environment": self._environment(obj),
+            "provider_reference": (
+                execution_id
+                or order_id
+            ),
+            "provider_reference_type": (
+                "execution_id"
+                if execution_id
+                else "order_id"
+                if order_id
+                else None
+            ),
         }
+
+
 
 
 class PositionNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical position normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "positions"
 
     def build_dictionary(
@@ -1000,51 +1758,106 @@ class PositionNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
+        position_id = self.as_string_from(
+            obj,
+            "position_id",
+            "positionId",
+        )
+        account_id = self.as_string_from(
+            obj,
+            "account_id",
+            "account",
+            "acctNumber",
+        )
+
         return {
-
-            "position_id": self.as_string(
-                obj,
-                "position_id",
-            ),
-
-            "symbol": self.as_string(
+            "position_id": position_id,
+            "account_id": account_id,
+            "symbol": self.as_string_from(
                 obj,
                 "symbol",
             ),
-
-            "side": self.as_string(
-                obj,
-                "side",
+            "direction": (
+                self.as_string_from(obj, "direction")
+                or self.as_string_from(obj, "side")
             ),
-
             "quantity": self.as_float(
                 obj,
                 "quantity",
             ),
-
-            "average_price": self.as_float(
-                obj,
-                "average_price",
+            "average_price": (
+                self.as_float(obj, "average_price")
+                if self.value(obj, "average_price") is not None
+                else self.as_float(obj, "average_cost")
             ),
-
+            "open_price": (
+                self.as_float(obj, "open_price")
+                if self.value(obj, "open_price") is not None
+                else (
+                    self.as_float(obj, "average_price")
+                    if self.value(obj, "average_price") is not None
+                    else self.as_float(obj, "average_cost")
+                )
+            ),
+            "current_price": self.as_float(
+                obj,
+                "current_price",
+            ),
+            "market_value": self.as_float(
+                obj,
+                "market_value",
+            ),
             "unrealized_pnl": self.as_float(
                 obj,
                 "unrealized_pnl",
             ),
-
+            "realized_pnl": self.as_float(
+                obj,
+                "realized_pnl",
+            ),
+            "margin_used": (
+                self.as_float(obj, "margin_used")
+                if self.value(obj, "margin_used") is not None
+                else self.as_float(obj, "margin")
+            ),
+            "currency": self.as_string_from(
+                obj,
+                "currency",
+            ),
+            "environment": self._environment(obj),
+            "observed_at": self.value_alias(
+                obj,
+                "observed_at",
+                "timestamp",
+            ),
+            "opened_at": self.value_alias(
+                obj,
+                "opened_at",
+                "timestamp",
+            ),
+            "modified_at": self.value(
+                obj,
+                "modified_at",
+            ),
+            "provider_reference": position_id,
+            "provider_reference_type": (
+                "position_id"
+                if position_id
+                else None
+            ),
         }
+
+
 
 
 class TradeNormalizer(
     DictionaryNormalizer,
 ):
-    """
-    Canonical trade normalizer.
-    """
 
     @property
-    def evidence_type(self) -> str:
-
+    def evidence_type(
+        self,
+    ) -> str:
         return "trades"
 
     def build_dictionary(
@@ -1052,79 +1865,105 @@ class TradeNormalizer(
         obj: Any,
     ) -> Dict[str, Any]:
 
-        return {
+        trade_id = self.as_string_from(
+            obj,
+            "trade_id",
+            "broker_trade_id",
+        )
+        order_id = self.as_string_from(
+            obj,
+            "order_id",
+            "orderId",
+        )
+        execution_id = self.as_string_from(
+            obj,
+            "execution_id",
+            "execId",
+            "exec_id",
+        )
 
-            "trade_id": self.as_string(
+        return {
+            "trade_id": trade_id,
+            "broker_trade_id": self.as_string_from(
                 obj,
+                "broker_trade_id",
                 "trade_id",
             ),
-
-            "order_id": self.as_string(
-                obj,
-                "order_id",
-            ),
-
-            "execution_id": self.as_string(
-                obj,
-                "execution_id",
-            ),
-
-            "symbol": self.as_string(
+            "order_id": order_id,
+            "execution_id": execution_id,
+            "symbol": self.as_string_from(
                 obj,
                 "symbol",
             ),
-
-            "side": self.as_string(
+            "side": self.as_string_from(
                 obj,
                 "side",
             ),
-
-            "quantity": self.as_float(
-                obj,
-                "quantity",
+            "quantity": (
+                self.as_float(obj, "quantity")
+                if self.value(obj, "quantity") is not None
+                else self.as_float(obj, "shares")
             ),
-
             "price": self.as_float(
                 obj,
                 "price",
             ),
-
             "commission": self.as_float(
                 obj,
                 "commission",
             ),
-
             "fees": self.as_float(
                 obj,
                 "fees",
             ),
-
             "realized_pnl": self.as_float(
                 obj,
                 "realized_pnl",
             ),
-
-            "timestamp": self.value(
+            "net_pnl": self.as_float(
                 obj,
+                "net_pnl",
+            ),
+            "currency": self.as_string_from(
+                obj,
+                "currency",
+            ),
+            "environment": self._environment(obj),
+            "trade_time": self.value_alias(
+                obj,
+                "trade_time",
                 "timestamp",
             ),
-
+            "opened_at": self.value(
+                obj,
+                "opened_at",
+            ),
+            "closed_at": self.value(
+                obj,
+                "closed_at",
+            ),
+            "provider_reference": (
+                trade_id
+                or order_id
+                or execution_id
+            ),
+            "provider_reference_type": (
+                "trade_id"
+                if trade_id
+                else "order_id"
+                if order_id
+                else "execution_id"
+                if execution_id
+                else None
+            ),
         }
 
 
-# ============================================================================
-# Default Registration
-# ============================================================================
 
 
 def register_default_normalizers(
     registry: GatewayNormalizerRegistry,
 ) -> GatewayNormalizerRegistry:
-    """
-    Register every canonical Gateway normalizer.
-
-    This function should be called once during engine startup.
-    """
 
     registry.register(
         GatewayNormalizer()
@@ -1181,72 +2020,39 @@ def register_default_normalizers(
     return registry
 
 
-# ============================================================================
-# Factory
-# ============================================================================
-
-
 def create_normalization_manager(
 ) -> GatewayNormalizationManager:
-    """
-    Create a fully configured normalization manager.
-    """
 
     registry = GatewayNormalizerRegistry()
 
     register_default_normalizers(
-        registry,
+        registry
     )
 
     return GatewayNormalizationManager(
-        registry,
+        registry
     )
 
 
-# ============================================================================
-# Public Exports
-# ============================================================================
-
 __all__ = [
-
     "NormalizationResult",
-
     "BaseNormalizer",
-
     "GatewayNormalizerRegistry",
-
     "GatewayNormalizationManager",
-
     "register_default_normalizers",
-
     "create_normalization_manager",
-
     "DictionaryNormalizer",
-
     "GatewayNormalizer",
-
     "SessionNormalizer",
-
     "AuthenticationNormalizer",
-
     "EndpointNormalizer",
-
     "ConnectionNormalizer",
-
     "AccountNormalizer",
-
     "InstrumentNormalizer",
-
     "MarketDataNormalizer",
-
     "QuoteNormalizer",
-
     "OrderNormalizer",
-
     "ExecutionNormalizer",
-
     "PositionNormalizer",
-
     "TradeNormalizer",
-
 ]

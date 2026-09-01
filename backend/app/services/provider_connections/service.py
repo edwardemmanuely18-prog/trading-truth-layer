@@ -135,6 +135,46 @@ from .synchronization_orchestrator import (
     provider_synchronization_orchestrator,
 )
 
+from app.services.evidence_acquisition.gateway_engine.raw_evidence_adapter import (
+    GatewayPackageRawEvidenceAdapter,
+)
+
+from app.services.universal_evidence_adapter.synchronization.synchronizer import (
+    UniversalEvidenceSynchronizer,
+)
+
+from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter import (
+    IBKRGatewayAdapter,
+)
+
+from app.services.evidence_acquisition.gateway_engine.connectors import (
+    ConnectorConfiguration as GatewayConnectorConfiguration,
+)
+
+from app.services.evidence_acquisition.gateway_engine.gateway_connector import (
+    GatewayConnector,
+)
+
+from app.services.evidence_acquisition.gateway_engine.normalizer import (
+    create_normalization_manager,
+)
+
+from app.services.evidence_acquisition.gateway_engine.translators import (
+    create_translation_manager,
+)
+
+from app.services.evidence_acquisition.gateway_engine.synchronizer import (
+    GatewaySynchronizer,
+)
+
+from app.services.evidence_acquisition.gateway_engine.validators import (
+    GatewayEvidencePackageValidator,
+)
+
+from app.services.evidence_acquisition.gateway_engine.provider import (
+    BaseGatewayProvider,
+)
+
 
 # ============================================================
 # Engine View Models
@@ -353,6 +393,15 @@ class ProviderConnectionsService:
         #
 
         self.desktop_engine = desktop_trading_engine
+
+        # Gateway orchestration is composed per Provider Connection.
+        # The application service owns the canonical Gateway -> RawEvidence
+        # boundary and routes the resulting stream through the UEA.
+        self.gateway_engine = None
+        self.gateway_raw_evidence_adapter = (
+            GatewayPackageRawEvidenceAdapter()
+        )
+        self.gateway_uea = UniversalEvidenceSynchronizer()
 
         #
         # Synchronization session registry
@@ -600,11 +649,49 @@ class ProviderConnectionsService:
                 connection_id,
             )
 
-            if (
-                connect
-                and not runtime.provider.connected
-            ):
-                runtime.provider.connect()
+            if connect:
+                provider = runtime.provider
+
+                # Desktop providers expose a direct connected flag.
+                if hasattr(
+                    provider,
+                    "connected",
+                ):
+                    if not provider.connected:
+                        provider.connect()
+
+                # Gateway providers expose connection state through their
+                # connector/adapter lifecycle rather than `provider.connected`.
+                elif hasattr(
+                    provider,
+                    "is_connected",
+                ):
+                    if not provider.is_connected:
+                        provider.connect()
+
+                elif hasattr(
+                    provider,
+                    "state",
+                ):
+                    state = getattr(
+                        provider,
+                        "state",
+                        None,
+                    )
+
+                    state_value = getattr(
+                        state,
+                        "value",
+                        state,
+                    )
+
+                    if state_value != "connected":
+                        provider.connect()
+
+                else:
+                    # Last-resort lifecycle invocation for providers which
+                    # deliberately do not expose a connection-state property.
+                    provider.connect()
 
             return runtime
 
@@ -630,6 +717,16 @@ class ProviderConnectionsService:
         """
 
         return self.desktop_engine
+
+    def _gateway_engine(self):
+        """
+        Return the canonical Gateway Engine boundary.
+
+        Gateway provider lifecycle is currently composed per Provider
+        Connection through GatewayConnector. No separate global Gateway
+        Engine singleton is required at this application-service layer.
+        """
+        return self.gateway_engine
 
     # ============================================================
     # Engine Lifecycle
@@ -671,6 +768,77 @@ class ProviderConnectionsService:
 
             statistics=engine.statistics(),
 
+        )
+
+    def _gateway_runtime(
+        self,
+        *,
+        adapter,
+        connector=None,
+    ) -> EngineRuntime:
+        """
+        Build Gateway runtime information from the live Gateway adapter
+        and optional connector.
+
+        This intentionally avoids Desktop Engine state.
+        """
+
+        connected = bool(
+            getattr(
+                adapter,
+                "is_connected",
+                False,
+            )
+        )
+
+        state = getattr(
+            getattr(adapter, "state", None),
+            "value",
+            getattr(
+                adapter,
+                "state",
+                "unknown",
+            ),
+        )
+
+        return EngineRuntime(
+            initialized=bool(
+                getattr(
+                    adapter,
+                    "initialized",
+                    True,
+                )
+            ),
+            running=connected,
+            healthy=connected,
+            statistics={
+                "state": state,
+                "connected": connected,
+                "provider": getattr(
+                    adapter,
+                    "provider_name",
+                    "unknown",
+                ),
+                "gateway_type": getattr(
+                    getattr(
+                        adapter,
+                        "gateway_type",
+                        None,
+                    ),
+                    "value",
+                    None,
+                ),
+                "provider_version": getattr(
+                    adapter,
+                    "provider_version",
+                    None,
+                ),
+                "connector": (
+                    connector.__class__.__name__
+                    if connector is not None
+                    else None
+                ),
+            },
         )
 
     # ============================================================
@@ -929,28 +1097,59 @@ class ProviderConnectionsService:
 
         )
 
+        gateway_connections = [
+            c
+            for c in connections
+            if c.engine == "gateway_trading_engine"
+        ]
+
+        gateway_configured_connections = len(
+            gateway_connections
+        )
+
+        gateway_active_connections = sum(
+            c.connected
+            for c in gateway_connections
+        )
+
+        gateway_healthy_connections = sum(
+            c.health == ConnectionHealth.HEALTHY
+            for c in gateway_connections
+        )
+
+        gateway_synchronizing_connections = sum(
+            c.status == ConnectionStatus.SYNCHRONIZING
+            for c in gateway_connections
+        )
+
         gateway_engine = EngineOverview(
-
             name="gateway",
-
             display_name="Gateway Trading Engine",
-
-            supported_providers=0,
-
-            configured_connections=0,
-
-            active_connections=0,
-
-            synchronizing_connections=0,
-
-            healthy_connections=0,
-
-            initialized=False,
-
-            running=False,
-
-            healthy=False,
-
+            supported_providers=1,
+            configured_connections=(
+                gateway_configured_connections
+            ),
+            active_connections=(
+                gateway_active_connections
+            ),
+            synchronizing_connections=(
+                gateway_synchronizing_connections
+            ),
+            healthy_connections=(
+                gateway_healthy_connections
+            ),
+            initialized=(
+                gateway_configured_connections > 0
+            ),
+            running=(
+                gateway_active_connections > 0
+            ),
+            healthy=(
+                gateway_configured_connections > 0
+                and
+                gateway_healthy_connections
+                == gateway_configured_connections
+            ),
         )
 
         financial_engine = EngineOverview(
@@ -1003,7 +1202,10 @@ class ProviderConnectionsService:
                 + financial_engine.configured_connections
             ),
 
-            "verified_connections": 0,
+            "verified_connections": sum(
+                bool(c.verified)
+                for c in connections
+            ),
 
             "healthy_connections": (
 
@@ -1422,6 +1624,603 @@ class ProviderConnectionsService:
             ),
         )
 
+    def _gateway_connection_state(
+        self,
+        runtime: RuntimeConnection,
+    ) -> tuple[bool, str]:
+        """
+        Resolve Gateway connectivity without assuming a single provider
+        implementation shape.
+
+        Gateway adapters may expose connection state as `is_connected`,
+        `state`, or through their connector.
+        """
+
+        provider = runtime.provider
+
+        is_connected = getattr(
+            provider,
+            "is_connected",
+            None,
+        )
+
+        if callable(is_connected):
+            try:
+                return bool(is_connected()), "connected"
+            except TypeError:
+                pass
+
+        if is_connected is not None:
+            return bool(is_connected), (
+                "connected" if bool(is_connected) else "disconnected"
+            )
+
+        connector = getattr(
+            provider,
+            "connector",
+            None,
+        )
+
+        connector_connected = getattr(
+            connector,
+            "is_connected",
+            None,
+        )
+
+        if callable(connector_connected):
+            try:
+                connected = bool(
+                    connector_connected()
+                )
+                return connected, (
+                    "connected"
+                    if connected
+                    else "disconnected"
+                )
+            except TypeError:
+                pass
+
+        if connector_connected is not None:
+            connected = bool(
+                connector_connected
+            )
+            return connected, (
+                "connected"
+                if connected
+                else "disconnected"
+            )
+
+        state = getattr(
+            provider,
+            "state",
+            None,
+        )
+
+        state_value = getattr(
+            state,
+            "value",
+            state,
+        )
+
+        normalized = str(
+            state_value
+        ).strip().lower()
+
+        if normalized == "connected":
+            return True, "connected"
+
+        if normalized in {
+            "running",
+            "ready",
+        }:
+            return True, normalized
+
+        return False, normalized or "unknown"
+
+    @staticmethod
+    def _gateway_provider_reference(evidence: Any) -> str | None:
+        """
+        Resolve the provider-native reference already carried by Gateway
+        RawEvidence without changing the Gateway/UEA evidence contract.
+
+        Existing Gateway rows created before provider-reference propagation may
+        have a durable record with provider_id=None. This helper lets the
+        application service repair that presentation identity in-place without
+        re-registering evidence or altering evidence hashes.
+        """
+        custom_fields = getattr(
+            evidence,
+            "custom_fields",
+            None,
+        ) or {}
+
+        for key in (
+            "provider_reference",
+            "native_identifier",
+            "gateway_id",
+            "session_id",
+            "authentication_id",
+            "endpoint_id",
+            "provider_connection_id",
+            "connection_id",
+            "account_id",
+            "gateway_account_id",
+            "instrument_id",
+            "market_data_id",
+            "quote_id",
+        ):
+            value = custom_fields.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()
+
+        provider_ids = getattr(
+            evidence,
+            "provider_ids",
+            None,
+        )
+
+        if provider_ids is not None:
+            for key in (
+                "external_id",
+                "order_id",
+                "execution_id",
+                "deal_id",
+                "position_id",
+                "trade_id",
+                "ticket_id",
+            ):
+                value = getattr(provider_ids, key, None)
+                if value is not None and str(value).strip():
+                    return str(value).strip()
+
+        return None
+
+    def _repair_gateway_provider_references(
+        self,
+        raw_evidence: list[Any],
+    ) -> dict[str, int]:
+        """
+        Backfill provider-native references on durable V2 Gateway records.
+
+        This is deliberately idempotent and only changes records whose
+        provider_id/provider_reference is missing. It does not create a second
+        registry record, change the evidence hash, or alter canonical payloads.
+        """
+        from app.services.evidence_registry_v2.persistence.database import (
+            database_evidence_registry_persistence,
+        )
+
+        repaired = 0
+        skipped = 0
+
+        for evidence in raw_evidence:
+            evidence_hash = getattr(
+                evidence,
+                "evidence_hash",
+                None,
+            )
+            provider_reference = (
+                self._gateway_provider_reference(
+                    evidence,
+                )
+            )
+
+            if not evidence_hash or not provider_reference:
+                skipped += 1
+                continue
+
+            record = (
+                database_evidence_registry_persistence
+                .get_by_evidence_hash(
+                    str(evidence_hash).strip(),
+                )
+            )
+
+            if record is None:
+                skipped += 1
+                continue
+
+            current_provider_id = (
+                str(record.provider_id).strip()
+                if record.provider_id is not None
+                else ""
+            )
+            metadata = dict(
+                record.metadata or {}
+            )
+            current_metadata_reference = (
+                str(
+                    metadata.get(
+                        "provider_reference",
+                        "",
+                    )
+                ).strip()
+            )
+
+            changed = False
+
+            if not current_provider_id:
+                record.provider_id = provider_reference
+                changed = True
+
+            if not current_metadata_reference:
+                metadata["provider_reference"] = provider_reference
+                metadata["native_identifier"] = provider_reference
+                metadata["provider_reference_type"] = (
+                    getattr(
+                        evidence,
+                        "evidence_type",
+                        None,
+                    ).value
+                    if hasattr(
+                        getattr(
+                            evidence,
+                            "evidence_type",
+                            None,
+                        ),
+                        "value",
+                    )
+                    else str(
+                        getattr(
+                            evidence,
+                            "evidence_type",
+                            "",
+                        )
+                    )
+                )
+                record.metadata = metadata
+                changed = True
+
+            if changed:
+                database_evidence_registry_persistence.update(
+                    record,
+                )
+                repaired += 1
+
+        return {
+            "repaired": repaired,
+            "skipped": skipped,
+        }
+
+    def _synchronize_gateway_package(
+        self,
+        *,
+        connection: ProviderConnection,
+        package: Any,
+    ) -> dict[str, Any]:
+        """
+        Route a canonical GatewayEvidencePackage through the single
+        broker-neutral evidence path.
+
+        Gateway-specific acquisition ends at GatewayEvidencePackage.
+        Durable evidence registration belongs to the UEA and is therefore
+        performed here rather than inside the Gateway adapter.
+        """
+
+        raw_evidence = (
+            self.gateway_raw_evidence_adapter.adapt(
+                package,
+                workspace_id=connection.workspace_id,
+            )
+        )
+
+        # Backfill provider-native references on both newly created and
+        # previously persisted Gateway records before the UEA deduplicator can
+        # legitimately skip already-known fingerprints.
+        provider_reference_repair = (
+            self._repair_gateway_provider_references(
+                raw_evidence,
+            )
+        )
+
+        uea_result = (
+            self.gateway_uea.synchronize_batch(
+                raw_evidence,
+            )
+        )
+
+        registered = int(
+            getattr(
+                uea_result.metrics,
+                "registered",
+                0,
+            )
+        )
+
+        published = int(
+            getattr(
+                uea_result.metrics,
+                "published",
+                0,
+            )
+        )
+
+        failed = int(
+            getattr(
+                uea_result.metrics,
+                "failed",
+                0,
+            )
+        )
+
+        duplicate_count = int(
+            getattr(
+                uea_result.metrics,
+                "duplicates",
+                0,
+            )
+        )
+
+        successful = bool(
+            getattr(
+                package,
+                "successful",
+                False,
+            )
+            and not uea_result.errors
+        )
+
+        return {
+            "raw_evidence_count": len(
+                raw_evidence
+            ),
+            "uea_synchronization_id": (
+                getattr(
+                    uea_result,
+                    "synchronization_id",
+                    None,
+                )
+            ),
+            "uea_status": (
+                getattr(
+                    getattr(
+                        uea_result,
+                        "status",
+                        None,
+                    ),
+                    "value",
+                    getattr(
+                        uea_result,
+                        "status",
+                        None,
+                    ),
+                )
+            ),
+            "registered": registered,
+            "published": published,
+            "failed": failed,
+            "duplicates": duplicate_count,
+            "provider_reference_repair": provider_reference_repair,
+            "errors": [
+                {
+                    "stage": error.stage,
+                    "error": error.error,
+                    "evidence_hash": error.evidence_hash,
+                    "provider_name": error.provider_name,
+                    "broker_account_id": (
+                        error.broker_account_id
+                    ),
+                }
+                for error in (
+                    getattr(
+                        uea_result,
+                        "errors",
+                        [],
+                    )
+                    or []
+                )
+            ],
+            "successful": successful,
+        }
+
+    def verify_gateway_connection(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+    ):
+        """
+        Execute canonical Gateway Engine verification for one
+        persisted Provider Connection.
+
+        Verification is responsible for establishing and validating the
+        live Gateway state. It does NOT publish a second evidence copy into
+        the Evidence Registry; publication belongs to explicit
+        `synchronize_connection()`.
+
+        Workflow:
+
+            persisted ProviderConnection
+                ↓
+            Gateway runtime hydration
+                ↓
+            Gateway Connector
+                ↓
+            real provider connection
+                ↓
+            Gateway synchronization
+                ↓
+            canonical GatewayEvidencePackage
+                ↓
+            canonical validation
+                ↓
+            ProviderConnection.verified / status / health persistence
+        """
+
+        runtime = self._load_connection(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            connect=True,
+        )
+
+        provider = runtime.provider
+        connection = runtime.connection
+
+        gateway_type = getattr(
+            provider,
+            "gateway_type",
+            None,
+        )
+
+        gateway_type_value = getattr(
+            gateway_type,
+            "value",
+            gateway_type,
+        )
+
+        if hasattr(
+            provider,
+            "synchronize",
+        ):
+            package = provider.synchronize()
+
+        elif (
+            hasattr(
+                provider,
+                "connector",
+            )
+            and hasattr(
+                provider.connector,
+                "synchronize",
+            )
+        ):
+            package = provider.connector.synchronize()
+
+        elif (
+            hasattr(
+                provider,
+                "engine",
+            )
+            and hasattr(
+                provider.engine,
+                "synchronize_provider",
+            )
+        ):
+            package = provider.engine.synchronize_provider(
+                provider.provider_name,
+            )
+
+        else:
+            raise NotImplementedError(
+                "Gateway provider does not expose a supported "
+                "Gateway synchronization workflow."
+            )
+
+        counts = (
+            package.evidence_counts()
+            if hasattr(
+                package,
+                "evidence_counts",
+            )
+            else {}
+        )
+
+        successful = bool(
+            getattr(
+                package,
+                "successful",
+                False,
+            )
+        )
+
+        connected, connectivity_state = (
+            self._gateway_connection_state(
+                runtime,
+            )
+        )
+
+        # Gateway verification is authoritative for the persisted
+        # ProviderConnection state.
+        connection.verified = (
+            successful
+            and connected
+        )
+
+        connection.connected = connected
+
+        if connection.verified:
+            connection.status = (
+                ConnectionStatus.CONNECTED
+            )
+            connection.health = (
+                ConnectionHealth.HEALTHY
+            )
+        elif connected:
+            connection.status = (
+                ConnectionStatus.CONNECTED
+            )
+            connection.health = (
+                ConnectionHealth.WARNING
+            )
+        else:
+            connection.status = (
+                ConnectionStatus.DISCONNECTED
+            )
+            connection.health = (
+                ConnectionHealth.ERROR
+            )
+
+        connection.updated_at = datetime.utcnow()
+
+        self.persistence.update(
+            connection,
+        )
+
+        return {
+            "connection_id": connection_id,
+            "workspace_id": workspace_id,
+            "provider": getattr(
+                package,
+                "provider_name",
+                getattr(
+                    provider,
+                    "provider_name",
+                    None,
+                ),
+            ),
+            "provider_version": getattr(
+                package,
+                "provider_version",
+                None,
+            ),
+            "gateway_type": gateway_type_value,
+            "successful": successful,
+            "verified": connection.verified,
+            "connected": connection.connected,
+            "status": connection.status.value,
+            "health_state": connection.health.value,
+            "connectivity_state": connectivity_state,
+            "evidence_count": getattr(
+                package,
+                "evidence_count",
+                sum(
+                    counts.values()
+                ),
+            ),
+            "evidence_counts": counts,
+            "synchronization_id": getattr(
+                package,
+                "synchronization_id",
+                None,
+            ),
+            "health": (
+                provider.health()
+                if hasattr(
+                    provider,
+                    "health",
+                )
+                else None
+            ),
+            "diagnostics": (
+                provider.diagnostics()
+                if hasattr(
+                    provider,
+                    "diagnostics",
+                )
+                else None
+            ),
+        }
+
     # --------------------------------------------------------
     # Activity
     # --------------------------------------------------------
@@ -1608,33 +2407,171 @@ class ProviderConnectionsService:
         """
         Rebuild a RuntimeConnection from a persisted
         ProviderConnection.
+
+        Provider-specific runtime reconstruction is selected
+        by the persisted engine.
         """
 
         credentials = (
-            connection.configuration.get("credentials", {})
+            connection.configuration.get(
+                "credentials",
+                {},
+            )
         )
 
-        desktop_provider = self._build_desktop_provider(
+        if connection.engine == (
+            "desktop_trading_engine"
+        ):
 
-            workspace_id=connection.workspace_id,
+            desktop_provider = (
+                self._build_desktop_provider(
+                    workspace_id=(
+                        connection.workspace_id
+                    ),
+                    provider=(
+                        connection.provider
+                    ),
+                    environment=(
+                        connection.environment.value
+                    ),
+                    credentials=credentials,
+                )
+            )
 
-            provider=connection.provider,
+            if (
+                connect
+                and not desktop_provider.connected
+            ):
+                desktop_provider.connect()
 
-            environment=connection.environment.value,
+            return RuntimeConnection(
+                connection=connection,
+                provider=desktop_provider,
+            )
 
-            credentials=credentials,
+        if connection.engine == (
+            "gateway_trading_engine"
+        ):
 
+            evidence_categories = (
+                connection.configuration.get(
+                    "evidence_categories",
+                    [],
+                )
+            )
+
+            synchronization_profile = (
+                connection.configuration.get(
+                    "synchronization_profile",
+                    self._default_synchronization_profile(),
+                )
+            )
+
+            connector = (
+                self._build_gateway_connector(
+                    workspace_id=(
+                        connection.workspace_id
+                    ),
+                    provider=(
+                        connection.provider
+                    ),
+                    environment=(
+                        connection.environment.value
+                    ),
+                    synchronization_profile=(
+                        synchronization_profile
+                    ),
+                    evidence_categories=(
+                        evidence_categories
+                    ),
+                    credentials=credentials,
+                )
+            )
+
+            gateway_provider = BaseGatewayProvider(
+                connector.adapter.descriptor,
+                connector,
+            )
+
+            gateway_provider.initialize()
+
+            if connect:
+                gateway_provider.connect()
+
+            return RuntimeConnection(
+                connection=connection,
+                provider=gateway_provider,
+            )
+
+        raise ValueError(
+            f"Unsupported Provider Connection engine "
+            f"'{connection.engine}'."
         )
 
-        if connect and not desktop_provider.connected:
-            desktop_provider.connect()
+    def _resolve_gateway_adapter(
+        self,
+        *,
+        provider: str,
+        environment: str,
+        credentials: dict[str, Any],
+    ):
+        """
+        Resolve the canonical Gateway provider adapter.
 
-        return RuntimeConnection(
+        Provider-specific construction remains inside the Gateway
+        application-service boundary. The adapter itself owns all
+        provider-native I/O.
+        """
 
-            connection=connection,
+        provider_key = (
+            provider.strip().lower()
+        )
 
-            provider=desktop_provider,
+        if provider_key in {
+            "interactive_brokers",
+            "interactive brokers",
+            "ibkr",
+            "ibkr gateway",
+            "ibkr_gateway",
+        }:
 
+            host = (
+                credentials.get("host")
+                or os.getenv(
+                    "IBKR_HOST",
+                    "127.0.0.1",
+                )
+            )
+
+            port = int(
+                credentials.get(
+                    "port",
+                    os.getenv(
+                        "IBKR_PORT",
+                        "4002",
+                    ),
+                )
+            )
+
+            client_id = int(
+                credentials.get(
+                    "client_id",
+                    os.getenv(
+                        "IBKR_CLIENT_ID",
+                        "1",
+                    ),
+                )
+            )
+
+            return IBKRGatewayAdapter(
+                host=host,
+                port=port,
+                client_id=client_id,
+                environment=environment,
+            )
+
+        raise ValueError(
+            f"Unsupported Gateway provider '{provider}'."
         )
 
     def _resolve_desktop_adapter(
@@ -1936,6 +2873,154 @@ class ProviderConnectionsService:
 
         )
 
+    def _build_gateway_connector_configuration(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+    ) -> GatewayConnectorConfiguration:
+        """
+        Build the canonical Gateway Connector configuration.
+
+        This constructor mirrors the actual Gateway Engine
+        ConnectorConfiguration contract used by the verified
+        real-IBKR integration test.
+
+        Credentials are not stored in connector metadata.
+        Provider connection parameters belong in settings.
+        """
+
+        normalized_provider = (
+            provider.strip().lower()
+        )
+
+        normalized_gateway_type = (
+            "ibkr_gateway"
+            if normalized_provider in {
+                "interactive_brokers",
+                "interactive brokers",
+                "ibkr",
+                "ibkr gateway",
+                "ibkr_gateway",
+            }
+            else "gateway"
+        )
+
+        settings = {
+            "workspace_id": workspace_id,
+            "environment": environment,
+            "synchronization_profile": (
+                synchronization_profile
+            ),
+            "evidence_categories": list(
+                evidence_categories
+            ),
+
+            "auto_connect": False,
+            "auto_reconnect": True,
+            "auto_synchronize": False,
+
+            "acquire_gateways": True,
+            "acquire_sessions": True,
+            "acquire_authentications": True,
+            "acquire_endpoints": True,
+            "acquire_connections": True,
+            "acquire_accounts": True,
+            "acquire_instruments": True,
+            "acquire_market_data": True,
+            "acquire_quotes": True,
+            "acquire_orders": True,
+            "acquire_executions": True,
+            "acquire_positions": True,
+            "acquire_trades": True,
+        }
+
+        return GatewayConnectorConfiguration(
+            provider_name=normalized_provider,
+            gateway_type=normalized_gateway_type,
+            timeout_seconds=30,
+            reconnect_attempts=3,
+            reconnect_delay_seconds=5.0,
+            auto_reconnect=True,
+            validate_evidence=True,
+            translate_evidence=True,
+            metadata={
+                "workspace_id": workspace_id,
+                "environment": environment,
+                "synchronization_profile": (
+                    synchronization_profile
+                ),
+                "evidence_categories": list(
+                    evidence_categories
+                ),
+                "service": "provider_connections",
+            },
+            settings=settings,
+        )
+
+    def _build_gateway_connector(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+        credentials: dict[str, Any],
+    ) -> GatewayConnector:
+        """
+        Compose the canonical Gateway Connector.
+
+        This method performs composition only.
+        It does not connect or synchronize.
+        """
+
+        adapter = self._resolve_gateway_adapter(
+            provider=provider,
+            environment=environment,
+            credentials=credentials,
+        )
+
+        synchronizer = GatewaySynchronizer()
+
+        normalization_manager = (
+            create_normalization_manager()
+        )
+
+        translator_manager = (
+            create_translation_manager()
+        )
+
+        validator = (
+            GatewayEvidencePackageValidator()
+        )
+
+        configuration = (
+            self._build_gateway_connector_configuration(
+                workspace_id=workspace_id,
+                provider=provider,
+                environment=environment,
+                synchronization_profile=(
+                    synchronization_profile
+                ),
+                evidence_categories=(
+                    evidence_categories
+                ),
+            )
+        )
+
+        return GatewayConnector(
+            configuration,
+            adapter=adapter,
+            synchronizer=synchronizer,
+            normalization_manager=normalization_manager,
+            translator_manager=translator_manager,
+            validator=validator,
+        )
+
     # --------------------------------------------------------
     # Desktop Connections
     # --------------------------------------------------------
@@ -2043,6 +3128,542 @@ class ProviderConnectionsService:
 
         )
 
+    def test_gateway_connection(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        connection_name: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+        credentials: dict[str, Any],
+    ) -> dict[str, Any]:
+        """
+        Execute the canonical Gateway connection test.
+
+        Pipeline:
+
+            ProviderConnectionsService
+                ->
+            GatewayConnector
+                ->
+            IBKRGatewayAdapter
+                ->
+            GatewaySynchronizer
+                ->
+            Gateway Normalization
+                ->
+            Gateway Translation
+                ->
+            Gateway Validation
+                ->
+            GatewayEvidencePackage
+
+        No Desktop Engine state is consulted.
+        """
+
+        connection_name = (
+            " ".join(
+                connection_name.strip().split()
+            )
+        )
+
+        provider = provider.strip()
+
+        supported_evidence = (
+            list(evidence_categories)
+            if evidence_categories
+            else [
+                "gateways",
+                "sessions",
+                "authentications",
+                "endpoints",
+                "connections",
+                "accounts",
+                "instruments",
+                "market_data",
+                "quotes",
+                "orders",
+                "executions",
+                "positions",
+                "trades",
+            ]
+        )
+
+        connector = (
+            self._build_gateway_connector(
+                workspace_id=workspace_id,
+                provider=provider,
+                environment=environment,
+                synchronization_profile=(
+                    synchronization_profile
+                    or "institutional"
+                ),
+                evidence_categories=(
+                    supported_evidence
+                ),
+                credentials=dict(credentials),
+            )
+        )
+
+        adapter = connector.adapter
+
+        try:
+            connector.initialize()
+
+            connector.connect()
+
+            package = connector.synchronize()
+
+            counts = (
+                package.evidence_counts()
+            )
+
+            validation = (
+                connector.validator.validate(
+                    package
+                )
+            )
+
+            success = bool(
+                package.successful
+                and validation.valid
+            )
+
+            managed_accounts = []
+
+            session = getattr(
+                adapter,
+                "session",
+                None,
+            )
+
+            if session is not None:
+                managed_accounts = list(
+                    getattr(
+                        session,
+                        "managed_accounts",
+                        [],
+                    )
+                    or []
+                )
+
+            synchronization_statistics = (
+                getattr(
+                    package.summary,
+                    "statistics",
+                    None,
+                )
+            )
+
+            return {
+                "success": success,
+
+                "message": (
+                    "Gateway provider connection "
+                    "test completed successfully."
+                    if success
+                    else
+                    "Gateway provider connection "
+                    "test failed."
+                ),
+
+                "connection": {
+                    "workspace_id":
+                        workspace_id,
+
+                    "provider":
+                        provider,
+
+                    "connection_name":
+                        connection_name,
+
+                    "environment":
+                        environment,
+
+                    "synchronization_profile":
+                        synchronization_profile,
+
+                    "connection_status": (
+                        "connected"
+                        if getattr(
+                            adapter,
+                            "is_connected",
+                            False,
+                        )
+                        else "disconnected"
+                    ),
+                },
+
+                "discovery": {
+                    "provider":
+                        package.provider_name,
+
+                    "provider_registered":
+                        True,
+
+                    "provider_version":
+                        package.provider_version,
+
+                    "gateway_type": (
+                        getattr(
+                            getattr(
+                                package.summary,
+                                "gateway_type",
+                                None,
+                            ),
+                            "value",
+                            getattr(
+                                package.summary,
+                                "gateway_type",
+                                None,
+                            ),
+                        )
+                    ),
+
+                    "connected":
+                        bool(
+                            getattr(
+                                adapter,
+                                "is_connected",
+                                False,
+                            )
+                        ),
+
+                    "healthy":
+                        bool(
+                            getattr(
+                                adapter,
+                                "is_connected",
+                                False,
+                            )
+                        ),
+
+                    "host":
+                        getattr(
+                            adapter,
+                            "host",
+                            None,
+                        ),
+
+                    "port":
+                        getattr(
+                            adapter,
+                            "port",
+                            None,
+                        ),
+
+                    "client_id":
+                        getattr(
+                            adapter,
+                            "client_id",
+                            None,
+                        ),
+
+                    "account_ids":
+                        managed_accounts,
+
+                    "account_count":
+                        len(managed_accounts),
+
+                    "evidence_categories":
+                        supported_evidence,
+
+                    "evidence_counts":
+                        counts,
+
+                    "synchronization_id":
+                        package.synchronization_id,
+
+                    "metadata": {
+                        **(
+                            package.metadata
+                            if isinstance(
+                                getattr(
+                                    package,
+                                    "metadata",
+                                    None,
+                                ),
+                                dict,
+                            )
+                            else {}
+                        ),
+                        "provider_reference_repair":
+                            provider_reference_repair,
+                        "registry_errors":
+                            registry_errors,
+                    },
+                },
+
+                "synchronization": {
+                    "successful":
+                        package.successful,
+
+                    "synchronization_id":
+                        package.synchronization_id,
+
+                    "evidence_count":
+                        package.evidence_count,
+
+                    "evidence_counts":
+                        counts,
+
+                    "validation_errors":
+                        list(
+                            validation.errors
+                        ),
+
+                    "translation_errors":
+                        list(
+                            package.metadata.get(
+                                "translation_errors",
+                                [],
+                            )
+                        ),
+
+                    "warnings":
+                        list(
+                            validation.warnings
+                        ),
+
+                    "statistics":
+                        str(
+                            synchronization_statistics
+                        )
+                        if synchronization_statistics
+                        is not None
+                        else None,
+                },
+
+                "runtime": {
+                    "state": getattr(
+                        getattr(
+                            adapter,
+                            "state",
+                            None,
+                        ),
+                        "value",
+                        getattr(
+                            adapter,
+                            "state",
+                            "unknown",
+                        ),
+                    ),
+
+                    "health": (
+                        "healthy"
+                        if getattr(
+                            adapter,
+                            "is_connected",
+                            False,
+                        )
+                        else "unhealthy"
+                    ),
+
+                    "adapter":
+                        adapter.__class__.__name__,
+
+                    "connector":
+                        connector.__class__.__name__,
+                },
+            }
+
+        finally:
+            try:
+                connector.disconnect()
+            except Exception:
+                try:
+                    adapter.disconnect()
+                except Exception:
+                    pass
+
+    def create_gateway_connection(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        connection_name: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+        credentials: dict[str, Any],
+    ):
+        """
+        Create and persist a Gateway Provider Connection.
+
+        Creation is allowed only after the live Gateway test succeeds.
+        """
+
+        connection_name = (
+            " ".join(
+                connection_name.strip().split()
+            )
+        )
+
+        provider = provider.strip()
+
+        provider_key = (
+            provider.lower()
+        )
+
+        normalized_credentials = dict(
+            credentials
+        )
+
+        if provider_key in {
+            "interactive_brokers",
+            "interactive brokers",
+            "ibkr",
+            "ibkr gateway",
+            "ibkr_gateway",
+        }:
+            normalized_credentials.setdefault(
+                "host",
+                os.getenv(
+                    "IBKR_HOST",
+                    "127.0.0.1",
+                ),
+            )
+
+            normalized_credentials.setdefault(
+                "port",
+                int(
+                    os.getenv(
+                        "IBKR_PORT",
+                        "4002",
+                    )
+                ),
+            )
+
+            normalized_credentials.setdefault(
+                "client_id",
+                int(
+                    os.getenv(
+                        "IBKR_CLIENT_ID",
+                        "1",
+                    )
+                ),
+            )
+
+        test_result = (
+            self.test_gateway_connection(
+                workspace_id=workspace_id,
+                provider=provider,
+                connection_name=connection_name,
+                environment=environment,
+                synchronization_profile=(
+                    synchronization_profile
+                ),
+                evidence_categories=(
+                    evidence_categories
+                ),
+                credentials=(
+                    normalized_credentials
+                ),
+            )
+        )
+
+        if not test_result["success"]:
+            raise RuntimeError(
+                test_result.get(
+                    "message",
+                    "Gateway connection test failed.",
+                )
+            )
+
+        runtime_connection = ProviderConnection(
+            id=(
+                f"{workspace_id}:"
+                f"{provider}:"
+                f"{connection_name}"
+            ),
+
+            workspace_id=workspace_id,
+
+            connection_name=connection_name,
+
+            provider=provider,
+
+            engine="gateway_trading_engine",
+
+            environment=ConnectionEnvironment(
+                environment.lower()
+            ),
+
+            configuration={
+                "credentials":
+                    normalized_credentials,
+
+                "synchronization_profile":
+                    synchronization_profile,
+
+                "evidence_categories":
+                    list(
+                        evidence_categories
+                    ),
+            },
+
+            status=ConnectionStatus.CONNECTED,
+
+            health=ConnectionHealth.HEALTHY,
+
+            connected=True,
+
+            verified=False,
+        )
+
+        connector = self._build_gateway_connector(
+            workspace_id=workspace_id,
+            provider=provider,
+            environment=environment,
+            synchronization_profile=(
+                synchronization_profile
+            ),
+            evidence_categories=(
+                evidence_categories
+            ),
+            credentials=normalized_credentials,
+        )
+
+        gateway_provider = BaseGatewayProvider(
+            connector.adapter.descriptor,
+            connector,
+        )
+
+        gateway_provider.initialize()
+
+        gateway_provider.connect()
+
+        runtime = RuntimeConnection(
+            connection=runtime_connection,
+            provider=gateway_provider,
+        )
+
+        self._register_connection(
+            runtime
+        )
+
+        return {
+            "id":
+                runtime_connection.id,
+
+            "provider":
+                runtime_connection.provider,
+
+            "connection_name":
+                runtime_connection.connection_name,
+
+            "status":
+                runtime_connection.status.value,
+
+            "synchronization_profile":
+                synchronization_profile,
+
+            "created_at":
+                runtime_connection.created_at,
+        }
+
     def create_desktop_connection(
         self,
         *,
@@ -2090,6 +3711,71 @@ class ProviderConnectionsService:
         provider_key = provider.strip().lower()
 
         provider = provider.strip()
+
+        #
+        # Sierra Chart provider-owned connection configuration.
+        #
+        # The frontend supplies only the native account context.
+        # TTL owns the DTC transport/runtime defaults and persists them
+        # with the ProviderConnection so synchronization does not depend
+        # on the local shell/process environment.
+        #
+        if provider_key in {
+            "sierra chart",
+            "sierrachart",
+        }:
+            desktop_credentials.setdefault(
+                "dtc_host",
+                "127.0.0.1",
+            )
+
+            desktop_credentials.setdefault(
+                "dtc_port",
+                11099,
+            )
+
+            desktop_credentials.setdefault(
+                "timeout",
+                10,
+            )
+
+            desktop_credentials.setdefault(
+                "heartbeat_interval",
+                20,
+            )
+
+            #
+            # Historical fill acquisition requires an explicit bounded
+            # lookback. Keep this as TTL-owned connection configuration.
+            #
+            desktop_credentials.setdefault(
+                "history_days",
+                30,
+            )
+
+            #
+            # Canonicalize common account aliases without inventing an
+            # account. If no account identity is supplied, leave it unset.
+            #
+            if not desktop_credentials.get("account_id"):
+                for account_key in (
+                    "account",
+                    "login",
+                    "account_number",
+                    "user",
+                ):
+                    account_value = desktop_credentials.get(
+                        account_key,
+                    )
+
+                    if account_value not in (
+                        None,
+                        "",
+                    ):
+                        desktop_credentials["account_id"] = (
+                            str(account_value)
+                        )
+                        break
 
         if provider_key in {
             "metatrader 5",
@@ -2283,27 +3969,272 @@ class ProviderConnectionsService:
         connection_id: str,
     ):
         """
-        Synchronize a configured provider connection.
+        Synchronize one configured Provider Connection.
 
-        Delegates evidence acquisition to the canonical
-        Provider Synchronization Orchestrator.
+        Desktop and Gateway connections are dispatched through
+        their respective canonical engine boundaries.
         """
 
-        #
-        # Workspace ownership validation will be introduced
-        # once persistent provider connections are backed by
-        # the database.
-        #
-
-        self._load_connection(
+        runtime = self._load_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
             connect=True,
         )
 
-        return provider_synchronization_orchestrator.synchronize_connection(
-            workspace_id=workspace_id,
-            connection_id=connection_id,
+        connection = runtime.connection
+
+        if connection.engine == (
+            "desktop_trading_engine"
+        ):
+            return (
+                provider_synchronization_orchestrator
+                .synchronize_connection(
+                    workspace_id=workspace_id,
+                    connection_id=connection_id,
+                )
+            )
+
+        if connection.engine == (
+            "gateway_trading_engine"
+        ):
+
+            gateway_provider = (
+                runtime.provider
+            )
+
+            #
+            # Mark the connection as actively synchronizing before
+            # provider acquisition begins.
+            #
+            connection.status = (
+                ConnectionStatus.SYNCHRONIZING
+            )
+            connection.updated_at = datetime.utcnow()
+
+            self.persistence.update(
+                connection,
+            )
+
+            try:
+                package = (
+                    gateway_provider.synchronize()
+                )
+
+                registry_result = (
+                    self._synchronize_gateway_package(
+                        connection=connection,
+                        package=package,
+                    )
+                )
+
+                package_successful = bool(
+                    getattr(
+                        package,
+                        "successful",
+                        False,
+                    )
+                )
+
+                #
+                # A Gateway synchronization is operationally successful when
+                # the provider package succeeded and every acquired RawEvidence
+                # item either registered or was correctly identified as a
+                # duplicate.  This is deliberately independent of whether the
+                # item was newly inserted during this invocation.
+                #
+                # First synchronization:
+                #     registered = N, duplicates = 0
+                #
+                # Subsequent idempotent synchronization:
+                #     registered = 0, duplicates = N
+                #
+                # Both are successful synchronizations and must leave the
+                # connection HEALTHY.
+                #
+                raw_evidence_count = int(
+                    registry_result.get(
+                        "raw_evidence_count",
+                        0,
+                    )
+                )
+                registered_count = int(
+                    registry_result.get(
+                        "registered",
+                        0,
+                    )
+                )
+                duplicate_count = int(
+                    registry_result.get(
+                        "duplicates",
+                        0,
+                    )
+                )
+                failed_count = int(
+                    registry_result.get(
+                        "failed",
+                        0,
+                    )
+                )
+                registry_errors = (
+                    registry_result.get(
+                        "errors",
+                        [],
+                    )
+                    or []
+                )
+
+                registry_complete = (
+                    raw_evidence_count > 0
+                    and (
+                        registered_count
+                        + duplicate_count
+                    ) >= raw_evidence_count
+                    and failed_count == 0
+                )
+
+                # The durable registry is the authoritative completion boundary
+                # for an application-level synchronization. A provider package
+                # may legitimately carry non-fatal warnings (for example,
+                # delayed/optional market-data diagnostics); those warnings
+                # must not downgrade a synchronization that completely
+                # registered its acquired evidence.
+                connected, gateway_state = (
+                    self._gateway_connection_state(
+                        runtime,
+                    )
+                )
+
+                synchronization_successful = bool(
+                    registry_complete
+                    and connected
+                )
+
+                connection.statistics.synchronization_count += 1
+
+                if synchronization_successful:
+                    connection.statistics.successful_synchronizations += 1
+                else:
+                    connection.statistics.failed_synchronizations += 1
+
+                connection.statistics.evidence_packages += 1
+                connection.statistics.last_synchronization = (
+                    datetime.utcnow()
+                )
+
+                connection.connected = connected
+
+                if synchronization_successful:
+                    connection.status = (
+                        ConnectionStatus.CONNECTED
+                    )
+                    connection.health = (
+                        ConnectionHealth.HEALTHY
+                    )
+                elif connected:
+                    connection.status = (
+                        ConnectionStatus.CONNECTED
+                    )
+                    connection.health = (
+                        ConnectionHealth.WARNING
+                    )
+                else:
+                    connection.status = (
+                        ConnectionStatus.DISCONNECTED
+                    )
+                    connection.health = (
+                        ConnectionHealth.ERROR
+                    )
+
+                connection.updated_at = datetime.utcnow()
+
+                self.persistence.update(
+                    connection,
+                )
+
+                return {
+                    "connection_id":
+                        connection_id,
+
+                    "workspace_id":
+                        workspace_id,
+
+                    "provider":
+                        connection.provider,
+
+                    "engine":
+                        connection.engine,
+
+                    "successful":
+                        synchronization_successful,
+
+                    "gateway_successful":
+                        package_successful,
+
+                    "synchronization_id":
+                        package.synchronization_id,
+
+                    "evidence_count":
+                        package.evidence_count,
+
+                    "evidence_counts":
+                        package.evidence_counts(),
+
+                    "registry":
+                        registry_result,
+
+                    "registered_evidence_count":
+                        registry_result["registered"],
+
+                    "published_evidence_count":
+                        registry_result["published"],
+
+                    "failed_evidence_count":
+                        registry_result["failed"],
+
+                    "duplicate_evidence_count":
+                        registry_result["duplicates"],
+
+                    "metadata":
+                        package.metadata,
+                }
+
+            except Exception:
+                connection.statistics.synchronization_count += 1
+                connection.statistics.failed_synchronizations += 1
+                connection.updated_at = datetime.utcnow()
+
+                try:
+                    connected, _ = (
+                        self._gateway_connection_state(
+                            runtime,
+                        )
+                    )
+                except Exception:
+                    connected = False
+
+                connection.connected = connected
+
+                connection.status = (
+                    ConnectionStatus.CONNECTED
+                    if connected
+                    else ConnectionStatus.FAILED
+                )
+
+                connection.health = (
+                    ConnectionHealth.WARNING
+                    if connected
+                    else ConnectionHealth.ERROR
+                )
+
+                self.persistence.update(
+                    connection,
+                )
+
+                raise
+
+        raise ValueError(
+            f"Unsupported Provider Connection engine "
+            f"'{connection.engine}'."
         )
 
 

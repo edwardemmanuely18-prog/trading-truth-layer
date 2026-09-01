@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from abc import ABC
 from abc import abstractmethod
+from datetime import datetime
+import hashlib
 from typing import Any
 from typing import Dict
 from typing import Iterable
@@ -776,13 +778,22 @@ class DesktopTranslator(BaseTranslator):
                 payload.get("connection_context"),
             )
 
+            environment_value = connection_context.get("environment")
+
+            # Provider connections may expose the environment as an Enum
+            # (for example ConnectionEnvironment.DEMO). Prefer the Enum
+            # semantic value before falling back to string conversion.
+            if environment_value is not None and hasattr(
+                environment_value,
+                "value",
+            ):
+                environment_value = environment_value.value
+
             connection_environment = (
-                TranslationAccessor.as_string(
-                    connection_context,
-                    "environment",
-                )
-                or ""
-            ).strip().lower()
+                str(environment_value or "")
+                .strip()
+                .lower()
+            )
 
             if connection_environment in {
                 "production",
@@ -871,6 +882,10 @@ class DesktopTranslator(BaseTranslator):
         package.account = self._translate_account(
             payload.get("account"),
             connection_environment=connection_environment,
+            financial_currency=TranslationAccessor.as_string(
+                financial,
+                "currency",
+            ),
         )
 
         package.balance = self._translate_balance(
@@ -909,9 +924,24 @@ class DesktopTranslator(BaseTranslator):
             payload.get("deals", [])
         )
 
+        native_trade_values = payload.get("trades", [])
         package.trades = self._translate_trades(
-            payload.get("trades", [])
+            native_trade_values
         )
+
+        # A provider may expose orders/executions/deals but no native
+        # completed-trade collection. In that case, derive completed
+        # TradeEvidence from the already-normalized execution/deal lifecycle.
+        # Native trades remain authoritative and are never duplicated.
+        derived_trades = self._reconstruct_missing_trades(
+            executions=payload.get("executions", []),
+            orders=payload.get("orders", []),
+            deals=payload.get("deals", []),
+            native_trades=package.trades,
+            symbols=package.symbols,
+        )
+        if derived_trades:
+            package.trades.extend(derived_trades)
 
         package.positions = self._translate_positions(
             payload.get("positions", [])
@@ -1126,7 +1156,6 @@ class DesktopTranslator(BaseTranslator):
             return None
 
         return ServerEvidence(
-
             server_id=TranslationAccessor.as_string(
                 server,
                 "server_id",
@@ -1151,9 +1180,26 @@ class DesktopTranslator(BaseTranslator):
                 "server_timezone",
             ),
 
-            server_address=TranslationAccessor.as_string(
+            server_address=(
+                TranslationAccessor.as_string(
+                    server,
+                    "server_location",
+                )
+                or
+                TranslationAccessor.as_string(
+                    server,
+                    "server_address",
+                )
+            ),
+
+            server_version=TranslationAccessor.as_string(
                 server,
-                "server_location",
+                "server_version",
+            ),
+
+            environment=TranslationAccessor.as_string(
+                server,
+                "environment",
             ),
         )
 
@@ -1163,6 +1209,7 @@ class DesktopTranslator(BaseTranslator):
         account: dict | None,
         *,
         connection_environment: str | None = None,
+        financial_currency: str | None = None,
     ) -> AccountEvidence | None:
 
         if not account:
@@ -1247,9 +1294,12 @@ class DesktopTranslator(BaseTranslator):
 
             account_state=account_state,
 
-            currency=TranslationAccessor.as_string(
-                account,
-                "currency",
+            currency=(
+                TranslationAccessor.as_string(
+                    account,
+                    "currency",
+                )
+                or financial_currency
             ),
 
             leverage=TranslationAccessor.as_int(
@@ -1262,6 +1312,19 @@ class DesktopTranslator(BaseTranslator):
     # ------------------------------------------------------------------
     # Financial
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _financial_snapshot_time(
+        financial: Any,
+    ) -> Any:
+        """Return the provider observation time for a financial snapshot."""
+        return (
+            TranslationAccessor.get(financial, "snapshot_time")
+            or TranslationAccessor.get(financial, "observed_at")
+            or TranslationAccessor.get(financial, "timestamp")
+            or TranslationAccessor.get(financial, "captured_at")
+            or TranslationAccessor.get(financial, "as_of")
+        )
 
     def _translate_balance(
         self,
@@ -1287,6 +1350,11 @@ class DesktopTranslator(BaseTranslator):
         )
 
         return BalanceEvidence(
+            currency=TranslationAccessor.as_string(
+                financial,
+                "currency",
+            ),
+            snapshot_time=self._financial_snapshot_time(financial),
             balance=balance,
             equity=equity,
             buying_power=buying_power,
@@ -1314,6 +1382,11 @@ class DesktopTranslator(BaseTranslator):
         )
 
         return MarginEvidence(
+            currency=TranslationAccessor.as_string(
+                financial,
+                "currency",
+            ),
+            snapshot_time=self._financial_snapshot_time(financial),
             margin_used=margin_used,
             free_margin=free_margin,
             available_margin=free_margin,
@@ -1338,6 +1411,11 @@ class DesktopTranslator(BaseTranslator):
         )
 
         return EquityEvidence(
+            currency=TranslationAccessor.as_string(
+                financial,
+                "currency",
+            ),
+            snapshot_time=self._financial_snapshot_time(financial),
             opening_balance=balance,
             current_balance=balance,
             current_equity=equity,
@@ -1362,6 +1440,11 @@ class DesktopTranslator(BaseTranslator):
         )
 
         return BuyingPowerEvidence(
+            currency=TranslationAccessor.as_string(
+                financial,
+                "currency",
+            ),
+            snapshot_time=self._financial_snapshot_time(financial),
             buying_power=buying_power,
             available_margin=buying_power,
             available_equity=equity,
@@ -1521,7 +1604,16 @@ class DesktopTranslator(BaseTranslator):
                         "last",
                     ),
 
+                    open=TranslationAccessor.as_float(
+                        value,
+                        "open",
+                    ),
+
                     high=TranslationAccessor.as_float(
+                        value,
+                        "high",
+                    )
+                    or TranslationAccessor.as_float(
                         value,
                         "askhigh",
                     ),
@@ -1529,6 +1621,11 @@ class DesktopTranslator(BaseTranslator):
                     low=TranslationAccessor.as_float(
                         value,
                         "asklow",
+                    ),
+
+                    close=TranslationAccessor.as_float(
+                        value,
+                        "close",
                     ),
 
                     spread=TranslationAccessor.as_float(
@@ -1542,6 +1639,26 @@ class DesktopTranslator(BaseTranslator):
                     ),
 
                     midpoint=midpoint,
+
+                    timestamp=(
+                        TranslationAccessor.get(value, "timestamp")
+                        or TranslationAccessor.get(value, "time")
+                    ),
+
+                    market_status=TranslationAccessor.as_string(
+                        value,
+                        "market_status",
+                    ),
+
+                    trading_session=TranslationAccessor.as_string(
+                        value,
+                        "trading_session",
+                    ),
+
+                    quote_source=TranslationAccessor.as_string(
+                        value,
+                        "quote_source",
+                    ),
                 )
             )
 
@@ -1608,10 +1725,7 @@ class DesktopTranslator(BaseTranslator):
                         "type",
                     ),
 
-                    side=TranslationAccessor.as_string(
-                        value,
-                        "side",
-                    ),
+                    side=self._normalized_side(value),
 
                     status=TranslationAccessor.as_string(
                         value,
@@ -1638,21 +1752,15 @@ class DesktopTranslator(BaseTranslator):
 
                     remaining_quantity=current_volume,
 
-                    limit_price=TranslationAccessor.as_float(
+                    limit_price=self._first_present_numeric(
                         value,
                         "limit_price",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "price_open",
                     ),
 
-                    stop_price=TranslationAccessor.as_float(
+                    stop_price=self._first_present_numeric(
                         value,
                         "stop_price",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "price_stoplimit",
                     ),
 
@@ -1679,6 +1787,31 @@ class DesktopTranslator(BaseTranslator):
                     strategy_id=TranslationAccessor.as_string(
                         value,
                         "strategy_id",
+                    ),
+
+                    created_at=self._first_datetime_value(
+                        value,
+                        "created_at",
+                        "order_time",
+                        "submitted_at",
+                        "time",
+                        "timestamp",
+                    ),
+
+                    updated_at=self._first_datetime_value(
+                        value,
+                        "updated_at",
+                        "modified_at",
+                        "update_time",
+                        "time_update",
+                        "last_update",
+                    ),
+
+                    closed_at=self._first_datetime_value(
+                        value,
+                        "closed_at",
+                        "cancelled_at",
+                        "completed_at",
                     ),
                 )
             )
@@ -1717,27 +1850,40 @@ class DesktopTranslator(BaseTranslator):
                         "order",
                     ),
 
+                    side=self._normalized_side(value),
+
+                    symbol=(
+                        TranslationAccessor.as_string(value, "symbol")
+                        or TranslationAccessor.as_string(value, "instrument")
+                    ),
+
                     execution_type=TranslationAccessor.as_string(
                         value,
                         "execution_type",
                     ),
 
-                    execution_price=TranslationAccessor.as_float(
+                    execution_price=self._first_present_numeric(
                         value,
                         "execution_price",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "price",
                     ),
 
-                    execution_quantity=TranslationAccessor.as_float(
+                    execution_quantity=self._first_present_numeric(
                         value,
                         "execution_quantity",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "volume",
+                    ),
+
+                    quantity=self._first_present_numeric(
+                        value,
+                        "execution_quantity",
+                        "volume",
+                    ),
+
+                    price=self._first_present_numeric(
+                        value,
+                        "execution_price",
+                        "price",
                     ),
 
                     execution_time=(
@@ -1827,15 +1973,18 @@ class DesktopTranslator(BaseTranslator):
                         "order",
                     ),
 
+                    position_id=TranslationAccessor.as_identifier(
+                        value,
+                        "position_id",
+                        "positionId",
+                    ),
+
                     deal_type=TranslationAccessor.as_string(
                         value,
                         "deal_type",
                     ),
 
-                    side=TranslationAccessor.as_string(
-                        value,
-                        "side",
-                    ),
+                    side=self._normalized_side(value),
 
                     symbol=TranslationAccessor.as_string(
                         value,
@@ -1852,12 +2001,9 @@ class DesktopTranslator(BaseTranslator):
                         "price",
                     ),
 
-                    realized_pnl=TranslationAccessor.as_float(
+                    realized_pnl=self._first_present_numeric(
                         value,
                         "realized_pnl",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "profit",
                     ),
 
@@ -1902,6 +2048,869 @@ class DesktopTranslator(BaseTranslator):
         return deals
 
 
+    # ------------------------------------------------------------------
+    # Common completed-trade reconstruction
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _normalized_side(value: Any) -> str | None:
+        """
+        Normalize provider-neutral BUY/SELL execution direction.
+
+        Supports canonical side, provider action values, and NinjaTrader
+        market_position. For NinjaTrader market_position, Long means the
+        execution direction was BUY and Short means SELL.
+        """
+        candidates = (
+            TranslationAccessor.as_string(value, "side"),
+            TranslationAccessor.as_string(value, "action"),
+            TranslationAccessor.as_string(value, "order_action"),
+            TranslationAccessor.as_string(value, "market_position"),
+            # MT5 DEAL records carry the transaction direction in deal_type.
+            # Treat only BUY/SELL-like values as trade lifecycle directions;
+            # non-trading deal types (BALANCE, CREDIT, etc.) will not match.
+            TranslationAccessor.as_string(value, "deal_type"),
+        )
+        aliases = {
+            "B": "BUY", "BUY": "BUY", "BUYTOCOVER": "BUY",
+            "BUY_TO_COVER": "BUY", "BUY TO COVER": "BUY",
+            "BUYTOOPEN": "BUY", "BUY_TO_OPEN": "BUY",
+            "LONG": "BUY", "OPEN_LONG": "BUY",
+            "S": "SELL", "SELL": "SELL", "SELLSHORT": "SELL",
+            "SELL_SHORT": "SELL", "SELL SHORT": "SELL",
+            "SELLTOCLOSE": "SELL", "SELL_TO_CLOSE": "SELL",
+            "SHORT": "SELL", "OPEN_SHORT": "SELL",
+        }
+        for candidate in candidates:
+            if candidate is None:
+                continue
+            text = candidate.strip().upper().replace("-", "_")
+            compact = text.replace(" ", "").replace("_", "")
+            if text in aliases:
+                return aliases[text]
+            if compact in aliases:
+                return aliases[compact]
+            if text in {"BUY", "SELL"}:
+                return text
+        return None
+
+    @staticmethod
+    def _first_datetime_value(
+        value: Any,
+        *names: str,
+    ) -> Any:
+        """Return the first usable timestamp from a normalized provider object."""
+        for name in names:
+            candidate = TranslationAccessor.get(value, name)
+            if candidate is not None:
+                return candidate
+        return None
+
+    @staticmethod
+    def _numeric(
+        value: Any,
+        *names: str,
+    ) -> float | None:
+        """Return the first numeric value found among aliases."""
+        for name in names:
+            candidate = TranslationAccessor.as_float(value, name)
+            if candidate is not None:
+                return candidate
+        return None
+
+    @staticmethod
+    def _first_present_numeric(
+        value: Any,
+        *names: str,
+    ) -> float | None:
+        """
+        Return the first numeric field whose source value is explicitly
+        present. Numeric zero is a valid provider-supplied value.
+        """
+        return DesktopTranslator._numeric(value, *names)
+
+    @staticmethod
+    def _first_present_string(
+        value: Any,
+        *names: str,
+    ) -> str | None:
+        """Return the first explicitly present string field."""
+        for name in names:
+            candidate = TranslationAccessor.as_string(value, name)
+            if candidate is not None:
+                return candidate
+        return None
+
+    @staticmethod
+    def _identifier(
+        value: Any,
+        *names: str,
+    ) -> str | None:
+        """Return the first stable identifier found among aliases."""
+        for name in names:
+            candidate = TranslationAccessor.as_identifier(value, name)
+            if candidate:
+                return candidate
+        return None
+
+    @classmethod
+    def _execution_time(
+        cls,
+        value: Any,
+    ) -> Any:
+        return cls._first_datetime_value(
+            value,
+            "execution_time",
+            "deal_time",
+            "executed_at",
+            "execution_time_utc",
+            "time",
+            "timestamp",
+            "created_at",
+            "trade_time",
+        )
+
+    @classmethod
+    def _execution_quantity(
+        cls,
+        value: Any,
+    ) -> float:
+        quantity = cls._numeric(
+            value,
+            "execution_quantity",
+            "quantity",
+            "volume",
+            "filled_quantity",
+            "fill_quantity",
+        )
+        return abs(quantity or 0.0)
+
+    @classmethod
+    def _execution_price(
+        cls,
+        value: Any,
+    ) -> float | None:
+        return cls._numeric(
+            value,
+            "execution_price",
+            "fill_price",
+            "price",
+            "average_fill_price",
+        )
+
+    @classmethod
+    def _instrument_key(
+        cls,
+        value: Any,
+    ) -> str:
+        symbol = (
+            TranslationAccessor.as_string(value, "symbol")
+            or TranslationAccessor.as_string(value, "instrument")
+            or TranslationAccessor.as_string(value, "ticker")
+            or ""
+        )
+        return symbol.strip().upper()
+
+    @classmethod
+    def _position_key(
+        cls,
+        value: Any,
+    ) -> str | None:
+        return cls._identifier(
+            value,
+            "position_id",
+            "broker_position_id",
+            "position_identifier",
+            "position_key",
+        )
+
+    @classmethod
+    def _account_key(
+        cls,
+        value: Any,
+    ) -> str | None:
+        return cls._identifier(
+            value,
+            "account_id",
+            "broker_account_id",
+            "account",
+            "login",
+        )
+
+    @classmethod
+    def _stable_trade_id(
+        cls,
+        *,
+        provider_name: str,
+        account_key: str | None,
+        symbol: str,
+        entry_execution_id: str | None,
+        exit_execution_id: str | None,
+        entry_deal_id: str | None = None,
+        exit_deal_id: str | None = None,
+        entry_order_id: str | None = None,
+        exit_order_id: str | None = None,
+        position_id: str | None,
+    ) -> str:
+        """
+        Deterministic identifier for a reconstructed trade.
+
+        Stability is required so repeated synchronization does not create a
+        new canonical trade identity every cycle.
+        """
+        material = "|".join(
+            (
+                provider_name or "",
+                account_key or "",
+                symbol or "",
+                entry_execution_id or "",
+                exit_execution_id or "",
+                entry_deal_id or "",
+                exit_deal_id or "",
+                entry_order_id or "",
+                exit_order_id or "",
+                position_id or "",
+            )
+        )
+        digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+        return f"DERIVED-TRADE-{digest.upper()}"
+
+    @staticmethod
+    def _opposite_side(left: str, right: str) -> bool:
+        return {left, right} == {"BUY", "SELL"}
+
+    @classmethod
+    def _deal_matches_execution(
+        cls,
+        deal: Any,
+        execution: dict[str, Any],
+    ) -> bool:
+        """
+        Match a deal to an execution using strong provider identifiers.
+
+        Weak matches by symbol/time are intentionally not used here to avoid
+        attributing P&L or fees to the wrong completed trade.
+        """
+        execution_ids = {
+            cls._identifier(
+                execution,
+                "execution_id",
+                "execution",
+            )
+        }
+        order_ids = {
+            cls._identifier(
+                execution,
+                "order_id",
+                "order",
+            )
+        }
+        position_ids = {
+            cls._position_key(execution)
+        }
+
+        execution_ids.discard(None)
+        order_ids.discard(None)
+        position_ids.discard(None)
+
+        deal_execution = cls._identifier(
+            deal,
+            "execution_id",
+            "execution",
+        )
+        if deal_execution and deal_execution in execution_ids:
+            return True
+
+        deal_order = cls._identifier(
+            deal,
+            "order_id",
+            "order",
+        )
+        if deal_order and deal_order in order_ids:
+            return True
+
+        deal_position = cls._position_key(deal)
+        if deal_position and deal_position in position_ids:
+            return True
+
+        return False
+
+    @classmethod
+    def _aggregate_trade_financials(
+        cls,
+        deals: list[Any],
+        *,
+        matched_execution_values: list[dict[str, Any]],
+        matched_execution_ids: set[str],
+        matched_order_ids: set[str],
+    ) -> dict[str, float | None]:
+        """Aggregate only financial facts actually supplied by source evidence."""
+        total_realized: float | None = None
+        total_gross: float | None = None
+        total_net: float | None = None
+        total_commission: float | None = None
+        total_swap: float | None = None
+        total_fees: float | None = None
+        matched_deals: set[int] = set()
+
+        for index, deal in enumerate(deals):
+            deal_execution_id = cls._identifier(
+                deal,
+                "execution_id",
+                "execution",
+            )
+            deal_order_id = cls._identifier(
+                deal,
+                "order_id",
+                "order",
+            )
+
+            if (
+                deal_execution_id not in matched_execution_ids
+                and deal_order_id not in matched_order_ids
+            ):
+                # Fall back to exact execution-object matching when identifiers
+                # are absent from one side but a position reference exists.
+                if not any(
+                    cls._deal_matches_execution(
+                        deal,
+                        execution,
+                    )
+                    for execution in matched_execution_values
+                ):
+                    continue
+
+            matched_deals.add(index)
+
+            realized = cls._numeric(deal, "realized_pnl", "profit")
+            gross = cls._numeric(deal, "gross_pnl", "gross_profit")
+            net = cls._numeric(deal, "net_pnl", "net_profit")
+            commission = cls._numeric(deal, "commission")
+            swap = cls._numeric(deal, "swap")
+            fees = cls._numeric(deal, "fees", "fee")
+
+            if realized is not None:
+                total_realized = (total_realized or 0.0) + realized
+            if gross is not None:
+                total_gross = (total_gross or 0.0) + gross
+            if net is not None:
+                total_net = (total_net or 0.0) + net
+            if commission is not None:
+                total_commission = (total_commission or 0.0) + commission
+            if swap is not None:
+                total_swap = (total_swap or 0.0) + swap
+            if fees is not None:
+                total_fees = (total_fees or 0.0) + fees
+
+        # Some providers expose financial fields directly on executions.
+        if not matched_deals:
+            for execution in matched_execution_values:
+                realized = cls._numeric(execution, "realized_pnl", "profit")
+                gross = cls._numeric(execution, "gross_pnl", "gross_profit")
+                net = cls._numeric(execution, "net_pnl", "net_profit")
+                commission = cls._numeric(execution, "commission")
+                swap = cls._numeric(execution, "swap")
+                fees = cls._numeric(execution, "fees", "fee")
+
+                if realized is not None:
+                    total_realized = (total_realized or 0.0) + realized
+                if gross is not None:
+                    total_gross = (total_gross or 0.0) + gross
+                if net is not None:
+                    total_net = (total_net or 0.0) + net
+                if commission is not None:
+                    total_commission = (total_commission or 0.0) + commission
+                if swap is not None:
+                    total_swap = (total_swap or 0.0) + swap
+                if fees is not None:
+                    total_fees = (total_fees or 0.0) + fees
+
+        if total_gross is None and total_realized is not None:
+            total_gross = total_realized
+
+        if total_net is None and total_realized is not None:
+            total_net = (
+                total_realized
+                + (total_commission or 0.0)
+                + (total_swap or 0.0)
+                + (total_fees or 0.0)
+            )
+
+        return {
+            "realized_pnl": total_realized,
+            "gross_pnl": total_gross,
+            "net_pnl": total_net,
+            "net_profit": total_net,
+            "commission": total_commission,
+            "swap": total_swap,
+            "fees": total_fees,
+        }
+
+    @classmethod
+    def _reconstruct_missing_trades(
+        cls,
+        *,
+        executions: Any,
+        orders: Any = None,
+        deals: Any,
+        native_trades: list[TradeEvidence],
+        symbols: Any = None,
+    ) -> list[TradeEvidence]:
+        """
+        Reconstruct completed TradeEvidence from execution/deal lifecycles.
+
+        Rules:
+        • Native provider trades are authoritative and preserved.
+        • Only completed entry/exit pairs are emitted.
+        • Matching is chronological FIFO within account/instrument scope.
+        • Strong position identifiers are respected when present.
+        • Partial fills are supported.
+        • No trade is emitted from an order or open position alone.
+        • P&L/fees come from authoritative deal/execution fields when present.
+        """
+        if native_trades:
+            # Native trades already provide the provider's authoritative
+            # completed-trade representation. Do not synthesize duplicates.
+            return []
+
+        raw_executions = list(executions or [])
+        raw_orders = list(orders or [])
+        raw_deals = list(deals or [])
+
+        # Some providers (notably MT5 in the current adapter) expose genuine
+        # financial DEAL evidence but no separate EXECUTION collection.
+        # Promote only lifecycle-compatible deal records into an internal
+        # reconstruction event stream. The resulting TradeEvidence remains
+        # DERIVED; the original DEAL evidence is never replaced.
+        lifecycle_events = raw_executions
+
+        if len(lifecycle_events) < 2 and raw_deals:
+            lifecycle_events = [
+                deal
+                for deal in raw_deals
+                if (
+                    cls._normalized_side(deal) is not None
+                    and cls._instrument_key(deal)
+                    and cls._numeric(deal, "volume") not in (None, 0.0)
+                    and cls._numeric(deal, "price") is not None
+                    and cls._first_datetime_value(
+                        deal,
+                        "deal_time",
+                        "time",
+                        "timestamp",
+                    ) is not None
+                )
+            ]
+
+        # We need two or more lifecycle events to establish a completed
+        # opening/closing pair. A single deal cannot safely become a trade.
+        if len(lifecycle_events) < 2:
+            return []
+
+        symbol_index: dict[str, Any] = {}
+        for symbol_value in list(symbols or []):
+            symbol_key = cls._instrument_key(symbol_value)
+            if symbol_key:
+                symbol_index[symbol_key] = symbol_value
+
+        order_index: dict[str, Any] = {}
+        for order in raw_orders:
+            order_id = cls._identifier(order, "order_id", "order", "ticket")
+            if order_id:
+                order_index[order_id] = order
+
+        normalized: list[dict[str, Any]] = []
+
+        for value in lifecycle_events:
+            execution_order_id = cls._identifier(value, "order_id", "order")
+            matched_order = order_index.get(execution_order_id) if execution_order_id else None
+
+            side = cls._normalized_side(value)
+            if side is None and matched_order is not None:
+                side = cls._normalized_side(matched_order)
+
+            symbol = cls._instrument_key(value)
+            if not symbol and matched_order is not None:
+                symbol = cls._instrument_key(matched_order)
+
+            quantity = cls._execution_quantity(value)
+            if quantity <= 0 and matched_order is not None:
+                quantity = (
+                    cls._numeric(
+                        matched_order,
+                        "filled",
+                        "filled_quantity",
+                        "quantity",
+                        "volume",
+                    )
+                    or 0.0
+                )
+
+            price = cls._execution_price(value)
+            if price is None and matched_order is not None:
+                price = cls._numeric(matched_order, "average_fill_price", "price")
+
+            timestamp = cls._execution_time(value)
+            if timestamp is None and matched_order is not None:
+                timestamp = cls._first_datetime_value(matched_order, "time", "created_at", "updated_at")
+
+            if not side or not symbol or quantity <= 0 or price is None:
+                continue
+            if timestamp is None:
+                # A completed trade without execution timing cannot be safely
+                # bounded for claim scope; leave it unresolved upstream.
+                continue
+
+            execution_id = cls._identifier(
+                value,
+                "execution_id",
+                "execution",
+            )
+            deal_id = cls._identifier(
+                value,
+                "deal_id",
+                "ticket",
+            )
+            symbol_info = symbol_index.get(symbol)
+
+            direct_contract_size = cls._numeric(
+                value,
+                "contract_size",
+            )
+            direct_point_size = cls._numeric(
+                value,
+                "point_size",
+            )
+
+            contract_size = (
+                direct_contract_size
+                if direct_contract_size is not None
+                else cls._numeric(
+                    symbol_info,
+                    "contract_size",
+                    "trade_contract_size",
+                )
+            )
+            point_size = (
+                direct_point_size
+                if direct_point_size is not None
+                else cls._numeric(
+                    symbol_info,
+                    "point_size",
+                    "point",
+                )
+            )
+
+            normalized.append(
+                {
+                    "raw": value,
+                    "source_kind": (
+                        "execution"
+                        if execution_id
+                        else "deal"
+                    ),
+                    "source_id": execution_id or deal_id,
+                    "execution_id": execution_id,
+                    "deal_id": deal_id,
+                    "side": side,
+                    "symbol": symbol,
+                    "quantity": quantity,
+                    "price": price,
+                    "timestamp": timestamp,
+                    "order_id": cls._identifier(
+                        value,
+                        "order_id",
+                        "order",
+                    ),
+                    "position_id": cls._position_key(value),
+                    "account_key": (
+                        cls._account_key(value)
+                        or (
+                            cls._account_key(matched_order)
+                            if matched_order is not None
+                            else None
+                        )
+                    ),
+                    "asset_class": (
+                        TranslationAccessor.as_string(
+                            value,
+                            "asset_class",
+                        )
+                        or TranslationAccessor.as_string(
+                            symbol_info,
+                            "asset_class",
+                        )
+                    ),
+                    "exchange": (
+                        TranslationAccessor.as_string(
+                            value,
+                            "exchange",
+                        )
+                        or TranslationAccessor.as_string(
+                            symbol_info,
+                            "exchange",
+                        )
+                    ),
+                    "market": (
+                        TranslationAccessor.as_string(
+                            value,
+                            "market",
+                        )
+                        or TranslationAccessor.as_string(
+                            symbol_info,
+                            "market",
+                        )
+                    ),
+                    "contract_size": contract_size,
+                    "point_size": point_size,
+                }
+            )
+
+        normalized.sort(
+            key=lambda item: (
+                item["timestamp"],
+                item["execution_id"] or "",
+            )
+        )
+
+        # Open lots keyed by account + symbol + optional position identifier.
+        open_lots: dict[
+            tuple[str, str, str | None],
+            list[dict[str, Any]],
+        ] = {}
+
+        reconstructed: list[TradeEvidence] = []
+        provider_name = cls.provider_name or "unknown"
+
+        for execution in normalized:
+            base_key = (
+                execution["account_key"] or "",
+                execution["symbol"],
+                execution["position_id"],
+            )
+
+            # For providers without position identifiers, symbol/account
+            # matching is used. For providers with identifiers, require the
+            # same position identity whenever possible.
+            candidate_keys = [base_key]
+            if execution["position_id"] is not None:
+                candidate_keys.append(
+                    (
+                        execution["account_key"] or "",
+                        execution["symbol"],
+                        None,
+                    )
+                )
+
+            remaining = execution["quantity"]
+
+            while remaining > 0:
+                matched_key = None
+                matched_lot = None
+
+                for key in candidate_keys:
+                    lots = open_lots.get(key, [])
+                    if not lots:
+                        continue
+
+                    # Only match the earliest opposite-side open lot.
+                    for lot in lots:
+                        if cls._opposite_side(
+                            lot["side"],
+                            execution["side"],
+                        ):
+                            matched_key = key
+                            matched_lot = lot
+                            break
+
+                    if matched_lot is not None:
+                        break
+
+                if matched_lot is None:
+                    open_lots.setdefault(base_key, []).append(
+                        {
+                            "side": execution["side"],
+                            "remaining": remaining,
+                            "entry_price": execution["price"],
+                            "opened_at": execution["timestamp"],
+                            "entry_execution_id": execution["execution_id"],
+                            "entry_deal_id": execution["deal_id"],
+                            "entry_order_id": execution["order_id"],
+                            "position_id": execution["position_id"],
+                            "account_key": execution["account_key"],
+                            "symbol": execution["symbol"],
+                            "asset_class": execution["asset_class"],
+                            "exchange": execution["exchange"],
+                            "market": execution["market"],
+                            "contract_size": execution["contract_size"],
+                            "point_size": execution["point_size"],
+                            "entry_raw": execution["raw"],
+                        }
+                    )
+                    remaining = 0.0
+                    break
+
+                matched_quantity = min(
+                    matched_lot["remaining"],
+                    remaining,
+                )
+
+                # The canonical trade side is the opening side.
+                entry = matched_lot
+                exit_execution = execution
+
+                entry_execution_ids = {
+                    matched_lot["entry_execution_id"]
+                }
+                exit_execution_ids = {
+                    execution["execution_id"]
+                }
+                entry_deal_ids = {
+                    matched_lot.get("entry_deal_id")
+                }
+                exit_deal_ids = {
+                    execution.get("deal_id")
+                }
+                entry_execution_ids.discard(None)
+                exit_execution_ids.discard(None)
+                entry_deal_ids.discard(None)
+                exit_deal_ids.discard(None)
+
+                matched_order_ids = {
+                    matched_lot["entry_order_id"],
+                    execution["order_id"],
+                }
+                matched_order_ids.discard(None)
+
+                matched_execution_values = [
+                    matched_lot["entry_raw"],
+                    execution["raw"],
+                ]
+
+                financials = cls._aggregate_trade_financials(
+                    raw_deals,
+                    matched_execution_values=matched_execution_values,
+                    matched_execution_ids=(
+                        entry_execution_ids | exit_execution_ids
+                    ),
+                    matched_order_ids=matched_order_ids,
+                )
+
+                trade_id = cls._stable_trade_id(
+                    provider_name=provider_name,
+                    account_key=execution["account_key"],
+                    symbol=execution["symbol"],
+                    entry_execution_id=matched_lot["entry_execution_id"],
+                    exit_execution_id=execution["execution_id"],
+                    entry_deal_id=matched_lot.get("entry_deal_id"),
+                    exit_deal_id=execution.get("deal_id"),
+                    entry_order_id=matched_lot["entry_order_id"],
+                    exit_order_id=execution["order_id"],
+                    position_id=matched_lot["position_id"]
+                    or execution["position_id"],
+                )
+
+                reconstructed.append(
+                    TradeEvidence(
+                        trade_id=trade_id,
+                        broker_trade_id=None,
+                        order_id=(
+                            matched_lot["entry_order_id"]
+                            or execution["order_id"]
+                        ),
+                        execution_id=(
+                            matched_lot["entry_execution_id"]
+                            or execution["execution_id"]
+                            or None
+                        ),
+                        deal_id=(
+                            execution.get("deal_id")
+                            or matched_lot.get("entry_deal_id")
+                            or None
+                        ),
+                        position_id=(
+                            matched_lot["position_id"]
+                            or execution["position_id"]
+                        ),
+
+                        # Explicit lifecycle relationships.
+                        entry_order_id=matched_lot.get("entry_order_id"),
+                        exit_order_id=execution.get("order_id"),
+                        entry_execution_id=matched_lot.get(
+                            "entry_execution_id"
+                        ),
+                        exit_execution_id=execution.get(
+                            "execution_id"
+                        ),
+                        entry_deal_id=matched_lot.get(
+                            "entry_deal_id"
+                        ),
+                        exit_deal_id=execution.get(
+                            "deal_id"
+                        ),
+
+                        parent_trade_id=None,
+                        symbol=execution["symbol"],
+                        asset_class=execution["asset_class"],
+                        exchange=execution["exchange"],
+                        market=execution["market"],
+                        contract_size=(
+                            matched_lot["contract_size"]
+                            if matched_lot["contract_size"] is not None
+                            else execution["contract_size"]
+                        ),
+                        point_size=(
+                            matched_lot["point_size"]
+                            if matched_lot["point_size"] is not None
+                            else execution["point_size"]
+                        ),
+                        side=matched_lot["side"],
+                        trade_status="COMPLETED_DERIVED",
+                        opened_at=matched_lot["opened_at"],
+                        closed_at=execution["timestamp"],
+                        volume=matched_quantity,
+                        quantity=matched_quantity,
+                        entry_price=matched_lot["entry_price"],
+                        exit_price=execution["price"],
+                        average_entry_price=matched_lot["entry_price"],
+                        average_exit_price=execution["price"],
+                        realized_pnl=financials["realized_pnl"],
+                        unrealized_pnl=None,
+                        gross_pnl=financials["gross_pnl"],
+                        net_pnl=financials["net_pnl"],
+                        net_profit=financials["net_pnl"],
+                        commission=financials["commission"],
+                        swap=financials["swap"],
+                        fees=financials["fees"],
+                        slippage=(
+                            cls._numeric(matched_lot["entry_raw"], "slippage")
+                            if cls._numeric(matched_lot["entry_raw"], "slippage") is not None
+                            else cls._numeric(execution["raw"], "slippage")
+                        ),
+                        strategy_id=cls._identifier(
+                            matched_lot["entry_raw"],
+                            "strategy_id",
+                        ),
+                        strategy_name=TranslationAccessor.as_string(
+                            matched_lot["entry_raw"],
+                            "strategy_name",
+                        ),
+                        broker_ticket=(
+                            matched_lot["entry_order_id"]
+                            or execution["order_id"]
+                        ),
+                        trade_reference=trade_id,
+                    )
+                )
+
+                matched_lot["remaining"] -= matched_quantity
+                remaining -= matched_quantity
+
+                if matched_lot["remaining"] <= 1e-12:
+                    open_lots[matched_key].remove(matched_lot)
+
+        return reconstructed
+
     def _translate_trades(
         self,
         values,
@@ -1944,6 +2953,31 @@ class DesktopTranslator(BaseTranslator):
                         "deal_id",
                     ),
 
+                    entry_order_id=TranslationAccessor.as_identifier(
+                        value,
+                        "entry_order_id",
+                    ),
+                    exit_order_id=TranslationAccessor.as_identifier(
+                        value,
+                        "exit_order_id",
+                    ),
+                    entry_execution_id=TranslationAccessor.as_identifier(
+                        value,
+                        "entry_execution_id",
+                    ),
+                    exit_execution_id=TranslationAccessor.as_identifier(
+                        value,
+                        "exit_execution_id",
+                    ),
+                    entry_deal_id=TranslationAccessor.as_identifier(
+                        value,
+                        "entry_deal_id",
+                    ),
+                    exit_deal_id=TranslationAccessor.as_identifier(
+                        value,
+                        "exit_deal_id",
+                    ),
+
                     broker_ticket=TranslationAccessor.as_identifier(
                         value,
                         "broker_ticket",
@@ -1958,9 +2992,16 @@ class DesktopTranslator(BaseTranslator):
                         "symbol",
                     ),
 
-                    side=TranslationAccessor.as_string(
+                    side=self._normalized_side(value),
+
+                    position_id=TranslationAccessor.as_identifier(
                         value,
-                        "side",
+                        "position_id",
+                    ),
+
+                    parent_trade_id=TranslationAccessor.as_identifier(
+                        value,
+                        "parent_trade_id",
                     ),
 
                     trade_status=TranslationAccessor.as_string(
@@ -1968,17 +3009,27 @@ class DesktopTranslator(BaseTranslator):
                         "trade_status",
                     ),
 
-                    quantity=TranslationAccessor.as_float(
+                    volume=TranslationAccessor.as_float(
                         value,
                         "volume",
-                    ),
-
-                    entry_price=TranslationAccessor.as_float(
-                        value,
-                        "entry_price",
                     )
                     or TranslationAccessor.as_float(
                         value,
+                        "quantity",
+                    ),
+
+                    quantity=TranslationAccessor.as_float(
+                        value,
+                        "volume",
+                    )
+                    or TranslationAccessor.as_float(
+                        value,
+                        "quantity",
+                    ),
+
+                    entry_price=self._first_present_numeric(
+                        value,
+                        "entry_price",
                         "price",
                     ),
 
@@ -1997,6 +3048,16 @@ class DesktopTranslator(BaseTranslator):
                         "average_exit_price",
                     ),
 
+                    contract_size=TranslationAccessor.as_float(
+                        value,
+                        "contract_size",
+                    ),
+
+                    point_size=TranslationAccessor.as_float(
+                        value,
+                        "point_size",
+                    ),
+
                     stop_loss=TranslationAccessor.as_float(
                         value,
                         "stop_loss",
@@ -2007,12 +3068,9 @@ class DesktopTranslator(BaseTranslator):
                         "take_profit",
                     ),
 
-                    realized_pnl=TranslationAccessor.as_float(
+                    realized_pnl=self._first_present_numeric(
                         value,
                         "realized_pnl",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "profit",
                     ),
 
@@ -2027,6 +3085,16 @@ class DesktopTranslator(BaseTranslator):
                     ),
 
                     net_pnl=TranslationAccessor.as_float(
+                        value,
+                        "net_pnl",
+                    ),
+
+                    net_profit=TranslationAccessor.as_float(
+                        value,
+                        "net_profit",
+                    )
+                    if TranslationAccessor.get(value, "net_profit") is not None
+                    else TranslationAccessor.as_float(
                         value,
                         "net_pnl",
                     ),
@@ -2070,6 +3138,29 @@ class DesktopTranslator(BaseTranslator):
                         value,
                         "trade_reference",
                     ),
+
+                    opened_at=(
+                        self._first_datetime_value(
+                            value,
+                            "opened_at",
+                            "open_time",
+                            "entry_time",
+                            "created_at",
+                            "trade_time",
+                            "timestamp",
+                            "time",
+                        )
+                    ),
+
+                    closed_at=(
+                        self._first_datetime_value(
+                            value,
+                            "closed_at",
+                            "close_time",
+                            "exit_time",
+                            "completed_at",
+                        )
+                    ),
                 )
             )
 
@@ -2112,10 +3203,7 @@ class DesktopTranslator(BaseTranslator):
                         "trade_id",
                     ),
 
-                    side=TranslationAccessor.as_string(
-                        value,
-                        "side",
-                    ),
+                    side=self._normalized_side(value),
 
                     position_status=TranslationAccessor.as_string(
                         value,
@@ -2130,6 +3218,22 @@ class DesktopTranslator(BaseTranslator):
                     quantity=TranslationAccessor.as_float(
                         value,
                         "volume",
+                    ),
+
+                    created_at=(
+                        TranslationAccessor.get(value, "created_at")
+                        or TranslationAccessor.get(value, "open_time")
+                        or TranslationAccessor.get(value, "time")
+                    ),
+
+                    updated_at=(
+                        TranslationAccessor.get(value, "updated_at")
+                        or TranslationAccessor.get(value, "time_update")
+                    ),
+
+                    closed_at=TranslationAccessor.get(
+                        value,
+                        "closed_at",
                     ),
 
                     open_price=TranslationAccessor.as_float(
@@ -2155,30 +3259,21 @@ class DesktopTranslator(BaseTranslator):
                         "average_price",
                     ),
 
-                    stop_loss=TranslationAccessor.as_float(
+                    stop_loss=self._first_present_numeric(
                         value,
                         "stop_loss",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "sl",
                     ),
 
-                    take_profit=TranslationAccessor.as_float(
+                    take_profit=self._first_present_numeric(
                         value,
                         "take_profit",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "tp",
                     ),
 
-                    unrealized_pnl=TranslationAccessor.as_float(
+                    unrealized_pnl=self._first_present_numeric(
                         value,
                         "unrealized_pnl",
-                    )
-                    or TranslationAccessor.as_float(
-                        value,
                         "profit",
                     ),
 

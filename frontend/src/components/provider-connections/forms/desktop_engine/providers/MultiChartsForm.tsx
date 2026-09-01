@@ -3,21 +3,13 @@
 export const multiChartsFormDefinition: ProviderFormDefinition = {
     provider: "MultiCharts",
     engine: "desktop_engine",
-    title: "MultiCharts Desktop Connection",
+
+    title: "MultiCharts Desktop Bridge",
+
     description:
-        "Configure the provider-specific MultiCharts bridge/session used by the adapter.",
-    fields: [
-        {
-            name: "bridge_endpoint",
-            label: "Bridge Endpoint",
-            placeholder: "Provider-specific endpoint",
-        },
-        {
-            name: "account_id",
-            label: "Account ID",
-            placeholder: "Optional / auto-discovered",
-        },
-    ],
+        "Connect Trading Truth Layer to MultiCharts through the native MultiCharts .NET bridge. TTL automatically discovers the connected terminal, broker, server and account information.",
+
+    fields: [],
 };
 
 export default multiChartsFormDefinition;

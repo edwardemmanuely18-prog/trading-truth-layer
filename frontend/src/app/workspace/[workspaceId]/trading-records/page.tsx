@@ -15,7 +15,10 @@ type TradingTab =
   | "ORDER"
   | "POSITION"
   | "EXECUTION"
-  | "DEAL";
+  | "DEAL"
+  | "INSTRUMENT"
+  | "MARKET_DATA"
+  | "QUOTE";
 
 const TABS: Array<{
   key: TradingTab;
@@ -26,6 +29,9 @@ const TABS: Array<{
   { key: "POSITION", label: "Positions" },
   { key: "EXECUTION", label: "Executions" },
   { key: "DEAL", label: "Deals" },
+  { key: "INSTRUMENT", label: "Instruments" },
+  { key: "MARKET_DATA", label: "Market Data" },
+  { key: "QUOTE", label: "Quotes" },
 ];
 
 function formatDate(
@@ -99,6 +105,9 @@ export default function TradingRecordsPage() {
       POSITION: 0,
       EXECUTION: 0,
       DEAL: 0,
+      INSTRUMENT: 0,
+      MARKET_DATA: 0,
+      QUOTE: 0,
     });
 
   const [loading, setLoading] = useState(true);
@@ -145,6 +154,9 @@ export default function TradingRecordsPage() {
         POSITION: counts.POSITION ?? 0,
         EXECUTION: counts.EXECUTION ?? 0,
         DEAL: counts.DEAL ?? 0,
+        INSTRUMENT: counts.INSTRUMENT ?? 0,
+        MARKET_DATA: counts.MARKET_DATA ?? 0,
+        QUOTE: counts.QUOTE ?? 0,
       });
 
     } catch (err) {
@@ -153,7 +165,7 @@ export default function TradingRecordsPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to load V2 trading records."
+          : "Unable to load trading records."
       );
     } finally {
       setLoading(false);
@@ -190,8 +202,9 @@ export default function TradingRecordsPage() {
 
               <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
                 Canonical trading evidence workspace containing
-                trades, orders, positions, executions, and deals
-                registered through the V2 evidence pipeline.
+                trades, orders, positions, executions, deals,
+                instruments, market data, and quotes registered
+                through the evidence pipeline.
               </p>
             </div>
 
@@ -301,7 +314,7 @@ export default function TradingRecordsPage() {
 
                 <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">
                   This workspace displays trading evidence that has
-                  actually entered the V2 Evidence Registry. A provider
+                  actually entered the Evidence Registry. A provider
                   connection alone does not create a trading record.
                 </p>
               </div>

@@ -37,32 +37,41 @@ from .raw_metadata import RawMetadata
 
 class EvidenceType(str, Enum):
 
+    # Universal trading evidence
     TRADE = "TRADE"
-
     ORDER = "ORDER"
-
     POSITION = "POSITION"
-
     EXECUTION = "EXECUTION"
-
     DEAL = "DEAL"
 
+    # Universal account / financial evidence
     ACCOUNT = "ACCOUNT"
-
     BALANCE = "BALANCE"
-
     EQUITY = "EQUITY"
-
     MARGIN = "MARGIN"
-
     DEPOSIT = "DEPOSIT"
-
     WITHDRAWAL = "WITHDRAWAL"
+    BUYING_POWER = "BUYING_POWER"
+    COLLATERAL = "COLLATERAL"
 
+    # Universal market evidence
     SYMBOL = "SYMBOL"
+    INSTRUMENT = "INSTRUMENT"
+    PRICE = "PRICE"
+    QUOTE = "QUOTE"
+    MARKET_DATA = "MARKET_DATA"
 
+    # Universal history / operational evidence
     HISTORY = "HISTORY"
 
+    # Gateway infrastructure evidence
+    GATEWAY = "GATEWAY"
+    SESSION = "SESSION"
+    AUTHENTICATION = "AUTHENTICATION"
+    ENDPOINT = "ENDPOINT"
+    CONNECTION = "CONNECTION"
+
+    # Extensible provider-specific fallback
     CUSTOM = "CUSTOM"
 
 
@@ -73,15 +82,10 @@ class EvidenceType(str, Enum):
 class EvidenceStatus(str, Enum):
 
     NEW = "NEW"
-
     UPDATED = "UPDATED"
-
     CLOSED = "CLOSED"
-
     CANCELLED = "CANCELLED"
-
     DELETED = "DELETED"
-
     UNKNOWN = "UNKNOWN"
 
 
@@ -99,17 +103,11 @@ class ProviderIdentifiers:
     """
 
     ticket_id: str | None = None
-
     order_id: str | None = None
-
     deal_id: str | None = None
-
     position_id: str | None = None
-
     execution_id: str | None = None
-
     trade_id: str | None = None
-
     external_id: str | None = None
 
 
@@ -121,15 +119,10 @@ class ProviderIdentifiers:
 class InstrumentInformation:
 
     symbol: str | None = None
-
     asset_class: str | None = None
-
     exchange: str | None = None
-
     market: str | None = None
-
     contract_size: float | None = None
-
     point_size: float | None = None
 
 
@@ -141,34 +134,22 @@ class InstrumentInformation:
 class TradingInformation:
 
     side: str | None = None
-
     volume: float | None = None
-
     entry_price: float | None = None
-
     exit_price: float | None = None
-
     stop_loss: float | None = None
-
     take_profit: float | None = None
-
     commission: float | None = None
-
     swap: float | None = None
-
     fees: float | None = None
-
     profit: float | None = None
-
     balance: float | None = None
-
     equity: float | None = None
-
     margin: float | None = None
-
     free_margin: float | None = None
-
     margin_level: float | None = None
+    buying_power: float | None = None
+    collateral: float | None = None
 
 
 # ============================================================================
@@ -179,14 +160,14 @@ class TradingInformation:
 class EvidenceTiming:
 
     created_at: datetime | None = None
-
     opened_at: datetime | None = None
-
     executed_at: datetime | None = None
-
     modified_at: datetime | None = None
-
     closed_at: datetime | None = None
+
+    # Point-in-time observation timestamp for snapshots/state evidence.
+    # This is distinct from semantic event timestamps and synchronization time.
+    observed_at: datetime | None = None
 
     synchronized_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -206,6 +187,10 @@ class RawEvidence:
 
     evidence_type: EvidenceType
 
+    # Required dataclass field MUST precede all defaulted fields.
+    # Keeping metadata here preserves the existing constructor contract while
+    # preventing Python's "non-default argument follows default argument"
+    # import-time failure.
     metadata: RawMetadata
 
     status: EvidenceStatus = EvidenceStatus.NEW
@@ -226,17 +211,16 @@ class RawEvidence:
         default_factory=EvidenceTiming
     )
 
-    raw_payload: dict[str, Any] = field(
-        default_factory=dict
-    )
+    raw_payload: dict[str, Any] = field(default_factory=dict)
 
-    custom_fields: dict[str, Any] = field(
-        default_factory=dict
-    )
+    custom_fields: dict[str, Any] = field(default_factory=dict)
 
-    tags: list[str] = field(
-        default_factory=list
-    )
+    tags: list[str] = field(default_factory=list)
+
+    @property
+    def observation_time(self) -> datetime | None:
+        """Return the point-in-time observation timestamp for snapshot evidence."""
+        return self.timing.observed_at
 
     def validate(self) -> list[str]:
         """
@@ -303,6 +287,7 @@ class RawEvidence:
                 "executed_at": self.timing.executed_at,
                 "modified_at": self.timing.modified_at,
                 "closed_at": self.timing.closed_at,
+                "observed_at": self.timing.observed_at,
                 "synchronized_at": self.timing.synchronized_at,
             },
             "metadata": self.metadata.to_dict(),

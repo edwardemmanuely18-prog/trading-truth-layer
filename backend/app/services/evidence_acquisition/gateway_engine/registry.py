@@ -72,6 +72,56 @@ class ProviderDescriptor:
         default_factory=dict
     )
 
+    # Compatibility aliases used by the existing provider adapter catalogue.
+    display_name: Optional[str] = None
+    version: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        self.provider_name = str(
+            self.provider_name
+        ).strip()
+
+        if self.version and self.provider_version == "1.0":
+            self.provider_version = str(
+                self.version
+            )
+
+        if self.display_name and not self.description:
+            self.description = str(
+                self.display_name
+            )
+
+    def to_dict(self) -> Dict[str, object]:
+        return {
+            "provider_name": self.provider_name,
+            "gateway_type": self.gateway_type.value,
+            "provider_version": self.provider_version,
+            "vendor": self.vendor,
+            "description": self.description,
+            "display_name": (
+                self.display_name
+                or self.description
+            ),
+            "supports_streaming": self.supports_streaming,
+            "supports_historical_data": self.supports_historical_data,
+            "supports_order_submission": self.supports_order_submission,
+            "supports_positions": self.supports_positions,
+            "supports_trades": self.supports_trades,
+            "supports_market_data": self.supports_market_data,
+            "supports_account_information": self.supports_account_information,
+            "supports_multi_account": self.supports_multi_account,
+            "supports_reconnection": self.supports_reconnection,
+            "supported_protocols": list(
+                self.supported_protocols
+            ),
+            "supported_asset_classes": list(
+                self.supported_asset_classes
+            ),
+            "metadata": dict(
+                self.metadata
+            ),
+        }
+
 
 # ============================================================================
 # Registry Entry
@@ -115,7 +165,7 @@ class GatewayProviderRegistry:
         Register a Gateway provider.
         """
 
-        name = descriptor.provider_name
+        name = str(descriptor.provider_name).strip().lower()
 
         if name in self._providers:
 
@@ -137,7 +187,7 @@ class GatewayProviderRegistry:
         """
 
         self._providers.pop(
-            provider_name,
+            str(provider_name).strip().lower(),
             None,
         )
 
@@ -156,7 +206,7 @@ class GatewayProviderRegistry:
         Determine whether a provider is registered.
         """
 
-        return provider_name in self._providers
+        return str(provider_name).strip().lower() in self._providers
 
     def count(self) -> int:
         """
@@ -179,7 +229,7 @@ class GatewayProviderRegistry:
         """
 
         entry = self._providers.get(
-            provider_name
+            str(provider_name).strip().lower()
         )
 
         if entry is None:
@@ -199,7 +249,7 @@ class GatewayProviderRegistry:
         """
 
         entry = self._providers.get(
-            provider_name
+            str(provider_name).strip().lower()
         )
 
         if entry is None:
@@ -219,7 +269,7 @@ class GatewayProviderRegistry:
         """
 
         entry = self._providers.get(
-            provider_name
+            str(provider_name).strip().lower()
         )
 
         if entry is None:

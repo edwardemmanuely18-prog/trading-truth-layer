@@ -10,6 +10,7 @@ Used for development and controlled testing.
 
 from __future__ import annotations
 
+from dataclasses import replace, is_dataclass
 from datetime import datetime
 
 from typing import Any
@@ -32,7 +33,56 @@ class MemoryEvidenceRegistryPersistence(
     """
 
     def __init__(self) -> None:
-        self._records: dict[str, EvidenceRegistryRecord] = {}
+        self._records: dict[str, EvidenceRegistryPersistenceItem] = {}
+
+    @staticmethod
+    def _item_record(
+        item: EvidenceRegistryPersistenceItem,
+    ) -> EvidenceRegistryRecord:
+        metadata = dict(item.record.metadata or {})
+        if item.canonical_payload is not None:
+            metadata["__ttl_canonical_payload"] = dict(item.canonical_payload)
+        if item.provenance_payload is not None:
+            metadata["__ttl_provenance_payload"] = dict(item.provenance_payload)
+
+        if metadata == dict(item.record.metadata or {}):
+            return item.record
+
+        # EvidenceRegistryRecord is a dataclass in the V2 domain contract.
+        # Keep a defensive fallback for controlled tests with compatible
+        # record doubles.
+        if is_dataclass(item.record):
+            return replace(item.record, metadata=metadata)
+
+        record = item.record
+        setattr(record, "metadata", metadata)
+        return record
+
+    @classmethod
+    def _make_item(
+        cls,
+        record: EvidenceRegistryRecord,
+        *,
+        canonical_payload: dict[str, Any] | None = None,
+        provenance_payload: dict[str, Any] | None = None,
+        payload_hash: str | None = None,
+        evidence_payload_size: int | None = None,
+    ) -> EvidenceRegistryPersistenceItem:
+        return EvidenceRegistryPersistenceItem(
+            record=record,
+            canonical_payload=(
+                dict(canonical_payload)
+                if canonical_payload is not None
+                else None
+            ),
+            provenance_payload=(
+                dict(provenance_payload)
+                if provenance_payload is not None
+                else None
+            ),
+            payload_hash=payload_hash,
+            evidence_payload_size=evidence_payload_size,
+        )
 
     def save(
         self,
@@ -45,7 +95,13 @@ class MemoryEvidenceRegistryPersistence(
     ) -> None:
         self._records[
             record.canonical_evidence_id
-        ] = record
+        ] = self._make_item(
+            record,
+            canonical_payload=canonical_payload,
+            provenance_payload=provenance_payload,
+            payload_hash=payload_hash,
+            evidence_payload_size=evidence_payload_size,
+        )
 
     def save_many(
         self,
@@ -55,7 +111,13 @@ class MemoryEvidenceRegistryPersistence(
         for item in items:
             self._records[
                 item.record.canonical_evidence_id
-            ] = item.record
+            ] = self._make_item(
+                item.record,
+                canonical_payload=item.canonical_payload,
+                provenance_payload=item.provenance_payload,
+                payload_hash=item.payload_hash,
+                evidence_payload_size=item.evidence_payload_size,
+            )
 
     def update(
         self,
@@ -68,16 +130,23 @@ class MemoryEvidenceRegistryPersistence(
     ) -> None:
         self._records[
             record.canonical_evidence_id
-        ] = record
+        ] = self._make_item(
+            record,
+            canonical_payload=canonical_payload,
+            provenance_payload=provenance_payload,
+            payload_hash=payload_hash,
+            evidence_payload_size=evidence_payload_size,
+        )
 
     def get(
         self,
         canonical_evidence_id: str,
     ) -> EvidenceRegistryRecord | None:
 
-        return self._records.get(
+        item = self._records.get(
             canonical_evidence_id
         )
+        return self._item_record(item) if item is not None else None
 
     def exists(
         self,
@@ -90,20 +159,57 @@ class MemoryEvidenceRegistryPersistence(
         self,
     ) -> list[EvidenceRegistryRecord]:
 
-        return list(
-            self._records.values()
-        )
+        return [
+            self._item_record(item)
+            for item in self._records.values()
+        ]
 
     def workspace_records(
         self,
         workspace_id: int,
+        *,
+        evidence_type: str | None = None,
+        evidence_types: list[str] | tuple[str, ...] | None = None,
+        include_payload: bool = False,
     ) -> list[EvidenceRegistryRecord]:
 
-        return [
-            record
-            for record in self._records.values()
-            if record.workspace_id == workspace_id
+        records = [
+            self._item_record(item)
+            for item in self._records.values()
+            if item.record.workspace_id == workspace_id
         ]
+
+        normalized_types = {
+            str(value).strip().upper()
+            for value in (evidence_types or ())
+            if str(value).strip()
+        }
+
+        if normalized_types:
+            records = [
+                record
+                for record in records
+                if (
+                    record.evidence_type.value
+                    if hasattr(record.evidence_type, "value")
+                    else str(record.evidence_type)
+                ).upper() in normalized_types
+            ]
+        elif evidence_type:
+            normalized_type = str(evidence_type).strip().upper()
+            records = [
+                record
+                for record in records
+                if (
+                    record.evidence_type.value
+                    if hasattr(record.evidence_type, "value")
+                    else str(record.evidence_type)
+                ).upper() == normalized_type
+            ]
+
+        # ``include_payload`` is already represented in the record metadata by
+        # _item_record(). Keep the argument for parity with durable persistence.
+        return records
 
     def workspace_records_page(
         self,
@@ -160,11 +266,10 @@ class MemoryEvidenceRegistryPersistence(
     ) -> int:
 
         records = [
-            record
-            for record in self._records.values()
-            if record.workspace_id == workspace_id
+            self._item_record(item)
+            for item in self._records.values()
+            if item.record.workspace_id == workspace_id
         ]
-
         if evidence_types:
             return sum(
                 1
@@ -201,11 +306,11 @@ class MemoryEvidenceRegistryPersistence(
     ) -> int:
 
         batches = {
-            record.synchronization_batch
-            for record in self._records.values()
+            item.record.synchronization_batch
+            for item in self._records.values()
             if (
-                record.workspace_id == workspace_id
-                and record.synchronization_batch
+                item.record.workspace_id == workspace_id
+                and item.record.synchronization_batch
             )
         }
 
@@ -221,7 +326,8 @@ class MemoryEvidenceRegistryPersistence(
 
         grouped: dict[str, list[EvidenceRegistryRecord]] = {}
 
-        for record in self._records.values():
+        for item in self._records.values():
+            record = self._item_record(item)
             if (
                 record.workspace_id != workspace_id
                 or not record.synchronization_batch

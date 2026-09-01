@@ -101,6 +101,10 @@ from app.api.routes import evidence_registry_v2
 
 from app.api.routes import provider_connections
 
+from app.api.routes.claim_operations_v2 import (
+    router as claim_operations_v2_router,
+)
+
 from app.core.security import hash_password
 
 from app.core.rate_limit import limiter
@@ -444,6 +448,16 @@ app.include_router(
 app.include_router(workspaces_router, prefix="/api")
 app.include_router(trades_router, prefix="/api")
 app.include_router(claim_schemas_router, prefix="/api")
+
+# ============================================================
+# UCS V2 CANONICAL CLAIM READ MODEL
+# ============================================================
+
+app.include_router(
+    claim_operations_v2_router,
+    prefix="/api",
+)
+
 app.include_router(imports_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
 app.include_router(invites_router, prefix="/api")

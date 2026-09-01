@@ -1,3 +1,4 @@
+
 """
 Trading Truth Layer (TTL)
 
@@ -7,6 +8,16 @@ Desktop Package → Raw Evidence Adapter
 
 This adapter converts a DesktopEvidencePackage into the broker-neutral
 RawEvidence transport objects consumed by the Universal Evidence Adapter.
+
+Upgrade notes
+-------------
+• Trading evidence keeps provider-specific semantic timing and identifiers.
+• Generic platform activities remain CUSTOM/non-trading evidence.
+• Native activity identifiers and activity-event timestamps are preserved when
+  supplied by a provider.
+• Synchronization timestamps are never promoted into semantic event time.
+• Provider bridge implementations remain responsible for acquisition; this
+  adapter only translates package objects into RawEvidence.
 
 Responsibilities
 ----------------
@@ -70,7 +81,13 @@ from dataclasses import asdict
 class DesktopPackageRawEvidenceAdapter:
     """
     Converts DesktopEvidencePackage into RawEvidence transport objects.
+
+    The desktop acquisition engine identity is attached once, at this
+    shared boundary, so every RawEvidence object carries the same canonical
+    source-engine provenance regardless of evidence type or provider adapter.
     """
+
+    SOURCE_ENGINE = "DESKTOP_TRADING_ENGINE"
 
     def adapt(
         self,
@@ -251,6 +268,12 @@ class DesktopPackageRawEvidenceAdapter:
                 "desktop"
             )
 
+            # Canonical acquisition-engine identity.
+            # This is assigned at the shared Desktop Trading Engine boundary,
+            # not inferred from broker/platform names downstream.
+            item.custom_fields["source_engine"] = self.SOURCE_ENGINE
+            item.custom_fields["acquisition_engine"] = self.SOURCE_ENGINE
+
             self._finalize_raw_evidence(item)
 
         return evidence
@@ -392,6 +415,169 @@ class DesktopPackageRawEvidenceAdapter:
         )
 
 
+    @staticmethod
+    def _first_attr(
+        obj,
+        *names: str,
+    ):
+        """Return the first non-None attribute/key value from an object."""
+        for name in names:
+            if isinstance(obj, dict):
+                value = obj.get(name)
+            else:
+                value = getattr(obj, name, None)
+            if value is not None:
+                return value
+        return None
+
+
+    @staticmethod
+    def _coerce_datetime(value):
+        """Best-effort normalization for native activity timestamps.
+
+        The adapter never derives event time from synchronization time.
+        Unsupported values remain None rather than being fabricated.
+        """
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                return datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        return None
+
+
+    @staticmethod
+    def _debug_snapshot_source(
+        value,
+        *,
+        evidence_type: str,
+    ):
+        """
+        Diagnostic-only snapshot timestamp inspection.
+
+        Does not alter the evidence object.
+        """
+
+        print("\n" + "=" * 110)
+        print("V2 RAW EVIDENCE SNAPSHOT SOURCE DEBUG")
+        print(f"evidence_type = {evidence_type}")
+
+        if value is None:
+            print("source_object = None")
+            print("=" * 110)
+            return
+
+        print(f"source_class = {type(value).__name__}")
+
+        if isinstance(value, dict):
+            print(
+                "source_keys = "
+                f"{sorted(str(key) for key in value.keys())}"
+            )
+
+            for field_name in (
+                "snapshot_time",
+                "snapshotTime",
+                "captured_at",
+                "capturedAt",
+                "timestamp",
+                "observed_at",
+                "observedAt",
+                "as_of",
+                "asOf",
+                "time",
+                "created_at",
+                "createdAt",
+                "updated_at",
+                "updatedAt",
+            ):
+                if field_name in value:
+                    print(
+                        f"  {field_name:18s}= "
+                        f"{value.get(field_name)!r}"
+                    )
+        else:
+            for field_name in (
+                "snapshot_time",
+                "snapshotTime",
+                "captured_at",
+                "capturedAt",
+                "timestamp",
+                "observed_at",
+                "observedAt",
+                "as_of",
+                "asOf",
+                "time",
+                "created_at",
+                "createdAt",
+                "updated_at",
+                "updatedAt",
+            ):
+                current = getattr(value, field_name, None)
+                if current is not None:
+                    print(
+                        f"  {field_name:18s}= "
+                        f"{current!r}"
+                    )
+
+            try:
+                serialized = asdict(value)
+                print(
+                    "serialized_keys = "
+                    f"{sorted(str(key) for key in serialized.keys())}"
+                )
+
+                for field_name in (
+                    "snapshot_time",
+                    "snapshotTime",
+                    "captured_at",
+                    "capturedAt",
+                    "timestamp",
+                    "observed_at",
+                    "observedAt",
+                    "as_of",
+                    "asOf",
+                    "time",
+                    "created_at",
+                    "createdAt",
+                    "updated_at",
+                    "updatedAt",
+                ):
+                    if field_name in serialized:
+                        print(
+                            f"  serialized.{field_name:12s}= "
+                            f"{serialized.get(field_name)!r}"
+                        )
+            except Exception as exc:
+                print(
+                    "serialization_error = "
+                    f"{exc!r}"
+                )
+
+        print("=" * 110)
+
+
+    @staticmethod
+    def _serialize(value):
+        """Serialize provider evidence while tolerating mapping/object values."""
+        try:
+            return asdict(value)
+        except (TypeError, ValueError):
+            if isinstance(value, dict):
+                return dict(value)
+            try:
+                return dict(vars(value))
+            except TypeError:
+                return {"value": repr(value)}
+
+
     def _build_provider_ids(
         self,
         *,
@@ -401,22 +587,16 @@ class DesktopPackageRawEvidenceAdapter:
         position_id: str | None = None,
         execution_id: str | None = None,
         trade_id: str | None = None,
+        external_id: str | None = None,
     ) -> ProviderIdentifiers:
-
         return ProviderIdentifiers(
-
             ticket_id=ticket_id,
-
             order_id=order_id,
-
             deal_id=deal_id,
-
             position_id=position_id,
-
             execution_id=execution_id,
-
             trade_id=trade_id,
-
+            external_id=external_id,
         )
 
 
@@ -439,9 +619,7 @@ class DesktopPackageRawEvidenceAdapter:
     ) -> EvidenceTiming:
 
         return EvidenceTiming(
-
             synchronized_at=datetime.utcnow(),
-
         )
 
 
@@ -614,8 +792,21 @@ class DesktopPackageRawEvidenceAdapter:
 
         balance = package.balance
 
+        self._debug_snapshot_source(
+            balance,
+            evidence_type="BALANCE",
+        )
+
         evidence.trading.balance = balance.balance
         evidence.trading.equity = balance.equity
+        # Financial snapshots are point-in-time evidence. Preserve the
+        # provider-supplied observation timestamp separately from the
+        # synchronization timestamp so claim-scope eligibility can evaluate
+        # the actual observation window.
+        evidence.timing.observed_at = (
+            getattr(balance, "snapshot_time", None)
+            or getattr(balance, "captured_at", None)
+        )
         evidence.raw_payload = asdict(balance)
 
         return [evidence]
@@ -642,9 +833,18 @@ class DesktopPackageRawEvidenceAdapter:
 
         margin = package.margin
 
+        self._debug_snapshot_source(
+            margin,
+            evidence_type="MARGIN",
+        )
+
         evidence.trading.margin = margin.margin_used
         evidence.trading.free_margin = margin.free_margin
         evidence.trading.margin_level = margin.margin_level
+        evidence.timing.observed_at = (
+            getattr(margin, "snapshot_time", None)
+            or getattr(margin, "captured_at", None)
+        )
 
         evidence.raw_payload = asdict(margin)
 
@@ -672,9 +872,22 @@ class DesktopPackageRawEvidenceAdapter:
 
         equity = package.equity
 
+        self._debug_snapshot_source(
+            equity,
+            evidence_type="EQUITY",
+        )
+
         evidence.trading.equity = equity.current_equity
         evidence.trading.balance = equity.current_balance
-        evidence.trading.profit = equity.net_pnl if hasattr(equity, "net_pnl") else equity.unrealized_profit
+        evidence.trading.profit = (
+            equity.net_pnl
+            if hasattr(equity, "net_pnl")
+            else equity.unrealized_profit
+        )
+        evidence.timing.observed_at = (
+            getattr(equity, "snapshot_time", None)
+            or getattr(equity, "captured_at", None)
+        )
 
         evidence.raw_payload = asdict(equity)
 
@@ -697,13 +910,22 @@ class DesktopPackageRawEvidenceAdapter:
 
         evidence = self._empty_raw_evidence(
             metadata=metadata,
-            evidence_type=EvidenceType.MARGIN,
+            evidence_type=EvidenceType.BUYING_POWER,
         )
 
         buying_power = package.buying_power
 
-        evidence.trading.free_margin = (
-            buying_power.available_margin
+        self._debug_snapshot_source(
+            buying_power,
+            evidence_type="BUYING_POWER",
+        )
+
+        evidence.trading.buying_power = buying_power.buying_power
+        evidence.trading.free_margin = buying_power.available_margin
+        evidence.trading.equity = buying_power.available_equity
+        evidence.timing.observed_at = (
+            getattr(buying_power, "snapshot_time", None)
+            or getattr(buying_power, "captured_at", None)
         )
 
         evidence.raw_payload = asdict(buying_power)
@@ -811,7 +1033,7 @@ class DesktopPackageRawEvidenceAdapter:
 
             raw = self._empty_raw_evidence(
                 metadata=metadata,
-                evidence_type=EvidenceType.CUSTOM,
+                evidence_type=EvidenceType.PRICE,
             )
 
             raw.instrument.symbol = price.symbol
@@ -833,6 +1055,11 @@ class DesktopPackageRawEvidenceAdapter:
 
             })
 
+            # PriceEvidence carries its own market-observation timestamp.
+            raw.timing.observed_at = (
+                getattr(price, "timestamp", None)
+                or getattr(price, "captured_at", None)
+            )
             raw.raw_payload = asdict(price)
 
             evidence.append(raw)
@@ -1024,12 +1251,62 @@ class DesktopPackageRawEvidenceAdapter:
             raw.trading.commission = trade.commission
             raw.trading.swap = trade.swap
             raw.trading.fees = trade.fees
-            raw.trading.profit = trade.net_profit
+
+            raw.custom_fields.update(
+                {
+                    "trade_status": trade.trade_status,
+                    "parent_trade_id": trade.parent_trade_id,
+                    "realized_pnl": trade.realized_pnl,
+                    "gross_pnl": trade.gross_pnl,
+                    "net_pnl": trade.net_pnl,
+                    "net_profit": trade.net_profit,
+                    "slippage": trade.slippage,
+                    "strategy_id": trade.strategy_id,
+                    "strategy_name": trade.strategy_name,
+                    "broker_trade_id": trade.broker_trade_id,
+                    "trade_reference": trade.trade_reference,
+                    "execution_id": trade.execution_id,
+                    "deal_id": trade.deal_id,
+                    "position_id": trade.position_id,
+
+                    # Explicit trade-lifecycle relationships. These are kept
+                    # in custom_fields because ProviderIdentifiers is designed
+                    # for one identifier per relationship type, while a
+                    # completed trade may legitimately have distinct entry and
+                    # exit orders/deals/executions.
+                    "entry_order_id": trade.entry_order_id,
+                    "exit_order_id": trade.exit_order_id,
+                    "entry_execution_id": trade.entry_execution_id,
+                    "exit_execution_id": trade.exit_execution_id,
+                    "entry_deal_id": trade.entry_deal_id,
+                    "exit_deal_id": trade.exit_deal_id,
+
+                    "contract_size": trade.contract_size,
+                    "point_size": trade.point_size,
+                }
+            )
+
+            raw.trading.profit = (
+                trade.realized_pnl
+                if trade.realized_pnl is not None
+                else trade.net_pnl
+            )
 
             raw.timing.opened_at = trade.opened_at
             raw.timing.closed_at = trade.closed_at
 
             raw.raw_payload = asdict(trade)
+
+            # Keep an explicit relationship envelope for downstream consumers
+            # that inspect raw_payload rather than custom_fields.
+            raw.raw_payload["lifecycle_relationships"] = {
+                "entry_order_id": trade.entry_order_id,
+                "exit_order_id": trade.exit_order_id,
+                "entry_execution_id": trade.entry_execution_id,
+                "exit_execution_id": trade.exit_execution_id,
+                "entry_deal_id": trade.entry_deal_id,
+                "exit_deal_id": trade.exit_deal_id,
+            }
 
             evidence.append(raw)
 
@@ -1109,14 +1386,20 @@ class DesktopPackageRawEvidenceAdapter:
             )
 
             raw.timing.opened_at = (
-                position.time
-                if hasattr(position, "time")
+                position.created_at
+                if getattr(position, "created_at", None) is not None
                 else None
             )
 
             raw.timing.modified_at = (
-                position.time_update
-                if hasattr(position, "time_update")
+                position.updated_at
+                if getattr(position, "updated_at", None) is not None
+                else None
+            )
+
+            raw.timing.closed_at = (
+                position.closed_at
+                if getattr(position, "closed_at", None) is not None
                 else None
             )
 
@@ -1159,11 +1442,18 @@ class DesktopPackageRawEvidenceAdapter:
         *,
         workspace_id: int | None = None,
     ) -> List[RawEvidence]:
+        """Build non-trading platform/activity evidence safely.
 
+        Activities remain CUSTOM because the transport contract does not expose
+        a dedicated ACTIVITY enum. They are marked explicitly as ACTIVITY so
+        downstream claim logic can distinguish them from trading evidence.
+        Native activity identity and semantic timestamps are preserved when
+        supplied by the provider. Synchronization time is never reused as
+        event time.
+        """
         evidence: List[RawEvidence] = []
 
         for activity in package.activities:
-
             metadata = self._build_metadata(
                 package,
                 workspace_id=workspace_id,
@@ -1174,10 +1464,60 @@ class DesktopPackageRawEvidenceAdapter:
                 evidence_type=EvidenceType.CUSTOM,
             )
 
-            raw.custom_fields.update(asdict(activity))
+            payload = self._serialize(activity)
 
-            raw.raw_payload = asdict(activity)
+            native_activity_id = self._first_attr(
+                activity,
+                "activity_id",
+                "activityId",
+                "reference_id",
+                "referenceId",
+                "event_id",
+                "eventId",
+                "id",
+                "identifier",
+            )
 
+            if native_activity_id is not None:
+                raw.provider_ids = self._build_provider_ids(
+                    external_id=str(native_activity_id),
+                )
+
+            activity_timestamp = self._coerce_datetime(
+                self._first_attr(
+                    activity,
+                    "occurred_at",
+                    "occurredAt",
+                    "event_time",
+                    "eventTime",
+                    "activity_time",
+                    "activityTime",
+                    "timestamp",
+                    "time",
+                    "created_at",
+                    "createdAt",
+                    "updated_at",
+                    "updatedAt",
+                    "modified_at",
+                    "modifiedAt",
+                )
+            )
+
+            if activity_timestamp is not None:
+                # Generic activity time maps to created_at only. It is not
+                # interpreted as order/execution/open/close time.
+                raw.timing.created_at = activity_timestamp
+
+            raw.custom_fields.update(payload)
+            raw.custom_fields["evidence_role"] = "ACTIVITY"
+            raw.custom_fields["activity_id"] = (
+                str(native_activity_id)
+                if native_activity_id is not None
+                else None
+            )
+            raw.custom_fields["event_timestamp"] = activity_timestamp
+
+            raw.raw_payload = payload
             evidence.append(raw)
 
         return evidence

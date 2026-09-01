@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy.orm import Session
@@ -9,6 +9,15 @@ from app.core.db import get_db
 from app.core.security import decode_access_token
 from app.models.user import User
 from app.models.workspace_membership import WorkspaceMembership
+
+from sqlalchemy.orm import Session
+
+from app.services.claim_operations_v2 import (
+    ClaimOperationsService,
+    InMemoryCanonicalSnapshotCache,
+    SQLAlchemyUCSApplicationPersistence,
+)
+
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -141,3 +150,32 @@ def require_platform_owner(
         )
 
     return current_user
+
+
+# ============================================================
+# UCS V2 APPLICATION SERVICE
+# ============================================================
+
+_ucs_snapshot_cache = (
+    InMemoryCanonicalSnapshotCache()
+)
+
+
+def get_ucs_service(
+    db: Session = Depends(get_db),
+) -> ClaimOperationsService:
+    """
+    Build the request-scoped UCS application service.
+
+    The SQLAlchemy session belongs to the current request.
+    The canonical snapshot cache is shared so warm claim reads
+    remain fast across requests.
+    """
+    return ClaimOperationsService(
+        persistence=(
+            SQLAlchemyUCSApplicationPersistence(
+                db
+            )
+        ),
+        snapshot_cache=_ucs_snapshot_cache,
+    )

@@ -33,12 +33,117 @@ class MultiChartsAdapter(BaseDesktopAdapter):
         • Business Logic
     """
 
+    @classmethod
+    def from_connection_config(
+        cls,
+        *,
+        credentials: dict[str, Any],
+        environment: str,
+    ) -> "MultiChartsAdapter":
+        """
+        Construct MultiCharts from the canonical
+        Provider Connections configuration.
+
+        MultiCharts does not use broker login/password
+        credentials for this desktop bridge. The native
+        MultiCharts terminal owns account identity.
+        """
+
+        from .bridges.multicharts_bridge import (
+            MultiChartsBridge,
+        )
+
+        credentials = credentials or {}
+
+        endpoint = (
+            credentials.get(
+                "bridge_endpoint"
+            )
+            or MultiChartsBridge.DEFAULT_LOCAL_ENDPOINT
+        )
+
+        account_id = (
+            credentials.get(
+                "account_id"
+            )
+            or None
+        )
+
+        pairing_token = (
+            credentials.get(
+                "pairing_token"
+            )
+            or None
+        )
+
+        return cls(
+            bridge=MultiChartsBridge(
+                endpoint=str(
+                    endpoint
+                ),
+                account_id=(
+                    str(account_id)
+                    if account_id
+                    else None
+                ),
+                pairing_token=(
+                    str(pairing_token)
+                    if pairing_token
+                    else None
+                ),
+            )
+        )
+
     def __init__(
         self,
         bridge: Any,
     ) -> None:
 
         self.bridge = bridge
+
+    @classmethod
+    def from_connection_config(
+        cls,
+        *,
+        credentials: dict[str, Any],
+        environment: str,
+    ) -> "MultiChartsAdapter":
+        """
+        Construct the MultiCharts adapter from the canonical
+        Provider Connections configuration boundary.
+        """
+
+        from .bridges.multicharts_bridge import (
+            MultiChartsBridge,
+        )
+
+        bridge = MultiChartsBridge(
+            account_id=(
+                credentials.get(
+                    "account_id",
+                )
+                or credentials.get(
+                    "account",
+                )
+            ),
+            endpoint=credentials.get(
+                "bridge_endpoint",
+            ),
+            environment=environment,
+            pairing_token=credentials.get(
+                "pairing_token",
+            ),
+            timeout=float(
+                credentials.get(
+                    "timeout",
+                    18.0,
+                )
+            ),
+        )
+
+        return cls(
+            bridge=bridge,
+        )
 
     # ------------------------------------------------------------------
     # Provider Information

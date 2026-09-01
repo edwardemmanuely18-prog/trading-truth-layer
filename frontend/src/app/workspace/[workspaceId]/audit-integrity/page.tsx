@@ -582,7 +582,7 @@ export default function AuditIntegrityPage() {
                         </div>
 
                         <div className="mt-1 text-xs text-slate-500">
-                            Records in the durable V2 registry
+                            Records in the durable registry
                         </div>
                     </div>
 
@@ -1045,7 +1045,7 @@ export default function AuditIntegrityPage() {
                                     "DIGITAL_SIGNATURES" && (
                                     <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
                                         <div className="text-sm font-semibold text-slate-900">
-                                            No dedicated V2 digital-signature registry is currently exposed.
+                                            No dedicated digital-signature registry is currently exposed.
                                         </div>
 
                                         <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-slate-500">

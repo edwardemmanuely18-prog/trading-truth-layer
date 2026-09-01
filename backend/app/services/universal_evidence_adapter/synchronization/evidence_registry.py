@@ -301,6 +301,275 @@ class EvidenceRegistry:
 
         return issues
 
+    @staticmethod
+    def _provider_reference_from_evidence(
+        evidence: RawEvidence,
+    ) -> str | None:
+        """Resolve the strongest provider-native reference for a registry row."""
+        ids = evidence.provider_ids
+        kind = (
+            evidence.evidence_type.value
+            if hasattr(evidence.evidence_type, "value")
+            else str(evidence.evidence_type)
+        ).strip().upper()
+        metadata = evidence.custom_fields or {}
+        raw_payload = evidence.raw_payload or {}
+
+        provider_reference = (
+            metadata.get("provider_reference")
+            or metadata.get("native_identifier")
+        )
+
+        # Authentication evidence can carry its provider-native identity in
+        # the Gateway payload even when a legacy transport field was omitted.
+        # Resolve it here as a final registry-boundary fallback. This does not
+        # synthesize an identifier; it only reuses provider-supplied fields.
+        authentication_reference = None
+        if kind == "AUTHENTICATION":
+            authentication_reference = (
+                metadata.get("authentication_id")
+                or metadata.get("provider_reference")
+                or metadata.get("native_identifier")
+            )
+
+            if authentication_reference is None and isinstance(raw_payload, dict):
+                payload_identity = raw_payload.get("identity")
+                if isinstance(payload_identity, dict):
+                    authentication_reference = (
+                        payload_identity.get("authentication_id")
+                        or payload_identity.get("provider_reference")
+                        or payload_identity.get("native_identifier")
+                    )
+
+                if authentication_reference is None:
+                    authentication_reference = (
+                        raw_payload.get("authentication_id")
+                        or raw_payload.get("provider_reference")
+                        or raw_payload.get("native_identifier")
+                    )
+
+        candidates: dict[str, tuple[Any, ...]] = {
+            # Gateway-specific evidence categories do not always populate
+            # desktop-style provider identifiers. The transport-level
+            # provider_reference is therefore the strongest identity for
+            # every category and is attempted first.
+            "GATEWAY": (
+                provider_reference,
+                metadata.get("gateway_id"),
+                ids.external_id,
+            ),
+            "SESSION": (
+                provider_reference,
+                metadata.get("session_id"),
+                ids.external_id,
+            ),
+            "AUTHENTICATION": (
+                provider_reference,
+                authentication_reference,
+                metadata.get("authentication_id"),
+                ids.external_id,
+            ),
+            "ENDPOINT": (
+                provider_reference,
+                metadata.get("endpoint_id"),
+                ids.external_id,
+            ),
+            "CONNECTION": (
+                provider_reference,
+                metadata.get("provider_connection_id"),
+                metadata.get("connection_id"),
+                ids.external_id,
+            ),
+            "ACCOUNT": (
+                provider_reference,
+                ids.external_id,
+                metadata.get("gateway_account_id"),
+                metadata.get("account_id"),
+                evidence.broker_account_id,
+            ),
+            "INSTRUMENT": (
+                provider_reference,
+                metadata.get("instrument_id"),
+                metadata.get("security_id"),
+                ids.external_id,
+            ),
+            "MARKET_DATA": (
+                provider_reference,
+                metadata.get("market_data_id"),
+                ids.external_id,
+            ),
+            "QUOTE": (
+                provider_reference,
+                metadata.get("quote_id"),
+                ids.external_id,
+            ),
+            "ORDER": (
+                provider_reference,
+                ids.order_id,
+                ids.ticket_id,
+                metadata.get("broker_order_id"),
+            ),
+            "EXECUTION": (
+                provider_reference,
+                ids.execution_id,
+                ids.order_id,
+                ids.deal_id,
+            ),
+            "DEAL": (
+                provider_reference,
+                ids.deal_id,
+                ids.execution_id,
+                ids.order_id,
+            ),
+            "POSITION": (
+                provider_reference,
+                ids.position_id,
+                ids.trade_id,
+            ),
+            "TRADE": (
+                provider_reference,
+                ids.trade_id,
+                ids.order_id,
+                ids.execution_id,
+                ids.deal_id,
+            ),
+        }
+
+        for value in candidates.get(kind, ()):
+            if value is None:
+                continue
+            text = str(value).strip()
+            if text:
+                return text
+
+        fallback = metadata.get("provider_reference")
+        if fallback is not None and str(fallback).strip():
+            return str(fallback).strip()
+        return None
+
+    @staticmethod
+    def _normalize_source_engine(value: Any) -> str | None:
+        """Normalize the source-engine classification from transport metadata."""
+        if value is None:
+            return None
+        normalized = str(getattr(value, "value", value)).strip().lower()
+        if not normalized:
+            return None
+        aliases = {
+            "desktop": "DESKTOP_TRADING_ENGINE",
+            "desktop_trading": "DESKTOP_TRADING_ENGINE",
+            "desktop_trading_engine": "DESKTOP_TRADING_ENGINE",
+            "desktop-engine": "DESKTOP_TRADING_ENGINE",
+            "gateway": "GATEWAY_ENGINE",
+            "gateway_engine": "GATEWAY_ENGINE",
+            "financial": "FINANCIAL_ENGINE",
+            "financial_engine": "FINANCIAL_ENGINE",
+        }
+        canonical = aliases.get(normalized)
+        if canonical is not None:
+            return canonical
+        upper = normalized.upper()
+        if upper in {
+            "DESKTOP_TRADING_ENGINE",
+            "GATEWAY_ENGINE",
+            "FINANCIAL_ENGINE",
+        }:
+            return upper
+        return None
+
+    @staticmethod
+    def _build_registration_metadata(evidence: RawEvidence) -> dict[str, Any]:
+        """Preserve canonical provenance and source timing available on RawEvidence."""
+        metadata: dict[str, Any] = {}
+        transport_metadata = getattr(evidence, "metadata", None)
+        synchronization = getattr(transport_metadata, "synchronization", None)
+        synchronization_method = getattr(synchronization, "synchronization_method", None)
+
+        source_engine = EvidenceRegistry._normalize_source_engine(synchronization_method)
+        if source_engine is not None:
+            metadata["source_engine"] = source_engine
+
+        provider_reference = EvidenceRegistry._provider_reference_from_evidence(
+            evidence
+        )
+        if provider_reference is not None:
+            metadata["provider_reference"] = provider_reference
+            metadata["native_identifier"] = provider_reference
+
+        # Preserve environment as an explicit operational dimension.
+        # ``account_state`` remains the compatibility field for older registry
+        # consumers, but the environment value is now persisted independently.
+        custom = getattr(evidence, "custom_fields", None) or {}
+        environment = custom.get("environment")
+        if environment is None:
+            environment = getattr(
+                getattr(evidence, "metadata", None),
+                "account",
+                None,
+            )
+            environment = getattr(
+                environment,
+                "account_state",
+                None,
+            )
+        if environment is not None and str(environment).strip():
+            metadata["environment"] = str(environment).strip().lower()
+
+        account_currency = getattr(
+            getattr(evidence, "metadata", None),
+            "account",
+            None,
+        )
+        account_currency = getattr(
+            account_currency,
+            "account_currency",
+            None,
+        )
+        if account_currency is not None and str(account_currency).strip():
+            metadata["account_currency"] = str(account_currency).strip()
+
+        metadata["origin"] = "ACQUISITION"
+        metadata["evidence_origin"] = "ACQUISITION"
+
+        if synchronization_method is not None:
+            metadata["synchronization_method"] = str(
+                getattr(synchronization_method, "value", synchronization_method)
+            )
+        for field_name in (
+            "synchronization_id",
+            "synchronization_batch",
+            "synchronization_session",
+        ):
+            value = getattr(synchronization, field_name, None)
+            if value is not None:
+                metadata[field_name] = value
+
+        timing = getattr(evidence, "timing", None)
+        for field_name in (
+            "created_at",
+            "opened_at",
+            "executed_at",
+            "modified_at",
+            "closed_at",
+            "observed_at",
+            "synchronized_at",
+        ):
+            value = getattr(timing, field_name, None)
+            if value is not None:
+                metadata[field_name] = value
+
+        event_timestamp = (
+            metadata.get("observed_at")
+            or metadata.get("executed_at")
+            or metadata.get("opened_at")
+            or metadata.get("created_at")
+            or metadata.get("closed_at")
+        )
+        if event_timestamp is not None:
+            metadata["timestamp"] = event_timestamp
+
+        return metadata
+
     def register_evidence(
         self,
         evidence: RawEvidence,
@@ -333,14 +602,36 @@ class EvidenceRegistry:
             ),
             evidence_hash=evidence_hash,
             evidence_type=(
-                evidence.evidence_type.value
-                if hasattr(evidence.evidence_type, "value")
-                else str(evidence.evidence_type)
+                (
+                    evidence.evidence_type.value
+                    if hasattr(evidence.evidence_type, "value")
+                    else str(evidence.evidence_type)
+                )
+                .strip()
+                .upper()
             ),
             workspace_id=evidence.metadata.workspace.workspace_id,
-            provider_id=evidence.metadata.workspace.provider_id,
+            provider_id=(
+                self._provider_reference_from_evidence(evidence)
+                or (
+                    (
+                        evidence.custom_fields or {}
+                    ).get("authentication_id")
+                    if (
+                        (
+                            evidence.evidence_type.value
+                            if hasattr(evidence.evidence_type, "value")
+                            else str(evidence.evidence_type)
+                        ).strip().upper()
+                        == "AUTHENTICATION"
+                    )
+                    else None
+                )
+                or evidence.metadata.workspace.provider_id
+            ),
             synchronization_batch=evidence.metadata.synchronization.synchronization_batch,
             synchronization_session=evidence.metadata.synchronization.synchronization_session,
+            metadata=self._build_registration_metadata(evidence),
         )
 
     # ----------------------------------------------------------------------

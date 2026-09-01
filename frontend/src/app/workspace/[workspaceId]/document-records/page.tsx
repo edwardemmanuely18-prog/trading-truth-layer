@@ -260,7 +260,7 @@ export default function DocumentRecordsPage() {
 
                             <div className="text-sm font-semibold text-slate-900">
                                 Document evidence is not yet
-                                represented in the V2 registry taxonomy.
+                                represented in the registry taxonomy.
                             </div>
 
                             <p className="mx-auto mt-3 max-w-2xl text-sm leading-6 text-slate-500">
@@ -318,7 +318,7 @@ export default function DocumentRecordsPage() {
                         document-ingestion and document-evidence layer.
                         Once that layer emits canonical document evidence,
                         these categories can be connected to the same
-                        server-side V2 pagination and Evidence Detail
+                        server-side pagination and Evidence Detail
                         contract used by Trading Records and Account Records.
                     </p>
                 </section>

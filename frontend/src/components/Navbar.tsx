@@ -158,27 +158,69 @@ export default function Navbar({ workspaceId }: Props) {
     ? `/profile/${resolvedWorkspaceId}`
     : "/profile";
 
-  const claimBuilderHref = resolvedWorkspaceId
-    ? `${base}/claims`
-    : "/claims";
-  const dashboardHref = resolvedWorkspaceId ? `${base}/dashboard` : "/";
+  const dashboardHref = resolvedWorkspaceId
+    ? `${base}/dashboard`
+    : "/";
+
   const importHref =
     resolvedWorkspaceId
       ? `${base}/import-center`
       : "/";
-  const evidenceExplorerHref = resolvedWorkspaceId
-    ? `${base}/evidence-explorer`
-    : "/";
+
+  const evidenceExplorerHref =
+    resolvedWorkspaceId
+      ? `${base}/evidence-explorer`
+      : "/";
+
   const ledgerHref =
     resolvedWorkspaceId
       ? `${base}/ledger`
       : "/";
+
   const workspaceSchemaHref =
     resolvedWorkspaceId
       ? `${base}/claims`
       : "/";
-  const claimsHref = resolvedWorkspaceId ? `${base}/claims` : "/";
+
+  const claimOperationsHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations`
+      : "/";
+
+  const claimBuilderHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/builder`
+      : "/";
+
+  const claimLibraryHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/library`
+      : "/";
+
+  const claimEvidenceReviewHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/evidence-review`
+      : "/";
+
+  const claimSchemaRegistryHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/schema-registry`
+      : "/";
+
+  const claimTemplatesHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/templates`
+      : "/";
+
+  /*
+  * V1 compatibility surfaces remain available during migration.
+  */
+  const claimsHref = resolvedWorkspaceId
+    ? `${base}/claims`
+    : "/";
+
   const latestClaimHref = null;
+
   const evidenceHref =
     resolvedWorkspaceId
       ? `${base}/evidence`
@@ -257,11 +299,30 @@ export default function Navbar({ workspaceId }: Props) {
     startsWithPath(currentPath, `${base}/integrity-registry`);
 
   const claimOperationsActive =
+    currentPath === `${base}/claim-operations` ||
+    startsWithPath(
+      currentPath,
+      `${base}/claim-operations/`
+    ) ||
+
+    /*
+    * V1 compatibility surfaces.
+    * These remain visually under Claim Operations until
+    * their replacement pages are fully migrated.
+    */
     currentPath === "/schema" ||
     startsWithPath(currentPath, `${base}/claims`) ||
     startsWithPath(currentPath, `${base}/evidence`) ||
     startsWithPath(currentPath, `${base}/schema`) ||
-    startsWithPath(currentPath, `${base}/claim-templates`);
+    startsWithPath(
+      currentPath,
+      `${base}/claim-templates`
+    );
+
+  const ucsClaimActive =
+    /^\/workspace\/\d+\/ucs\/\d+(?:\/|$)/.test(
+      currentPath
+    );
 
   const trustActive =
     startsWithPath(currentPath, `${base}/trust-scores`) ||
@@ -311,16 +372,42 @@ export default function Navbar({ workspaceId }: Props) {
 
 
   const publicActive =
-    startsWithPath(currentPath, `${base}/public-records`) ||
-    startsWithPath(currentPath, `${base}/verification-routes`) ||
-    startsWithPath(currentPath, `${base}/trust-directory`) ||
-    startsWithPath(currentPath, `${base}/verification-network`) ||
-    startsWithPath(currentPath, `${base}/external-reviews`) ||
-    startsWithPath(currentPath, `${base}/evidence-graph`) ||
-    startsWithPath(currentPath, `${base}/public-profiles`) ||
-    startsWithPath(currentPath, "/claim") ||
-    startsWithPath(currentPath, "/verify") ||
-    startsWithPath(currentPath, "/profile");
+    startsWithPath(
+      currentPath,
+      `${base}/public-records`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/verification-routes`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/trust-directory`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/verification-network`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/external-reviews`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/evidence-graph`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/public-profiles`
+    ) ||
+    startsWithPath(
+      currentPath,
+      "/verify"
+    ) ||
+    startsWithPath(
+      currentPath,
+      "/profile"
+    );
 
   const administrationActive =
     startsWithPath(currentPath, `${base}/members`) ||
@@ -330,22 +417,22 @@ export default function Navbar({ workspaceId }: Props) {
     
   const activeDomain =
     dashboardActive
-        ? "dashboard"
-        : intakeActive
-            ? "intake"
-            : registryActive
-                ? "registry"
-                : claimOperationsActive
-                    ? "claims"
-                    : trustActive
-                        ? "trust"
-                        : investigationActive
-                            ? "investigation"
-                            : publicActive
-                                ? "public"
-                                : administrationActive
-                                    ? "admin"
-                                    : "dashboard";
+      ? "dashboard"
+      : intakeActive
+          ? "intake"
+          : registryActive
+              ? "registry"
+              : claimOperationsActive || ucsClaimActive
+                  ? "claims"
+                  : trustActive
+                      ? "trust"
+                      : investigationActive
+                          ? "investigation"
+                          : publicActive
+                              ? "public"
+                              : administrationActive
+                                  ? "admin"
+                                  : "dashboard";
 
   function pageEnabled(
       page: string,
@@ -623,37 +710,52 @@ export default function Navbar({ workspaceId }: Props) {
   const claimLinks = resolvedWorkspaceId
     ? [
         {
-          href: "/schema",
+          href: claimBuilderHref,
           label: "Claim Builder",
-          active: currentPath === "/schema",
+          active: startsWithPath(
+            currentPath,
+            claimBuilderHref
+          ),
           feature: "claim_builder",
         },
 
         {
-          href: `${base}/claims`,
+          href: claimLibraryHref,
           label: "Claim Library",
-          active: startsWithPath(currentPath, `${base}/claims`),
+          active: startsWithPath(
+            currentPath,
+            claimLibraryHref
+          ),
           feature: "claims",
         },
 
         {
-          href: `${base}/evidence`,
+          href: claimEvidenceReviewHref,
           label: "Evidence Review",
-          active: startsWithPath(currentPath, `${base}/evidence`),
+          active: startsWithPath(
+            currentPath,
+            claimEvidenceReviewHref
+          ),
           feature: "claim_review",
         },
 
         {
-          href: `${base}/schema`,
+          href: claimSchemaRegistryHref,
           label: "Schema Registry",
-          active: startsWithPath(currentPath, `${base}/schema`),
+          active: startsWithPath(
+            currentPath,
+            claimSchemaRegistryHref
+          ),
           feature: "schema_registry",
         },
 
         {
-          href: `${base}/claim-templates`,
+          href: claimTemplatesHref,
           label: "Templates",
-          active: startsWithPath(currentPath, `${base}/claim-templates`),
+          active: startsWithPath(
+            currentPath,
+            claimTemplatesHref
+          ),
           feature: "templates",
         },
       ]
@@ -1186,16 +1288,16 @@ export default function Navbar({ workspaceId }: Props) {
 
             {
             renderTopButton(
-                [
-                    "claims",
-                    "claim_builder",
-                    "claim_review",
-                    "schema_registry",
-                    "templates",
-                ],
-                claimsHref,
-                "Claim Operations",
-                activeDomain==="claims",
+              [
+                "claims",
+                "claim_builder",
+                "claim_review",
+                "schema_registry",
+                "templates",
+              ],
+              claimOperationsHref,
+              "Claim Operations",
+              activeDomain === "claims",
             )
             }
 

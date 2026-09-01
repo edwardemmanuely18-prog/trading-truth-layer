@@ -367,6 +367,10 @@ class DesktopEvidenceNormalizer:
     ) -> dict[str, Any]:
         """
         Normalize canonical server information.
+
+        The Desktop Trading Engine acquisition contract uses explicit
+        server_* field names. Preserve those fields without deriving
+        broker/server identity from unrelated account data.
         """
 
         if server is None and account is None:
@@ -375,15 +379,20 @@ class DesktopEvidenceNormalizer:
         source = server or account
 
         return {
-
             "server_id": self._get(
                 source,
                 "server_id",
             ),
 
-            "server_name": self._get(
-                source,
-                "server",
+            "server_name": (
+                self._get(
+                    source,
+                    "server_name",
+                )
+                or self._get(
+                    source,
+                    "server",
+                )
             ),
 
             "server_region": self._get(
@@ -396,9 +405,31 @@ class DesktopEvidenceNormalizer:
                 "server_timezone",
             ),
 
-            "server_location": self._get(
+            "server_location": (
+                self._get(
+                    source,
+                    "server_location",
+                )
+                or self._get(
+                    source,
+                    "server_address",
+                )
+            ),
+
+            "server_version": (
+                self._get(
+                    source,
+                    "server_version",
+                )
+                or self._get(
+                    source,
+                    "version",
+                )
+            ),
+
+            "environment": self._get(
                 source,
-                "server_location",
+                "environment",
             ),
         }
 

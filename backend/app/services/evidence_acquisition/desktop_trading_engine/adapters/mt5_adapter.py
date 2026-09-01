@@ -207,6 +207,11 @@ class MT5Adapter(BaseDesktopAdapter):
     # ------------------------------------------------------------------
 
     def _build_symbols(self):
+        """
+        Explicit full-terminal symbol acquisition.
+
+        Normal synchronization must use _build_relevant_symbols() instead.
+        """
         symbols = mt5.symbols_get()
 
         if symbols is None:
@@ -692,6 +697,8 @@ class MT5Adapter(BaseDesktopAdapter):
                         )
                     ),
 
+                    "position_status": "OPEN",
+
                     "symbol": getattr(
                         position,
                         "symbol",
@@ -936,12 +943,173 @@ class MT5Adapter(BaseDesktopAdapter):
         return history
 
 
+    @staticmethod
+    def _extract_symbol_name(value: Any) -> str | None:
+        """
+        Extract a symbol name from either a normalized provider record
+        (dict-like) or a native MT5 object.
+        """
+
+        if value is None:
+            return None
+
+        if isinstance(value, dict):
+            name = (
+                value.get("symbol")
+                or value.get("instrument")
+                or value.get("name")
+            )
+        else:
+            name = getattr(value, "symbol", None)
+
+            if not name:
+                name = getattr(value, "instrument", None)
+
+            if not name:
+                name = getattr(value, "name", None)
+
+        if not name:
+            return None
+
+        name = str(name).strip()
+
+        return name or None
+
+    @classmethod
+    def _build_relevant_symbols(
+        cls,
+        *,
+        positions: Any,
+        orders: Any,
+        deals: Any,
+        history: Any,
+    ) -> list[dict[str, Any]]:
+        """
+        Build SYMBOL evidence only for instruments referenced by the
+        synchronization payload.
+
+        Normal synchronization must not expand the entire terminal symbol
+        universe. We therefore derive the symbol set from current positions,
+        active orders, acquired deals, and historical orders, then fetch the
+        authoritative symbol metadata only for those names.
+        """
+
+        symbol_names: dict[str, str] = {}
+
+        for collection in (
+            positions,
+            orders,
+            deals,
+            history,
+        ):
+            for item in collection or []:
+                name = cls._extract_symbol_name(item)
+
+                if not name:
+                    continue
+
+                key = name.upper()
+
+                if key not in symbol_names:
+                    symbol_names[key] = name
+
+        normalized_symbols: list[dict[str, Any]] = []
+
+        for key in sorted(symbol_names):
+            name = symbol_names[key]
+            symbol = mt5.symbol_info(name)
+
+            if symbol is None:
+                continue
+
+            normalized_symbols.append(
+                {
+                    "name": getattr(symbol, "name", name),
+                    "description": getattr(
+                        symbol,
+                        "description",
+                        None,
+                    ),
+                    "path": getattr(
+                        symbol,
+                        "path",
+                        None,
+                    ),
+                    "currency_base": getattr(
+                        symbol,
+                        "currency_base",
+                        None,
+                    ),
+                    "currency_profit": getattr(
+                        symbol,
+                        "currency_profit",
+                        None,
+                    ),
+                    "currency_margin": getattr(
+                        symbol,
+                        "currency_margin",
+                        None,
+                    ),
+                    "trade_mode": getattr(
+                        symbol,
+                        "trade_mode",
+                        None,
+                    ),
+                    "digits": getattr(
+                        symbol,
+                        "digits",
+                        None,
+                    ),
+                    "point": getattr(
+                        symbol,
+                        "point",
+                        None,
+                    ),
+                    "trade_contract_size": getattr(
+                        symbol,
+                        "trade_contract_size",
+                        None,
+                    ),
+                    "trade_tick_size": getattr(
+                        symbol,
+                        "trade_tick_size",
+                        None,
+                    ),
+                    "trade_tick_value": getattr(
+                        symbol,
+                        "trade_tick_value",
+                        None,
+                    ),
+                    "volume_min": getattr(
+                        symbol,
+                        "volume_min",
+                        None,
+                    ),
+                    "volume_max": getattr(
+                        symbol,
+                        "volume_max",
+                        None,
+                    ),
+                    "volume_step": getattr(
+                        symbol,
+                        "volume_step",
+                        None,
+                    ),
+                }
+            )
+
+        return normalized_symbols
+
+
     def acquire(self) -> Dict[str, Any]:
         """
-        Acquire the complete MT5 native evidence surface.
+        Acquire the MT5 native evidence surface.
 
-        The returned payload is broker-independent and follows
-        the canonical Desktop Trading Engine acquisition contract.
+        Normal synchronization is scoped to symbols referenced by the
+        account's acquired positions, orders, deals, and history. The adapter
+        retains _build_symbols() for explicit full-terminal symbol inspection.
+        The returned payload remains broker-independent and follows the
+        canonical Desktop Trading Engine acquisition contract.
         """
 
         end_time = datetime.now(UTC)
@@ -957,28 +1125,25 @@ class MT5Adapter(BaseDesktopAdapter):
 
         account = self._build_account()
 
+        # MT5 account_info() provides the current account state but no native
+        # snapshot timestamp. Capture the exact UTC instant at which TTL
+        # observes that state and propagate it through the canonical contract.
+        financial_snapshot_time = datetime.now(UTC)
+
         financial = {
-
             "balance": getattr(account, "balance", None),
-
             "equity": getattr(account, "equity", None),
-
             "margin": getattr(account, "margin", None),
-
             "buying_power": getattr(
                 account,
                 "margin_free",
                 None,
             ),
-
+            "snapshot_time": financial_snapshot_time,
         }
 
-        symbols = self._build_symbols()
-
-        prices = self._build_prices(
-            symbols,
-        )
-
+        # Acquire trading/history evidence first so normal synchronization
+        # can derive the minimal relevant symbol universe.
         orders = self._build_orders()
 
         positions = self._build_positions()
@@ -997,6 +1162,21 @@ class MT5Adapter(BaseDesktopAdapter):
             raise RuntimeError(
                 f"history_orders_get failed: {mt5.last_error()}"
             )
+
+        # IMPORTANT:
+        # Do not call mt5.symbols_get() for normal synchronization.
+        # It can expose thousands of terminal instruments that are unrelated
+        # to the account's actual synchronized evidence.
+        symbols = self._build_relevant_symbols(
+            positions=positions,
+            orders=orders,
+            deals=deals,
+            history=history,
+        )
+
+        prices = self._build_prices(
+            symbols,
+        )
 
         payload = {
 
@@ -1023,21 +1203,7 @@ class MT5Adapter(BaseDesktopAdapter):
             # Financial
             # ----------------------------------------------------------
 
-            "financial": {
-
-                "balance": getattr(account, "balance", None),
-
-                "equity": getattr(account, "equity", None),
-
-                "margin": getattr(account, "margin", None),
-
-                "buying_power": getattr(
-                    account,
-                    "margin_free",
-                    None,
-                ),
-
-            },
+            "financial": financial,
 
             # ----------------------------------------------------------
             # Market

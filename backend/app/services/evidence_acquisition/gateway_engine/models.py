@@ -361,6 +361,11 @@ class Evidence:
         default_factory=EvidenceProvenance
     )
 
+    # Provider-controlled runtime environment. This is deliberately separate
+    # from ``active`` / account state so demo, paper and live connections are
+    # never rendered as an account lifecycle state.
+    environment: Optional[str] = None
+
 
 # ============================================================================
 # Infrastructure Evidence
@@ -893,6 +898,9 @@ class PositionEvidence(PricedEvidence):
 
     average_price: Optional[float] = None
 
+    # Canonical semantic alias for average acquisition/open price.
+    open_price: Optional[float] = None
+
     current_price: Optional[float] = None
 
     market_value: Optional[float] = None
@@ -1127,6 +1135,61 @@ class GatewayEvidencePackage:
         total += len(self.trades)
 
         return total
+
+    def evidence_by_type(self) -> Dict[str, List[Any]]:
+        """
+        Project the package into the complete canonical Gateway
+        evidence-category vocabulary.
+
+        Structural projection only: no provider I/O, normalization,
+        validation, calculation, deduplication, or publication.
+        """
+        return {
+            "gateways": (
+                [self.gateway]
+                if self.gateway is not None
+                else []
+            ),
+            "sessions": (
+                [self.session]
+                if self.session is not None
+                else []
+            ),
+            "authentications": (
+                [self.authentication]
+                if self.authentication is not None
+                else []
+            ),
+            "endpoints": (
+                [self.endpoint]
+                if self.endpoint is not None
+                else []
+            ),
+            "connections": (
+                [self.connection]
+                if self.connection is not None
+                else []
+            ),
+            "accounts": (
+                [self.account]
+                if self.account is not None
+                else []
+            ),
+            "instruments": list(self.instruments),
+            "market_data": list(self.market_data),
+            "quotes": list(self.quotes),
+            "orders": list(self.orders),
+            "executions": list(self.executions),
+            "positions": list(self.positions),
+            "trades": list(self.trades),
+        }
+
+    def evidence_counts(self) -> Dict[str, int]:
+        """Return deterministic counts for every canonical Gateway category."""
+        return {
+            key: len(values)
+            for key, values in self.evidence_by_type().items()
+        }
 
 
 # ============================================================================

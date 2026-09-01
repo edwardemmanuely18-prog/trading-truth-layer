@@ -3,83 +3,172 @@
     ProviderFormDefinition,
     ProviderFormProps,
 } from "./types";
-import { getDesktopProviderFormDefinition } from "./desktop_engine/DesktopEngineProviderForm";
+
+import {
+    getDesktopProviderFormDefinition,
+} from "./desktop_engine/DesktopEngineProviderForm";
+
+import {
+    getGatewayProviderFormDefinition,
+} from "./gateway/GatewayEngineProviderForm";
+
+
+// ============================================================================
+// Provider Key Normalization
+// ============================================================================
 
 export function normalizeProviderKey(
     provider: string,
 ): string {
     return provider
         .trim()
-        .toLowerCase();
+        .toLowerCase()
+        .replace(/[-_]+/g, " ")
+        .replace(/\s+/g, " ");
 }
+
+
+// ============================================================================
+// Canonical Provider Ownership
+// ============================================================================
+
+const DESKTOP_PROVIDERS = new Set([
+    "metatrader 5",
+    "mt5",
+
+    "metatrader 4",
+    "mt4",
+
+    "ctrader",
+    "c trader",
+
+    "ninjatrader",
+
+    "tradestation",
+
+    "sierra chart",
+
+    "quantower",
+
+    "multicharts",
+    "multi charts",
+
+    "motivewave",
+
+    "trading technologies",
+    "tt",
+
+    "interactive brokers desktop",
+    "ibkr desktop",
+]);
+
+const GATEWAY_PROVIDERS = new Set([
+    "fix",
+
+    "interactive brokers",
+    "ibkr",
+    "interactive brokers gateway",
+    "ibkr gateway",
+
+    "tws",
+    "trader workstation",
+    "trader workstation (tws)",
+
+    "rest",
+    "rest api",
+
+    "websocket",
+    "websocket api",
+
+    "grpc",
+    "grpc services",
+
+    "openapi",
+    "openapi services",
+]);
+
+
+// ============================================================================
+// Provider Engine Resolution
+// ============================================================================
 
 export function getProviderEngine(
     provider: string,
 ): ProviderEngine {
-    const key = normalizeProviderKey(provider);
+    const key = normalizeProviderKey(
+        provider,
+    );
 
-    // Current active provider catalogue places the registered providers
-    // below under the Desktop Trading Engine.
-    const desktopProviders = new Set([
-        "metatrader 5",
-        "mt5",
-        "metatrader 4",
-        "mt4",
-        "interactive brokers",
-        "ibkr",
-        "ctrader",
-        "ninjatrader",
-        "tradestation",
-        "sierra chart",
-        "quantower",
-        "multicharts",
-        "motivewave",
-        "trading technologies",
-        "tt",
-    ]);
-
-    if (desktopProviders.has(key)) {
+    if (
+        DESKTOP_PROVIDERS.has(key)
+    ) {
         return "desktop_engine";
     }
 
-    // No Gateway or Financial providers are currently registered.
+    if (
+        GATEWAY_PROVIDERS.has(key)
+    ) {
+        return "gateway";
+    }
+
+    /*
+     * Unknown providers are intentionally kept on Desktop Engine for
+     * backward compatibility with the existing Desktop provider workflow.
+     *
+     * Gateway is never selected implicitly for an unknown provider.
+     */
     return "desktop_engine";
 }
 
+
+// ============================================================================
+// Provider Form Definition
+// ============================================================================
+
 export function getProviderFormDefinition(
     provider: string,
-    engine: ProviderEngine = getProviderEngine(provider),
+    engine: ProviderEngine = getProviderEngine(
+        provider,
+    ),
 ): ProviderFormDefinition {
+
     switch (engine) {
+
         case "desktop_engine":
-            return getDesktopProviderFormDefinition(provider);
+            return getDesktopProviderFormDefinition(
+                provider,
+            );
 
         case "gateway":
-            return {
+            return getGatewayProviderFormDefinition(
                 provider,
-                engine,
-                title: `${provider} Gateway Configuration`,
-                description:
-                    "No provider-specific Gateway form is registered yet.",
-                fields: [],
-            };
+            );
 
         case "financial":
             return {
                 provider,
                 engine,
-                title: `${provider} Financial Configuration`,
+                title:
+                    `${provider} Financial Configuration`,
                 description:
-                    "No provider-specific Financial form is registered yet.",
+                    "No provider-specific Financial Engine form is registered yet.",
                 fields: [],
             };
     }
 }
 
+
+// ============================================================================
+// Initial Form Values
+// ============================================================================
+
 export function getInitialProviderFormValues(
     provider: string,
-    engine: ProviderEngine = getProviderEngine(provider),
+    engine: ProviderEngine = getProviderEngine(
+        provider,
+    ),
 ): Record<string, string> {
+
     const definition =
         getProviderFormDefinition(
             provider,
@@ -96,18 +185,34 @@ export function getInitialProviderFormValues(
     );
 }
 
+
+// ============================================================================
+// Provider Configuration Validation
+// ============================================================================
+
 export function validateProviderConfiguration(
     provider: string,
     values: Record<string, string>,
-    engine: ProviderEngine = getProviderEngine(provider),
+    engine: ProviderEngine = getProviderEngine(
+        provider,
+    ),
 ): string | null {
+
     const definition =
         getProviderFormDefinition(
             provider,
             engine,
         );
 
-    for (const field of definition.fields) {
+    // ------------------------------------------------------------------------
+    // Required fields
+    // ------------------------------------------------------------------------
+
+    for (
+        const field
+        of definition.fields
+    ) {
+
         if (
             field.required &&
             !(values[field.name] ?? "").trim()
@@ -116,26 +221,47 @@ export function validateProviderConfiguration(
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Desktop-specific validation
+    // ------------------------------------------------------------------------
+
     if (
+        engine === "desktop_engine" &&
         normalizeProviderKey(provider) ===
-        normalizeProviderKey("MotiveWave")
+            normalizeProviderKey("MotiveWave")
     ) {
+
         const connectionMode =
-            (values["connection_mode"] ?? "")
+            (
+                values[
+                    "connection_mode"
+                ] ?? ""
+            )
                 .trim()
                 .toLowerCase();
 
         if (
             connectionMode === "local" &&
-            !(values["bridge_endpoint"] ?? "").trim()
+            !(
+                values[
+                    "bridge_endpoint"
+                ] ?? ""
+            ).trim()
         ) {
-            return "Bridge Endpoint is required for Local Desktop Bridge mode.";
+            return (
+                "Bridge Endpoint is required for Local Desktop Bridge mode."
+            );
         }
     }
 
     return null;
 }
 
-// Keep ProviderFormProps imported in this module so future registrars can
-// extend this contract without changing the shared page.
-export type { ProviderFormProps };
+
+// ============================================================================
+// Shared Provider Form Contract
+// ============================================================================
+
+export type {
+    ProviderFormProps,
+};

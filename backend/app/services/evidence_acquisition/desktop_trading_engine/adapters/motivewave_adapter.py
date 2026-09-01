@@ -353,8 +353,52 @@ class MotiveWaveAdapter(BaseDesktopAdapter):
         )()
 
     def _build_account(self):
+        """
+        Build the canonical MotiveWave account evidence.
 
-        return self.bridge.account()
+        MotiveWave's active public OrderContext does not expose a canonical
+        native account-id accessor, so ``bridge.account()`` may legitimately
+        return ``account_id=None`` even when TTL was configured for a specific
+        account. In that case, use the configured connection account as a
+        *configured identity fallback* so the shared synchronization layer can
+        associate the evidence with the intended provider account.
+
+        This does not claim that MotiveWave observed the account id natively;
+        native evidence remains authoritative whenever available.
+        """
+        account = self.bridge.account()
+
+        if account is None:
+            account = {}
+        elif not isinstance(account, dict):
+            # Keep provider-native objects intact where possible, but the
+            # canonical acquisition contract is mapping-oriented.
+            return account
+
+        account = dict(account)
+
+        native_account_id = (
+            account.get("account_id")
+            or account.get("broker_account_id")
+        )
+
+        if not native_account_id and self.requested_account_id:
+            account["broker_account_id"] = self.requested_account_id
+            account["account_identity_source"] = "connection_context"
+            account["account_identity_confidence"] = "configured"
+
+        elif native_account_id:
+            account["broker_account_id"] = str(native_account_id)
+            account.setdefault(
+                "account_identity_source",
+                "MotiveWave",
+            )
+            account.setdefault(
+                "account_identity_confidence",
+                "observed",
+            )
+
+        return account
 
     # ------------------------------------------------------------------
     # Financial Builders
@@ -397,8 +441,94 @@ class MotiveWaveAdapter(BaseDesktopAdapter):
         return self.bridge.trades()
 
     def _build_positions(self):
+        """
+        Build canonical position acquisition records from MotiveWave-native
+        account positions.
 
-        return self.bridge.positions()
+        MotiveWave's public position payload does not expose a native lifecycle
+        timestamp. When the live position is observable, use the acquisition
+        timestamp as the semantic observation timestamp rather than fabricating
+        an open/close time.
+        """
+
+        positions = self.bridge.positions() or []
+
+        from datetime import UTC, datetime
+
+        observed_at = datetime.now(UTC)
+
+        normalized = []
+
+        for position in positions:
+            if not isinstance(position, dict):
+                normalized.append(position)
+                continue
+
+            record = dict(position)
+
+            quantity = record.get("quantity")
+            if quantity is None:
+                quantity = record.get("account_position")
+
+            status = record.get("position_status")
+
+            if status is None:
+                try:
+                    quantity_value = float(quantity or 0.0)
+                except (TypeError, ValueError):
+                    quantity_value = 0.0
+
+                status = (
+                    "OPEN"
+                    if quantity_value != 0.0
+                    else "UNKNOWN"
+                )
+
+            record["position_status"] = status
+
+            #
+            # MotiveWave does not currently expose a native position lifecycle
+            # timestamp through this bridge surface. Preserve that limitation.
+            # Use observation time only as the canonical semantic event timestamp.
+            #
+            record.setdefault("created_at", observed_at)
+            record.setdefault("updated_at", observed_at)
+
+            #
+            # Canonical translator aliases.
+            #
+            if record.get("volume") is None:
+                record["volume"] = quantity
+
+            if record.get("open_price") is None:
+                record["open_price"] = record.get(
+                    "average_entry_price"
+                )
+
+            if record.get("current_price") is None:
+                symbol = record.get("symbol")
+
+                #
+                # Prefer the live price for the same evidenced symbol.
+                #
+                if symbol:
+                    try:
+                        for price in self.bridge.prices() or []:
+                            if (
+                                isinstance(price, dict)
+                                and price.get("symbol") == symbol
+                            ):
+                                record["current_price"] = (
+                                    price.get("last")
+                                    or price.get("midpoint")
+                                )
+                                break
+                    except Exception:
+                        pass
+
+            normalized.append(record)
+
+        return normalized
 
     # ------------------------------------------------------------------
     # History Builders

@@ -141,6 +141,8 @@ class _CTraderOpenApiClient:
         self._spot_cache: dict[int, dict[str, Any]] = {}
         self._spot_symbols_by_id: dict[int, str] = {}
         self._spot_lock = threading.RLock()
+        self._position_unrealized_pnl: dict[int, dict[str, float | None]] = {}
+        self._position_pnl_lock = threading.RLock()
         self._version = self._sdk_version()
 
     @staticmethod
@@ -749,42 +751,172 @@ class _CTraderOpenApiClient:
             "unrealized_pnl": unrealized,
         }
 
-    def _unrealized_pnl_total(self) -> float | None:
+    def _unrealized_pnl_snapshot(
+        self,
+    ) -> tuple[
+        dict[int, dict[str, float | None]],
+        float | None,
+    ]:
+        """
+        Acquire the current cTrader unrealized-P&L snapshot once.
+
+        Returns:
+            (
+                {
+                    position_id: {
+                        "gross": ...,
+                        "net": ...,
+                    },
+                    ...
+                },
+                account_total_net_unrealized_pnl,
+            )
+
+        The native cTrader response is authoritative for the
+        per-position gross/net unrealized values.
+        """
+
         try:
             from ctrader_open_api.messages.OpenApiMessages_pb2 import (
                 ProtoOAGetPositionUnrealizedPnLReq,
             )
         except ImportError:
-            return None
+            return {}, None
 
         request = ProtoOAGetPositionUnrealizedPnLReq()
-        request.ctidTraderAccountId = int(self._selected_account["account_id"])
+        request.ctidTraderAccountId = int(
+            self._selected_account["account_id"]
+        )
+
         response = self._send(request)
-        money_digits = getattr(response, "moneyDigits", 0)
+
+        money_digits = getattr(
+            response,
+            "moneyDigits",
+            0,
+        )
+
+        by_position: dict[
+            int,
+            dict[str, float | None],
+        ] = {}
 
         total = 0.0
         seen = False
-        for item in getattr(response, "positionUnrealizedPnL", []):
-            value = getattr(item, "netUnrealizedPnL", None)
-            if value is None:
-                value = getattr(item, "grossUnrealizedPnL", None)
-            scaled = self._scale_money(value, money_digits)
-            if scaled is not None:
-                total += scaled
+
+        for item in getattr(
+            response,
+            "positionUnrealizedPnL",
+            [],
+        ):
+            position_id = getattr(
+                item,
+                "positionId",
+                None,
+            )
+
+            if position_id is None:
+                continue
+
+            gross_raw = getattr(
+                item,
+                "grossUnrealizedPnL",
+                None,
+            )
+
+            net_raw = getattr(
+                item,
+                "netUnrealizedPnL",
+                None,
+            )
+
+            gross = self._scale_money(
+                gross_raw,
+                money_digits,
+            )
+
+            net = self._scale_money(
+                net_raw,
+                money_digits,
+            )
+
+            by_position[int(position_id)] = {
+                "gross": gross,
+                "net": net,
+            }
+
+            # Account financials use the provider's native net
+            # unrealized P&L when available, otherwise gross.
+            aggregate = (
+                net
+                if net is not None
+                else gross
+            )
+
+            if aggregate is not None:
+                total += aggregate
                 seen = True
 
-        return total if seen else 0.0
+        with self._position_pnl_lock:
+            self._position_unrealized_pnl = dict(
+                by_position
+            )
 
-    def symbols(self) -> list[dict[str, Any]]:
-        request = self.ProtoOASymbolsListReq()
-        request.ctidTraderAccountId = int(self._selected_account["account_id"])
-        request.includeArchivedSymbols = False
-        response = self._send(request)
+        return (
+            by_position,
+            total if seen else 0.0,
+        )
+
+    def _unrealized_pnl_total(self) -> float | None:
+        """
+        Return the current account-level net unrealized P&L.
+
+        A fresh native snapshot is acquired when this method is called.
+        The same snapshot is retained so positions() can reuse the
+        per-position values without issuing a second API request.
+        """
+        _, total = self._unrealized_pnl_snapshot()
+        return total
+
+    def symbols(
+        self,
+        symbol_ids: list[int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Return cTrader symbol metadata.
+
+        A full catalog request refreshes the local symbol-name cache. Scoped
+        requests use the native symbol-by-id endpoint so unrelated symbols are
+        not emitted downstream.
+        """
+        if symbol_ids is not None:
+            requested_ids = sorted({
+                int(value)
+                for value in symbol_ids
+                if value is not None
+            })
+            if not requested_ids:
+                return []
+            raw_symbols = self._full_symbols(requested_ids)
+        else:
+            request = self.ProtoOASymbolsListReq()
+            request.ctidTraderAccountId = int(
+                self._selected_account["account_id"]
+            )
+            request.includeArchivedSymbols = False
+            response = self._send(request)
+            raw_symbols = list(
+                getattr(response, "symbol", [])
+            )
 
         result = []
-        for symbol in getattr(response, "symbol", []):
+        for symbol in raw_symbols:
             symbol_id = getattr(symbol, "symbolId", None)
             symbol_name = getattr(symbol, "symbolName", None)
+
+            if symbol_id is not None and symbol_name:
+                self._spot_symbols_by_id[int(symbol_id)] = str(symbol_name)
+
             result.append(
                 {
                     "symbol_id": symbol_id,
@@ -797,79 +929,166 @@ class _CTraderOpenApiClient:
                     "enabled": getattr(symbol, "enabled", None),
                 }
             )
+
         return result
 
     def _full_symbols(self, symbol_ids: list[int]) -> list[Any]:
         if not symbol_ids:
             return []
 
-        request = self.ProtoOASymbolByIdReq()
-        request.ctidTraderAccountId = int(self._selected_account["account_id"])
-        request.symbolId.extend(int(item) for item in symbol_ids)
+        normalized_ids = sorted({
+            int(item)
+            for item in symbol_ids
+            if item is not None
+        })
 
+        if not normalized_ids:
+            return []
+
+        # cTrader's SymbolById response may return only partial symbol
+        # objects on some accounts/markets. The full symbol catalog is
+        # used only as an internal metadata lookup so canonical evidence
+        # remains scoped to the observed symbol IDs.
         try:
+            request = self.ProtoOASymbolByIdReq()
+            request.ctidTraderAccountId = int(
+                self._selected_account["account_id"]
+            )
+            request.symbolId.extend(normalized_ids)
+
             response = self._send(request)
-            return list(getattr(response, "symbol", []))
+            scoped = list(getattr(response, "symbol", []))
+
+            by_id = {
+                int(getattr(item, "symbolId", 0) or 0): item
+                for item in scoped
+                if getattr(item, "symbolId", None) is not None
+            }
+
+            missing_ids = [
+                symbol_id
+                for symbol_id in normalized_ids
+                if not getattr(by_id.get(symbol_id), "symbolName", None)
+            ]
+
+            if not missing_ids:
+                return scoped
+
+            # Fall back to the full catalog only for unresolved observed IDs.
+            catalog_request = self.ProtoOASymbolsListReq()
+            catalog_request.ctidTraderAccountId = int(
+                self._selected_account["account_id"]
+            )
+            catalog_request.includeArchivedSymbols = False
+
+            catalog_response = self._send(catalog_request)
+            catalog = list(
+                getattr(catalog_response, "symbol", [])
+            )
+
+            catalog_by_id = {
+                int(getattr(item, "symbolId", 0) or 0): item
+                for item in catalog
+                if getattr(item, "symbolId", None) is not None
+            }
+
+            resolved = []
+
+            for symbol_id in normalized_ids:
+                item = by_id.get(symbol_id)
+
+                if item is not None and getattr(
+                    item,
+                    "symbolName",
+                    None,
+                ):
+                    resolved.append(item)
+                    continue
+
+                catalog_item = catalog_by_id.get(symbol_id)
+                if catalog_item is not None:
+                    resolved.append(catalog_item)
+
+            return resolved
+
         except Exception:
             return []
 
-    def prices(self) -> list[dict[str, Any]]:
-        symbols = self.symbols()
-        symbol_ids = [
+    def prices(
+        self,
+        symbol_ids: list[int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Acquire spot prices only for the observed symbol scope.
+        """
+        symbols = self.symbols(symbol_ids)
+        if not symbols:
+            return []
+
+        scoped_ids = [
             int(item["symbol_id"])
             for item in symbols
             if item.get("symbol_id") is not None
         ]
+        if not scoped_ids:
+            return []
 
-        # The Open API delivers live quote data through ProtoOASpotEvent.
-        # Subscribe, allow the initial events to arrive, then unsubscribe.
-        if symbol_ids:
-            request = self.ProtoOASubscribeSpotsReq()
-            request.ctidTraderAccountId = int(self._selected_account["account_id"])
-            request.symbolId.extend(symbol_ids)
-            request.subscribeToSpotTimestamp = True
+        scoped_names = {
+            int(item["symbol_id"]): str(
+                item.get("name") or item["symbol_id"]
+            )
+            for item in symbols
+            if item.get("symbol_id") is not None
+        }
 
-            self._spot_symbols_by_id = {
-                int(item["symbol_id"]): str(item.get("name") or item["symbol_id"])
-                for item in symbols
-                if item.get("symbol_id") is not None
-            }
+        request = self.ProtoOASubscribeSpotsReq()
+        request.ctidTraderAccountId = int(
+            self._selected_account["account_id"]
+        )
+        request.symbolId.extend(scoped_ids)
+        request.subscribeToSpotTimestamp = True
 
-            self._send(request)
-            deadline = time.monotonic() + min(self.timeout, 5.0)
-            while time.monotonic() < deadline:
-                with self._spot_lock:
-                    if len(self._spot_cache) >= len(symbol_ids):
-                        break
-                time.sleep(0.05)
+        self._send(request)
 
-            try:
-                unsubscribe = self.ProtoOAUnsubscribeSpotsReq()
-                unsubscribe.ctidTraderAccountId = int(
-                    self._selected_account["account_id"]
+        deadline = time.monotonic() + min(max(self.timeout, 0.5), 2.0)
+        while time.monotonic() < deadline:
+            with self._spot_lock:
+                available = sum(
+                    1
+                    for symbol_id in scoped_ids
+                    if symbol_id in self._spot_cache
                 )
-                unsubscribe.symbolId.extend(symbol_ids)
-                self._send(unsubscribe, timeout=min(self.timeout, 10.0))
-            except Exception:
-                pass
+            if available >= len(scoped_ids):
+                break
+            time.sleep(0.05)
 
-        result = []
+        try:
+            unsubscribe = self.ProtoOAUnsubscribeSpotsReq()
+            unsubscribe.ctidTraderAccountId = int(
+                self._selected_account["account_id"]
+            )
+            unsubscribe.symbolId.extend(scoped_ids)
+            self._send(
+                unsubscribe,
+                timeout=min(self.timeout, 10.0),
+            )
+        except Exception:
+            pass
+
         with self._spot_lock:
             cache = dict(self._spot_cache)
 
-        for symbol_id, symbol_name in self._spot_symbols_by_id.items():
-            spot = cache.get(symbol_id)
-            if not spot:
-                continue
-            result.append(
-                {
-                    "name": symbol_name,
-                    "time": spot.get("time"),
-                    "bid": spot.get("bid"),
-                    "ask": spot.get("ask"),
-                }
-            )
-        return result
+        return [
+            {
+                "symbol_id": symbol_id,
+                "name": scoped_names.get(symbol_id, str(symbol_id)),
+                "time": cache[symbol_id].get("time"),
+                "bid": cache[symbol_id].get("bid"),
+                "ask": cache[symbol_id].get("ask"),
+            }
+            for symbol_id in scoped_ids
+            if symbol_id in cache
+        ]
 
     @staticmethod
     def _enum_name(model: Any, field_name: str) -> Any:
@@ -903,6 +1122,16 @@ class _CTraderOpenApiClient:
                     "side": getattr(trade_data, "tradeSide", None),
                     "status": getattr(order, "orderStatus", None),
                     "time_in_force": getattr(order, "timeInForce", None),
+                    "symbol_id": getattr(
+                        trade_data,
+                        "symbolId",
+                        None,
+                    ),
+                    "symbol_id": getattr(
+                        trade_data,
+                        "symbolId",
+                        None,
+                    ),
                     "symbol": self._symbol_name(
                         getattr(trade_data, "symbolId", None)
                     ),
@@ -930,16 +1159,60 @@ class _CTraderOpenApiClient:
 
     def positions(self) -> list[dict[str, Any]]:
         positions, _ = self._reconcile()
+
+        with self._position_pnl_lock:
+            pnl_by_position_id = dict(
+                self._position_unrealized_pnl
+            )
+
         result = []
         for position in positions:
             trade_data = getattr(position, "tradeData", None)
+
+            position_id = getattr(
+                position,
+                "positionId",
+                None,
+            )
+
+            position_pnl = (
+                pnl_by_position_id.get(
+                    int(position_id)
+                )
+                if position_id is not None
+                else None
+            )
+
+            gross_unrealized = (
+                position_pnl.get("gross")
+                if position_pnl is not None
+                else None
+            )
+
+            net_unrealized = (
+                position_pnl.get("net")
+                if position_pnl is not None
+                else None
+            )
+
             result.append(
                 {
                     "position_id": getattr(position, "positionId", None),
                     "broker_position_id": getattr(position, "positionId", None),
                     "trade_id": None,
-                    "side": getattr(trade_data, "tradeSide", None),
+                    "side": (
+                        "BUY"
+                        if getattr(trade_data, "tradeSide", None) == 1
+                        else "SELL"
+                        if getattr(trade_data, "tradeSide", None) == 2
+                        else None
+                    ),
                     "position_status": "OPEN",
+                    "symbol_id": getattr(
+                        trade_data,
+                        "symbolId",
+                        None,
+                    ),
                     "symbol": self._symbol_name(
                         getattr(trade_data, "symbolId", None)
                     ),
@@ -951,10 +1224,10 @@ class _CTraderOpenApiClient:
                     "average_price": getattr(position, "price", None),
                     "stop_loss": getattr(position, "stopLoss", None),
                     "take_profit": getattr(position, "takeProfit", None),
-                    "unrealized_pnl": None,
+                    "unrealized_pnl": net_unrealized,
                     "realized_pnl": None,
-                    "gross_pnl": None,
-                    "net_pnl": None,
+                    "gross_pnl": gross_unrealized,
+                    "net_pnl": net_unrealized,
                     "margin_used": None,
                     "exposure": None,
                     "overnight_swap": None,
@@ -991,51 +1264,181 @@ class _CTraderOpenApiClient:
         request.maxRows = 1000
 
         response = self._send(request)
-        money_digits = getattr(response, "moneyDigits", 0)
         result = []
 
         for deal in getattr(response, "deal", []):
+            close_detail = getattr(
+                deal,
+                "closePositionDetail",
+                None,
+            )
+
+            money_digits = getattr(
+                deal,
+                "moneyDigits",
+                None,
+            )
+
+            if money_digits is None:
+                close_detail = getattr(
+                    deal,
+                    "closePositionDetail",
+                    None,
+                )
+
+                money_digits = getattr(
+                    close_detail,
+                    "moneyDigits",
+                    None,
+                )
+
+            if money_digits is None:
+                money_digits = 0
+
+            gross_profit_raw = (
+                getattr(close_detail, "grossProfit", None)
+                if close_detail is not None
+                else None
+            )
+
+            swap_raw = (
+                getattr(close_detail, "swap", None)
+                if close_detail is not None
+                else None
+            )
+
+            commission_raw = (
+                getattr(close_detail, "commission", None)
+                if close_detail is not None
+                else None
+            )
+
+            conversion_fee_raw = (
+                getattr(close_detail, "pnlConversionFee", None)
+                if close_detail is not None
+                else None
+            )
+
+            deal_commission_raw = getattr(
+                deal,
+                "commission",
+                None,
+            )
+
             result.append(
                 {
-                    "deal_id": getattr(deal, "dealId", None),
-                    "execution_id": getattr(deal, "dealId", None),
-                    "order_id": getattr(deal, "orderId", None),
-                    "deal_type": getattr(deal, "executionType", None),
-                    "side": getattr(deal, "tradeSide", None),
+                    "deal_id": (
+                        str(getattr(deal, "dealId", None))
+                        if getattr(deal, "dealId", None) is not None
+                        else None
+                    ),
+
+                    # cTrader exposes Deal as the provider's execution/fill
+                    # transaction surface. It does not expose a distinct
+                    # canonical Execution entity in this adapter.
+                    #
+                    # Do not duplicate dealId into execution_id.
+                    "execution_id": None,
+
+                    "order_id": (
+                        str(getattr(deal, "orderId", None))
+                        if getattr(deal, "orderId", None) is not None
+                        else None
+                    ),
+
+                    "position_id": (
+                        str(getattr(deal, "positionId", None))
+                        if getattr(deal, "positionId", None) is not None
+                        else None
+                    ),
+
+                    "deal_type": getattr(
+                        deal,
+                        "executionType",
+                        None,
+                    ),
+
+                    "side": (
+                        "BUY"
+                        if getattr(deal, "tradeSide", None) == 1
+                        else "SELL"
+                        if getattr(deal, "tradeSide", None) == 2
+                        else None
+                    ),
+
+                    "symbol_id": getattr(
+                        deal,
+                        "symbolId",
+                        None,
+                    ),
+
                     "symbol": self._symbol_name(
-                        getattr(deal, "symbolId", None)
+                        getattr(
+                            deal,
+                            "symbolId",
+                            None,
+                        )
                     ),
+
                     "volume": self._scale_volume(
-                        getattr(deal, "filledVolume", None)
-                        or getattr(deal, "volume", None)
+                        getattr(
+                            deal,
+                            "filledVolume",
+                            None,
+                        )
+                        or getattr(
+                            deal,
+                            "volume",
+                            None,
+                        )
                     ),
-                    "price": getattr(deal, "executionPrice", None),
+
+                    "price": (
+                        float(getattr(deal, "executionPrice", None))
+                        if getattr(deal, "executionPrice", None) is not None
+                        else None
+                    ),
+
                     "profit": self._scale_money(
-                        getattr(deal, "grossProfit", None),
+                        gross_profit_raw,
                         money_digits,
                     ),
+
                     "realized_pnl": self._scale_money(
-                        getattr(deal, "netProfit", None)
-                        if getattr(deal, "netProfit", None) is not None
-                        else getattr(deal, "grossProfit", None),
+                        gross_profit_raw,
                         money_digits,
                     ),
+
                     "commission": self._scale_money(
-                        getattr(deal, "commission", None),
+                        commission_raw
+                        if commission_raw is not None
+                        else deal_commission_raw,
                         money_digits,
                     ),
+
                     "swap": self._scale_money(
-                        getattr(deal, "swap", None),
+                        swap_raw,
                         money_digits,
                     ),
+
                     "fee": self._scale_money(
-                        getattr(deal, "fee", None),
+                        conversion_fee_raw,
                         money_digits,
                     ),
+
                     "deal_time": self._ms_datetime(
-                        getattr(deal, "executionTimestamp", None)
-                        or getattr(deal, "createTimestamp", None)
+                        getattr(
+                            deal,
+                            "executionTimestamp",
+                            None,
+                        )
+                        or getattr(
+                            deal,
+                            "createTimestamp",
+                            None,
+                        )
                     ),
+
                     "external_reference": getattr(
                         deal,
                         "label",
@@ -1088,14 +1491,33 @@ class _CTraderOpenApiClient:
             return cached
 
         try:
-            for item in self.symbols():
-                if item.get("symbol_id") == symbol_id:
-                    name = item.get("name")
-                    if name:
-                        self._spot_symbols_by_id[symbol_id] = name
-                        return str(name)
+            scoped = self._full_symbols([symbol_id])
+
+            for item in scoped:
+                candidate_id = int(
+                    getattr(item, "symbolId", 0) or 0
+                )
+
+                if candidate_id != symbol_id:
+                    continue
+
+                name = getattr(
+                    item,
+                    "symbolName",
+                    None,
+                )
+
+                if name:
+                    normalized = str(name).strip()
+
+                    self._spot_symbols_by_id[
+                        symbol_id
+                    ] = normalized
+
+                    return normalized
+
         except Exception:
-            return None
+            pass
 
         return None
 
@@ -1577,8 +1999,12 @@ class CTraderAdapter(BaseDesktopAdapter):
     # Market Builders
     # ------------------------------------------------------------------
 
-    def _build_symbols(self):
-        values = self.client.symbols()
+    def _build_symbols(
+        self,
+        *,
+        symbol_ids: list[int] | None = None,
+    ):
+        values = self.client.symbols(symbol_ids)
 
         normalized = []
 
@@ -1593,6 +2019,12 @@ class CTraderAdapter(BaseDesktopAdapter):
 
             normalized.append(
                 {
+                    "symbol_id": self._get(
+                        value,
+                        "symbol_id",
+                        "symbolId",
+                    ),
+
                     "name": symbol_name,
 
                     "description": self._string(
@@ -1680,8 +2112,12 @@ class CTraderAdapter(BaseDesktopAdapter):
 
         return normalized
 
-    def _build_prices(self):
-        values = self.client.prices()
+    def _build_prices(
+        self,
+        *,
+        symbol_ids: list[int] | None = None,
+    ):
+        values = self.client.prices(symbol_ids)
 
         normalized = []
 
@@ -1699,6 +2135,12 @@ class CTraderAdapter(BaseDesktopAdapter):
 
             normalized.append(
                 {
+                    "symbol_id": self._get(
+                        value,
+                        "symbol_id",
+                        "symbolId",
+                    ),
+
                     "name": symbol_name,
 
                     "time": self._datetime(
@@ -2011,6 +2453,18 @@ class CTraderAdapter(BaseDesktopAdapter):
                         "order",
                     ),
 
+                    "position_id": self._identifier(
+                        value,
+                        "position_id",
+                        "positionId",
+                    ),
+
+                    "symbol_id": self._get(
+                        value,
+                        "symbol_id",
+                        "symbolId",
+                    ),
+
                     "deal_type": self._string(
                         value,
                         "deal_type",
@@ -2296,6 +2750,12 @@ class CTraderAdapter(BaseDesktopAdapter):
                         "position_status",
                         "status",
                         "state",
+                    ),
+
+                    "symbol_id": self._get(
+                        value,
+                        "symbol_id",
+                        "symbolId",
                     ),
 
                     "symbol": self._string(
@@ -2632,6 +3092,8 @@ class CTraderAdapter(BaseDesktopAdapter):
         the canonical Desktop Trading Engine acquisition contract.
         """
 
+        acquisition_started = time.perf_counter()
+
         terminal = self._build_terminal()
 
         user = self._build_user()
@@ -2644,23 +3106,65 @@ class CTraderAdapter(BaseDesktopAdapter):
 
         financial = self._build_financial()
 
-        symbols = self._build_symbols()
-
-        prices = self._build_prices()
-
         orders = self._build_orders()
-
         executions = self._build_executions()
-
         deals = self._build_deals()
-
         trades = self._build_trades()
-
         positions = self._build_positions()
-
         history = self._build_history()
-
         activity = self._build_activity()
+
+        observed_symbol_ids = {
+            int(item["symbol_id"])
+            for collection in (orders, deals, positions)
+            for item in (collection or [])
+            if item.get("symbol_id") is not None
+        }
+
+        market_symbol_ids = sorted(observed_symbol_ids)
+
+        symbol_started = time.perf_counter()
+        symbols = self._build_symbols(
+            symbol_ids=market_symbol_ids
+        )
+        symbol_seconds = time.perf_counter() - symbol_started
+
+        price_started = time.perf_counter()
+        prices = self._build_prices(
+            symbol_ids=market_symbol_ids
+        )
+        price_seconds = time.perf_counter() - price_started
+
+        price_by_symbol_id = {
+            int(item["symbol_id"]): item
+            for item in prices
+            if item.get("symbol_id") is not None
+        }
+
+        for position in positions:
+            symbol_id = position.get("symbol_id")
+
+            if symbol_id is None:
+                continue
+
+            current_price = price_by_symbol_id.get(
+                int(symbol_id)
+            )
+
+            if current_price is None:
+                continue
+
+            bid = current_price.get("bid")
+            ask = current_price.get("ask")
+
+            if bid is not None and ask is not None:
+                position["current_price"] = (
+                    float(bid) + float(ask)
+                ) / 2.0
+            elif bid is not None:
+                position["current_price"] = float(bid)
+            elif ask is not None:
+                position["current_price"] = float(ask)
 
         payload = {
 
@@ -2725,6 +3229,22 @@ class CTraderAdapter(BaseDesktopAdapter):
             "activity": activity,
         }
 
-        return desktop_evidence_normalizer.normalize(
+        normalized = desktop_evidence_normalizer.normalize(
             payload,
         )
+
+        print(
+            "CTRADER_ACQUIRE_TIMING "
+            f"total={time.perf_counter() - acquisition_started:.3f}s "
+            f"market_symbols={len(market_symbol_ids)} "
+            f"symbols={len(symbols)} "
+            f"prices={len(prices)} "
+            f"orders={len(orders)} "
+            f"executions={len(executions)} "
+            f"deals={len(deals)} "
+            f"positions={len(positions)} "
+            f"symbol_fetch={symbol_seconds:.3f}s "
+            f"price_fetch={price_seconds:.3f}s"
+        )
+
+        return normalized

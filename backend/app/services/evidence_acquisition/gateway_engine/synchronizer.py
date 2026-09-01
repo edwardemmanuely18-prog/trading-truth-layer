@@ -3,10 +3,12 @@ Trading Truth Layer (TTL)
 
 Gateway Engine
 
-Synchronizer
+Canonical provider-neutral synchronization pipeline:
 
-Institutional synchronization pipeline responsible for acquiring,
-translating and assembling canonical Gateway evidence.
+    acquire -> normalize -> translate -> assemble
+
+Provider-specific acquisition stays inside adapters and optional bridges.
+Evidence Registry publication stays outside this module.
 """
 
 from __future__ import annotations
@@ -15,49 +17,176 @@ from abc import ABC
 from datetime import datetime
 from typing import Any
 from typing import Dict
+from typing import Iterable
 from typing import List
+from typing import Mapping
 from typing import Optional
 
+from uuid import uuid4
+
 from .models import (
-    GatewayEvidencePackage,
-    SynchronizationStatistics,
-    SynchronizationSummary,
-)
-from .models import (
-    GatewayEvidence,
-    SessionEvidence,
-    AuthenticationEvidence,
-    EndpointEvidence,
-    ConnectionEvidence,
     AccountEvidence,
+    AuthenticationEvidence,
+    ConnectionEvidence,
+    EndpointEvidence,
+    ExecutionEvidence,
+    GatewayEvidence,
+    GatewayEvidencePackage,
+    GatewayType,
     InstrumentEvidence,
     MarketDataEvidence,
-    QuoteEvidence,
     OrderEvidence,
-    ExecutionEvidence,
     PositionEvidence,
+    QuoteEvidence,
+    SessionEvidence,
+    SynchronizationStatistics,
+    SynchronizationSummary,
     TradeEvidence,
 )
-from .translators import (
-    GatewayTranslatorManager,
-)
-from .normalizer import (
-    GatewayNormalizationManager,
-)
+
+from .normalizer import GatewayNormalizationManager
+from .translators import GatewayTranslatorManager
 
 
-# ============================================================================
-# Synchronization Context
-# ============================================================================
+EVIDENCE_CLASS_MAP = {
+    "gateways": GatewayEvidence,
+    "sessions": SessionEvidence,
+    "authentications": AuthenticationEvidence,
+    "endpoints": EndpointEvidence,
+    "connections": ConnectionEvidence,
+    "accounts": AccountEvidence,
+    "instruments": InstrumentEvidence,
+    "market_data": MarketDataEvidence,
+    "quotes": QuoteEvidence,
+    "orders": OrderEvidence,
+    "executions": ExecutionEvidence,
+    "positions": PositionEvidence,
+    "trades": TradeEvidence,
+}
+
+EVIDENCE_CATEGORIES = tuple(
+    EVIDENCE_CLASS_MAP.keys()
+)
+
+# IBKR market-data permission/availability messages affect only the optional
+# market-data stage. They are retained as warnings and must not invalidate an
+# otherwise successful Gateway synchronization.
+NON_FATAL_ACQUISITION_ERROR_CODES = frozenset(
+    {
+        354,
+        10089,
+        10186,
+        10197,
+    }
+)
+
+ALIASES = {
+    "gateway": "gateways",
+    "gateways": "gateways",
+    "session": "sessions",
+    "sessions": "sessions",
+    "authentication": "authentications",
+    "auth": "authentications",
+    "authentications": "authentications",
+    "endpoint": "endpoints",
+    "endpoints": "endpoints",
+    "connection": "connections",
+    "connections": "connections",
+    "account": "accounts",
+    "accounts": "accounts",
+    "instrument": "instruments",
+    "instruments": "instruments",
+    "market_data": "market_data",
+    "marketdata": "market_data",
+    "quote": "quotes",
+    "quotes": "quotes",
+    "order": "orders",
+    "orders": "orders",
+    "execution": "executions",
+    "executions": "executions",
+    "position": "positions",
+    "positions": "positions",
+    "trade": "trades",
+    "trades": "trades",
+}
+
+
+def _canonical(value: Any) -> str:
+    raw = getattr(
+        value,
+        "value",
+        value,
+    )
+
+    key = (
+        str(raw)
+        .strip()
+        .lower()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+
+    return ALIASES.get(
+        key,
+        key,
+    )
+
+
+def _read(
+    obj: Any,
+    key: str,
+) -> Any:
+    if isinstance(
+        obj,
+        Mapping,
+    ):
+        return obj.get(
+            key
+        )
+
+    return getattr(
+        obj,
+        key,
+        None,
+    )
+
+
+def _collection(
+    value: Any,
+) -> list[Any]:
+    if value is None:
+        return []
+
+    if isinstance(
+        value,
+        list,
+    ):
+        return value
+
+    if isinstance(
+        value,
+        tuple,
+    ):
+        return list(value)
+
+    if isinstance(
+        value,
+        (str, bytes),
+    ):
+        return [value]
+
+    if isinstance(
+        value,
+        Iterable,
+    ):
+        return list(value)
+
+    return [value]
 
 
 class SynchronizationContext:
-    """
-    Runtime synchronization context.
-    """
 
     def __init__(self) -> None:
-
         self.started_at = datetime.utcnow()
 
         self.completed_at: Optional[
@@ -77,223 +206,445 @@ class SynchronizationContext:
         self.metadata: Dict[str, Any] = {}
 
     def complete(self) -> None:
-
-        self.completed_at = (
-            datetime.utcnow()
-        )
-
-
-# ============================================================================
-# Base Synchronizer
-# ============================================================================
+        self.completed_at = datetime.utcnow()
 
 
 class BaseGatewaySynchronizer(ABC):
-    """
-    Base synchronization contract.
-    """
 
     def initialize(self) -> None:
-
         pass
 
     def close(self) -> None:
-
         pass
-
-
-# ============================================================================
-# Gateway Synchronizer
-# ============================================================================
 
 
 class GatewaySynchronizer(
     BaseGatewaySynchronizer
 ):
     """
-    Institutional Gateway synchronization pipeline.
+    Canonical Gateway synchronization orchestrator.
     """
 
-    def __init__(self) -> None:
-
+    def __init__(
+        self,
+    ) -> None:
         self.created_at = datetime.utcnow()
 
-
-# ============================================================================
-# Stage 1
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Acquisition
+    # ------------------------------------------------------------------
 
     def acquire(
         self,
         *,
-        adapter,
+        adapter: Any,
         context: SynchronizationContext,
-    ) -> Dict[str, Any]:
-        """
-        Acquire native evidence from the provider.
-        """
-
+    ) -> Any:
         acquired = adapter.acquire()
 
         context.raw_objects.append(
-            acquired,
+            acquired
+        )
+
+        acquisition_errors = _collection(
+            _read(
+                acquired,
+                "errors",
+            )
+        )
+
+        acquisition_warnings = _collection(
+            _read(
+                acquired,
+                "warnings",
+            )
+        )
+
+        status_messages = _collection(
+            _read(
+                acquired,
+                "status_messages",
+            )
+        )
+
+        # Classify provider acquisition errors before writing synchronization
+        # metadata. Only fatal errors belong in ``acquisition_errors``.
+        # Optional/non-fatal provider messages are retained as warnings and
+        # must never make the Gateway package unsuccessful.
+        acquisition_warnings = _collection(
+            _read(
+                acquired,
+                "warnings",
+            )
+        )
+
+        status_messages = _collection(
+            _read(
+                acquired,
+                "status_messages",
+            )
+        )
+
+        fatal_errors: list[Any] = []
+        non_fatal_errors: list[Any] = []
+
+        for error in acquisition_errors:
+            code = _read(error, "code")
+
+            try:
+                code_int = int(code)
+            except (TypeError, ValueError):
+                code_int = None
+
+            request_id = _read(error, "request_id")
+            market_data_scoped = False
+            try:
+                market_data_scoped = int(request_id) >= 10000
+            except (TypeError, ValueError):
+                pass
+
+            if (
+                code_int in NON_FATAL_ACQUISITION_ERROR_CODES
+                or market_data_scoped
+            ):
+                non_fatal_errors.append(error)
+            else:
+                fatal_errors.append(error)
+
+        # Always overwrite the classification, including an empty fatal list.
+        # This is the critical fix: a previous raw error list must not survive
+        # classification simply because fatal_errors is empty.
+        context.metadata[
+            "acquisition_errors"
+        ] = fatal_errors
+
+        context.metadata[
+            "acquisition_warnings"
+        ] = [
+            *non_fatal_errors,
+            *acquisition_warnings,
+        ]
+
+        context.metadata[
+            "provider_status_messages"
+        ] = status_messages
+
+        context.statistics.warnings = (
+            len(
+                context.metadata[
+                    "acquisition_warnings"
+                ]
+            )
+            + len(status_messages)
         )
 
         return acquired
 
+    # ------------------------------------------------------------------
+    # Category extraction
+    # ------------------------------------------------------------------
 
-# ============================================================================
-# Stage 2
-# ============================================================================
+    @classmethod
+    def extract_categories(
+        cls,
+        acquired: Any,
+    ) -> Dict[str, list[Any]]:
+
+        if isinstance(
+            acquired,
+            GatewayEvidencePackage,
+        ):
+            return acquired.evidence_by_type()
+
+        result = {
+            category: []
+            for category in EVIDENCE_CATEGORIES
+        }
+
+        for category in EVIDENCE_CATEGORIES:
+            value = _read(
+                acquired,
+                category,
+            )
+
+            if value is None and category.endswith(
+                "s"
+            ):
+                value = _read(
+                    acquired,
+                    category[:-1],
+                )
+
+            result[category] = _collection(
+                value
+            )
+
+        return result
+
+    # ------------------------------------------------------------------
+    # Normalization
+    # ------------------------------------------------------------------
 
     def normalize(
         self,
         *,
-        normalization_manager: GatewayNormalizationManager,
-        acquired: Dict[str, Any],
+        normalization_manager:
+            GatewayNormalizationManager,
+        acquired: Any,
         context: SynchronizationContext,
     ) -> Dict[str, Any]:
-        """
-        Normalize provider-native evidence into canonical dictionaries.
-        """
 
         normalized: Dict[str, Any] = {}
 
-        snapshot = {
+        categories = self.extract_categories(
+            acquired
+        )
 
-            "gateways": acquired.gateways,
+        for evidence_type, objects in categories.items():
 
-            "accounts": acquired.accounts,
-
-            "positions": acquired.positions,
-
-            "orders": acquired.orders,
-
-            "executions": acquired.executions,
-
-            "market_data": acquired.market_data,
-
-        }
-
-        for evidence_type, objects in snapshot.items():
-
-            if objects is None:
-                continue
-
-            if not isinstance(objects, list):
-                objects = [objects]
-
-            normalized_objects = []
+            items: list[Any] = []
 
             for obj in objects:
 
-                result = normalization_manager.normalize(
-                    evidence_type=evidence_type,
-                    obj=obj,
+                result = (
+                    normalization_manager.normalize(
+                        evidence_type=evidence_type,
+                        obj=obj,
+                    )
                 )
 
                 if not result.successful:
+                    context.statistics.validation_errors += 1
+
+                    context.metadata.setdefault(
+                        "normalization_errors",
+                        [],
+                    ).extend(
+                        result.errors
+                    )
+
                     continue
 
-                normalized_objects.append(result)
+                if result.warnings:
+                    context.metadata.setdefault(
+                        "normalization_warnings",
+                        [],
+                    ).extend(
+                        result.warnings
+                    )
 
-                context.normalized_objects.append(result)
+                items.append(
+                    result
+                )
 
-            normalized[evidence_type] = normalized_objects
+                context.normalized_objects.append(
+                    result
+                )
+
+            normalized[
+                evidence_type
+            ] = items
+
+        context.statistics.evidence_objects = sum(
+            len(objects)
+            for objects in categories.values()
+        )
+
+        context.statistics.infrastructure_objects = sum(
+            len(
+                categories.get(
+                    name,
+                    (),
+                )
+            )
+            for name in (
+                "gateways",
+                "sessions",
+                "authentications",
+                "endpoints",
+                "connections",
+                "accounts",
+            )
+        )
+
+        context.statistics.market_objects = sum(
+            len(
+                categories.get(
+                    name,
+                    (),
+                )
+            )
+            for name in (
+                "instruments",
+                "market_data",
+                "quotes",
+            )
+        )
 
         return normalized
 
+    # ------------------------------------------------------------------
+    # Evidence class
+    # ------------------------------------------------------------------
 
-    def _evidence_class(
-        self,
+    @staticmethod
+    def evidence_class(
         evidence_type: str,
-    ):
-        """
-        Resolve a synchronization category into its canonical
-        Evidence class.
-        """
+    ) -> type[Any]:
 
-        mapping = {
+        key = _canonical(
+            evidence_type
+        )
 
-            "gateways": GatewayEvidence,
+        try:
+            return EVIDENCE_CLASS_MAP[
+                key
+            ]
 
-            "sessions": SessionEvidence,
+        except KeyError as exc:
+            raise KeyError(
+                "Unknown Gateway evidence category: "
+                f"{evidence_type!r}"
+            ) from exc
 
-            "authentications": AuthenticationEvidence,
-
-            "endpoints": EndpointEvidence,
-
-            "connections": ConnectionEvidence,
-
-            "accounts": AccountEvidence,
-
-            "instruments": InstrumentEvidence,
-
-            "market_data": MarketDataEvidence,
-
-            "quotes": QuoteEvidence,
-
-            "orders": OrderEvidence,
-
-            "executions": ExecutionEvidence,
-
-            "positions": PositionEvidence,
-
-            "trades": TradeEvidence,
-        }
-
-        return mapping[evidence_type]
-
-# ============================================================================
-# Stage 2
-# ============================================================================
+    # ------------------------------------------------------------------
+    # Translation
+    # ------------------------------------------------------------------
 
     def translate(
         self,
         *,
-        translator_manager: GatewayTranslatorManager,
+        translator_manager:
+            GatewayTranslatorManager,
         normalized: Dict[str, Any],
         context: SynchronizationContext,
     ) -> Dict[str, Any]:
-        """
-        Translate provider-normalized evidence into canonical
-        Gateway evidence models.
-        """
 
         translated: Dict[str, Any] = {}
 
         for evidence_type, objects in normalized.items():
-
-            if objects is None:
-                continue
-
-            if not isinstance(objects, list):
-                objects = [objects]
-
-            translated_objects = []
+            items: list[Any] = []
 
             for obj in objects:
+                try:
+                    native_object = obj
 
-                canonical = translator_manager.translate(
-                    evidence_type=self._evidence_class(
-                        evidence_type,
-                    ),
-                    native_object=obj,
+                    # NormalizationResult is intentionally preserved as the
+                    # translator input. The canonical synchronization context is
+                    # carried alongside the normalized payload rather than mixed
+                    # into provider-specific fields.
+                    if isinstance(
+                        obj,
+                        dict,
+                    ):
+                        native_object = {
+                            **obj,
+                            "_gateway_context": {
+                                **context.metadata,
+                            },
+                        }
+
+                    translation_context = {
+                        **context.metadata,
+                        "synchronization_status": "completed",
+                        "synchronized_at": (
+                            context.completed_at
+                            or datetime.utcnow()
+                        ),
+                    }
+
+                    try:
+                        canonical = translator_manager.translate(
+                            evidence_type=self.evidence_class(
+                                evidence_type
+                            ),
+                            native_object=native_object,
+                            context=translation_context,
+                        )
+                    except TypeError as exc:
+                        # Backward-compatible bridge for translator managers
+                        # that still expose the legacy two-argument contract.
+                        if "unexpected keyword argument 'context'" not in str(exc):
+                            raise
+
+                        canonical = translator_manager.translate(
+                            evidence_type=self.evidence_class(
+                                evidence_type
+                            ),
+                            native_object=native_object,
+                        )
+
+                except Exception as exc:
+
+                    context.statistics.translation_errors += 1
+
+                    context.metadata.setdefault(
+                        "translation_errors",
+                        [],
+                    ).append(
+                        str(exc)
+                    )
+
+                    continue
+
+                items.append(
+                    canonical
                 )
 
-                translated_objects.append(canonical)
+                context.translated_objects.append(
+                    canonical
+                )
 
-                context.translated_objects.append(canonical)
+            translated[
+                evidence_type
+            ] = items
 
-            translated[evidence_type] = translated_objects
+        context.statistics.translated_objects = (
+            len(
+                context.translated_objects
+            )
+        )
 
         return translated
 
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
 
-# ============================================================================
-# Stage 3
-# ============================================================================
+    @staticmethod
+    def _first(
+        values: Any,
+    ) -> Any:
+        return (
+            values[0]
+            if values
+            else None
+        )
+
+    @staticmethod
+    def _gateway_type(
+        value: Any,
+    ) -> GatewayType:
+
+        if isinstance(
+            value,
+            GatewayType,
+        ):
+            return value
+
+        try:
+            return GatewayType(
+                str(value)
+            )
+        except (
+            TypeError,
+            ValueError,
+        ):
+            return GatewayType.UNKNOWN
+
+    # ------------------------------------------------------------------
+    # Assembly
+    # ------------------------------------------------------------------
 
     def assemble(
         self,
@@ -301,264 +652,371 @@ class GatewaySynchronizer(
         translated: Dict[str, Any],
         context: SynchronizationContext,
     ) -> GatewayEvidencePackage:
-        """
-        Assemble the canonical GatewayEvidencePackage.
-        """
+
+        acquisition_errors = _collection(
+            context.metadata.get(
+                "acquisition_errors"
+            )
+        )
+
+        acquisition_warnings = _collection(
+            context.metadata.get(
+                "acquisition_warnings"
+            )
+        )
+
+        # Synchronization warnings are diagnostic only. Successful means
+        # there are no fatal acquisition, validation, or translation errors.
+        successful = (
+            len(acquisition_errors) == 0
+            and context.statistics.validation_errors == 0
+            and context.statistics.translation_errors == 0
+        )
+
+        # Absence of optional provider observations is not itself a failure.
+        # Market-data/quote availability is retained as a warning condition.
+        market_data_count = len(
+            _collection(
+                translated.get("market_data")
+            )
+        )
+        quote_count = len(
+            _collection(
+                translated.get("quotes")
+            )
+        )
+
+        if market_data_count == 0:
+            context.metadata.setdefault(
+                "acquisition_warnings",
+                [],
+            ).append(
+                {
+                    "warning_type": "market_data_unavailable",
+                    "message": (
+                        "No MARKET_DATA observation was returned by the provider."
+                    ),
+                }
+            )
+
+        if quote_count == 0:
+            context.metadata.setdefault(
+                "acquisition_warnings",
+                [],
+            ).append(
+                {
+                    "warning_type": "quote_unavailable",
+                    "message": (
+                        "No QUOTE observation was returned by the provider."
+                    ),
+                }
+            )
+
+        if acquisition_warnings:
+            context.statistics.warnings = len(
+                acquisition_warnings
+            )
+
+        # Warnings and provider status notifications are explicitly non-fatal.
+        # They remain attached to synchronization metadata for auditability.
+        context.statistics.warnings = (
+            len(
+                _collection(
+                    context.metadata.get(
+                        "acquisition_warnings"
+                    )
+                )
+            )
+            + len(
+                _collection(
+                    context.metadata.get(
+                        "provider_status_messages"
+                    )
+                )
+            )
+            + len(
+                _collection(
+                    context.metadata.get(
+                        "normalization_warnings"
+                    )
+                )
+            )
+        )
+
+        gateway_type = self._gateway_type(
+            context.metadata.get(
+                "gateway_type"
+            )
+        )
 
         summary = SynchronizationSummary(
+            synchronization_id=context.metadata.get(
+                "synchronization_id"
+            ),
+            provider_name=context.metadata.get(
+                "provider_name"
+            ),
+            provider_version=context.metadata.get(
+                "provider_version"
+            ),
+            gateway_type=gateway_type,
             started_at=context.started_at,
             completed_at=datetime.utcnow(),
+            successful=successful,
+            message=(
+                "Gateway synchronization completed."
+                if successful
+                else
+                "Gateway synchronization completed with errors."
+            ),
             statistics=context.statistics,
         )
 
-        package = GatewayEvidencePackage(
+        metadata = {
+            **context.metadata,
+            "synchronization_completed_at":
+                datetime.utcnow().isoformat(),
+        }
 
+        return GatewayEvidencePackage(
             summary=summary,
 
-            gateway=(
-                translated.get("gateways", [None])[0]
-                if translated.get("gateways")
-                else None
+            gateway=self._first(
+                translated.get(
+                    "gateways"
+                )
             ),
 
-            session=(
-                translated.get("sessions", [None])[0]
-                if translated.get("sessions")
-                else None
+            session=self._first(
+                translated.get(
+                    "sessions"
+                )
             ),
 
-            authentication=(
-                translated.get("authentications", [None])[0]
-                if translated.get("authentications")
-                else None
+            authentication=self._first(
+                translated.get(
+                    "authentications"
+                )
             ),
 
-            endpoint=(
-                translated.get("endpoints", [None])[0]
-                if translated.get("endpoints")
-                else None
+            endpoint=self._first(
+                translated.get(
+                    "endpoints"
+                )
             ),
 
-            connection=(
-                translated.get("connections", [None])[0]
-                if translated.get("connections")
-                else None
+            connection=self._first(
+                translated.get(
+                    "connections"
+                )
             ),
 
-            account=(
-                translated.get("accounts", [None])[0]
-                if translated.get("accounts")
-                else None
+            account=self._first(
+                translated.get(
+                    "accounts"
+                )
             ),
 
-            instruments=translated.get(
-                "instruments",
-                [],
+            instruments=list(
+                translated.get(
+                    "instruments",
+                    [],
+                )
             ),
 
-            market_data=translated.get(
-                "market_data",
-                [],
+            market_data=list(
+                translated.get(
+                    "market_data",
+                    [],
+                )
             ),
 
-            quotes=translated.get(
-                "quotes",
-                [],
+            quotes=list(
+                translated.get(
+                    "quotes",
+                    [],
+                )
             ),
 
-            orders=translated.get(
-                "orders",
-                [],
+            orders=list(
+                translated.get(
+                    "orders",
+                    [],
+                )
             ),
 
-            executions=translated.get(
-                "executions",
-                [],
+            executions=list(
+                translated.get(
+                    "executions",
+                    [],
+                )
             ),
 
-            positions=translated.get(
-                "positions",
-                [],
+            positions=list(
+                translated.get(
+                    "positions",
+                    [],
+                )
             ),
 
-            trades=translated.get(
-                "trades",
-                [],
+            trades=list(
+                translated.get(
+                    "trades",
+                    [],
+                )
             ),
+
+            metadata=metadata,
         )
 
-        context.complete()
-
-        return package
-
-
-# ============================================================================
-# Synchronization Pipeline
-# ============================================================================
+    # ------------------------------------------------------------------
+    # Full synchronization
+    # ------------------------------------------------------------------
 
     def synchronize(
         self,
         *,
-        adapter,
-        normalization_manager: GatewayNormalizationManager,
-        translator_manager: GatewayTranslatorManager,
+        adapter: Any,
+        normalization_manager:
+            GatewayNormalizationManager,
+        translator_manager:
+            GatewayTranslatorManager,
     ) -> GatewayEvidencePackage:
-        """
-        Execute the complete synchronization pipeline.
-
-            Acquire
-                ↓
-            Normalize
-                ↓
-            Translate
-                ↓
-            Assemble
-                ↓
-        GatewayEvidencePackage
-        """
 
         context = SynchronizationContext()
+
+        provider_name = getattr(
+            adapter,
+            "provider_name",
+            "",
+        )
+
+        provider_version = getattr(
+            adapter,
+            "provider_version",
+            getattr(
+                adapter,
+                "version",
+                "",
+            ),
+        )
+
+        gateway_type = getattr(
+            adapter,
+            "gateway_type",
+            None,
+        )
+
+        context.metadata.update(
+            {
+                "synchronization_id": str(
+                    uuid4()
+                ),
+                "provider_name": provider_name,
+                "provider_version": provider_version,
+                "gateway_type": gateway_type,
+            }
+        )
 
         acquired = self.acquire(
             adapter=adapter,
             context=context,
         )
 
-        context.statistics.evidence_objects = (
+        if isinstance(
+            acquired,
+            GatewayEvidencePackage,
+        ):
+            counts = acquired.evidence_counts()
 
-            len(acquired.gateways)
+            context.metadata.update(
+                {
+                    "canonical_package_input": True,
+                    "evidence_counts": counts,
+                }
+            )
 
-            + len(acquired.accounts)
+            context.statistics.evidence_objects = sum(
+                counts.values()
+            )
 
-            + len(acquired.positions)
+            context.statistics.translated_objects = (
+                context.statistics.evidence_objects
+            )
 
-            + len(acquired.orders)
+            context.complete()
 
-            + len(acquired.executions)
-
-            + len(acquired.market_data)
-
-        )
+            return acquired
 
         normalized = self.normalize(
-            normalization_manager=normalization_manager,
+            normalization_manager=(
+                normalization_manager
+            ),
             acquired=acquired,
             context=context,
         )
 
-        context.statistics.infrastructure_objects = len(
-            context.normalized_objects,
-        )
-
         translated = self.translate(
-            translator_manager=translator_manager,
+            translator_manager=(
+                translator_manager
+            ),
             normalized=normalized,
             context=context,
         )
 
-        context.statistics.translated_objects = len(
-            context.translated_objects,
-        )
-
-        return self.assemble(
+        package = self.assemble(
             translated=translated,
             context=context,
         )
 
+        context.complete()
 
-# ============================================================================
-# Runtime Statistics
-# ============================================================================
+        return package
 
+    # ------------------------------------------------------------------
+    # Runtime
+    # ------------------------------------------------------------------
 
     @property
     def uptime(self):
-        """
-        Synchronizer uptime.
-        """
-
-        return datetime.utcnow() - self.created_at
-
+        return (
+            datetime.utcnow()
+            - self.created_at
+        )
 
     def statistics(self) -> dict:
-        """
-        Runtime synchronizer statistics.
-        """
-
         return {
-
             "created_at": self.created_at,
-
-            "uptime_seconds": self.uptime.total_seconds(),
+            "uptime_seconds": (
+                self.uptime.total_seconds()
+            ),
         }
-
-
-# ============================================================================
-# Health
-# ============================================================================
-
 
     def health(self) -> dict:
-        """
-        Synchronizer health.
-        """
-
         return {
-
             "status": "healthy",
-
             "created_at": self.created_at,
-
-            "uptime_seconds": self.uptime.total_seconds(),
+            "uptime_seconds": (
+                self.uptime.total_seconds()
+            ),
         }
 
-
-# ============================================================================
-# Diagnostics
-# ============================================================================
-
-
     def diagnostics(self) -> dict:
-        """
-        Complete synchronizer diagnostics.
-        """
-
         return {
-
             "class": self.__class__.__name__,
-
             "statistics": self.statistics(),
-
             "health": self.health(),
         }
 
-
-# ============================================================================
-# Representation
-# ============================================================================
-
-
     def __repr__(self) -> str:
-
         return (
-
             f"{self.__class__.__name__}("
-
             f"created_at={self.created_at.isoformat()})"
-
         )
 
 
-# ============================================================================
-# Public Exports
-# ============================================================================
-
-
 __all__ = [
-
     "SynchronizationContext",
-
     "BaseGatewaySynchronizer",
-
     "GatewaySynchronizer",
 ]

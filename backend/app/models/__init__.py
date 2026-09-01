@@ -59,6 +59,8 @@ from app.models.currency_rate import (
 )
 from app.models.provider_connection import ProviderConnectionModel
 from app.models.evidence_registry import EvidenceRegistryModel
+from app.models.ucs_claim import UCSClaim
+from app.models.ucs_claim_snapshot import UCSClaimSnapshot
 
 
 __all__ = [
@@ -91,4 +93,6 @@ __all__ = [
     "CurrencyRate",
     "ProviderConnectionModel",
     "EvidenceRegistryModel",
+    "UCSClaim",
+    "UCSClaimSnapshot",
 ]

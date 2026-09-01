@@ -10,14 +10,18 @@ Official Interactive Brokers TWS / IB Gateway adapter.
 
 from __future__ import annotations
 
+import os
 import threading
+import time
+
+from dataclasses import dataclass
+from dataclasses import field
+
+from datetime import datetime
 from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
-
-from dataclasses import dataclass
-from dataclasses import field
 
 from ibapi.client import EClient
 from ibapi.contract import Contract
@@ -27,7 +31,6 @@ from ..models import GatewayType
 from .base_adapter import BaseGatewayAdapter
 
 from ..registry import ProviderDescriptor
-from ..models import GatewayType
 
 
 # ============================================================================
@@ -38,40 +41,80 @@ from ..models import GatewayType
 @dataclass(slots=True)
 class IBKRGatewaySnapshot:
     """
-    Complete acquisition snapshot from an IBKR Gateway session.
+    Provider-native acquisition snapshot from an IBKR Gateway session.
+
+    These structures are intentionally provider-native.
+
+    Gateway normalization and translation remain downstream.
     """
 
     gateways: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
-    accounts: list[Any] = field(
+    sessions: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
-    positions: list[Any] = field(
+    authentications: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
-    orders: list[Any] = field(
+    endpoints: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
-    executions: list[Any] = field(
+    connections: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
-    market_data: list[Any] = field(
+    accounts: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
-    errors: list[Any] = field(
+    instruments: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    market_data: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    quotes: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    orders: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    executions: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    positions: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    trades: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    status_messages: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    warnings: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    errors: list[dict[str, Any]] = field(
         default_factory=list,
     )
 
 
 # ============================================================================
-# Internal Session
+# Internal IBKR Session
 # ============================================================================
 
 
@@ -82,55 +125,138 @@ class IBKRGatewaySession(
     """
     Internal IBKR session.
 
-    Owns the socket connection and accumulates callback data.
+    Owns the IBKR socket connection, callback thread and provider-native
+    callback state.
     """
 
-    def __init__(self):
+    # IBKR callback codes observed during the real paper-account
+    # integration test that represent provider/farm status rather than
+    # acquisition failures.
+    INFORMATIONAL_ERROR_CODES = frozenset(
+        {
+            2100,  # Account update subscription cancelled normally
+            2104,  # Market data farm connection is OK
+            2106,  # Historical market data farm connection is OK
+            2107,  # HMDS data farm inactive but available on demand
+            2108,  # Historical market data farm inactive
+            2158,  # Sec-def data farm connection is OK
+        }
+    )
 
-        EWrapper.__init__(self)
+    def __init__(
+        self,
+        *,
+        environment: str | None = None,
+        market_data_requests: Optional[Dict[int, Dict[str, Any]]] = None,
+    ) -> None:
 
-        EClient.__init__(self, self)
+        EWrapper.__init__(
+            self
+        )
+
+        EClient.__init__(
+            self,
+            self,
+        )
+
+        self.environment = environment
+
+        # Shared request context populated by the adapter before IBKR
+        # callbacks arrive. This keeps asynchronous market-data callbacks
+        # provider-traceable without coupling the session to the adapter.
+        self.market_data_requests = (
+            market_data_requests
+            if market_data_requests is not None
+            else {}
+        )
+
+        self.market_data_type_by_request: Dict[int, int] = {}
 
         self.connected = False
 
-        self.connection_event = threading.Event()
+        self.connection_event = (
+            threading.Event()
+        )
 
-        self.next_order_id = None
+        self.next_order_id: Optional[
+            int
+        ] = None
 
-        self.managed_accounts: List[str] = []
+        self.managed_accounts: List[
+            str
+        ] = []
 
-        self.positions: List[Dict[str, Any]] = []
+        self.account_summary: Dict[
+            str,
+            Dict[str, Dict[str, Any]],
+        ] = {}
 
-        self.orders: List[Dict[str, Any]] = []
+        self.positions: List[
+            Dict[str, Any]
+        ] = []
 
-        self.executions: List[Dict[str, Any]] = []
+        self.orders: List[
+            Dict[str, Any]
+        ] = []
+
+        self.executions: List[
+            Dict[str, Any]
+        ] = []
 
         self.market_data: Dict[
             int,
             Dict[str, Any],
         ] = {}
 
-        self.errors: List[Dict[str, Any]] = []
+        self.quotes: Dict[
+            int,
+            Dict[str, Any],
+        ] = {}
+
+        self.status_messages: List[
+            Dict[str, Any]
+        ] = []
+
+        self.warnings: List[
+            Dict[str, Any]
+        ] = []
+
+        self.errors: List[
+            Dict[str, Any]
+        ] = []
+
+        self.instruments: Dict[
+            str,
+            Dict[str, Any],
+        ] = {}
 
         self._thread: Optional[
             threading.Thread
         ] = None
 
-        self.position_event = threading.Event()
+        self.position_event = (
+            threading.Event()
+        )
 
-        self.order_event = threading.Event()
+        self.order_event = (
+            threading.Event()
+        )
 
-        self.account_summary_event = threading.Event()
+        self.account_summary_event = (
+            threading.Event()
+        )
 
-        self.execution_event = threading.Event()
+        self.execution_event = (
+            threading.Event()
+        )
 
-        self.account_summary: Dict[str, Any] = {}
+        self.account_update_event = (
+            threading.Event()
+        )
 
-
-# ============================================================================
-# Connection
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Thread
+    # ------------------------------------------------------------------
 
     def start(
         self,
@@ -139,18 +265,23 @@ class IBKRGatewaySession(
         Start the IB message loop.
         """
 
+        if (
+            self._thread is not None
+            and self._thread.is_alive()
+        ):
+            return
+
         self._thread = threading.Thread(
             target=self.run,
             daemon=True,
+            name="ttl-ibkr-gateway",
         )
 
         self._thread.start()
 
-
-# ============================================================================
-# Core Callbacks
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Core callbacks
+    # ------------------------------------------------------------------
 
     def nextValidId(
         self,
@@ -163,6 +294,12 @@ class IBKRGatewaySession(
 
         self.connection_event.set()
 
+    def connectionClosed(
+        self,
+    ):
+        self.connected = False
+
+        self.connection_event.clear()
 
     def managedAccounts(
         self,
@@ -170,15 +307,12 @@ class IBKRGatewaySession(
     ):
 
         self.managed_accounts = [
-
             account.strip()
-
-            for account in accountsList.split(",")
-
+            for account in (
+                accountsList or ""
+            ).split(",")
             if account.strip()
-
         ]
-
 
     def error(
         self,
@@ -188,31 +322,67 @@ class IBKRGatewaySession(
         advancedOrderReject="",
     ):
         """
-        Handles API errors.
+        Classify IBKR callback messages.
 
-        Compatible with current IB API releases.
+        Informational farm/status messages are retained separately from
+        warnings and actual provider/API errors so normal IBKR connection
+        status notifications cannot falsely turn a successful acquisition
+        into a failed synchronization.
         """
 
-        self.errors.append(
+        message = {
+            "request_id": reqId,
+            "code": errorCode,
+            "message": errorString,
+            "advanced_reject": (
+                advancedOrderReject
+            ),
+            "timestamp": datetime.utcnow(),
+        }
 
-            {
-
-                "request_id": reqId,
-
-                "code": errorCode,
-
-                "message": errorString,
-
-                "advanced_reject": advancedOrderReject,
-
-            }
-
+        # Market-data request failures are scoped to the optional market-data
+        # acquisition stage. They must not invalidate an otherwise successful
+        # Gateway synchronization, but they remain visible as warnings.
+        market_data_request = (
+            isinstance(reqId, int)
+            and reqId >= 10000
         )
 
+        non_fatal_market_data_codes = {
+            354,    # Requested market data is not subscribed.
+            10089,  # Requested market data is not subscribed; delayed may apply.
+            10186,  # Delayed market data is not enabled.
+            10197,  # No market data during competing session.
+        }
 
-# ============================================================================
-# Account Summary
-# ============================================================================
+        if (
+            errorCode in self.INFORMATIONAL_ERROR_CODES
+            or market_data_request
+            or errorCode in non_fatal_market_data_codes
+        ):
+            self.status_messages.append(
+                message
+            )
+            self.warnings.append(
+                {
+                    **message,
+                    "warning_type": (
+                        "market_data"
+                        if market_data_request
+                        or errorCode in non_fatal_market_data_codes
+                        else "provider_status"
+                    ),
+                }
+            )
+            return
+
+        self.errors.append(
+            message
+        )
+
+    # ------------------------------------------------------------------
+    # Account summary
+    # ------------------------------------------------------------------
 
     def accountSummary(
         self,
@@ -223,28 +393,168 @@ class IBKRGatewaySession(
         currency,
     ):
 
-        self.account_summary[tag] = {
+        account_id = (
+            str(account).strip()
+            if account
+            else "unknown"
+        )
 
-            "account": account,
-
+        self.account_summary.setdefault(
+            account_id,
+            {},
+        )[tag] = {
+            "account": account_id,
             "value": value,
-
             "currency": currency,
-
+            "tag": tag,
         }
-
 
     def accountSummaryEnd(
         self,
         reqId,
     ):
-
         self.account_summary_event.set()
 
+    # ------------------------------------------------------------------
+    # Rich account / portfolio callbacks
+    # ------------------------------------------------------------------
 
-# ============================================================================
-# Position Evidence
-# ============================================================================
+    def updateAccountValue(
+        self,
+        key,
+        value,
+        currency,
+        accountName,
+    ):
+        """Capture values emitted by IBKR's account-update stream."""
+        account_id = (
+            str(accountName).strip()
+            if accountName
+            else "unknown"
+        )
+
+        self.account_summary.setdefault(
+            account_id,
+            {},
+        )[key] = {
+            "account": account_id,
+            "value": value,
+            "currency": currency,
+            "tag": key,
+        }
+
+    def accountDownloadEnd(
+        self,
+        accountName,
+    ):
+        self.account_update_event.set()
+
+    def updatePortfolio(
+        self,
+        contract,
+        position,
+        marketPrice,
+        marketValue,
+        averageCost,
+        unrealizedPNL,
+        realizedPNL,
+        accountName,
+    ):
+        """Capture IBKR's richer portfolio snapshot for position evidence."""
+        account_id = (
+            str(accountName).strip()
+            if accountName
+            else "unknown"
+        )
+        quantity = (
+            float(position)
+            if position is not None
+            else 0.0
+        )
+        con_id = getattr(
+            contract,
+            "conId",
+            None,
+        )
+        instrument_key = str(
+            con_id
+            or getattr(contract, "symbol", "unknown")
+        )
+        position_key = (
+            account_id,
+            instrument_key,
+        )
+
+        snapshot = {
+            "position_id": (
+                f"{account_id}:{instrument_key}"
+            ),
+            "account_id": account_id,
+            "symbol": getattr(contract, "symbol", None),
+            "security_type": getattr(contract, "secType", None),
+            "exchange": getattr(contract, "exchange", None),
+            "currency": getattr(contract, "currency", None),
+            "quantity": quantity,
+            "average_price": averageCost,
+            "open_price": averageCost,
+            "current_price": marketPrice,
+            "market_value": marketValue,
+            "unrealized_pnl": unrealizedPNL,
+            "realized_pnl": realizedPNL,
+            "direction": (
+                "LONG"
+                if quantity > 0
+                else "SHORT"
+                if quantity < 0
+                else "FLAT"
+            ),
+            "environment": self.environment,
+            "observed_at": datetime.utcnow(),
+        }
+
+        for index, existing in enumerate(
+            self.positions
+        ):
+            existing_key = (
+                str(
+                    existing.get(
+                        "account_id",
+                    )
+                    or existing.get(
+                        "account",
+                    )
+                    or "unknown"
+                ),
+                str(
+                    existing.get(
+                        "con_id",
+                    )
+                    or existing.get(
+                        "instrument_id",
+                    )
+                    or existing.get(
+                        "symbol",
+                    )
+                ),
+            )
+            if existing_key == position_key:
+                self.positions[index] = {
+                    **existing,
+                    **snapshot,
+                }
+                break
+        else:
+            self.positions.append(
+                snapshot
+            )
+
+        self._record_instrument(
+            contract
+        )
+
+    # ------------------------------------------------------------------
+    # Position evidence
+    # ------------------------------------------------------------------
 
     def position(
         self,
@@ -254,28 +564,118 @@ class IBKRGatewaySession(
         avgCost,
     ):
 
-        self.positions.append({
+        quantity = (
+            float(position)
+            if position is not None
+            else 0.0
+        )
 
-            "account": account,
+        direction = (
+            "LONG"
+            if quantity > 0
+            else "SHORT"
+            if quantity < 0
+            else "FLAT"
+        )
+
+        contract_id = (
+            str(
+                getattr(
+                    contract,
+                    "conId",
+                    "",
+                )
+            )
+            or f"{contract.symbol}:{contract.exchange}"
+        )
+
+        self._record_instrument(
+            contract
+        )
+
+        observed_at = datetime.utcnow()
+
+        callback_snapshot = {
+            "position_id": (
+                f"{account}:{contract_id}"
+            ),
+
+            "con_id": contract_id,
+
+            "account_id": account,
 
             "symbol": contract.symbol,
 
-            "security_type": contract.secType,
+            "security_type":
+                contract.secType,
 
-            "exchange": contract.exchange,
+            "exchange":
+                contract.exchange,
 
-            "currency": contract.currency,
+            "currency":
+                contract.currency,
 
-            "quantity": position,
+            "quantity":
+                quantity,
 
-            "average_cost": avgCost,
+            "average_price":
+                avgCost,
 
-        })
+            "open_price":
+                avgCost,
 
+            "environment":
+                self.environment,
 
-# ============================================================================
-# Order Evidence
-# ============================================================================
+            "direction":
+                direction,
+
+            # IBKR position callbacks are point-in-time observations and
+            # do not expose an opening/modification event timestamp.
+            "observed_at": observed_at,
+        }
+
+        existing_index = next(
+            (
+                index
+                for index, existing in enumerate(
+                    self.positions
+                )
+                if (
+                    str(
+                        existing.get(
+                            "position_id"
+                        )
+                        or ""
+                    )
+                    == str(
+                        callback_snapshot[
+                            "position_id"
+                        ]
+                    )
+                )
+            ),
+            None,
+        )
+
+        if existing_index is None:
+            self.positions.append(
+                callback_snapshot
+            )
+        else:
+            # Preserve richer portfolio fields captured by updatePortfolio().
+            self.positions[existing_index] = {
+                **self.positions[existing_index],
+                **{
+                    key: value
+                    for key, value in callback_snapshot.items()
+                    if value is not None
+                },
+            }
+
+    # ------------------------------------------------------------------
+    # Order evidence
+    # ------------------------------------------------------------------
 
     def openOrder(
         self,
@@ -285,39 +685,105 @@ class IBKRGatewaySession(
         orderState,
     ):
 
-        self.orders.append({
+        self._record_instrument(
+            contract
+        )
 
-            "order_id": orderId,
+        quantity = getattr(
+            order,
+            "totalQuantity",
+            None,
+        )
 
-            "symbol": contract.symbol,
+        limit_price = getattr(
+            order,
+            "lmtPrice",
+            None,
+        )
 
-            "security_type": contract.secType,
+        aux_price = getattr(
+            order,
+            "auxPrice",
+            None,
+        )
 
-            "action": order.action,
+        observed_at = datetime.utcnow()
 
-            "order_type": order.orderType,
+        self.orders.append(
+            {
+                "order_id": orderId,
 
-            "quantity": order.totalQuantity,
+                "symbol":
+                    contract.symbol,
 
-            "status": orderState.status,
+                "security_type":
+                    contract.secType,
 
-        })
+                "exchange":
+                    contract.exchange,
 
+                "currency":
+                    contract.currency,
 
-# ============================================================================
-# Order Completion
-# ============================================================================
+                "side":
+                    getattr(
+                        order,
+                        "action",
+                        None,
+                    ),
+
+                "action":
+                    getattr(
+                        order,
+                        "action",
+                        None,
+                    ),
+
+                "order_type":
+                    getattr(
+                        order,
+                        "orderType",
+                        None,
+                    ),
+
+                "quantity":
+                    quantity,
+
+                "price":
+                    limit_price
+                    if limit_price not in (
+                        None,
+                        0,
+                    )
+                    else aux_price,
+
+                "limit_price":
+                    limit_price,
+
+                "stop_price":
+                    aux_price,
+
+                "status":
+                    getattr(
+                        orderState,
+                        "status",
+                        None,
+                    ),
+
+                # Open-order callback is a snapshot; preserve observation time
+                # without inventing an order creation timestamp.
+                "observed_at": observed_at,
+            }
+        )
 
     def openOrderEnd(
         self,
     ):
-
         self.order_event.set()
 
-
-# ============================================================================
-# Execution Evidence
-# ============================================================================
+    # ------------------------------------------------------------------
+    # Execution evidence
+    # ------------------------------------------------------------------
 
     def execDetails(
         self,
@@ -326,41 +792,215 @@ class IBKRGatewaySession(
         execution,
     ):
 
-        self.executions.append({
+        self._record_instrument(
+            contract
+        )
 
-            "execution_id": execution.execId,
+        observed_at = datetime.utcnow()
 
-            "order_id": execution.orderId,
+        self.executions.append(
+            {
+                "execution_id":
+                    execution.execId,
 
-            "account": execution.acctNumber,
+                "broker_execution_id":
+                    execution.execId,
 
-            "symbol": contract.symbol,
+                "order_id":
+                    execution.orderId,
 
-            "side": execution.side,
+                "account_id":
+                    execution.acctNumber,
 
-            "shares": execution.shares,
+                "symbol":
+                    contract.symbol,
 
-            "price": execution.price,
+                "side":
+                    execution.side,
 
-            "time": execution.time,
+                "quantity":
+                    execution.shares,
 
-        })
+                "shares":
+                    execution.shares,
 
+                "price":
+                    execution.price,
 
-# ============================================================================
-# Execution Completion
-# ============================================================================
+                "execution_time":
+                    execution.time,
+
+                "time":
+                    execution.time,
+
+                "exchange":
+                    getattr(
+                        execution,
+                        "exchange",
+                        contract.exchange,
+                    ),
+
+                "observed_at": observed_at,
+            }
+        )
 
     def execDetailsEnd(
         self,
         reqId,
     ):
+        self.execution_event.set()
 
-        self.execution_event.set()  
+    # ------------------------------------------------------------------
+    # Market data
+    # ------------------------------------------------------------------
 
-# ============================================================================
-# Market Evidence
-# ============================================================================
+    # IBKR tick type constants used by the top-of-book/default market-data stream.
+    TICK_BID_SIZE = 0
+    TICK_BID = 1
+    TICK_ASK = 2
+    TICK_ASK_SIZE = 3
+    TICK_LAST = 4
+    TICK_LAST_SIZE = 5
+    TICK_HIGH = 6
+    TICK_LOW = 7
+    TICK_VOLUME = 8
+    TICK_CLOSE = 9
+    TICK_OPEN = 14
+
+    # Delayed market-data tick ids returned by IBKR when reqMarketDataType(3)
+    # or (4) is selected.
+    DELAYED_BID = 66
+    DELAYED_ASK = 67
+    DELAYED_LAST = 68
+    DELAYED_BID_SIZE = 69
+    DELAYED_ASK_SIZE = 70
+    DELAYED_LAST_SIZE = 71
+    DELAYED_HIGH = 72
+    DELAYED_LOW = 73
+    DELAYED_VOLUME = 74
+    DELAYED_CLOSE = 75
+    DELAYED_OPEN = 76
+
+    def marketDataType(
+        self,
+        reqId,
+        marketDataType,
+    ):
+        self.market_data_type_by_request[reqId] = marketDataType
+
+        record = self._market_data_record(reqId)
+        record["market_data_type"] = marketDataType
+        record["market_data_type_label"] = {
+            1: "live",
+            2: "frozen",
+            3: "delayed",
+            4: "delayed_frozen",
+        }.get(
+            marketDataType,
+            "unknown",
+        )
+
+    def _market_data_record(
+        self,
+        req_id: int,
+    ) -> Dict[str, Any]:
+        """
+        Return the provider-native market-data observation bucket for one
+        IBKR market-data request.
+
+        This helper is executed on the IBKR session callback thread, so it
+        must access session-owned state directly.
+        """
+        record = self.market_data.setdefault(
+            req_id,
+            {},
+        )
+
+        request_context = self.market_data_requests.get(
+            req_id,
+            {},
+        )
+
+        if request_context:
+            record.setdefault(
+                "market_data_id",
+                request_context.get("market_data_id"),
+            )
+
+            for field_name in (
+                "symbol",
+                "instrument_id",
+                "security_id",
+                "security_type",
+                "asset_class",
+                "exchange",
+                "currency",
+                "market",
+                "environment",
+            ):
+                value = request_context.get(
+                    field_name
+                )
+
+                if value is not None:
+                    record.setdefault(
+                        field_name,
+                        value,
+                    )
+
+        return record
+
+    def _quote_record(
+        self,
+        req_id: int,
+    ) -> Dict[str, Any]:
+        """
+        Return the provider-native quote observation bucket for one
+        IBKR market-data request.
+
+        This helper is executed on the IBKR session callback thread, so it
+        must access session-owned state directly.
+        """
+        record = self.quotes.setdefault(
+            req_id,
+            {},
+        )
+
+        request_context = self.market_data_requests.get(
+            req_id,
+            {},
+        )
+
+        if request_context:
+            record.setdefault(
+                "quote_id",
+                request_context.get(
+                    "quote_id"
+                ),
+            )
+
+            for field_name in (
+                "symbol",
+                "instrument_id",
+                "security_id",
+                "security_type",
+                "asset_class",
+                "exchange",
+                "currency",
+                "market",
+                "environment",
+            ):
+                value = request_context.get(
+                    field_name
+                )
+
+                if value is not None:
+                    record.setdefault(
+                        field_name,
+                        value,
+                    )
+
+        return record
 
     def tickPrice(
         self,
@@ -369,26 +1009,216 @@ class IBKRGatewaySession(
         price,
         attrib,
     ):
+        # IBKR may use sentinel negative prices for unavailable values.
+        if price is None or price < 0:
+            return
 
-        quote = self.market_data.setdefault(
+        market = self._market_data_record(reqId)
+        quote = self._quote_record(reqId)
+        observed_at = datetime.utcnow()
 
-            reqId,
+        market["last_tick_type"] = tickType
+        market["last_price"] = price
+        market["market_timestamp"] = observed_at
+        market["observed_at"] = observed_at
 
-            {},
+        quote["quote_timestamp"] = observed_at
+        quote["observed_at"] = observed_at
 
+        if tickType in {self.TICK_BID, self.DELAYED_BID}:
+            market["bid"] = price
+            quote["bid_price"] = price
+        elif tickType in {self.TICK_ASK, self.DELAYED_ASK}:
+            market["ask"] = price
+            quote["ask_price"] = price
+        elif tickType in {self.TICK_LAST, self.DELAYED_LAST}:
+            market["last"] = price
+        elif tickType in {self.TICK_HIGH, self.DELAYED_HIGH}:
+            market["high_price"] = price
+        elif tickType in {self.TICK_LOW, self.DELAYED_LOW}:
+            market["low_price"] = price
+        elif tickType in {self.TICK_CLOSE, self.DELAYED_CLOSE}:
+            market["close_price"] = price
+        elif tickType in {self.TICK_OPEN, self.DELAYED_OPEN}:
+            # IBKR documents delayed-open (76) as not currently available;
+            # retain it only when a future Gateway build sends a valid value.
+            market["open_price"] = price
+        else:
+            market[f"tick_price_{tickType}"] = price
+
+        bid = market.get("bid")
+        ask = market.get("ask")
+        if bid is not None and ask is not None:
+            quote["spread"] = ask - bid
+            quote["executable"] = True
+        else:
+            quote["executable"] = False
+
+    def tickString(
+        self,
+        reqId,
+        tickType,
+        value,
+    ):
+        """
+        Capture string-based market-data callbacks that are useful for
+        delayed market-data timing/exchange traceability.
+        """
+        if value is None:
+            return
+
+        market = self._market_data_record(reqId)
+        quote = self._quote_record(reqId)
+        observed_at = datetime.utcnow()
+
+        market["observed_at"] = observed_at
+        quote["observed_at"] = observed_at
+
+        if tickType == 84:
+            market["last_exchange"] = str(value)
+        elif tickType == 88:
+            market["delayed_last_timestamp"] = str(value)
+            market["market_timestamp"] = str(value)
+        elif tickType == 77:
+            market["rt_trade_volume"] = str(value)
+        else:
+            market[f"tick_string_{tickType}"] = str(value)
+
+    @staticmethod
+    def _normalize_ibkr_volume(
+        value: Any,
+    ) -> float | None:
+        """
+        Normalize IBKR's volume representation.
+
+        IBKR can expose volume through a signed 32-bit transport value. A
+        legitimate large unsigned volume can therefore arrive in Python as a
+        negative integer after signed decoding. Volume is semantically
+        non-negative, so reinterpret that signed 32-bit representation as
+        unsigned before exposing it as canonical market-data volume.
+
+        No negative value is silently accepted as canonical volume.
+        """
+        if value is None:
+            return None
+
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            return None
+
+        if numeric < 0:
+            # Only reinterpret integer-like signed 32-bit values. Other
+            # negative values remain invalid rather than being fabricated.
+            if numeric.is_integer() and -2147483648 <= numeric <= -1:
+                return numeric + 4294967296.0
+            return None
+
+        return numeric
+
+    def tickSize(
+        self,
+        reqId,
+        tickType,
+        size,
+    ):
+        if size is None:
+            return
+
+        market = self._market_data_record(reqId)
+        quote = self._quote_record(reqId)
+        observed_at = datetime.utcnow()
+
+        market[f"size_{tickType}"] = size
+        market["market_timestamp"] = (
+            market.get("market_timestamp")
+            or observed_at
         )
+        market["observed_at"] = observed_at
+        quote["quote_timestamp"] = observed_at
+        quote["observed_at"] = observed_at
 
-        quote[str(tickType)] = price
+        if tickType in {self.TICK_BID_SIZE, self.DELAYED_BID_SIZE}:
+            quote["bid_size"] = size
+        elif tickType in {self.TICK_ASK_SIZE, self.DELAYED_ASK_SIZE}:
+            quote["ask_size"] = size
+        elif tickType in {self.TICK_LAST_SIZE, self.DELAYED_LAST_SIZE}:
+            market["last_size"] = size
+        elif tickType in {self.TICK_VOLUME, self.DELAYED_VOLUME}:
+            normalized_volume = self._normalize_ibkr_volume(
+                size
+            )
 
-    # ============================================================================
-    # Position Completion
-    # ============================================================================
+            # Preserve the provider-native transport value for auditability.
+            market["provider_volume_raw"] = size
+
+            if normalized_volume is not None:
+                market["volume"] = normalized_volume
+
+    # ------------------------------------------------------------------
+    # Position completion
+    # ------------------------------------------------------------------
 
     def positionEnd(
         self,
     ):
-
         self.position_event.set()
+
+    # ------------------------------------------------------------------
+    # Instrument helper
+    # ------------------------------------------------------------------
+
+    def _record_instrument(
+        self,
+        contract: Contract,
+    ) -> None:
+
+        contract_id = getattr(
+            contract,
+            "conId",
+            None,
+        )
+
+        key = (
+            str(contract_id)
+            if contract_id
+            else f"{contract.symbol}:{contract.exchange}"
+        )
+
+        self.instruments[key] = {
+            "instrument_id": key,
+
+            "security_id": (
+                str(contract_id)
+                if contract_id
+                else None
+            ),
+
+            "symbol":
+                contract.symbol,
+
+            "security_type":
+                contract.secType,
+
+            "exchange":
+                contract.exchange,
+
+            "currency":
+                contract.currency,
+
+            "asset_class":
+                contract.secType,
+
+            "environment":
+                self.environment,
+
+            "description":
+                getattr(
+                    contract,
+                    "description",
+                    None,
+                ),
+        }
 
 
 # ============================================================================
@@ -396,9 +1226,15 @@ class IBKRGatewaySession(
 # ============================================================================
 
 
-class IBKRGatewayAdapter(BaseGatewayAdapter):
+class IBKRGatewayAdapter(
+    BaseGatewayAdapter
+):
     """
     Interactive Brokers Gateway adapter.
+
+    Provider-native acquisition only.
+
+    Canonical normalization and translation are performed by Gateway Engine.
     """
 
     def __init__(
@@ -407,6 +1243,7 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
         host: str = "127.0.0.1",
         port: int = 4002,
         client_id: int = 1,
+        environment: str | None = None,
     ) -> None:
 
         super().__init__(
@@ -416,33 +1253,89 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
 
         self.host = host
 
-        self.port = port
+        self.port = int(
+            port
+        )
 
-        self.client_id = client_id
+        self.client_id = int(
+            client_id
+        )
 
-        self.session = IBKRGatewaySession()
+        self.environment = self._normalize_environment(
+            environment
+            or self._infer_environment_from_port(
+                self.port
+            )
+        )
+
+        # Shared asynchronous market-data request context. The session reads
+        # this mapping from IBKR callbacks to enrich provider-native records.
+        self._next_market_data_request_id = 10000
+
+        self._market_data_requests: Dict[
+            int,
+            Dict[str, Any],
+        ] = {}
+
+        # Compatibility alias for any existing runtime/helper code that
+        # references the historical non-underscored attribute name.
+        self.market_data_requests = self._market_data_requests
+
+        self.session = IBKRGatewaySession(
+            environment=self.environment,
+            market_data_requests=self._market_data_requests,
+        )
+
+        # Explicit adapter-level compatibility proxies. The IBKR session remains
+        # the single owner of callback state; these properties expose that same
+        # state without duplicating it.
+        #
+        # This also protects the adapter from older helper/test code that reads
+        # adapter.market_data or adapter.quotes directly.
+        #
+        # The properties themselves are defined below the constructor.
+
+        # IBKR market-data mode:
+        #   1 = live
+        #   2 = frozen
+        #   3 = delayed
+        #   4 = delayed-frozen
+        # Delayed data is the safest default for paper/demo acceptance tests.
+        try:
+            self.market_data_type = int(
+                os.getenv(
+                    "IBKR_MARKET_DATA_TYPE",
+                    "3",
+                )
+            )
+        except (TypeError, ValueError):
+            self.market_data_type = 3
+
+        if self.market_data_type not in {1, 2, 3, 4}:
+            self.market_data_type = 3
 
         self.descriptor = ProviderDescriptor(
-
             provider_name=self.provider_name,
 
-            gateway_type=GatewayType.IBKR_GATEWAY,
+            gateway_type=self.gateway_type,
 
             provider_version="1.0",
 
             vendor="Interactive Brokers",
 
-            description="Interactive Brokers Gateway",
+            description=(
+                "Interactive Brokers Gateway"
+            ),
 
             supports_streaming=True,
 
-            supports_historical_data=True,
+            supports_historical_data=False,
 
-            supports_order_submission=True,
+            supports_order_submission=False,
 
             supports_positions=True,
 
-            supports_trades=True,
+            supports_trades=False,
 
             supports_market_data=True,
 
@@ -466,77 +1359,218 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
             ],
         )
 
+    @property
+    def market_data(self) -> Dict[int, Dict[str, Any]]:
+        """
+        Authoritative provider-native market-data callback state.
 
-# ============================================================================
-# Lifecycle
-# ============================================================================
+        The IBKR session owns the state. This adapter-level property exposes
+        the exact same mapping and never creates a second store.
+        """
+        return self.session.market_data
 
+    @property
+    def quotes(self) -> Dict[int, Dict[str, Any]]:
+        """
+        Authoritative provider-native quote callback state.
 
-    def initialize(self) -> None:
+        The IBKR session owns the state. This adapter-level property exposes
+        the exact same mapping and never creates a second store.
+        """
+        return self.session.quotes
+
+    @property
+    def status_messages(self) -> List[Dict[str, Any]]:
+        """
+        Provider status messages captured by the IBKR session.
+        """
+        return self.session.status_messages
+
+    @property
+    def warnings(self) -> List[Dict[str, Any]]:
+        """
+        Provider warnings captured by the IBKR session.
+        """
+        return self.session.warnings
+
+    @property
+    def errors(self) -> List[Dict[str, Any]]:
+        """
+        Provider errors captured by the IBKR session.
+        """
+        return self.session.errors
+
+    @property
+    def provider_version(self) -> str:
+        return (
+            self.descriptor.provider_version
+        )
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _normalize_environment(
+        environment: str | None,
+    ) -> str | None:
+        """Normalize gateway environment into demo/paper/live vocabulary."""
+        if environment is None:
+            return None
+
+        value = str(environment).strip().lower()
+        aliases = {
+            "demo": "demo",
+            "demo_account": "demo",
+            "demonstration": "demo",
+            "paper": "paper",
+            "paper_trading": "paper",
+            "paper_account": "paper",
+            "sandbox": "paper",
+            "test": "paper",
+            "live": "live",
+            "production": "live",
+            "prod": "live",
+            "real": "live",
+        }
+        return aliases.get(
+            value,
+            value or None,
+        )
+
+    @staticmethod
+    def _infer_environment_from_port(
+        port: int,
+    ) -> str | None:
+        """Infer IBKR environment only when the connection does not declare it."""
+        if int(port) == 4001:
+            return "live"
+        if int(port) == 4002:
+            return "paper"
+        return None
+
+    def initialize(
+        self,
+    ) -> None:
+
+        if self.is_closed:
+            raise RuntimeError(
+                "Cannot initialize a closed "
+                "IBKR Gateway adapter."
+            )
+
+        if self.is_initialized:
+            return
 
         self.mark_initialized()
 
+    def connect(
+        self,
+    ) -> None:
 
-    def connect(self) -> None:
-
-        self.session.connect(
-
-            self.host,
-
-            self.port,
-
-            self.client_id,
-
-        )
-
-        self.session.start()
-
-        #
-        # Wait until the IB API handshake completes.
-        #
-
-        print()
-        print("Waiting for IBKR handshake...")
-        print("Host:", self.host)
-        print("Port:", self.port)
-        print("Client ID:", self.client_id)
-
-        connected = self.session.connection_event.wait(timeout=10)
-
-        print("Handshake completed:", connected)
-        print("API connected:", self.session.isConnected())
-        print("Session connected flag:", self.session.connected)
-
-        if not connected:
-
-            print("Errors:", self.session.errors)
-
-            raise TimeoutError(
-                "Timed out waiting for IBKR API handshake."
+        if self.is_closed:
+            raise RuntimeError(
+                "Cannot connect a closed "
+                "IBKR Gateway adapter."
             )
 
-            raise TimeoutError(
-                "Timed out waiting for IBKR API handshake."
-            )
+        if self.is_connected:
+            return
 
-        self.mark_connected()
-
-
-    def disconnect(self) -> None:
-
-        self.session.disconnect()
-
-        self.session.connected = False
-
+        self.session.errors.clear()
+        self.session.status_messages.clear()
+        self.session.warnings.clear()
         self.session.connection_event.clear()
 
-        self.mark_disconnected()
+        try:
+            self.session.connect(
+                self.host,
+                self.port,
+                self.client_id,
+            )
 
+            self.session.start()
 
-# ============================================================================
-# Acquisition Requests
-# ============================================================================
+            print()
+            print(
+                "Waiting for IBKR handshake..."
+            )
+            print(
+                "Host:",
+                self.host,
+            )
+            print(
+                "Port:",
+                self.port,
+            )
+            print(
+                "Client ID:",
+                self.client_id,
+            )
 
+            connected = (
+                self.session.connection_event.wait(
+                    timeout=10
+                )
+            )
+
+            print(
+                "Handshake completed:",
+                connected,
+            )
+
+            print(
+                "API connected:",
+                self.session.isConnected(),
+            )
+
+            print(
+                "Session connected flag:",
+                self.session.connected,
+            )
+
+            if not connected:
+
+                print(
+                    "Errors:",
+                    self.session.errors,
+                )
+
+                try:
+                    self.session.disconnect()
+                except Exception:
+                    pass
+
+                raise TimeoutError(
+                    "Timed out waiting for IBKR API handshake."
+                )
+
+            self.mark_connected()
+
+        except Exception as exc:
+            self.mark_failed(
+                exc
+            )
+            raise
+
+    def disconnect(
+        self,
+    ) -> None:
+
+        try:
+            if self.session.isConnected():
+                self.session.disconnect()
+
+        finally:
+            self.session.connected = False
+
+            self.session.connection_event.clear()
+
+            self.mark_disconnected()
+
+    # ------------------------------------------------------------------
+    # Requests
+    # ------------------------------------------------------------------
 
     def _request_accounts(
         self,
@@ -546,19 +1580,63 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
 
         self.session.account_summary.clear()
 
+        self.session.managed_accounts.clear()
+
         self.session.reqManagedAccts()
 
         self.session.reqAccountSummary(
-
             1,
-
             "All",
-
-            "NetLiquidation,BuyingPower,"
-            "CashBalance,AvailableFunds,"
-            "ExcessLiquidity,EquityWithLoanValue",
-
+            (
+                "NetLiquidation,"
+                "BuyingPower,"
+                "CashBalance,"
+                "AvailableFunds,"
+                "ExcessLiquidity,"
+                "EquityWithLoanValue"
+            ),
         )
+
+    def _request_portfolio_updates(
+        self,
+    ) -> None:
+        """Acquire initial IBKR account/portfolio updates without leaving a stream open."""
+        accounts = list(
+            self.session.managed_accounts
+        )
+        if not accounts:
+            accounts = list(
+                self.session.account_summary.keys()
+            )
+
+        for account_id in accounts:
+            self.session.account_update_event.clear()
+            try:
+                self.session.reqAccountUpdates(
+                    True,
+                    account_id,
+                )
+                self.session.account_update_event.wait(
+                    timeout=5
+                )
+                # Give callbacks a short deterministic drain period.
+                time.sleep(0.25)
+            finally:
+                try:
+                    self.session.reqAccountUpdates(
+                        False,
+                        account_id,
+                    )
+                except Exception as exc:
+                    self.session.warnings.append(
+                        {
+                            "message": (
+                                "Unable to stop IBKR account updates: "
+                                f"{exc}"
+                            ),
+                            "account_id": account_id,
+                        }
+                    )
 
 
     def _request_positions(
@@ -571,7 +1649,6 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
 
         self.session.reqPositions()
 
-
     def _request_orders(
         self,
     ) -> None:
@@ -580,8 +1657,9 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
 
         self.session.orders.clear()
 
-        self.session.reqOpenOrders()
-
+        # Acquire all currently open orders visible to the gateway rather
+        # than limiting the snapshot to orders from this client id.
+        self.session.reqAllOpenOrders()
 
     def _request_executions(
         self,
@@ -591,94 +1669,711 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
 
         self.session.executions.clear()
 
-        from ibapi.execution import ExecutionFilter
-
-        self.session.reqExecutions(
-
-            2,
-
-            ExecutionFilter(),
-
+        from ibapi.execution import (
+            ExecutionFilter,
         )
 
+        self.session.reqExecutions(
+            2,
+            ExecutionFilter(),
+        )
 
-# ============================================================================
-# Market Data
-# ============================================================================
+    def _next_market_data_id(self) -> int:
+        request_id = self._next_market_data_request_id
+        self._next_market_data_request_id += 1
+        return request_id
 
+    def _market_data_contracts(self) -> list[Contract]:
+        """Build deterministic IBKR contracts from discovered instruments."""
+        contracts: list[Contract] = []
+        seen: set[int] = set()
 
-    def _request_market_data(self) -> None:
+        for instrument in self.session.instruments.values():
+            con_id = instrument.get("security_id") or instrument.get("instrument_id")
+            try:
+                con_id_int = int(str(con_id))
+            except (TypeError, ValueError):
+                con_id_int = 0
+
+            contract = Contract()
+            if con_id_int > 0:
+                if con_id_int in seen:
+                    continue
+                contract.conId = con_id_int
+                seen.add(con_id_int)
+
+            contract.symbol = str(instrument.get("symbol") or "").strip()
+            contract.secType = str(
+                instrument.get("security_type")
+                or instrument.get("asset_class")
+                or "STK"
+            )
+            contract.exchange = str(
+                instrument.get("exchange")
+                or "SMART"
+            )
+            contract.primaryExchange = str(
+                instrument.get("primary_exchange")
+                or instrument.get("primaryExchange")
+                or ""
+            )
+            contract.currency = str(
+                instrument.get("currency")
+                or "USD"
+            )
+
+            if not contract.symbol and con_id_int <= 0:
+                continue
+
+            contracts.append(contract)
+
+        return contracts
+
+    def _market_data_record(
+        self,
+        req_id: int,
+    ) -> Dict[str, Any]:
         """
-        Placeholder.
+        Return the provider-native market-data observation bucket for
+        one IBKR market-data request.
 
-        Market data requests require a Contract and
-        are performed on demand.
+        This method belongs to IBKRGatewaySession because IBKR invokes
+        callbacks on the session object.
         """
+        record = self.market_data.setdefault(
+            req_id,
+            {},
+        )
 
-        pass
+        request_context = getattr(
+            self,
+            "_market_data_requests",
+            {},
+        ).get(
+            req_id,
+            {},
+        )
 
+        if request_context:
+            record.setdefault(
+                "market_data_id",
+                request_context.get(
+                    "market_data_id"
+                ),
+            )
 
-# ============================================================================
-# Collection
-# ============================================================================
+            for field_name in (
+                "instrument_id",
+                "security_id",
+                "symbol",
+                "security_type",
+                "asset_class",
+                "exchange",
+                "currency",
+                "market",
+                "environment",
+            ):
+                value = request_context.get(
+                    field_name
+                )
 
+                if value is not None:
+                    record.setdefault(
+                        field_name,
+                        value,
+                    )
+
+        return record
+
+    def _quote_record(
+        self,
+        req_id: int,
+    ) -> Dict[str, Any]:
+        """
+        Return the provider-native quote observation bucket for one
+        IBKR market-data request.
+        """
+        record = self.quotes.setdefault(
+            req_id,
+            {},
+        )
+
+        request_context = getattr(
+            self,
+            "_market_data_requests",
+            {},
+        ).get(
+            req_id,
+            {},
+        )
+
+        if request_context:
+            record.setdefault(
+                "quote_id",
+                request_context.get(
+                    "quote_id"
+                ),
+            )
+
+            for field_name in (
+                "instrument_id",
+                "security_id",
+                "symbol",
+                "security_type",
+                "asset_class",
+                "exchange",
+                "currency",
+                "market",
+                "environment",
+            ):
+                value = request_context.get(
+                    field_name
+                )
+
+                if value is not None:
+                    record.setdefault(
+                        field_name,
+                        value,
+                    )
+
+        return record
+
+    def _request_market_data(
+        self,
+    ) -> None:
+        """Acquire a short deterministic market-data snapshot from IBKR."""
+
+        self.session.market_data.clear()
+        self.session.quotes.clear()
+        self._market_data_requests.clear()
+
+        contracts = self._market_data_contracts()
+        if not contracts:
+            self.session.warnings.append(
+                {
+                    "message": "No concrete instruments were available for IBKR market-data acquisition."
+                }
+            )
+            return
+
+        try:
+            self.session.reqMarketDataType(
+                self.market_data_type
+            )
+        except Exception as exc:
+            self.session.warnings.append(
+                {
+                    "message": (
+                        "Unable to select IBKR market-data type "
+                        f"{self.market_data_type}: {exc}"
+                    )
+                }
+            )
+            return
+
+        request_ids: list[int] = []
+
+        for contract in contracts:
+            request_id = self._next_market_data_id()
+            market_data_id = (
+                f"{self.provider_name}:market-data:{request_id}"
+            )
+            quote_id = (
+                f"{self.provider_name}:quote:{request_id}"
+            )
+
+            self._market_data_requests[request_id] = {
+                "market_data_id": market_data_id,
+                "quote_id": quote_id,
+                "instrument_id": (
+                    str(contract.conId)
+                    if getattr(contract, "conId", 0)
+                    else None
+                ),
+                "security_id": (
+                    str(contract.conId)
+                    if getattr(contract, "conId", 0)
+                    else None
+                ),
+                "symbol": getattr(contract, "symbol", None),
+                "security_type": getattr(contract, "secType", None),
+                "asset_class": getattr(contract, "secType", None),
+                "exchange": getattr(contract, "exchange", None),
+                "currency": getattr(contract, "currency", None),
+                "environment": self.environment,
+                "market": getattr(contract, "primaryExchange", None) or None,
+                "environment": self.environment,
+            }
+
+            # Seed both records so a provider returning only size ticks still
+            # remains traceable to the requested instrument.
+            self._market_data_record(request_id)
+            self._quote_record(request_id)
+
+            try:
+                self.session.reqMktData(
+                    request_id,
+                    contract,
+                    "",
+                    False,
+                    False,
+                    [],
+                )
+                request_ids.append(request_id)
+            except Exception as exc:
+                self.session.warnings.append(
+                    {
+                        "message": (
+                            "Unable to request IBKR market data for "
+                            f"{contract.symbol or contract.conId}: {exc}"
+                        ),
+                        "request_id": request_id,
+                        "symbol": getattr(contract, "symbol", None),
+                    }
+                )
+
+        # Give the IBKR callback thread enough time to receive delayed ticks.
+        if request_ids:
+            time.sleep(3.0)
+
+        for request_id in request_ids:
+            try:
+                self.session.cancelMktData(request_id)
+            except Exception as exc:
+                self.session.warnings.append(
+                    {
+                        "message": (
+                            f"Unable to cancel IBKR market-data request {request_id}: {exc}"
+                        ),
+                        "request_id": request_id,
+                    }
+                )
+
+        # Do not manufacture market/quote evidence for requests that returned
+        # no provider observation. Preserve the absence explicitly.
+        requested_count = len(request_ids)
+        market_observation_count = sum(
+            1
+            for observation in self.session.market_data.values()
+            if any(
+                observation.get(field_name) is not None
+                for field_name in (
+                    "bid",
+                    "ask",
+                    "last",
+                    "open_price",
+                    "high_price",
+                    "low_price",
+                    "close_price",
+                    "volume",
+                )
+            )
+        )
+        quote_observation_count = sum(
+            1
+            for observation in self.session.quotes.values()
+            if any(
+                observation.get(field_name) is not None
+                for field_name in (
+                    "bid_price",
+                    "ask_price",
+                    "bid_size",
+                    "ask_size",
+                )
+            )
+        )
+
+        if requested_count and not market_observation_count:
+            self.session.warnings.append(
+                {
+                    "warning_type": "market_data_no_observation",
+                    "message": (
+                        "IBKR accepted market-data requests but returned no "
+                        "market-data observation during the capture window."
+                    ),
+                    "requested": requested_count,
+                }
+            )
+
+        if requested_count and not quote_observation_count:
+            self.session.warnings.append(
+                {
+                    "warning_type": "quote_no_observation",
+                    "message": (
+                        "IBKR accepted market-data requests but returned no "
+                        "bid/ask quote observation during the capture window."
+                    ),
+                    "requested": requested_count,
+                }
+            )
+
+    # ------------------------------------------------------------------
+    # Account observation builder
+    # ------------------------------------------------------------------
+
+    def _build_account_observations(
+        self,
+    ) -> list[dict[str, Any]]:
+
+        observations = []
+
+        accounts = (
+            self.session.managed_accounts
+            or sorted(
+                self.session.account_summary.keys()
+            )
+        )
+
+        for account_id in accounts:
+
+            summary = (
+                self.session.account_summary.get(
+                    account_id,
+                    {},
+                )
+            )
+
+            account_currency = None
+            for summary_item in summary.values():
+                if not isinstance(summary_item, dict):
+                    continue
+                candidate_currency = summary_item.get("currency")
+                if candidate_currency:
+                    account_currency = str(candidate_currency)
+                    break
+
+            observations.append(
+                {
+                    "gateway_account_id":
+                        account_id,
+
+                    "account_id":
+                        account_id,
+
+                    "account_name":
+                        account_id,
+
+                    "broker_name":
+                        "Interactive Brokers",
+
+                    "environment":
+                        self.environment,
+
+                    "currency":
+                        account_currency,
+
+                    "active":
+                        True,
+
+                    "account_summary":
+                        summary,
+                }
+            )
+
+        return observations
+
+    # ------------------------------------------------------------------
+    # Canonical snapshot construction
+    # ------------------------------------------------------------------
 
     def _collect_evidence(
         self,
     ) -> IBKRGatewaySnapshot:
 
+        gateway_connected = (
+            self.session.connected
+            and self.session.isConnected()
+        )
+
+        gateway_observation = {
+            "gateway_id": (
+                f"ibkr-gateway:"
+                f"{self.host}:"
+                f"{self.port}"
+            ),
+
+            "gateway_name":
+                "IBKR Gateway",
+
+            "gateway_type":
+                GatewayType.IBKR_GATEWAY.value,
+
+            "provider":
+                self.provider_name,
+
+            "environment":
+                self.environment,
+
+            "gateway_version":
+                self.provider_version,
+
+            "vendor":
+                "Interactive Brokers",
+
+            "host":
+                self.host,
+
+            "port":
+                self.port,
+
+            "protocol":
+                "TWS API",
+
+            "transport":
+                "TCP",
+
+            "connected":
+                gateway_connected,
+
+            "connection_status":
+                "connected"
+                if gateway_connected
+                else "disconnected",
+
+            "connected_at":
+                self.statistics.connected_at,
+        }
+
+        session_observation = {
+            "session_id":
+                (
+                    f"{self.provider_name}:"
+                    f"{self.client_id}"
+                ),
+
+            "state":
+                "active"
+                if gateway_connected
+                else "closed",
+
+            "environment":
+                self.environment,
+
+            "market_data_type":
+                self.market_data_type,
+
+            "connected":
+                gateway_connected,
+
+            "active":
+                gateway_connected,
+
+            "authenticated":
+                gateway_connected,
+
+            "login_time":
+                self.statistics.connected_at,
+        }
+
+        authentication_id = (
+            f"{self.provider_name}:"
+            f"{self.client_id}:auth"
+        )
+
+        authentication_observation = {
+            "authentication_id":
+                authentication_id,
+
+            # Authentication evidence is an infrastructure identity just like
+            # Gateway, Session, Endpoint, and Connection evidence. Preserve
+            # the same native identifier in the provider-reference fields so
+            # the RawEvidence/UEA pipeline can carry it into the registry
+            # without requiring frontend fallbacks.
+            "provider_reference":
+                authentication_id,
+
+            "native_identifier":
+                authentication_id,
+
+            "authentication_method":
+                "IBKR TWS API handshake",
+
+            "environment":
+                self.environment,
+
+            "authenticated":
+                gateway_connected,
+
+            "permissions":
+                [],
+        }
+
+        endpoint_observation = {
+            "endpoint_id":
+                (
+                    f"{self.host}:{self.port}"
+                ),
+
+            "endpoint_name":
+                "IBKR Gateway API",
+
+            "environment":
+                self.environment,
+
+            "host":
+                self.host,
+
+            "port":
+                self.port,
+
+            "protocol":
+                "TWS API",
+
+            "transport":
+                "TCP",
+
+            "secure":
+                False,
+
+            "available":
+                gateway_connected,
+        }
+
+        connection_observation = {
+            "connection_id":
+                (
+                    f"{self.host}:"
+                    f"{self.port}:"
+                    f"{self.client_id}"
+                ),
+
+            "provider_connection_id":
+                (
+                    f"{self.provider_name}:"
+                    f"{self.client_id}"
+                ),
+
+            "environment":
+                self.environment,
+
+            "status":
+                "connected"
+                if gateway_connected
+                else "disconnected",
+
+            "healthy":
+                gateway_connected,
+
+            "established_at":
+                self.statistics.connected_at,
+
+        }
+
+        account_observations = (
+            self._build_account_observations()
+        )
+
         return IBKRGatewaySnapshot(
 
             gateways=[
-
-                {
-
-                    "provider": self.provider_name,
-
-                    "connected": self.session.connected,
-
-                }
-
+                gateway_observation
             ],
 
-            accounts=list(
-                self.session.managed_accounts,
+            sessions=[
+                session_observation
+            ],
+
+            authentications=[
+                authentication_observation
+            ],
+
+            endpoints=[
+                endpoint_observation
+            ],
+
+            connections=[
+                connection_observation
+            ],
+
+            accounts=
+                account_observations,
+
+            instruments=list(
+                self.session.instruments.values()
             ),
 
-            positions=list(
-                self.session.positions,
-            ),
+            market_data=[
+                observation
+                for observation in self.session.market_data.values()
+                if any(
+                    observation.get(field_name) is not None
+                    for field_name in (
+                        "bid",
+                        "ask",
+                        "last",
+                        "open_price",
+                        "high_price",
+                        "low_price",
+                        "close_price",
+                        "volume",
+                    )
+                )
+            ],
+
+            quotes=[
+                observation
+                for observation in self.session.quotes.values()
+                if any(
+                    observation.get(field_name) is not None
+                    for field_name in (
+                        "bid_price",
+                        "ask_price",
+                        "bid_size",
+                        "ask_size",
+                    )
+                )
+            ],
 
             orders=list(
-                self.session.orders,
+                self.session.orders
             ),
 
             executions=list(
-                self.session.executions,
+                self.session.executions
             ),
 
-            market_data=list(
-                self.session.market_data.values(),
+            positions=list(
+                self.session.positions
+            ),
+
+            trades=[],
+
+            status_messages=list(
+                self.session.status_messages
+            ),
+
+            warnings=list(
+                self.session.warnings
             ),
 
             errors=list(
-                self.session.errors,
+                self.session.errors
             ),
-
         )
 
-
-# ============================================================================
-# Canonical Acquisition
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Canonical acquisition
+    # ------------------------------------------------------------------
 
     def acquire(
         self,
     ) -> Dict[str, Any]:
-        """
-        Acquire normalized IBKR evidence.
-        """
+
+        if not self.is_connected:
+            raise RuntimeError(
+                "IBKR Gateway adapter is not connected."
+            )
+
+        #
+        # Begin a clean acquisition cycle.
+        #
+        # Preserve only messages generated during this acquisition.
+        #
+
+        self.session.status_messages.clear()
+        self.session.warnings.clear()
+        self.session.errors.clear()
+
 
         #
         # Account discovery
@@ -687,8 +2382,12 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
         self._request_accounts()
 
         self.session.account_summary_event.wait(
-            timeout=10,
+            timeout=10
         )
+
+        # Acquire richer portfolio snapshots so position evidence contains
+        # average/open price, current price, market value and P&L.
+        self._request_portfolio_updates()
 
         #
         # Position discovery
@@ -697,7 +2396,7 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
         self._request_positions()
 
         self.session.position_event.wait(
-            timeout=10,
+            timeout=10
         )
 
         #
@@ -707,7 +2406,7 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
         self._request_orders()
 
         self.session.order_event.wait(
-            timeout=10,
+            timeout=10
         )
 
         #
@@ -717,11 +2416,11 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
         self._request_executions()
 
         self.session.execution_event.wait(
-            timeout=10,
+            timeout=10
         )
 
         #
-        # Market data
+        # Market-data boundary
         #
 
         self._request_market_data()
@@ -730,127 +2429,190 @@ class IBKRGatewayAdapter(BaseGatewayAdapter):
 
         return self._collect_evidence()
 
-        return self._collect_evidence()
-
-
-# ============================================================================
-# Adapter Capabilities
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Capabilities
+    # ------------------------------------------------------------------
 
     def capabilities(
         self,
     ) -> dict:
 
-        capabilities = super().capabilities()
+        capabilities = (
+            super().capabilities()
+        )
 
-        capabilities.update({
+        capabilities.update(
+            {
+                "streaming":
+                    True,
 
-            "streaming": True,
+                "historical_data":
+                    False,
 
-            "historical_data": True,
+                "market_data":
+                    True,
 
-            "market_data": True,
+                "orders":
+                    True,
 
-            "orders": True,
+                "positions":
+                    True,
 
-            "positions": True,
+                "trades":
+                    False,
 
-            "trades": True,
+                "portfolio":
+                    True,
 
-            "portfolio": True,
+                "account_information":
+                    True,
 
-            "gateway": True,
+                "multi_account":
+                    True,
 
-        })
+                "gateway":
+                    True,
+
+                "reconnection":
+                    True,
+
+                "acquisition_categories": [
+                    "gateways",
+                    "sessions",
+                    "authentications",
+                    "endpoints",
+                    "connections",
+                    "accounts",
+                    "instruments",
+                    "market_data",
+                    "quotes",
+                    "orders",
+                    "executions",
+                    "positions",
+                ],
+            }
+        )
 
         return capabilities
 
-
-# ============================================================================
-# Diagnostics
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Diagnostics
+    # ------------------------------------------------------------------
 
     def diagnostics(
         self,
     ) -> dict:
 
-        diagnostics = super().diagnostics()
+        diagnostics = (
+            super().diagnostics()
+        )
 
-        diagnostics["ibkr"] = {
+        diagnostics[
+            "ibkr"
+        ] = {
+            "host":
+                self.host,
 
-            "host": self.host,
+            "port":
+                self.port,
 
-            "port": self.port,
+            "client_id":
+                self.client_id,
 
-            "client_id": self.client_id,
+            "environment":
+                self.environment,
 
-            "connected": self.session.connected,
+            "market_data_type":
+                self.market_data_type,
+
+            "connected":
+                self.session.connected,
+
+            "socket_connected":
+                self.session.isConnected(),
 
             "managed_accounts":
+                len(
+                    self.session.managed_accounts
+                ),
 
-                len(self.session.managed_accounts),
+            "account_summaries":
+                sum(
+                    len(values)
+                    for values in
+                    self.session.account_summary.values()
+                ),
+
+            "instruments":
+                len(
+                    self.session.instruments
+                ),
 
             "positions":
-
-                len(self.session.positions),
+                len(
+                    self.session.positions
+                ),
 
             "orders":
-
-                len(self.session.orders),
+                len(
+                    self.session.orders
+                ),
 
             "executions":
-
-                len(self.session.executions),
+                len(
+                    self.session.executions
+                ),
 
             "market_data":
+                len(
+                    self.session.market_data
+                ),
 
-                len(self.session.market_data),
+            "quotes":
+                len(
+                    self.session.quotes
+                ),
+
+            "status_messages":
+                len(
+                    self.session.status_messages
+                ),
+
+            "warnings":
+                len(
+                    self.session.warnings
+                ),
 
             "errors":
-
-                len(self.session.errors),
-
+                len(
+                    self.session.errors
+                ),
         }
 
         return diagnostics
 
-
-# ============================================================================
-# Cleanup
-# ============================================================================
-
+    # ------------------------------------------------------------------
+    # Cleanup
+    # ------------------------------------------------------------------
 
     def close(
         self,
     ) -> None:
-        """
-        Release all IBKR resources.
-        """
 
-        if self.session.isConnected():
+        try:
+            if self.session.isConnected():
+                self.session.disconnect()
 
-            self.session.disconnect()
+        finally:
+            self.session.connected = False
 
-        self.session.connected = False
+            self.session.connection_event.clear()
 
-        self.session.connection_event.clear()
-
-        self.mark_closed()
-
-
-# ============================================================================
-# Public Exports
-# ============================================================================
+            self.mark_closed()
 
 
 __all__ = [
-
     "IBKRGatewaySnapshot",
-
     "IBKRGatewaySession",
-
     "IBKRGatewayAdapter",
-
 ]

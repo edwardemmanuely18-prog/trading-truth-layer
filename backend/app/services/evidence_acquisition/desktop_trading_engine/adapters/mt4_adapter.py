@@ -341,14 +341,27 @@ class MT4Adapter(BaseDesktopAdapter):
         }
 
     def _build_server(self):
+        server = {}
 
-        server = getattr(
-            self.bridge,
+        try:
+            server = self._to_record(
+                self.bridge.server()
+            )
+        except Exception:
+            # Server identity is already part of the authenticated
+            # adapter configuration. Preserve it even if the bridge
+            # metadata request is temporarily unavailable.
+            server = {}
+
+        server_name = self._read_value(
+            server,
+            "server_name",
+            "name",
             "server",
-            lambda: None,
-        )()
+        )
 
-        server = self._to_record(server)
+        if not server_name:
+            server_name = self.server
 
         return {
             "server_id": self._read_value(
@@ -356,12 +369,7 @@ class MT4Adapter(BaseDesktopAdapter):
                 "server_id",
                 "id",
             ),
-            "server_name": self._read_value(
-                server,
-                "server_name",
-                "name",
-                "server",
-            ),
+            "server_name": server_name,
             "server_address": self._read_value(
                 server,
                 "server_address",
@@ -378,10 +386,10 @@ class MT4Adapter(BaseDesktopAdapter):
                 "server_timezone",
                 "timezone",
             ),
-            "server_version": self._read_value(
+            "server_location": self._read_value(
                 server,
-                "server_version",
-                "version",
+                "server_location",
+                "location",
             ),
         }
 
@@ -494,87 +502,155 @@ class MT4Adapter(BaseDesktopAdapter):
     # Market Builders
     # ------------------------------------------------------------------
 
-    def _build_symbols(self):
+    @classmethod
+    def _extract_symbol_name(cls, value: Any) -> str | None:
+        """Extract a canonical instrument name from a provider record."""
 
-        symbols = self.bridge.symbols()
+        if value is None:
+            return None
 
-        normalized = []
+        name = cls._read_value(
+            value,
+            "symbol",
+            "name",
+            "symbol_name",
+            "instrument",
+        )
 
-        for symbol in self._to_records(symbols):
+        if name is None:
+            return None
+
+        name = str(name).strip()
+        return name or None
+
+    @classmethod
+    def _build_relevant_symbols(
+        cls,
+        *,
+        positions: Any,
+        orders: Any,
+        deals: Any,
+        trades: Any,
+        history: Any,
+        prices: Any,
+        available_symbols: Any,
+    ) -> list[dict[str, Any]]:
+        """
+        Build SYMBOL evidence only for instruments actually referenced by
+        synchronized MT4 evidence.
+
+        The bridge may expose a much larger terminal symbol universe than
+        the account evidence uses. Normal synchronization must therefore be
+        evidence-scoped, not terminal-universe-scoped.
+
+        The provider's complete symbol response remains the authoritative
+        source for symbol economics; this method only narrows which symbols
+        are allowed into the synchronized package.
+        """
+
+        relevant: dict[str, str] = {}
+
+        # Symbol synchronization is driven by evidence that directly
+        # references an instrument. Completed history is evidence too, so
+        # a historical trade on an instrument must make that instrument
+        # eligible for synchronized SYMBOL evidence. Price snapshots never
+        # expand the universe.
+        for collection in (
+            positions,
+            orders,
+            deals,
+            trades,
+            history,
+        ):
+            for item in collection or []:
+                name = cls._extract_symbol_name(item)
+                if not name:
+                    continue
+
+                relevant.setdefault(name.upper(), name)
+
+        if not relevant:
+            return []
+
+        normalized: list[dict[str, Any]] = []
+
+        for symbol in cls._to_records(available_symbols):
+            name = cls._extract_symbol_name(symbol)
+            if not name:
+                continue
+
+            if name.upper() not in relevant:
+                continue
+
             normalized.append(
                 {
-                    "name": self._read_value(
-                        symbol,
-                        "name",
-                        "symbol",
-                        "symbol_name",
-                    ),
-                    "description": self._read_value(
+                    "name": name,
+                    "description": cls._read_value(
                         symbol,
                         "description",
                         "symbol_description",
                     ),
-                    "path": self._read_value(
+                    "path": cls._read_value(
                         symbol,
                         "path",
                     ),
-                    "currency_base": self._read_value(
+                    "currency_base": cls._read_value(
                         symbol,
                         "currency_base",
                         "base_currency",
                     ),
-                    "currency_profit": self._read_value(
+                    "currency_profit": cls._read_value(
                         symbol,
                         "currency_profit",
                         "quote_currency",
                         "profit_currency",
                     ),
-                    "currency_margin": self._read_value(
+                    "currency_margin": cls._read_value(
                         symbol,
                         "currency_margin",
                         "margin_currency",
                     ),
-                    "trade_mode": self._read_value(
+                    "trade_mode": cls._read_value(
                         symbol,
                         "trade_mode",
                     ),
-                    "digits": self._read_value(
+                    "digits": cls._read_value(
                         symbol,
                         "digits",
                     ),
-                    "point": self._read_value(
+                    "point": cls._read_value(
                         symbol,
                         "point",
                         "point_size",
                     ),
-                    "trade_contract_size": self._read_value(
+                    "trade_contract_size": cls._read_value(
                         symbol,
                         "trade_contract_size",
                         "contract_size",
                     ),
-                    "trade_tick_size": self._read_value(
+                    "trade_tick_size": cls._read_value(
                         symbol,
                         "trade_tick_size",
                         "tick_size",
                     ),
-                    "trade_tick_value": self._read_value(
+                    "trade_tick_value": cls._read_value(
                         symbol,
                         "trade_tick_value",
                         "tick_value",
                     ),
-                    "volume_min": self._read_value(
+                    "volume_min": cls._read_value(
                         symbol,
                         "volume_min",
                         "minimum_volume",
                         "min_volume",
                     ),
-                    "volume_max": self._read_value(
+                    "volume_max": cls._read_value(
                         symbol,
                         "volume_max",
                         "maximum_volume",
                         "max_volume",
                     ),
-                    "volume_step": self._read_value(
+                    "volume_step": cls._read_value(
                         symbol,
                         "volume_step",
                         "volume_increment",
@@ -582,23 +658,28 @@ class MT4Adapter(BaseDesktopAdapter):
                 }
             )
 
-        return normalized
+        return sorted(
+            normalized,
+            key=lambda item: str(item.get("name") or "").upper(),
+        )
 
-    def _build_prices(self):
+    def _build_prices(self, *, relevant_symbol_names: set[str] | None = None):
+        """Acquire price evidence, optionally scoped to synchronized symbols."""
 
         prices = self.bridge.prices()
-
         normalized = []
 
         for price in self._to_records(prices):
+            name = self._extract_symbol_name(price)
+            if not name:
+                continue
+
+            if relevant_symbol_names is not None and name.upper() not in relevant_symbol_names:
+                continue
+
             normalized.append(
                 {
-                    "name": self._read_value(
-                        price,
-                        "name",
-                        "symbol",
-                        "symbol_name",
-                    ),
+                    "name": name,
                     "time": self._to_utc(
                         self._read_value(
                             price,
@@ -853,11 +934,213 @@ class MT4Adapter(BaseDesktopAdapter):
 
         return normalized
 
-    def _build_trades(self):
+    @staticmethod
+    def _mt4_order_side(order_type: Any) -> str | None:
+        """Map MT4 market order types to canonical trade sides."""
 
-        trades = self.bridge.trades()
+        try:
+            value = int(order_type)
+        except (TypeError, ValueError):
+            return None
 
-        return self._to_records(trades)
+        if value == 0:
+            return "BUY"
+        if value == 1:
+            return "SELL"
+        return None
+
+    @classmethod
+    def _build_history_derived_trades(
+        cls,
+        history: Any,
+        symbols: Any,
+    ) -> list[Dict[str, Any]]:
+        """
+        Convert completed MT4 history rows into canonical trade-shaped
+        records when the bridge does not expose a native trade collection.
+
+        Non-market records such as deposits (MT4 order type 6) are excluded.
+        No exit/entry relationship is invented: each history row already
+        contains its own open/close prices, times and realized profit.
+        """
+
+        symbol_metadata = {
+            str(cls._extract_symbol_name(item)).upper(): item
+            for item in cls._to_records(symbols)
+            if cls._extract_symbol_name(item)
+        }
+
+        derived: list[Dict[str, Any]] = []
+
+        for row in cls._to_records(history):
+            symbol = cls._extract_symbol_name(row)
+            if not symbol:
+                # Deposit/balance or other non-market history records.
+                continue
+
+            side = cls._mt4_order_side(
+                cls._read_value(row, "order_type", "type")
+            )
+            if side is None:
+                # Pending/non-market types are not completed market trades.
+                continue
+
+            order_id = cls._read_value(
+                row,
+                "order_id",
+                "ticket",
+                "id",
+            )
+            if order_id is None:
+                continue
+
+            open_time = cls._to_utc(
+                cls._read_value(
+                    row,
+                    "open_time",
+                    "time",
+                    "created_at",
+                )
+            )
+            close_time = cls._to_utc(
+                cls._read_value(
+                    row,
+                    "close_time",
+                    "time_done",
+                    "closed_at",
+                )
+            )
+
+            # A completed trade requires both lifecycle endpoints.
+            if open_time is None or close_time is None:
+                continue
+
+            metadata = symbol_metadata.get(symbol.upper(), {})
+            trade_id = f"DERIVED-TRADE-{str(order_id)}"
+
+            realized_pnl = cls._read_value(
+                row,
+                "profit",
+                "realized_pnl",
+                "pnl",
+            )
+            commission = cls._read_value(row, "commission")
+            swap = cls._read_value(row, "swap")
+            fees = cls._read_value(row, "fees", "fee")
+
+            if fees is None:
+                fees = 0.0
+
+            derived.append(
+                {
+                    "trade_id": trade_id,
+                    "broker_trade_id": str(order_id),
+                    "order_id": str(order_id),
+                    "execution_id": None,
+                    "deal_id": None,
+                    "entry_order_id": str(order_id),
+                    "exit_order_id": str(order_id),
+                    "entry_execution_id": None,
+                    "exit_execution_id": None,
+                    "entry_deal_id": None,
+                    "exit_deal_id": None,
+                    "broker_ticket": str(order_id),
+                    "symbol": symbol,
+                    "side": side,
+                    "position_id": None,
+                    "parent_trade_id": None,
+                    "trade_status": "COMPLETED_DERIVED",
+                    "volume": cls._read_value(
+                        row,
+                        "volume",
+                        "quantity",
+                    ),
+                    "quantity": cls._read_value(
+                        row,
+                        "volume",
+                        "quantity",
+                    ),
+                    "entry_price": cls._read_value(
+                        row,
+                        "open_price",
+                        "entry_price",
+                    ),
+                    "exit_price": cls._read_value(
+                        row,
+                        "close_price",
+                        "exit_price",
+                    ),
+                    "average_entry_price": cls._read_value(
+                        row,
+                        "open_price",
+                        "entry_price",
+                    ),
+                    "average_exit_price": cls._read_value(
+                        row,
+                        "close_price",
+                        "exit_price",
+                    ),
+                    "contract_size": cls._read_value(
+                        metadata,
+                        "trade_contract_size",
+                        "contract_size",
+                    ),
+                    "point_size": cls._read_value(
+                        metadata,
+                        "point",
+                        "point_size",
+                    ),
+                    "stop_loss": None,
+                    "take_profit": None,
+                    "realized_pnl": realized_pnl,
+                    "unrealized_pnl": None,
+                    "gross_pnl": realized_pnl,
+                    "net_pnl": (
+                        (realized_pnl or 0.0)
+                        + (commission or 0.0)
+                        + (swap or 0.0)
+                        + (fees or 0.0)
+                    ),
+                    "net_profit": (
+                        (realized_pnl or 0.0)
+                        + (commission or 0.0)
+                        + (swap or 0.0)
+                        + (fees or 0.0)
+                    ),
+                    "commission": commission,
+                    "swap": swap,
+                    "fees": fees,
+                    "slippage": None,
+                    "strategy_id": None,
+                    "strategy_name": None,
+                    "opened_at": open_time,
+                    "closed_at": close_time,
+                    "comment": cls._read_value(row, "comment"),
+                    "trade_reference": trade_id,
+                }
+            )
+
+        return derived
+
+    def _build_trades(
+        self,
+        *,
+        history: Any = None,
+        symbols: Any = None,
+    ):
+        """Acquire native trades; derive completed trades from MT4 history when absent."""
+
+        native_trades = self._to_records(self.bridge.trades())
+        if native_trades:
+            return native_trades
+
+        if history is None:
+            return []
+
+        return self._build_history_derived_trades(
+            history=history,
+            symbols=symbols,
+        )
 
     def _build_positions(self):
 
@@ -947,6 +1230,16 @@ class MT4Adapter(BaseDesktopAdapter):
                         "external_reference",
                         "external_id",
                     ),
+
+                    "position_status": (
+                        self._read_value(
+                            position,
+                            "position_status",
+                            "status",
+                        )
+                        or "OPEN"
+                    ),
+
                     "time": self._to_utc(
                         self._read_value(
                             position,
@@ -955,6 +1248,7 @@ class MT4Adapter(BaseDesktopAdapter):
                             "created_at",
                         )
                     ),
+
                     "time_update": self._to_utc(
                         self._read_value(
                             position,
@@ -1141,21 +1435,50 @@ class MT4Adapter(BaseDesktopAdapter):
 
         financial = self._build_financial()
 
-        symbols = self._build_symbols()
+        available_symbols = self.bridge.symbols()
 
-        prices = self._build_prices()
-
+        # Acquire trading/history evidence first so normal synchronization
+        # can derive the minimal relevant symbol universe.
         orders = self._build_orders()
 
         executions = self._build_executions()
 
         deals = self._build_deals()
 
-        trades = self._build_trades()
-
         positions = self._build_positions()
 
         history = self._build_history()
+
+        native_trades = self._to_records(self.bridge.trades())
+
+        symbols = self._build_relevant_symbols(
+            positions=positions,
+            orders=orders,
+            deals=deals,
+            trades=native_trades,
+            history=history,
+            prices=None,
+            available_symbols=available_symbols,
+        )
+
+        trades = (
+            native_trades
+            if native_trades
+            else self._build_history_derived_trades(
+                history=history,
+                symbols=symbols,
+            )
+        )
+
+        relevant_symbol_names = {
+            str(item.get("name")).upper()
+            for item in symbols
+            if item.get("name")
+        }
+
+        prices = self._build_prices(
+            relevant_symbol_names=relevant_symbol_names,
+        )
 
         activity = self._build_activity()
 

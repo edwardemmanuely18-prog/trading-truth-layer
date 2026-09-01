@@ -249,7 +249,7 @@ export default function AccountRecordsPage() {
             setError(
                 err instanceof Error
                     ? err.message
-                    : "Unable to load V2 account records.",
+                    : "Unable to load account records.",
             );
         } finally {
             setLoading(false);
@@ -297,7 +297,9 @@ export default function AccountRecordsPage() {
                                 Canonical account and portfolio
                                 evidence including balances,
                                 equity, margin, portfolio
-                                state, and risk.
+                                state, and risk, including account
+                                observations supplied by Gateway
+                                Engine providers.
                             </p>
                         </div>
 
@@ -441,8 +443,7 @@ export default function AccountRecordsPage() {
                                 <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">
                                     This workspace displays
                                     account evidence that has
-                                    actually entered the V2
-                                    Evidence Registry.
+                                    actually entered the Evidence Registry.
                                 </p>
                             </div>
                         ) : (

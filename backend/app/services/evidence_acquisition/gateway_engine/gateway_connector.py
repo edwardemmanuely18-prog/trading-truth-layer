@@ -6,7 +6,7 @@ Gateway Engine
 Gateway Connector
 
 Institutional orchestration component responsible for coordinating
-Gateway adapters, translators, validators and synchronizers.
+Gateway adapters, translators, normalizers, validators and synchronizers.
 
 The connector contains no provider-specific implementation.
 """
@@ -31,6 +31,10 @@ from .translators import (
     GatewayTranslatorManager,
     create_translation_manager,
 )
+from .normalizer import (
+    GatewayNormalizationManager,
+    create_normalization_manager,
+)
 from .validators import (
     GatewayEvidencePackageValidator,
 )
@@ -47,10 +51,10 @@ class GatewayConnector(BaseGatewayConnector):
 
     Coordinates:
 
-    • Gateway Adapter
-    • Translator Manager
-    • Validator
-    • Synchronizer
+    â€¢ Gateway Adapter
+    â€¢ Translator Manager
+    â€¢ Validator
+    â€¢ Synchronizer
 
     while remaining completely provider-independent.
     """
@@ -66,6 +70,9 @@ class GatewayConnector(BaseGatewayConnector):
         ] = None,
         validator: Optional[
             GatewayEvidencePackageValidator
+        ] = None,
+        normalization_manager: Optional[
+            GatewayNormalizationManager
         ] = None,
     ) -> None:
 
@@ -83,6 +90,11 @@ class GatewayConnector(BaseGatewayConnector):
         self.validator = (
             validator
             or GatewayEvidencePackageValidator()
+        )
+
+        self.normalization_manager = (
+            normalization_manager
+            or create_normalization_manager()
         )
 
         self.created_at = datetime.utcnow()
@@ -186,13 +198,13 @@ class GatewayConnector(BaseGatewayConnector):
         Pipeline:
 
             Adapter
-                ↓
+                â†“
             Synchronizer
-                ↓
+                â†“
             Translator
-                ↓
+                â†“
             Validator
-                ↓
+                â†“
             GatewayEvidencePackage
         """
 
@@ -207,6 +219,8 @@ class GatewayConnector(BaseGatewayConnector):
             package = self.synchronizer.synchronize(
 
                 adapter=self.adapter,
+
+                normalization_manager=self.normalization_manager,
 
                 translator_manager=self.translator_manager,
 
@@ -371,6 +385,12 @@ class GatewayConnector(BaseGatewayConnector):
         """
 
         return self.validator.__class__.__name__
+
+    @property
+    def normalization_manager_name(self) -> str:
+        """Runtime normalization manager class name."""
+        return self.normalization_manager.__class__.__name__
+
 
     @property
     def translator_manager_name(self) -> str:

@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from sqlalchemy import func
+from sqlalchemy import cast, func, String
 
 from app.core.db import SessionLocal
 from app.models.evidence_registry import EvidenceRegistryModel
@@ -224,6 +224,8 @@ class DatabaseEvidenceRegistryPersistence(
     @staticmethod
     def _to_domain(
         model: EvidenceRegistryModel,
+        *,
+        include_payload: bool = False,
     ) -> EvidenceRegistryRecord:
 
         provider = ProviderIdentity(
@@ -264,6 +266,16 @@ class DatabaseEvidenceRegistryPersistence(
         except (ValueError, TypeError):
             pass
 
+        metadata = dict(model.metadata_payload or {})
+
+        if include_payload:
+            metadata["__ttl_canonical_payload"] = dict(
+                model.canonical_payload or {}
+            )
+            metadata["__ttl_provenance_payload"] = dict(
+                model.provenance_payload or {}
+            )
+
         return EvidenceRegistryRecord(
             canonical_evidence_id=(
                 model.canonical_evidence_id
@@ -282,9 +294,7 @@ class DatabaseEvidenceRegistryPersistence(
                 model.synchronization_session
             ),
             registered_at=model.registered_at,
-            metadata=dict(
-                model.metadata_payload or {}
-            ),
+            metadata=metadata,
         )
 
     # ========================================================
@@ -390,6 +400,104 @@ class DatabaseEvidenceRegistryPersistence(
 
             db.commit()
 
+            print("\n" + "=" * 110)
+            print("V2 REGISTRY PERSISTENCE COMMIT DEBUG")
+            print(f"items_received = {len(items)}")
+            print(f"models_written = {len(models)}")
+
+            for item in items:
+                evidence_type = (
+                    item.record.evidence_type.value
+                    if hasattr(item.record.evidence_type, "value")
+                    else str(item.record.evidence_type)
+                )
+
+                if str(evidence_type).upper() not in {
+                    "BALANCE",
+                    "EQUITY",
+                    "MARGIN",
+                    "BUYING_POWER",
+                }:
+                    continue
+
+                canonical_payload = item.canonical_payload
+                timing = (
+                    canonical_payload.get("timing", {})
+                    if isinstance(canonical_payload, dict)
+                    else {}
+                )
+
+                print(
+                    "PERSISTED_EVIDENCE:",
+                    {
+                        "canonical_evidence_id": item.record.canonical_evidence_id,
+                        "evidence_type": str(evidence_type).upper(),
+                        "workspace_id": item.record.workspace_id,
+                        "payload_has_timing": isinstance(timing, dict) and bool(timing),
+                        "observed_at": (
+                            timing.get("observed_at")
+                            if isinstance(timing, dict)
+                            else None
+                        ),
+                        "payload_keys": (
+                            sorted(canonical_payload.keys())
+                            if isinstance(canonical_payload, dict)
+                            else []
+                        ),
+                    },
+                )
+
+            print("=" * 110)
+
+            debug_workspace_id = (
+                items[0].record.workspace_id
+                if items
+                else None
+            )
+
+            latest_rows = (
+                db.query(EvidenceRegistryModel)
+                .filter(
+                    EvidenceRegistryModel.workspace_id == debug_workspace_id,
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    ).in_(
+                        [
+                            "BALANCE",
+                            "EQUITY",
+                            "MARGIN",
+                            "BUYING_POWER",
+                        ]
+                    ),
+                )
+                .order_by(
+                    EvidenceRegistryModel.registered_at.desc()
+                )
+                .limit(12)
+                .all()
+            )
+
+            print("LATEST_REGISTRY_ROWS_AFTER_COMMIT:")
+
+            for row in latest_rows:
+                payload = row.canonical_payload or {}
+                timing = payload.get("timing") or {}
+
+                print(
+                    {
+                        "canonical_evidence_id": row.canonical_evidence_id,
+                        "evidence_type": row.evidence_type,
+                        "registered_at": row.registered_at,
+                        "observed_at": timing.get("observed_at"),
+                        "payload_keys": sorted(payload.keys()),
+                    }
+                )
+
+            print("=" * 110)
+
         except Exception:
             db.rollback()
             raise
@@ -482,6 +590,124 @@ class DatabaseEvidenceRegistryPersistence(
         finally:
             db.close()
 
+    def get_by_evidence_hash(
+        self,
+        evidence_hash: str,
+    ) -> EvidenceRegistryRecord | None:
+        """Return one durable registry record by exact evidence fingerprint."""
+        normalized_hash = str(evidence_hash).strip()
+        if not normalized_hash:
+            return None
+
+        db = self._session()
+        try:
+            model = (
+                db.query(EvidenceRegistryModel)
+                .filter(
+                    EvidenceRegistryModel.evidence_hash
+                    == normalized_hash
+                )
+                .order_by(
+                    EvidenceRegistryModel.registered_at.asc()
+                )
+                .first()
+            )
+
+            if model is None:
+                return None
+
+            return self._to_domain(model)
+        finally:
+            db.close()
+
+    def exists_by_evidence_hash(
+        self,
+        evidence_hash: str,
+    ) -> bool:
+        """Return True when an evidence fingerprint already exists durably."""
+        normalized_hash = str(evidence_hash).strip()
+        if not normalized_hash:
+            return False
+
+        db = self._session()
+        try:
+            return (
+                db.query(
+                    EvidenceRegistryModel.canonical_evidence_id
+                )
+                .filter(
+                    EvidenceRegistryModel.evidence_hash
+                    == normalized_hash
+                )
+                .first()
+                is not None
+            )
+        finally:
+            db.close()
+
+    def enrich_by_evidence_hash(
+        self,
+        evidence_hash: str,
+        *,
+        metadata_patch: dict[str, Any],
+    ) -> bool:
+        """
+        Enrich an existing durable Registry record in place.
+
+        This is intentionally separate from normal save/save_many semantics.
+        It preserves canonical evidence identity/hash and only patches
+        metadata_payload for an explicit historical/controlled enrichment.
+        """
+        normalized_hash = str(evidence_hash).strip()
+        if not normalized_hash:
+            return False
+
+        if not metadata_patch:
+            return False
+
+        db = self._session()
+        try:
+            model = (
+                db.query(EvidenceRegistryModel)
+                .filter(
+                    EvidenceRegistryModel.evidence_hash
+                    == normalized_hash
+                )
+                .order_by(
+                    EvidenceRegistryModel.registered_at.asc()
+                )
+                .first()
+            )
+
+            if model is None:
+                return False
+
+            existing = dict(model.metadata_payload or {})
+
+            # Enrichment is additive. Existing authoritative values are not
+            # silently overwritten by None.
+            changed = False
+            for key, value in metadata_patch.items():
+                if value is None:
+                    continue
+                if existing.get(key) != value:
+                    existing[key] = self._json_safe(value)
+                    changed = True
+
+            if not changed:
+                return False
+
+            model.metadata_payload = existing
+            db.commit()
+            return True
+
+        except Exception:
+            db.rollback()
+            raise
+
+        finally:
+            db.close()
+
     def get(
         self,
         canonical_evidence_id: str,
@@ -547,6 +773,7 @@ class DatabaseEvidenceRegistryPersistence(
                 ),
                 "workspace_id": model.workspace_id,
                 "provider_id": model.provider_id,
+                "provider_reference": model.provider_id,
                 "evidence_type": model.evidence_type,
                 "evidence_hash": model.evidence_hash,
                 "evidence_version": model.evidence_version,
@@ -660,12 +887,23 @@ class DatabaseEvidenceRegistryPersistence(
     def workspace_records(
         self,
         workspace_id: int,
+        *,
+        evidence_type: str | None = None,
+        evidence_types: list[str] | tuple[str, ...] | None = None,
+        include_payload: bool = False,
     ) -> list[EvidenceRegistryRecord]:
+        """
+        Return workspace registry records, optionally bounded by evidence type.
+
+        The unfiltered call remains available for registry browsing. Claim
+        materialization must pass ``evidence_types`` so PostgreSQL performs the
+        claim-specific reduction before records are hydrated into Python.
+        """
 
         db = self._session()
 
         try:
-            models = (
+            query = (
                 db.query(
                     EvidenceRegistryModel
                 )
@@ -673,6 +911,42 @@ class DatabaseEvidenceRegistryPersistence(
                     EvidenceRegistryModel.workspace_id
                     == workspace_id
                 )
+            )
+
+            normalized_types = sorted(
+                {
+                    str(value).strip().upper()
+                    for value in (evidence_types or ())
+                    if str(value).strip()
+                }
+            )
+
+            if normalized_types:
+                # Evidence types are semantically case-insensitive across the
+                # V2 stack. Normalize the persisted DB value at query time so
+                # claim selection works whether historical rows contain
+                # "position", "POSITION", "Position", etc.
+                query = query.filter(
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    ).in_(normalized_types)
+                )
+            elif evidence_type:
+                query = query.filter(
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    )
+                    == str(evidence_type).strip().upper()
+                )
+
+            models = (
+                query
                 .order_by(
                     EvidenceRegistryModel.registered_at.desc()
                 )
@@ -680,7 +954,10 @@ class DatabaseEvidenceRegistryPersistence(
             )
 
             return [
-                self._to_domain(model)
+                self._to_domain(
+                    model,
+                    include_payload=include_payload,
+                )
                 for model in models
             ]
 
@@ -707,16 +984,32 @@ class DatabaseEvidenceRegistryPersistence(
                 == workspace_id
             )
 
-            if evidence_types:
+            normalized_types = sorted(
+                {
+                    str(value).strip().upper()
+                    for value in (evidence_types or ())
+                    if str(value).strip()
+                }
+            )
+
+            if normalized_types:
                 query = query.filter(
-                    EvidenceRegistryModel.evidence_type.in_(
-                        evidence_types
-                    )
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    ).in_(normalized_types)
                 )
             elif evidence_type:
                 query = query.filter(
-                    EvidenceRegistryModel.evidence_type
-                    == evidence_type
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    )
+                    == str(evidence_type).strip().upper()
                 )
 
             models = (
@@ -755,16 +1048,32 @@ class DatabaseEvidenceRegistryPersistence(
                 == workspace_id
             )
 
-            if evidence_types:
+            normalized_types = sorted(
+                {
+                    str(value).strip().upper()
+                    for value in (evidence_types or ())
+                    if str(value).strip()
+                }
+            )
+
+            if normalized_types:
                 query = query.filter(
-                    EvidenceRegistryModel.evidence_type.in_(
-                        evidence_types
-                    )
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    ).in_(normalized_types)
                 )
             elif evidence_type:
                 query = query.filter(
-                    EvidenceRegistryModel.evidence_type
-                    == evidence_type
+                    func.upper(
+                        cast(
+                            EvidenceRegistryModel.evidence_type,
+                            String,
+                        )
+                    )
+                    == str(evidence_type).strip().upper()
                 )
 
             return query.count()

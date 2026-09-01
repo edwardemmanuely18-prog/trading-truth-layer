@@ -7,6 +7,8 @@ import Navbar from "../../../../../components/Navbar";
 
 import {
     getProviderConnection,
+    synchronizeProviderConnection,
+    verifyProviderConnection,
     type ProviderConnectionDetail,
 } from "../../../../../lib/api";
 
@@ -126,6 +128,11 @@ export default function ProviderConnectionDetailPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [refreshing, setRefreshing] = useState(false);
+    const [action, setAction] = useState<
+        "idle" | "synchronizing" | "verifying"
+    >("idle");
+    const [actionMessage, setActionMessage] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
 
     async function loadConnection(
         showInitialLoader = false,
@@ -156,6 +163,60 @@ export default function ProviderConnectionDetailPage() {
         } finally {
             setLoading(false);
             setRefreshing(false);
+        }
+    }
+
+    async function handleSynchronize() {
+        try {
+            setAction("synchronizing");
+            setActionMessage(null);
+            setActionError(null);
+
+            await synchronizeProviderConnection(
+                workspaceId,
+                connectionId,
+            );
+
+            setActionMessage(
+                "Synchronization request completed successfully.",
+            );
+            await loadConnection(false);
+        } catch (err) {
+            setActionError(
+                err instanceof Error
+                    ? err.message
+                    : "Unable to synchronize this provider connection.",
+            );
+        } finally {
+            setAction("idle");
+        }
+    }
+
+    async function handleVerify() {
+        try {
+            setAction("verifying");
+            setActionMessage(null);
+            setActionError(null);
+
+            const result = await verifyProviderConnection(
+                workspaceId,
+                connectionId,
+            );
+
+            setActionMessage(
+                result?.verified
+                    ? "Provider verification completed successfully."
+                    : "Provider verification completed but the connection is not verified.",
+            );
+            await loadConnection(false);
+        } catch (err) {
+            setActionError(
+                err instanceof Error
+                    ? err.message
+                    : "Unable to verify this provider connection.",
+            );
+        } finally {
+            setAction("idle");
         }
     }
 
@@ -266,6 +327,42 @@ export default function ProviderConnectionDetailPage() {
                             ? "Refreshing..."
                             : "Refresh"}
                     </button>
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => void handleSynchronize()}
+                        disabled={action !== "idle"}
+                        className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                        {action === "synchronizing"
+                            ? "Synchronizing..."
+                            : "Synchronize"}
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => void handleVerify()}
+                        disabled={action !== "idle"}
+                        className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                        {action === "verifying"
+                            ? "Verifying..."
+                            : "Verify"}
+                    </button>
+
+                    {actionMessage ? (
+                        <span className="text-sm font-medium text-emerald-700">
+                            {actionMessage}
+                        </span>
+                    ) : null}
+
+                    {actionError ? (
+                        <span className="text-sm font-medium text-red-600">
+                            {actionError}
+                        </span>
+                    ) : null}
                 </div>
 
                 {/* Runtime state */}

@@ -4,6 +4,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type ReactNode,
 } from "react";
 
 import {
@@ -25,19 +26,1279 @@ import {
   type V2EvidenceRegistryDetail,
 } from "../../../../../lib/api";
 
-function displayValue(
-  value: unknown,
-): string {
-  if (
-    value === null ||
-    value === undefined ||
-    value === ""
-  ) {
-    return "Not captured";
-  }
+type UnknownRecord = Record<string, unknown>;
 
-  return String(value);
-}
+type EvidenceDetailSection = {
+  title: string;
+  fields: readonly string[];
+};
+
+type CompletenessField = {
+  field: string;
+  state: string;
+  requirement: string;
+  section: string;
+  weight: number;
+  value_present: boolean;
+  description?: string;
+};
+
+type EvidenceCompleteness = {
+  evidence_type: string;
+  score: number;
+  required?: {
+    total: number;
+    present: number;
+    missing: number;
+  };
+  conditional?: {
+    total: number;
+    present: number;
+    missing: number;
+  };
+  optional?: {
+    total: number;
+    present: number;
+    missing: number;
+  };
+  derived_present?: number;
+  not_applicable?: number;
+  missing_required_fields?: string[];
+  missing_conditional_fields?: string[];
+  present_fields?: string[];
+  fields?: CompletenessField[];
+};
+
+const EVIDENCE_DETAIL_CONTRACTS: Record<
+  string,
+  readonly EvidenceDetailSection[]
+> = {
+  TRADE: [
+    {
+      title: "Identity",
+      fields: [
+        "trade_id",
+        "broker_trade_id",
+        "trade_reference",
+        "parent_trade_id",
+      ],
+    },
+    {
+      title: "Lifecycle",
+      fields: [
+        "trade_status",
+        "side",
+        "opened_at",
+        "closed_at",
+        "duration",
+      ],
+    },
+    {
+      title: "Instrument",
+      fields: [
+        "symbol",
+        "asset_class",
+        "exchange",
+        "market",
+        "contract_size",
+        "point_size",
+      ],
+    },
+    {
+      title: "Execution",
+      fields: [
+        "entry_price",
+        "exit_price",
+        "average_entry_price",
+        "average_exit_price",
+        "volume",
+        "entry_execution",
+        "exit_execution",
+        "order_id",
+        "position_id",
+        "deal_id",
+      ],
+    },
+    {
+      title: "Financial",
+      fields: [
+        "realized_pnl",
+        "gross_pnl",
+        "net_pnl",
+        "commission",
+        "fees",
+        "swap",
+        "slippage",
+      ],
+    },
+    {
+      title: "Strategy",
+      fields: [
+        "strategy_id",
+        "strategy_name",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "provider",
+        "platform",
+        "account_id",
+        "account_name",
+        "environment",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  ORDER: [
+    {
+      title: "Identity",
+      fields: [
+        "order_id",
+        "client_order_id",
+        "parent_order_id",
+      ],
+    },
+    {
+      title: "Instruction",
+      fields: [
+        "symbol",
+        "side",
+        "order_type",
+        "quantity",
+        "filled_quantity",
+        "remaining_quantity",
+        "average_fill_price",
+        "limit_price",
+        "stop_price",
+        "time_in_force",
+      ],
+    },
+    {
+      title: "Lifecycle",
+      fields: [
+        "status",
+        "created_at",
+        "updated_at",
+        "closed_at",
+      ],
+    },
+    {
+      title: "Account & Strategy",
+      fields: [
+        "account_id",
+        "account_name",
+        "provider",
+        "strategy_id",
+        "strategy_name",
+      ],
+    },
+    {
+      title: "Relationships",
+      fields: [
+        "execution_id",
+        "position_id",
+        "deal_id",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  EXECUTION: [
+    {
+      title: "Identity",
+      fields: [
+        "execution_id",
+        "order_id",
+        "deal_id",
+      ],
+    },
+    {
+      title: "Execution",
+      fields: [
+        "symbol",
+        "side",
+        "quantity",
+        "execution_price",
+        "execution_time",
+        "entry_exit_classification",
+        "market_position",
+      ],
+    },
+    {
+      title: "Execution Quality",
+      fields: [
+        "slippage",
+        "commission",
+        "fees",
+        "exchange",
+        "server_name",
+      ],
+    },
+    {
+      title: "Account",
+      fields: [
+        "account_id",
+        "account_name",
+        "provider",
+        "platform",
+        "currency",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  POSITION: [
+    {
+      title: "Identity",
+      fields: [
+        "position_id",
+        "symbol",
+      ],
+    },
+    {
+      title: "Exposure",
+      fields: [
+        "side",
+        "quantity",
+        "average_price",
+        "open_price",
+        "current_price",
+        "market_value",
+        "exposure",
+      ],
+    },
+    {
+      title: "Lifecycle",
+      fields: [
+        "position_status",
+        "opened_at",
+        "updated_at",
+        "closed_at",
+      ],
+    },
+    {
+      title: "Financial & Risk",
+      fields: [
+        "unrealized_pnl",
+        "realized_pnl",
+        "margin_used",
+        "leverage",
+      ],
+    },
+    {
+      title: "Relationships",
+      fields: [
+        "trade_id",
+        "order_id",
+        "execution_id",
+      ],
+    },
+    {
+      title: "Account & Provenance",
+      fields: [
+        "account_id",
+        "account_name",
+        "provider",
+        "platform",
+        "environment",
+        "currency",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  DEAL: [
+    {
+      title: "Identity",
+      fields: [
+        "deal_id",
+        "execution_id",
+        "order_id",
+        "position_id",
+      ],
+    },
+    {
+      title: "Execution",
+      fields: [
+        "deal_type",
+        "side",
+        "symbol",
+        "quantity",
+        "price",
+        "deal_time",
+      ],
+    },
+    {
+      title: "Financial",
+      fields: [
+        "realized_pnl",
+        "commission",
+        "fees",
+        "swap",
+      ],
+    },
+    {
+      title: "Account & Provenance",
+      fields: [
+        "account_id",
+        "account_name",
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  ACCOUNT: [
+    {
+      title: "Identity",
+      fields: [
+        "account_id",
+        "account_number",
+        "account_name",
+        "provider_account_key",
+      ],
+    },
+    {
+      title: "Environment & State",
+      fields: [
+        "provider",
+        "platform",
+        "environment",
+        "account_state",
+        "trading_enabled",
+        "read_only",
+        "investor_mode",
+      ],
+    },
+    {
+      title: "Financial Configuration",
+      fields: [
+        "currency",
+        "leverage",
+        "margin_mode",
+        "hedging_enabled",
+        "netting_enabled",
+      ],
+    },
+    {
+      title: "Infrastructure",
+      fields: [
+        "broker",
+        "server_name",
+        "user_id",
+        "broker_id",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  BALANCE: [
+    {
+      title: "Snapshot",
+      fields: [
+        "timestamp",
+        "account_id",
+        "currency",
+      ],
+    },
+    {
+      title: "Financial",
+      fields: [
+        "balance",
+        "cash",
+        "available_cash",
+        "deposits",
+        "withdrawals",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  EQUITY: [
+    {
+      title: "Snapshot",
+      fields: [
+        "timestamp",
+        "account_id",
+        "currency",
+      ],
+    },
+    {
+      title: "Equity",
+      fields: [
+        "equity",
+        "balance",
+        "unrealized_pnl",
+        "realized_pnl",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  MARGIN: [
+    {
+      title: "Snapshot",
+      fields: [
+        "timestamp",
+        "account_id",
+        "currency",
+      ],
+    },
+    {
+      title: "Margin",
+      fields: [
+        "used_margin",
+        "free_margin",
+        "margin_level",
+        "maintenance_margin",
+        "initial_margin",
+        "buying_power",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  BUYING_POWER: [
+    {
+      title: "Snapshot",
+      fields: [
+        "timestamp",
+        "account_id",
+        "currency",
+      ],
+    },
+    {
+      title: "Capacity",
+      fields: [
+        "buying_power",
+        "available_margin",
+        "available_equity",
+        "maximum_position_value",
+      ],
+    },
+    {
+      title: "Risk",
+      fields: [
+        "leverage",
+        "available_risk",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  SYMBOL: [
+    {
+      title: "Identity",
+      fields: [
+        "symbol",
+        "symbol_id",
+        "display_name",
+        "canonical_instrument",
+      ],
+    },
+    {
+      title: "Classification",
+      fields: [
+        "asset_class",
+        "exchange",
+        "market",
+        "currency",
+      ],
+    },
+    {
+      title: "Contract",
+      fields: [
+        "contract_size",
+        "tick_size",
+        "tick_value",
+        "point_size",
+        "price_precision",
+      ],
+    },
+    {
+      title: "Trading State",
+      fields: [
+        "trading_status",
+        "trading_enabled",
+        "expiration_date",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "provider",
+        "provider_identifier",
+        "source",
+        "provenance_level",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  PRICE: [
+    {
+      title: "Snapshot",
+      fields: [
+        "symbol",
+        "timestamp",
+        "price",
+        "price_type",
+        "source",
+      ],
+    },
+    {
+      title: "Quote",
+      fields: [
+        "bid",
+        "ask",
+        "spread",
+        "bid_size",
+        "ask_size",
+      ],
+    },
+    {
+      title: "Market",
+      fields: [
+        "open",
+        "high",
+        "low",
+        "close",
+        "last",
+        "volume",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "provider",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  GATEWAY: [
+    {
+      title: "Gateway Identity",
+      fields: [
+        "gateway_id",
+        "gateway_name",
+        "gateway_type",
+        "gateway_version",
+        "provider",
+        "vendor",
+      ],
+    },
+    {
+      title: "Endpoint & Transport",
+      fields: [
+        "host",
+        "port",
+        "protocol",
+        "transport",
+        "endpoint_url",
+        "secure_connection",
+        "implementation",
+      ],
+    },
+    {
+      title: "Connection State",
+      fields: [
+        "connection_status",
+        "active",
+        "connected_at",
+        "disconnected_at",
+        "last_heartbeat",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  SESSION: [
+    {
+      title: "Session Identity",
+      fields: [
+        "session_id",
+        "provider",
+        "gateway_type",
+        "gateway_version",
+      ],
+    },
+    {
+      title: "Session State",
+      fields: [
+        "session_status",
+        "authenticated",
+        "login_time",
+        "logout_time",
+        "expiration_time",
+        "reconnect_count",
+      ],
+    },
+    {
+      title: "Network",
+      fields: [
+        "remote_address",
+        "local_address",
+        "last_heartbeat",
+        "heartbeat_interval_seconds",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  AUTHENTICATION: [
+    {
+      title: "Authentication",
+      fields: [
+        "authentication_id",
+        "authentication_method",
+        "authenticated",
+        "provider",
+        "account_id",
+        "organization",
+      ],
+    },
+    {
+      title: "Credentials & Permissions",
+      fields: [
+        "api_key_present",
+        "certificate_present",
+        "token_present",
+        "token_expiration",
+        "permissions",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  ENDPOINT: [
+    {
+      title: "Endpoint Identity",
+      fields: [
+        "endpoint_id",
+        "endpoint_name",
+        "endpoint_url",
+        "provider",
+      ],
+    },
+    {
+      title: "Transport",
+      fields: [
+        "host",
+        "port",
+        "protocol",
+        "transport",
+        "secure",
+      ],
+    },
+    {
+      title: "Availability",
+      fields: [
+        "available",
+        "latency_ms",
+        "timeout_seconds",
+        "rate_limit",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  CONNECTION: [
+    {
+      title: "Connection Identity",
+      fields: [
+        "connection_id",
+        "provider_connection_id",
+        "provider",
+      ],
+    },
+    {
+      title: "Connection State",
+      fields: [
+        "connection_status",
+        "established_at",
+        "closed_at",
+        "reconnect_attempts",
+      ],
+    },
+    {
+      title: "Network",
+      fields: [
+        "remote_ip",
+        "remote_port",
+        "local_ip",
+        "local_port",
+        "encrypted",
+        "compression_enabled",
+      ],
+    },
+    {
+      title: "Traffic",
+      fields: [
+        "bytes_sent",
+        "bytes_received",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  INSTRUMENT: [
+    {
+      title: "Identity",
+      fields: [
+        "instrument_id",
+        "security_id",
+        "symbol",
+        "symbol_description",
+      ],
+    },
+    {
+      title: "Classification",
+      fields: [
+        "security_type",
+        "asset_class",
+        "exchange",
+        "market",
+        "currency",
+        "base_currency",
+        "quote_currency",
+      ],
+    },
+    {
+      title: "Contract",
+      fields: [
+        "contract_size",
+        "tick_size",
+        "tick_value",
+        "minimum_quantity",
+        "maximum_quantity",
+        "quantity_increment",
+      ],
+    },
+    {
+      title: "Trading State",
+      fields: [
+        "trading_enabled",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  MARKET_DATA: [
+    {
+      title: "Market Identity",
+      fields: [
+        "market_data_id",
+        "symbol",
+        "asset_class",
+        "exchange",
+        "market",
+      ],
+    },
+    {
+      title: "Market Snapshot",
+      fields: [
+        "bid",
+        "ask",
+        "last",
+        "open_price",
+        "high_price",
+        "low_price",
+        "close_price",
+        "volume",
+        "open_interest",
+        "market_timestamp",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  QUOTE: [
+    {
+      title: "Quote Identity",
+      fields: [
+        "quote_id",
+        "symbol",
+        "asset_class",
+        "exchange",
+        "market",
+      ],
+    },
+    {
+      title: "Executable Quote",
+      fields: [
+        "bid_price",
+        "ask_price",
+        "bid_size",
+        "ask_size",
+        "spread",
+        "quote_timestamp",
+        "executable",
+      ],
+    },
+    {
+      title: "Provenance",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  HISTORY: [
+    {
+      title: "Coverage",
+      fields: [
+        "period",
+        "from_time",
+        "to_time",
+        "history_status",
+      ],
+    },
+    {
+      title: "Coverage Counts",
+      fields: [
+        "total_orders",
+        "total_executions",
+        "total_trades",
+        "total_deals",
+        "total_positions",
+      ],
+    },
+    {
+      title: "Provider",
+      fields: [
+        "provider",
+        "account_id",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  ACTIVITY: [
+    {
+      title: "Identity",
+      fields: [
+        "activity_id",
+        "activity_type",
+        "category",
+      ],
+    },
+    {
+      title: "Event",
+      fields: [
+        "severity",
+        "message",
+        "source",
+        "occurred_at",
+      ],
+    },
+    {
+      title: "Relationships",
+      fields: [
+        "reference_id",
+        "user_id",
+        "terminal_id",
+        "broker_id",
+        "server_id",
+      ],
+    },
+    {
+      title: "Details",
+      fields: [
+        "details",
+        "provider",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  CUSTOM: [
+    {
+      title: "Custom Evidence",
+      fields: [
+        "schema_id",
+        "schema_version",
+        "evidence_role",
+        "description",
+      ],
+    },
+    {
+      title: "Provider Extension",
+      fields: [
+        "provider",
+        "provider_platform",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  trade_id: "Trade ID",
+  broker_trade_id: "Provider Trade ID",
+  trade_reference: "Trade Reference",
+  parent_trade_id: "Parent Trade ID",
+  trade_status: "Status",
+  side: "Side",
+  opened_at: "Opened At",
+  closed_at: "Closed At",
+  duration: "Duration",
+  symbol: "Symbol",
+  asset_class: "Asset Class",
+  exchange: "Exchange",
+  market: "Market",
+  contract_size: "Contract Size",
+  point_size: "Point Size",
+  entry_price: "Entry Price",
+  exit_price: "Exit Price",
+  average_entry_price: "Average Entry",
+  average_exit_price: "Average Exit",
+  volume: "Volume",
+  entry_execution: "Entry Execution",
+  exit_execution: "Exit Execution",
+  order_id: "Order Linkage",
+  position_id: "Position Linkage",
+  deal_id: "Deal Linkage",
+  realized_pnl: "Realized P&L",
+  gross_pnl: "Gross P&L",
+  net_pnl: "Net P&L",
+  commission: "Commission",
+  fees: "Fees",
+  swap: "Swap",
+  slippage: "Slippage",
+  strategy_id: "Strategy ID",
+  strategy_name: "Strategy Name",
+  client_order_id: "Client Order ID",
+  parent_order_id: "Parent Order ID",
+  order_type: "Order Type",
+  quantity: "Quantity",
+  filled_quantity: "Filled Quantity",
+  remaining_quantity: "Remaining Quantity",
+  average_fill_price: "Average Fill Price",
+  limit_price: "Limit Price",
+  stop_price: "Stop Price",
+  time_in_force: "Time in Force",
+  status: "Status",
+  created_at: "Created At",
+  updated_at: "Updated At",
+  execution_id: "Execution ID",
+  execution_price: "Execution Price",
+  current_price: "Current Price",
+  market_value: "Market Value",
+  exposure: "Exposure",
+  position_status: "Position Status",
+  margin_used: "Margin Used",
+  execution_time: "Execution Time",
+  entry_exit_classification: "Entry / Exit Classification",
+  market_position: "Market Position",
+  account_id: "Account ID",
+  account_name: "Account Name",
+  provider: "Provider",
+  platform: "Platform",
+  currency: "Currency",
+  environment: "Environment",
+  account_state: "Account State",
+  trading_enabled: "Trading Enabled",
+  read_only: "Read Only",
+  investor_mode: "Investor Mode",
+  leverage: "Leverage",
+  margin_mode: "Margin Mode",
+  hedging_enabled: "Hedging Enabled",
+  netting_enabled: "Netting Enabled",
+  provider_account_key: "Provider Account Key",
+  broker: "Broker",
+  broker_id: "Broker ID",
+  server_name: "Server",
+  user_id: "User",
+  source: "Source",
+  provenance_level: "Provenance Level",
+  native_identifiers: "Native Identifiers",
+  evidence_hash: "Evidence Hash",
+  synchronization: "Synchronization",
+  timestamp: "Timestamp",
+  balance: "Balance",
+  cash: "Cash",
+  available_cash: "Available Cash",
+  deposits: "Deposits",
+  withdrawals: "Withdrawals",
+  equity: "Equity",
+  unrealized_pnl: "Unrealized P&L",
+  used_margin: "Used Margin",
+  free_margin: "Free Margin",
+  margin_level: "Margin Level",
+  maintenance_margin: "Maintenance Margin",
+  initial_margin: "Initial Margin",
+  buying_power: "Buying Power",
+  available_margin: "Available Margin",
+  available_equity: "Available Equity",
+  maximum_position_value: "Maximum Position Value",
+  available_risk: "Available Risk",
+  symbol_id: "Provider Symbol ID",
+  canonical_instrument: "Canonical Instrument",
+  display_name: "Display Name",
+  base_currency: "Base Currency",
+  quote_currency: "Quote Currency",
+  margin_currency: "Margin Currency",
+  tick_size: "Tick Size",
+  tick_value: "Tick Value",
+  price_precision: "Price Precision",
+  trading_status: "Trading Status",
+  short_selling_allowed: "Short Selling Allowed",
+  expiration_date: "Expiration Date",
+  provider_identifier: "Provider Identifier",
+  price: "Price",
+  price_type: "Price Type",
+  bid: "Bid",
+  ask: "Ask",
+  spread: "Spread",
+  bid_size: "Bid Size",
+  ask_size: "Ask Size",
+  open: "Open",
+  high: "High",
+  low: "Low",
+  close: "Close",
+  last: "Last",
+  bar_interval: "Bar Interval",
+  period: "Period",
+  from_time: "From",
+  to_time: "To",
+  history_status: "History Status",
+  total_orders: "Orders Covered",
+  total_executions: "Executions Covered",
+  total_trades: "Trades Covered",
+  total_deals: "Deals Covered",
+  total_positions: "Positions Covered",
+  activity_id: "Activity ID",
+  activity_type: "Activity Type",
+  category: "Category",
+  severity: "Severity",
+  message: "Message",
+  occurred_at: "Occurred At",
+  reference_id: "Reference ID",
+  terminal_id: "Terminal ID",
+  server_id: "Server ID",
+  details: "Details",
+  schema_id: "Schema ID",
+  schema_version: "Schema Version",
+  evidence_role: "Evidence Role",
+  description: "Description",
+  provider_platform: "Platform",
+  deal_type: "Deal Type",
+  deal_time: "Deal Time",
+  open_price: "Open Price",
+  average_price: "Average Price",
+  gateway_id: "Gateway ID",
+  gateway_name: "Gateway Name",
+  gateway_type: "Gateway Type",
+  gateway_version: "Gateway Version",
+  vendor: "Vendor",
+  host: "Host",
+  port: "Port",
+  protocol: "Protocol",
+  transport: "Transport",
+  endpoint_url: "Endpoint URL",
+  secure_connection: "Secure Connection",
+  implementation: "Implementation",
+  connection_status: "Connection Status",
+  active: "Active",
+  connected: "Connected",
+  connected_at: "Connected At",
+  disconnected_at: "Disconnected At",
+  last_heartbeat: "Last Heartbeat",
+  session_id: "Session ID",
+  gateway_account_id: "Gateway Account ID",
+  session_status: "Session Status",
+  expiration_time: "Expiration Time",
+  authenticated: "Authenticated",
+  heartbeat_interval_seconds: "Heartbeat Interval",
+  reconnect_count: "Reconnect Count",
+  remote_address: "Remote Address",
+  local_address: "Local Address",
+  authentication_id: "Authentication ID",
+  authentication_method: "Authentication Method",
+  organization: "Organization",
+  api_key_present: "API Key Present",
+  certificate_present: "Certificate Present",
+  token_present: "Token Present",
+  token_expiration: "Token Expiration",
+  permissions: "Permissions",
+  endpoint_id: "Endpoint ID",
+  endpoint_name: "Endpoint Name",
+  secure: "Secure",
+  available: "Available",
+  latency_ms: "Latency",
+  timeout_seconds: "Timeout",
+  rate_limit: "Rate Limit",
+  connection_id: "Connection ID",
+  provider_connection_id: "Provider Connection ID",
+  established_at: "Established At",
+  remote_ip: "Remote IP",
+  remote_port: "Remote Port",
+  local_ip: "Local IP",
+  local_port: "Local Port",
+  bytes_sent: "Bytes Sent",
+  bytes_received: "Bytes Received",
+  reconnect_attempts: "Reconnect Attempts",
+  encrypted: "Encrypted",
+  compression_enabled: "Compression Enabled",
+  instrument_id: "Instrument ID",
+  security_id: "Security ID",
+  symbol_description: "Description",
+  minimum_quantity: "Minimum Quantity",
+  maximum_quantity: "Maximum Quantity",
+  quantity_increment: "Quantity Increment",
+  market_data_id: "Market Data ID",
+  high_price: "High Price",
+  low_price: "Low Price",
+  close_price: "Close Price",
+  open_interest: "Open Interest",
+  market_timestamp: "Market Timestamp",
+  quote_id: "Quote ID",
+  bid_price: "Bid Price",
+  ask_price: "Ask Price",
+  quote_timestamp: "Quote Timestamp",
+  executable: "Executable",
+  strategy: "Strategy",
+};
 
 function hasValue(value: unknown): boolean {
   return !(
@@ -47,234 +1308,37 @@ function hasValue(value: unknown): boolean {
   );
 }
 
-// ============================================================================
-// Evidence Field Applicability
-// ============================================================================
-//
-// This matrix defines which business fields are semantically applicable to
-// each canonical evidence type.
-//
-// IMPORTANT:
-// - "applicable" means the field belongs to that evidence type.
-// - A null value for an applicable field means the source did not provide it.
-// - A field absent from the matrix is not rendered.
-//
-// This is a presentation contract for the canonical evidence detail page.
-// The authoritative backend applicability policy should eventually consume
-// the same contract.
-//
+function displayValue(value: unknown): string {
+  if (!hasValue(value)) {
+    return "Not captured";
+  }
 
-type EvidenceFieldGroup =
-  | "identifiers"
-  | "instrument"
-  | "execution"
-  | "financial";
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
 
-type EvidenceField =
-  | "ticket"
-  | "order"
-  | "deal"
-  | "position"
-  | "execution"
-  | "symbol"
-  | "asset_class"
-  | "market"
-  | "exchange"
-  | "side"
-  | "volume"
-  | "entry_price"
-  | "exit_price"
-  | "executed_at"
-  | "order_id"
-  | "deal_id"
-  | "position_id"
-  | "profit"
-  | "commission"
-  | "swap"
-  | "fees"
-  | "balance"
-  | "equity";
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
 
-type EvidenceApplicability = Record<
-  EvidenceFieldGroup,
-  readonly EvidenceField[]
->;
+  if (typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "[Object]";
+    }
+  }
 
-const EVIDENCE_FIELD_APPLICABILITY: Record<
-  string,
-  EvidenceApplicability
-> = {
-  POSITION: {
-    identifiers: [
-      "position",
-    ],
-    instrument: [
-      "symbol",
-      "asset_class",
-      "market",
-      "exchange",
-    ],
-    execution: [
-      "side",
-      "volume",
-      "entry_price",
-      "exit_price",
-      "executed_at",
-      "position_id",
-    ],
-    financial: [
-      "profit",
-      "commission",
-      "swap",
-      "fees",
-    ],
-  },
-
-  DEAL: {
-    identifiers: [
-      "order",
-      "deal",
-    ],
-    instrument: [
-      "symbol",
-      "asset_class",
-      "market",
-      "exchange",
-    ],
-    execution: [
-      "side",
-      "volume",
-      "entry_price",
-      "exit_price",
-      "executed_at",
-      "order_id",
-      "deal_id",
-      "position_id",
-    ],
-    financial: [
-      "profit",
-      "commission",
-      "swap",
-      "fees",
-    ],
-  },
-
-  ACCOUNT: {
-    identifiers: [],
-    instrument: [],
-    execution: [],
-    financial: [
-      "balance",
-      "equity",
-    ],
-  },
-
-  BALANCE: {
-    identifiers: [
-      "ticket",
-      "order",
-      "deal",
-    ],
-    instrument: [],
-    execution: [],
-    financial: [
-      "profit",
-      "commission",
-      "swap",
-      "fees",
-      "balance",
-    ],
-  },
-
-  MARGIN: {
-    identifiers: [],
-    instrument: [],
-    execution: [],
-    financial: [
-      "balance",
-      "equity",
-    ],
-  },
-
-  EQUITY: {
-    identifiers: [],
-    instrument: [],
-    execution: [],
-    financial: [
-      "balance",
-      "equity",
-    ],
-  },
-
-  HISTORY: {
-    identifiers: [
-      "ticket",
-      "order",
-      "deal",
-      "position",
-      "execution",
-    ],
-    instrument: [
-      "symbol",
-      "asset_class",
-      "market",
-      "exchange",
-    ],
-    execution: [
-      "side",
-      "volume",
-      "entry_price",
-      "exit_price",
-      "executed_at",
-      "order_id",
-      "deal_id",
-      "position_id",
-    ],
-    financial: [
-      "profit",
-      "commission",
-      "swap",
-      "fees",
-      "balance",
-      "equity",
-    ],
-  },
-
-  SYMBOL: {
-    identifiers: [],
-    instrument: [
-      "symbol",
-      "asset_class",
-      "market",
-      "exchange",
-    ],
-    execution: [],
-    financial: [],
-  },
-
-  CUSTOM: {
-    identifiers: [],
-    instrument: [],
-    execution: [],
-    financial: [],
-  },
-};
-
-function isFieldApplicable(
-  evidenceType: string,
-  group: EvidenceFieldGroup,
-  field: EvidenceField,
-): boolean {
-  return Boolean(
-    EVIDENCE_FIELD_APPLICABILITY[evidenceType]?.[group]?.includes(field),
-  );
+  return String(value);
 }
 
-function formatTimestamp(
-  value: string | null,
-): string {
-  if (!value) {
-    return "—";
+function formatTimestamp(value: unknown): string {
+  if (!hasValue(value)) {
+    return "Not captured";
+  }
+
+  if (typeof value !== "string") {
+    return displayValue(value);
   }
 
   const date = new Date(value);
@@ -298,12 +1362,114 @@ function formatTimestamp(
   ).format(date);
 }
 
+function formatDuration(
+  openedAt: unknown,
+  closedAt: unknown,
+): string {
+  if (
+    typeof openedAt !== "string" ||
+    typeof closedAt !== "string"
+  ) {
+    return "Not captured";
+  }
+
+  const open = new Date(openedAt).getTime();
+  const close = new Date(closedAt).getTime();
+
+  if (
+    Number.isNaN(open) ||
+    Number.isNaN(close) ||
+    close < open
+  ) {
+    return "Not captured";
+  }
+
+  const totalSeconds = Math.floor(
+    (close - open) / 1000,
+  );
+
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor(
+    (totalSeconds % 86400) / 3600,
+  );
+  const minutes = Math.floor(
+    (totalSeconds % 3600) / 60,
+  );
+  const seconds = totalSeconds % 60;
+
+  if (days > 0) {
+    return `${days}d ${hours}h ${minutes}m ${seconds}s`;
+  }
+
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`;
+  }
+
+  return `${minutes}m ${seconds}s`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  );
+}
+
+function readPath(
+  root: unknown,
+  path: string,
+): unknown {
+  if (
+    root === null ||
+    root === undefined ||
+    typeof root !== "object"
+  ) {
+    return undefined;
+  }
+
+  let current: unknown = root;
+
+  for (const part of path.split(".")) {
+    if (
+      current === null ||
+      current === undefined ||
+      typeof current !== "object"
+    ) {
+      return undefined;
+    }
+
+    current = (
+      current as Record<string, unknown>
+    )[part];
+  }
+
+  return current;
+}
+
+function readFirst(
+  roots: readonly unknown[],
+  paths: readonly string[],
+): unknown {
+  for (const root of roots) {
+    for (const path of paths) {
+      const value = readPath(root, path);
+
+      if (hasValue(value)) {
+        return value;
+      }
+    }
+  }
+
+  return undefined;
+}
+
 function Section({
   title,
   children,
 }: {
   title: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -324,29 +1490,35 @@ function Field({
   label,
   value,
   mono = false,
-  applicable = true,
+  formatter,
 }: {
   label: string;
   value: unknown;
   mono?: boolean;
-  applicable?: boolean;
+  formatter?: (value: unknown) => string;
 }) {
-  if (!applicable || !hasValue(value)) {
-    return null;
-  }
+  const shown = formatter
+    ? formatter(value)
+    : displayValue(value);
+
+  const missing = !hasValue(value);
 
   return (
-    <div className="min-w-0">
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
         {label}
       </div>
 
       <div
-        className={`mt-1 break-words text-sm text-slate-800 ${
+        className={`mt-2 break-words text-sm ${
+          missing
+            ? "italic text-slate-400"
+            : "text-slate-900"
+        } ${
           mono ? "font-mono text-xs" : ""
         }`}
       >
-        {displayValue(value)}
+        {shown}
       </div>
     </div>
   );
@@ -369,6 +1541,2080 @@ function JsonViewer({
     <pre className="max-h-[520px] overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-5 text-xs leading-6 text-slate-100">
       {JSON.stringify(value, null, 2)}
     </pre>
+  );
+}
+
+function titleForField(field: string): string {
+  return (
+    FIELD_LABELS[field] ??
+    field
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (char) => char.toUpperCase())
+  );
+}
+
+function detailSectionsFor(
+  evidenceType: string,
+): readonly EvidenceDetailSection[] {
+  return (
+    EVIDENCE_DETAIL_CONTRACTS[evidenceType] ?? [
+      {
+        title: "Details",
+        fields: [],
+      },
+      {
+        title: "Provenance",
+        fields: [
+          "provider",
+          "platform",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization",
+        ],
+      },
+    ]
+  );
+}
+
+function canonicalFieldValue(
+  field: string,
+  record: V2EvidenceRegistryDetail,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): unknown {
+  const roots: unknown[] = [
+    canonical,
+    canonical?.identity,
+    canonical?.provider,
+    canonical?.instrument,
+    canonical?.execution,
+    canonical?.timing,
+    canonical?.financial,
+    canonical?.trading,
+    canonical?.metadata,
+    provenance,
+    provenance?.metadata,
+    record.provider,
+    record.metadata,
+  ];
+
+  const aliases: Record<
+    string,
+    readonly string[]
+  > = {
+    gateway_id: [
+      "gateway_id",
+      "identity.gateway_id",
+    ],
+    gateway_name: [
+      "gateway_name",
+      "identity.gateway_name",
+    ],
+    gateway_type: [
+      "gateway_type",
+      "identity.gateway_type",
+      "metadata.gateway_type",
+      "provider.gateway_type",
+    ],
+    gateway_version: [
+      "gateway_version",
+      "identity.gateway_version",
+      "metadata.gateway_version",
+    ],
+    vendor: [
+      "vendor",
+      "gateway.vendor",
+    ],
+    host: [
+      "host",
+      "endpoint.host",
+      "gateway.host",
+    ],
+    port: [
+      "port",
+      "endpoint.port",
+      "gateway.port",
+    ],
+    protocol: [
+      "protocol",
+      "endpoint.protocol",
+      "gateway.protocol",
+    ],
+    transport: [
+      "transport",
+      "endpoint.transport",
+      "gateway.transport",
+    ],
+    endpoint_url: [
+      "endpoint_url",
+      "endpoint.endpoint_url",
+    ],
+    secure_connection: [
+      "secure_connection",
+      "gateway.secure_connection",
+    ],
+    implementation: [
+      "implementation",
+      "gateway.implementation",
+    ],
+    connection_status: [
+      "connection_status",
+      "connection.status",
+      "status",
+    ],
+    connected: [
+      "connected",
+      "gateway.connected",
+      "session.connected",
+    ],
+    connected_at: [
+      "connected_at",
+      "gateway.connected_at",
+      "connection.established_at",
+    ],
+    disconnected_at: [
+      "disconnected_at",
+      "gateway.disconnected_at",
+      "connection.closed_at",
+    ],
+    last_heartbeat: [
+      "last_heartbeat",
+      "gateway.last_heartbeat",
+      "session.last_heartbeat",
+    ],
+    session_id: [
+      "session_id",
+      "identity.session_id",
+      "session.session_id",
+    ],
+    gateway_account_id: [
+      "gateway_account_id",
+      "account.gateway_account_id",
+    ],
+    session_status: [
+      "session_status",
+      "session.session_status",
+      "state",
+    ],
+    expiration_time: [
+      "expiration_time",
+      "session.expiration_time",
+    ],
+    authenticated: [
+      "authenticated",
+      "session.authenticated",
+      "authentication.authenticated",
+    ],
+    heartbeat_interval_seconds: [
+      "heartbeat_interval_seconds",
+      "session.heartbeat_interval_seconds",
+    ],
+    reconnect_count: [
+      "reconnect_count",
+      "session.reconnect_count",
+    ],
+    remote_address: [
+      "remote_address",
+      "session.remote_address",
+    ],
+    local_address: [
+      "local_address",
+      "session.local_address",
+    ],
+    authentication_id: [
+      "authentication_id",
+      "authentication.authentication_id",
+    ],
+    authentication_method: [
+      "authentication_method",
+      "authentication.authentication_method",
+    ],
+    organization: [
+      "organization",
+      "authentication.organization",
+      "organization_name",
+    ],
+    api_key_present: [
+      "api_key_present",
+    ],
+    certificate_present: [
+      "certificate_present",
+    ],
+    token_present: [
+      "token_present",
+    ],
+    token_expiration: [
+      "token_expiration",
+    ],
+    permissions: [
+      "permissions",
+    ],
+    endpoint_id: [
+      "endpoint_id",
+      "endpoint.endpoint_id",
+    ],
+    endpoint_name: [
+      "endpoint_name",
+      "endpoint.endpoint_name",
+    ],
+    secure: [
+      "secure",
+      "endpoint.secure",
+    ],
+    available: [
+      "available",
+      "endpoint.available",
+    ],
+    latency_ms: [
+      "latency_ms",
+      "endpoint.latency_ms",
+    ],
+    timeout_seconds: [
+      "timeout_seconds",
+      "endpoint.timeout_seconds",
+    ],
+    rate_limit: [
+      "rate_limit",
+      "endpoint.rate_limit",
+    ],
+    connection_id: [
+      "connection_id",
+      "connection.connection_id",
+    ],
+    provider_connection_id: [
+      "provider_connection_id",
+      "connection.provider_connection_id",
+    ],
+    established_at: [
+      "established_at",
+      "connection.established_at",
+    ],
+    remote_ip: [
+      "remote_ip",
+      "connection.remote_ip",
+    ],
+    remote_port: [
+      "remote_port",
+      "connection.remote_port",
+    ],
+    local_ip: [
+      "local_ip",
+      "connection.local_ip",
+    ],
+    local_port: [
+      "local_port",
+      "connection.local_port",
+    ],
+    bytes_sent: [
+      "bytes_sent",
+      "connection.bytes_sent",
+    ],
+    bytes_received: [
+      "bytes_received",
+      "connection.bytes_received",
+    ],
+    reconnect_attempts: [
+      "reconnect_attempts",
+      "connection.reconnect_attempts",
+    ],
+    encrypted: [
+      "encrypted",
+      "connection.encrypted",
+    ],
+    compression_enabled: [
+      "compression_enabled",
+      "connection.compression_enabled",
+    ],
+    instrument_id: [
+      "instrument_id",
+      "instrument.instrument_id",
+    ],
+    security_id: [
+      "security_id",
+      "instrument.security_id",
+    ],
+    symbol_description: [
+      "symbol_description",
+      "instrument.symbol_description",
+      "description",
+    ],
+    base_currency: [
+      "base_currency",
+      "instrument.base_currency",
+    ],
+    quote_currency: [
+      "quote_currency",
+      "instrument.quote_currency",
+    ],
+    minimum_quantity: [
+      "minimum_quantity",
+      "instrument.minimum_quantity",
+    ],
+    maximum_quantity: [
+      "maximum_quantity",
+      "instrument.maximum_quantity",
+    ],
+    quantity_increment: [
+      "quantity_increment",
+      "instrument.quantity_increment",
+    ],
+    market_data_id: [
+      "market_data_id",
+      "market_data.market_data_id",
+    ],
+    open_price: [
+      "open_price",
+      "trading.open_price",
+      "trading.average_price",
+      "metadata.open_price",
+      "metadata.average_price",
+      "execution.entry_price",
+      "market_data.open_price",
+    ],
+    current_price: [
+      "current_price",
+      "trading.current_price",
+      "metadata.current_price",
+    ],
+    market_value: [
+      "market_value",
+      "trading.market_value",
+      "value",
+      "metadata.market_value",
+    ],
+    exposure: [
+      "exposure",
+      "market_value",
+      "trading.market_value",
+      "value",
+    ],
+    high_price: [
+      "high_price",
+      "market_data.high_price",
+    ],
+    low_price: [
+      "low_price",
+      "market_data.low_price",
+    ],
+    close_price: [
+      "close_price",
+      "market_data.close_price",
+    ],
+    open_interest: [
+      "open_interest",
+      "market_data.open_interest",
+    ],
+    market_timestamp: [
+      "market_timestamp",
+      "market_data.market_timestamp",
+    ],
+    quote_id: [
+      "quote_id",
+      "quote.quote_id",
+    ],
+    bid_price: [
+      "bid_price",
+      "quote.bid_price",
+    ],
+    ask_price: [
+      "ask_price",
+      "quote.ask_price",
+    ],
+    quote_timestamp: [
+      "quote_timestamp",
+      "quote.quote_timestamp",
+    ],
+    executable: [
+      "executable",
+      "quote.executable",
+    ],
+    trade_id: [
+      "trading.trade_id",
+      "trade_id",
+      "metadata.trade_id",
+    ],
+    broker_trade_id: [
+      "trading.broker_trade_id",
+      "broker_trade_id",
+    ],
+    trade_reference: [
+      "trading.trade_reference",
+      "trade_reference",
+    ],
+    parent_trade_id: [
+      "trading.parent_trade_id",
+      "parent_trade_id",
+    ],
+    trade_status: [
+      "trading.trade_status",
+      "trade_status",
+      "metadata.trade_status",
+      "metadata.status",
+    ],
+    side: [
+      "trading.side",
+      "execution.side",
+      "side",
+    ],
+    opened_at: [
+      "timing.opened_at",
+      "opened_at",
+      "trading.opened_at",
+    ],
+    closed_at: [
+      "timing.closed_at",
+      "closed_at",
+      "trading.closed_at",
+    ],
+    duration: [],
+    symbol: [
+      "instrument.symbol",
+      "symbol",
+      "trading.symbol",
+    ],
+    asset_class: [
+      "instrument.asset_class",
+      "asset_class",
+    ],
+    exchange: [
+      "instrument.exchange",
+      "exchange",
+    ],
+    market: [
+      "instrument.market",
+      "market",
+    ],
+    contract_size: [
+      "instrument.contract_size",
+      "trading.contract_size",
+      "contract_size",
+      "metadata.contract_size",
+      "custom_fields.contract_size",
+    ],
+    point_size: [
+      "instrument.point_size",
+      "trading.point_size",
+      "point_size",
+      "metadata.point_size",
+      "custom_fields.point_size",
+    ],
+    entry_price: [
+      "execution.entry_price",
+      "trading.entry_price",
+      "entry_price",
+    ],
+    exit_price: [
+      "execution.exit_price",
+      "trading.exit_price",
+      "exit_price",
+    ],
+    average_entry_price: [
+      "trading.average_entry_price",
+      "average_entry_price",
+    ],
+    average_exit_price: [
+      "trading.average_exit_price",
+      "average_exit_price",
+    ],
+    volume: [
+      "trading.volume",
+      "trading.quantity",
+      "volume",
+      "quantity",
+    ],
+    entry_execution: [
+      "trading.entry_execution_id",
+      "entry_execution_id",
+      "execution.entry_execution_id",
+      "execution.execution_id",
+      "provider.original_execution_id",
+    ],
+    exit_execution: [
+      "trading.exit_execution_id",
+      "exit_execution_id",
+      "execution.exit_execution_id",
+    ],
+    position_status: [
+      "trading.position_status",
+      "position_status",
+      "metadata.position_status",
+      "metadata.status",
+    ],
+    margin_used: [
+      "trading.margin_used",
+      "financial.used_margin",
+      "margin_used",
+      "metadata.margin_used",
+    ],
+    order_id: [
+      "execution.order_id",
+      "trading.order_id",
+      "provider.original_order_id",
+      "order_id",
+    ],
+    position_id: [
+      "execution.position_id",
+      "trading.position_id",
+      "provider.original_position_id",
+      "position_id",
+    ],
+    deal_id: [
+      "execution.deal_id",
+      "trading.deal_id",
+      "provider.original_deal_id",
+      "deal_id",
+    ],
+    realized_pnl: [
+      "trading.realized_pnl",
+      "financial.realized_pnl",
+      "financial.profit",
+      "realized_pnl",
+    ],
+    gross_pnl: [
+      "trading.gross_pnl",
+      "financial.gross_pnl",
+      "gross_pnl",
+    ],
+    net_pnl: [
+      "trading.net_pnl",
+      "financial.net_pnl",
+      "financial.profit",
+      "net_pnl",
+    ],
+    commission: [
+      "trading.commission",
+      "financial.commission",
+      "commission",
+    ],
+    fees: [
+      "trading.fees",
+      "financial.fees",
+      "fees",
+    ],
+    swap: [
+      "trading.swap",
+      "financial.swap",
+      "swap",
+    ],
+    slippage: [
+      "trading.slippage",
+      "financial.slippage",
+      "slippage",
+    ],
+    strategy_id: [
+      "trading.strategy_id",
+      "strategy_id",
+    ],
+    strategy_name: [
+      "trading.strategy_name",
+      "strategy_name",
+    ],
+    client_order_id: [
+      "trading.client_order_id",
+      "client_order_id",
+    ],
+    parent_order_id: [
+      "trading.parent_order_id",
+      "parent_order_id",
+    ],
+    order_type: [
+      "trading.order_type",
+      "order_type",
+    ],
+    quantity: [
+      "trading.quantity",
+      "quantity",
+      "trading.volume",
+      "volume",
+    ],
+    filled_quantity: [
+      "trading.filled_quantity",
+      "filled_quantity",
+    ],
+    remaining_quantity: [
+      "trading.remaining_quantity",
+      "remaining_quantity",
+    ],
+    average_fill_price: [
+      "trading.average_fill_price",
+      "average_fill_price",
+    ],
+    limit_price: [
+      "trading.limit_price",
+      "limit_price",
+    ],
+    stop_price: [
+      "trading.stop_price",
+      "stop_price",
+    ],
+    time_in_force: [
+      "trading.time_in_force",
+      "time_in_force",
+    ],
+    status: [
+      "trading.status",
+      "status",
+      "metadata.status",
+    ],
+    created_at: [
+      "timing.created_at",
+      "created_at",
+    ],
+    updated_at: [
+      "timing.modified_at",
+      "timing.updated_at",
+      "updated_at",
+    ],
+    execution_id: [
+      "execution.execution_id",
+      "trading.execution_id",
+      "provider.original_execution_id",
+      "execution_id",
+    ],
+    execution_price: [
+      "execution.price",
+      "execution.execution_price",
+      "price",
+    ],
+    execution_time: [
+      "timing.executed_at",
+      "execution.executed_at",
+      "execution_time",
+    ],
+    entry_exit_classification: [
+      "trading.entry_exit_classification",
+      "execution.entry_exit_classification",
+      "entry_exit_classification",
+    ],
+    market_position: [
+      "trading.market_position",
+      "execution.market_position",
+      "market_position",
+    ],
+    account_id: [
+      "provider.broker_account_id",
+      "broker_account_id",
+      "account_id",
+    ],
+    account_name: [
+      "provider.broker_account_name",
+      "broker_account_name",
+      "account_name",
+    ],
+    provider: [
+      "provider.provider_name",
+      "provider_name",
+      "provider",
+      "metadata.provider_name",
+    ],
+    platform: [
+      "provider.provider_platform",
+      "provider_platform",
+      "platform",
+    ],
+    currency: [
+      "provider.account_currency",
+      "account_currency",
+      "currency",
+    ],
+    environment: [
+      "metadata.environment",
+      "environment",
+      "provider.account_state",
+      "account_state",
+      "metadata.account_state",
+    ],
+    account_state: [
+      "provider.account_state",
+      "account_state",
+    ],
+    trading_enabled: [
+      "trading_enabled",
+    ],
+    read_only: [
+      "read_only",
+    ],
+    investor_mode: [
+      "investor_mode",
+    ],
+    leverage: [
+      "leverage",
+    ],
+    margin_mode: [
+      "margin_mode",
+    ],
+    hedging_enabled: [
+      "hedging_enabled",
+    ],
+    netting_enabled: [
+      "netting_enabled",
+    ],
+    provider_account_key: [
+      "provider_account_key",
+      "metadata.provider_account_key",
+    ],
+    broker: [
+      "broker_name",
+      "provider.broker_name",
+      "provider.broker_server",
+      "broker_server",
+    ],
+    broker_id: [
+      "broker_id",
+    ],
+    server_name: [
+      "provider.broker_server",
+      "broker_server",
+      "server_name",
+    ],
+    user_id: [
+      "user_id",
+    ],
+    source: [
+      "source",
+      "metadata.source",
+      "provider.source",
+    ],
+    provenance_level: [
+      "provenance.provenance_level",
+      "provenance_level",
+    ],
+    native_identifiers: [
+      "provider.original_ticket_id",
+      "provider.original_order_id",
+      "provider.original_execution_id",
+      "provider.original_deal_id",
+      "provider.original_position_id",
+    ],
+    evidence_hash: [
+      "evidence_hash",
+      "metadata.evidence_hash",
+      "provenance.evidence_hash",
+    ],
+    synchronization: [
+      "metadata.synchronization",
+      "synchronization_batch",
+      "synchronization_session",
+    ],
+    timestamp: [
+      "timing.executed_at",
+      "timing.created_at",
+      "timestamp",
+    ],
+    balance: [
+      "financial.balance",
+      "balance",
+    ],
+    cash: [
+      "financial.cash",
+      "cash",
+    ],
+    available_cash: [
+      "financial.available_cash",
+      "available_cash",
+    ],
+    deposits: [
+      "financial.deposits",
+      "deposits",
+    ],
+    withdrawals: [
+      "financial.withdrawals",
+      "withdrawals",
+    ],
+    equity: [
+      "financial.equity",
+      "equity",
+    ],
+    unrealized_pnl: [
+      "financial.unrealized_pnl",
+      "unrealized_pnl",
+    ],
+    used_margin: [
+      "financial.used_margin",
+      "used_margin",
+    ],
+    free_margin: [
+      "financial.free_margin",
+      "free_margin",
+    ],
+    margin_level: [
+      "financial.margin_level",
+      "margin_level",
+    ],
+    maintenance_margin: [
+      "financial.maintenance_margin",
+      "maintenance_margin",
+    ],
+    initial_margin: [
+      "financial.initial_margin",
+      "initial_margin",
+    ],
+    buying_power: [
+      "financial.buying_power",
+      "buying_power",
+    ],
+    available_margin: [
+      "financial.available_margin",
+      "available_margin",
+    ],
+    available_equity: [
+      "financial.available_equity",
+      "available_equity",
+    ],
+    maximum_position_value: [
+      "financial.maximum_position_value",
+      "maximum_position_value",
+    ],
+    available_risk: [
+      "financial.available_risk",
+      "available_risk",
+    ],
+    symbol_id: [
+      "instrument.symbol_id",
+      "symbol_id",
+    ],
+    canonical_instrument: [
+      "instrument.canonical_instrument",
+      "canonical_instrument",
+    ],
+    display_name: [
+      "instrument.display_name",
+      "display_name",
+    ],
+    margin_currency: [
+      "instrument.margin_currency",
+      "margin_currency",
+    ],
+    tick_size: [
+      "instrument.tick_size",
+      "tick_size",
+    ],
+    tick_value: [
+      "instrument.tick_value",
+      "tick_value",
+    ],
+    price_precision: [
+      "instrument.price_precision",
+      "price_precision",
+    ],
+    trading_status: [
+      "instrument.trading_status",
+      "trading_status",
+    ],
+    expiration_date: [
+      "instrument.expiration_date",
+      "expiration_date",
+    ],
+    provider_identifier: [
+      "instrument.provider_identifier",
+      "provider_identifier",
+    ],
+    price: [
+      "execution.price",
+      "price",
+    ],
+    price_type: [
+      "execution.price_type",
+      "price_type",
+    ],
+    bid: [
+      "execution.bid",
+      "bid",
+    ],
+    ask: [
+      "execution.ask",
+      "ask",
+    ],
+    spread: [
+      "execution.spread",
+      "spread",
+    ],
+    bid_size: [
+      "execution.bid_size",
+      "bid_size",
+    ],
+    ask_size: [
+      "execution.ask_size",
+      "ask_size",
+    ],
+    open: [
+      "execution.open",
+      "open",
+    ],
+    high: [
+      "execution.high",
+      "high",
+    ],
+    low: [
+      "execution.low",
+      "low",
+    ],
+    close: [
+      "execution.close",
+      "close",
+    ],
+    last: [
+      "execution.last",
+      "last",
+    ],
+    bar_interval: [
+      "execution.bar_interval",
+      "bar_interval",
+    ],
+    period: [
+      "history.period",
+      "period",
+    ],
+    from_time: [
+      "timing.from_time",
+      "from_time",
+    ],
+    to_time: [
+      "timing.to_time",
+      "to_time",
+    ],
+    history_status: [
+      "metadata.history_status",
+      "history_status",
+    ],
+    total_orders: [
+      "history.total_orders",
+      "total_orders",
+    ],
+    total_executions: [
+      "history.total_executions",
+      "total_executions",
+    ],
+    total_trades: [
+      "history.total_trades",
+      "total_trades",
+    ],
+    total_deals: [
+      "history.total_deals",
+      "total_deals",
+    ],
+    total_positions: [
+      "history.total_positions",
+      "total_positions",
+    ],
+    activity_id: [
+      "activity_id",
+      "metadata.activity_id",
+    ],
+    activity_type: [
+      "activity_type",
+    ],
+    category: [
+      "category",
+    ],
+    severity: [
+      "severity",
+    ],
+    message: [
+      "message",
+    ],
+    occurred_at: [
+      "timing.created_at",
+      "occurred_at",
+    ],
+    reference_id: [
+      "reference_id",
+    ],
+    terminal_id: [
+      "terminal_id",
+    ],
+    server_id: [
+      "server_id",
+    ],
+    details: [
+      "details",
+      "custom_fields.details",
+      "metadata.details",
+    ],
+    schema_id: [
+      "custom_fields.schema_id",
+      "schema_id",
+    ],
+    schema_version: [
+      "custom_fields.schema_version",
+      "schema_version",
+    ],
+    evidence_role: [
+      "custom_fields.evidence_role",
+      "evidence_role",
+    ],
+    description: [
+      "custom_fields.description",
+      "description",
+    ],
+    deal_type: [
+      "trading.deal_type",
+      "deal_type",
+    ],
+    deal_time: [
+      "timing.executed_at",
+      "deal_time",
+    ],
+    average_price: [
+      "trading.average_price",
+      "average_price",
+    ],
+  };
+
+  if (field === "duration") {
+    const openedAt = canonicalFieldValue(
+      "opened_at",
+      record,
+      canonical,
+      provenance,
+    );
+    const closedAt = canonicalFieldValue(
+      "closed_at",
+      record,
+      canonical,
+      provenance,
+    );
+
+    return formatDuration(openedAt, closedAt);
+  }
+
+  if (field === "native_identifiers") {
+    return {
+      ticket_id:
+        record.provider.original_ticket_id,
+      order_id:
+        record.provider.original_order_id,
+      execution_id:
+        record.provider.original_execution_id,
+      deal_id:
+        record.provider.original_deal_id,
+      position_id:
+        record.provider.original_position_id,
+    };
+  }
+
+  if (field === "synchronization") {
+    return {
+      session:
+        record.synchronization_session,
+      batch:
+        record.synchronization_batch,
+      sequence:
+        (
+          provenance?.metadata &&
+          typeof provenance.metadata === "object"
+            ? (
+                provenance.metadata as UnknownRecord
+              ).synchronization_sequence
+            : undefined
+        ),
+    };
+  }
+
+  return readFirst(
+    roots,
+    aliases[field] ?? [
+      `custom_fields.${field}`,
+      field,
+    ],
+  );
+}
+
+function formatNativeIdentifiers(value: unknown): string {
+  if (!isRecord(value)) {
+    return displayValue(value);
+  }
+
+  const labels: Record<string, string> = {
+    ticket_id: "Ticket",
+    order_id: "Order",
+    execution_id: "Execution",
+    deal_id: "Deal",
+    position_id: "Position",
+  };
+
+  const entries = Object.entries(value)
+    .filter(([, item]) => hasValue(item))
+    .map(
+      ([key, item]) =>
+        `${labels[key] ?? titleForField(key)}: ${displayValue(item)}`,
+    );
+
+  return entries.length
+    ? entries.join(" • ")
+    : "Not captured";
+}
+
+function formatSynchronization(value: unknown): string {
+  if (!isRecord(value)) {
+    return displayValue(value);
+  }
+
+  const entries = Object.entries(value)
+    .filter(([, item]) => hasValue(item))
+    .map(
+      ([key, item]) =>
+        `${titleForField(key)}: ${displayValue(item)}`,
+    );
+
+  return entries.length
+    ? entries.join(" • ")
+    : "Not captured";
+}
+
+function formatterForField(
+  field: string,
+): ((value: unknown) => string) | undefined {
+  if (
+    [
+      "opened_at",
+      "closed_at",
+      "created_at",
+      "updated_at",
+      "execution_time",
+      "timestamp",
+      "occurred_at",
+      "deal_time",
+      "from_time",
+      "to_time",
+      "connected_at",
+      "disconnected_at",
+      "last_heartbeat",
+      "login_time",
+      "logout_time",
+      "expiration_time",
+      "token_expiration",
+      "established_at",
+      "market_timestamp",
+      "quote_timestamp",
+    ].includes(field)
+  ) {
+    return formatTimestamp;
+  }
+
+  if (field === "native_identifiers") {
+    return formatNativeIdentifiers;
+  }
+
+  if (field === "synchronization") {
+    return formatSynchronization;
+  }
+
+  return undefined;
+}
+
+function ContractCompletenessSummary({
+  evidenceType,
+  provenance,
+}: {
+  evidenceType: string;
+  provenance: UnknownRecord | null;
+}) {
+  const assessment =
+    provenance?.evidence_completeness &&
+    typeof provenance.evidence_completeness === "object"
+      ? provenance.evidence_completeness as EvidenceCompleteness
+      : null;
+
+  if (!assessment) {
+    return null;
+  }
+
+  const score =
+    typeof assessment.score === "number"
+      ? assessment.score
+      : null;
+
+  const missingRequired =
+    assessment.missing_required_fields ?? [];
+
+  const missingConditional =
+    assessment.missing_conditional_fields ?? [];
+
+  const status =
+    missingRequired.length > 0
+      ? "INCOMPLETE"
+      : missingConditional.length > 0
+        ? "PARTIAL"
+        : "COMPLETE";
+
+  const statusClass =
+    status === "COMPLETE"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+      : status === "PARTIAL"
+        ? "border-amber-200 bg-amber-50 text-amber-700"
+        : "border-red-200 bg-red-50 text-red-700";
+
+  return (
+    <Section title="Evidence Completeness">
+      <div className="grid gap-5 md:grid-cols-4">
+        <Field
+          label="Evidence Type"
+          value={evidenceType}
+        />
+
+        <Field
+          label="Completeness Score"
+          value={
+            score !== null
+              ? `${score.toFixed(2)}%`
+              : null
+          }
+        />
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+            Contract Status
+          </div>
+
+          <div
+            className={`mt-2 inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${statusClass}`}
+          >
+            {status}
+          </div>
+        </div>
+
+        <Field
+          label="Required Coverage"
+          value={
+            assessment.required
+              ? `${assessment.required.present} / ${assessment.required.total}`
+              : null
+          }
+        />
+      </div>
+
+      <div className="mt-5 grid gap-5 md:grid-cols-2">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+          <div className="text-xs font-semibold uppercase tracking-wider text-red-700">
+            Missing Required
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            {missingRequired.length === 0 ? (
+              <span className="text-sm text-red-700">
+                None
+              </span>
+            ) : (
+              missingRequired.map((field) => (
+                <span
+                  key={field}
+                  className="rounded-full bg-white px-3 py-1 text-xs font-medium text-red-700 ring-1 ring-red-200"
+                >
+                  {titleForField(field)}
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <div className="text-xs font-semibold uppercase tracking-wider text-amber-700">
+            Missing Conditional
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            {missingConditional.length === 0 ? (
+              <span className="text-sm text-amber-700">
+                None
+              </span>
+            ) : (
+              missingConditional.map((field) => (
+                <span
+                  key={field}
+                  className="rounded-full bg-white px-3 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-200"
+                >
+                  {titleForField(field)}
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function EvidenceContractSections({
+  evidenceType,
+  record,
+  canonical,
+  provenance,
+}: {
+  evidenceType: string;
+  record: V2EvidenceRegistryDetail;
+  canonical: UnknownRecord | null;
+  provenance: UnknownRecord | null;
+}) {
+  const sections =
+    detailSectionsFor(evidenceType);
+
+  return (
+    <div className="space-y-6">
+      {sections.map((section) => (
+        <Section
+          key={`${evidenceType}-${section.title}`}
+          title={section.title}
+        >
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {section.fields.map((field) => {
+              const value =
+                canonicalFieldValue(
+                  field,
+                  record,
+                  canonical,
+                  provenance,
+                );
+
+              return (
+                <Field
+                  key={field}
+                  label={titleForField(field)}
+                  value={value}
+                  mono={
+                    field.endsWith("_id") ||
+                    field === "evidence_hash" ||
+                    field === "native_identifiers"
+                  }
+                  formatter={formatterForField(field)}
+                />
+              );
+            })}
+          </div>
+        </Section>
+      ))}
+    </div>
+  );
+}
+
+
+
+function ScoreField({
+  label,
+  value,
+}: {
+  label: string;
+  value: unknown;
+}) {
+  return (
+    <Field
+      label={label}
+      value={
+        typeof value === "number"
+          ? `${value.toFixed(2)} / 100`
+          : value
+      }
+    />
+  );
+}
+
+function ProvenanceDashboard({
+  record,
+  provenance,
+  canonical,
+  synchronizedAt,
+}: {
+  record: V2EvidenceRegistryDetail;
+  provenance: UnknownRecord | null;
+  canonical: UnknownRecord | null;
+  synchronizedAt: string | null;
+}) {
+  const scores = isRecord(provenance?.scores)
+    ? provenance?.scores
+    : null;
+
+  const provider = record.provider;
+
+  const nativeIdentifiers = {
+    ticket_id:
+      provider.original_ticket_id,
+    order_id:
+      provider.original_order_id,
+    execution_id:
+      provider.original_execution_id,
+    deal_id:
+      provider.original_deal_id,
+    position_id:
+      provider.original_position_id,
+  };
+
+  const acquisitionSource =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+        canonical?.provenance,
+        canonical?.metadata,
+      ],
+      [
+        "source",
+        "metadata.source",
+        "metadata.evidence_source",
+        "acquisition_source",
+        "evidence_origin",
+      ],
+    );
+
+  const connectorName =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+        canonical?.provenance,
+      ],
+      [
+        "connector_name",
+        "metadata.connector_name",
+      ],
+    );
+
+  const connectorVersion =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+        canonical?.provenance,
+      ],
+      [
+        "connector_version",
+        "metadata.connector_version",
+      ],
+    );
+
+  const translatorName =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+        canonical?.provenance,
+      ],
+      [
+        "translator_name",
+        "metadata.translator_name",
+      ],
+    );
+
+  const translatorVersion =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+        canonical?.provenance,
+      ],
+      [
+        "translator_version",
+        "metadata.translator_version",
+      ],
+    );
+
+  const evidenceOrigin =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+        canonical?.provenance,
+      ],
+      [
+        "evidence_origin",
+        "origin",
+        "native_object_type",
+        "raw_object_type",
+      ],
+    );
+
+  const provenanceLevel =
+    readFirst(
+      [
+        provenance,
+        canonical?.provenance,
+      ],
+      [
+        "provenance_level",
+        "metadata.provenance_level",
+      ],
+    );
+
+  const receivedAt =
+    readFirst(
+      [provenance],
+      ["received_at", "captured_at"],
+    );
+
+  const synchronizationSequence =
+    readFirst(
+      [
+        provenance,
+        provenance?.metadata,
+      ],
+      [
+        "synchronization_sequence",
+        "metadata.synchronization_sequence",
+      ],
+    );
+
+  return (
+    <div className="space-y-6">
+      <Section title="Source Authority">
+        <div className="grid gap-5 md:grid-cols-3">
+          <Field
+            label="Provider"
+            value={provider.provider_name}
+          />
+          <Field
+            label="Platform"
+            value={provider.provider_platform}
+          />
+          <Field
+            label="Environment / State"
+            value={
+       record.metadata?.environment ??
+       provider.account_state
+     }
+          />
+          <Field
+            label="Account ID"
+            value={provider.broker_account_id}
+            mono
+          />
+          <Field
+            label="Account Name"
+            value={provider.broker_account_name}
+          />
+          <Field
+            label="Broker / Server"
+            value={provider.broker_server}
+          />
+          <Field
+            label="Currency"
+            value={provider.account_currency}
+          />
+          <Field
+            label="Evidence Origin"
+            value={evidenceOrigin}
+          />
+          <Field
+            label="Source"
+            value={acquisitionSource}
+          />
+        </div>
+      </Section>
+
+      <Section title="Native Identity">
+        <div className="grid gap-5 md:grid-cols-3">
+          <Field
+            label="Provider Ticket ID"
+            value={nativeIdentifiers.ticket_id}
+            mono
+          />
+          <Field
+            label="Provider Order ID"
+            value={nativeIdentifiers.order_id}
+            mono
+          />
+          <Field
+            label="Provider Execution ID"
+            value={nativeIdentifiers.execution_id}
+            mono
+          />
+          <Field
+            label="Provider Deal ID"
+            value={nativeIdentifiers.deal_id}
+            mono
+          />
+          <Field
+            label="Provider Position ID"
+            value={nativeIdentifiers.position_id}
+            mono
+          />
+        </div>
+      </Section>
+
+      <Section title="Acquisition">
+        <div className="grid gap-5 md:grid-cols-3">
+          <Field
+            label="Evidence Origin"
+            value={evidenceOrigin}
+          />
+          <Field
+            label="Connector"
+            value={connectorName}
+          />
+          <Field
+            label="Connector Version"
+            value={connectorVersion}
+          />
+          <Field
+            label="Translator"
+            value={translatorName}
+          />
+          <Field
+            label="Translator Version"
+            value={translatorVersion}
+          />
+          <Field
+            label="Received At"
+            value={receivedAt}
+            formatter={formatTimestamp}
+          />
+        </div>
+      </Section>
+
+      <Section title="Synchronization">
+        <div className="grid gap-5 md:grid-cols-3">
+          <Field
+            label="Session"
+            value={record.synchronization_session}
+            mono
+          />
+          <Field
+            label="Batch"
+            value={record.synchronization_batch}
+            mono
+          />
+          <Field
+            label="Sequence"
+            value={synchronizationSequence}
+          />
+          <Field
+            label="Registered At"
+            value={record.registered_at_utc}
+            formatter={formatTimestamp}
+          />
+          <Field
+            label="Synchronized At"
+            value={synchronizedAt}
+            formatter={formatTimestamp}
+          />
+          <Field
+            label="Registry Timezone"
+            value={record.registered_at_timezone}
+          />
+        </div>
+      </Section>
+
+      <Section title="Integrity">
+        <div className="grid gap-5 md:grid-cols-3">
+          <Field
+            label="Evidence Hash"
+            value={record.evidence_hash}
+            mono
+          />
+          <Field
+            label="Payload Hash"
+            value={record.payload_hash}
+            mono
+          />
+          <Field
+            label="Evidence Version"
+            value={record.evidence_version}
+          />
+          <Field
+            label="Payload Size"
+            value={
+              record.evidence_payload_size !== null
+                ? `${record.evidence_payload_size} bytes`
+                : null
+            }
+          />
+          <Field
+            label="Canonical Evidence ID"
+            value={record.canonical_evidence_id}
+            mono
+          />
+        </div>
+      </Section>
+
+      <Section title="Evidence Quality">
+        <div className="grid gap-5 md:grid-cols-3">
+          <ScoreField
+            label="Integrity Score"
+            value={scores?.integrity_score}
+          />
+          <ScoreField
+            label="Authenticity Score"
+            value={scores?.authenticity_score}
+          />
+          <ScoreField
+            label="Completeness Score"
+            value={scores?.completeness_score}
+          />
+          <ScoreField
+            label="Synchronization Score"
+            value={scores?.synchronization_score}
+          />
+          <ScoreField
+            label="Canonicalization Score"
+            value={scores?.canonicalization_score}
+          />
+          <ScoreField
+            label="Overall Score"
+            value={scores?.overall_score}
+          />
+        </div>
+      </Section>
+
+      <Section title="Lineage Record">
+        <div className="grid gap-5 md:grid-cols-3">
+          <Field
+            label="Provenance Level"
+            value={provenanceLevel}
+          />
+          <Field
+            label="Received At"
+            value={receivedAt}
+            formatter={formatTimestamp}
+          />
+          <Field
+            label="Workspace ID"
+            value={record.workspace_id}
+          />
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+function ForensicPayloadViewer({
+  canonical,
+  provenance,
+  record,
+}: {
+  canonical: UnknownRecord | null;
+  provenance: UnknownRecord | null;
+  record: V2EvidenceRegistryDetail;
+}) {
+  const [activeTab, setActiveTab] = useState<
+    "canonical" | "provider" | "provenance" | "hashes"
+  >("canonical");
+
+  const providerPayload =
+    readFirst(
+      [canonical],
+      [
+        "raw_payload",
+        "provider_payload",
+        "raw_provider_payload",
+        "provider.raw_payload",
+      ],
+    );
+
+  const providerRegistryView = {
+    provider: record.provider.provider_name,
+    platform: record.provider.provider_platform,
+    account_id: record.provider.broker_account_id,
+    account_name: record.provider.broker_account_name,
+    environment: record.provider.account_state,
+    currency: record.provider.account_currency,
+    broker_server: record.provider.broker_server,
+    original_ticket_id:
+      record.provider.original_ticket_id,
+    original_order_id:
+      record.provider.original_order_id,
+    original_execution_id:
+      record.provider.original_execution_id,
+    original_deal_id:
+      record.provider.original_deal_id,
+    original_position_id:
+      record.provider.original_position_id,
+  };
+
+  const hasProviderPayload =
+    providerPayload !== undefined;
+
+  const canonicalProviderSection =
+    isRecord(canonical?.provider)
+      ? canonical.provider
+      : null;
+
+  const canonicalSections = [
+    "identity",
+    "provider",
+    "timing",
+    "trading",
+    "instrument",
+    "execution",
+    "financial",
+    "metadata",
+    "provenance",
+  ].filter((key) =>
+    isRecord(canonical?.[key]),
+  );
+
+  const rawSummary =
+    isRecord(canonical?.metadata)
+      ? {
+          evidence_type:
+            canonical?.evidence_type,
+          canonical_evidence_id:
+            readPath(
+              canonical,
+              "identity.canonical_evidence_id",
+            ),
+          provider_name:
+            readPath(
+              canonical,
+              "provider.provider_name",
+            ),
+          provider_platform:
+            readPath(
+              canonical,
+              "provider.provider_platform",
+            ),
+        }
+      : null;
+
+  const hashes = {
+    evidence_hash:
+      record.evidence_hash,
+    payload_hash:
+      record.payload_hash,
+    canonical_evidence_id:
+      record.canonical_evidence_id,
+    evidence_version:
+      record.evidence_version,
+  };
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-200 px-6 py-5">
+        <div className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
+          Raw / Canonical Evidence
+        </div>
+        <p className="mt-2 text-xs leading-5 text-slate-500">
+          Forensic representation of the persisted evidence. The
+          semantic evidence contract above explains meaning; this
+          layer preserves the actual registry payload and lineage
+          objects.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 bg-slate-50/70 px-6 py-3">
+        {(
+          [
+            ["canonical", "Canonical Payload"],
+            ["provider", "Provider Source"],
+            ["provenance", "Provenance Payload"],
+            ["hashes", "Hashes & Registry"],
+          ] as const
+        ).map(([tab, label]) => {
+          return (
+            <button
+              key={tab}
+              type="button"
+              disabled={false}
+              onClick={() =>
+                setActiveTab(tab)
+              }
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                activeTab === tab
+                  ? "bg-slate-950 text-white"
+                  : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="p-6">
+        {activeTab === "canonical" && (
+          <div className="space-y-5">
+            <div className="grid gap-4 md:grid-cols-3">
+              <Field
+                label="Payload Sections"
+                value={
+                  canonicalSections.length
+                    ? canonicalSections.join(", ")
+                    : null
+                }
+              />
+              <Field
+                label="Canonical ID"
+                value={
+                  record.canonical_evidence_id
+                }
+                mono
+              />
+              <Field
+                label="Evidence Type"
+                value={
+                  record.evidence_type
+                }
+              />
+            </div>
+
+            <JsonViewer value={canonical} />
+          </div>
+        )}
+
+        {activeTab === "provider" && (
+          <div className="space-y-5">
+            <div className="grid gap-5 md:grid-cols-3">
+              <Field
+                label="Provider"
+                value={record.provider.provider_name}
+              />
+              <Field
+                label="Platform"
+                value={record.provider.provider_platform}
+              />
+              <Field
+                label="Account"
+                value={record.provider.broker_account_id}
+                mono
+              />
+              <Field
+                label="Account Name"
+                value={record.provider.broker_account_name}
+              />
+              <Field
+                label="Environment / State"
+                value={record.provider.account_state}
+              />
+              <Field
+                label="Currency"
+                value={record.provider.account_currency}
+              />
+              <Field
+                label="Broker / Server"
+                value={record.provider.broker_server}
+              />
+            </div>
+
+            {canonicalProviderSection && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Canonical Provider Section
+                </div>
+                <div className="mt-4 grid gap-4 md:grid-cols-3">
+                  {Object.entries(canonicalProviderSection).map(
+                    ([key, value]) => (
+                      <Field
+                        key={key}
+                        label={titleForField(key)}
+                        value={value}
+                        mono={key.endsWith("_id")}
+                      />
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Provider-Sourced Registry Identity
+              </div>
+              <div className="mt-4 grid gap-4 md:grid-cols-3">
+                {Object.entries(providerRegistryView).map(
+                  ([key, value]) => (
+                    <Field
+                      key={key}
+                      label={titleForField(key)}
+                      value={value}
+                      mono={key.endsWith("_id")}
+                    />
+                  ),
+                )}
+              </div>
+            </div>
+
+            {hasProviderPayload ? (
+              <div>
+                <div className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Provider-Native Payload
+                </div>
+                <JsonViewer value={providerPayload} />
+              </div>
+            ) : (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800">
+                A separate provider-native raw payload was not
+                persisted for this record. The structured provider
+                source above is therefore the authoritative provider
+                view available to this evidence record.
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "provenance" && (
+          <div className="space-y-5">
+            <div className="grid gap-4 md:grid-cols-3">
+              <Field
+                label="Evidence Hash"
+                value={
+                  record.evidence_hash
+                }
+                mono
+              />
+              <Field
+                label="Payload Hash"
+                value={
+                  record.payload_hash
+                }
+                mono
+              />
+              <Field
+                label="Received At"
+                value={readFirst(
+                  [provenance],
+                  ["received_at", "captured_at"],
+                )}
+                formatter={formatTimestamp}
+              />
+            </div>
+
+            <JsonViewer value={provenance} />
+          </div>
+        )}
+
+        {activeTab === "hashes" && (
+          <div className="space-y-5">
+            <div className="grid gap-5 md:grid-cols-2">
+              {Object.entries(hashes).map(
+                ([key, value]) => (
+                  <Field
+                    key={key}
+                    label={titleForField(
+                      key,
+                    )}
+                    value={value}
+                    mono
+                  />
+                ),
+              )}
+            </div>
+
+            {rawSummary && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Registry Snapshot Summary
+                </div>
+
+                <div className="mt-4 grid gap-4 md:grid-cols-3">
+                  {Object.entries(
+                    rawSummary,
+                  ).map(
+                    ([key, value]) => (
+                      <Field
+                        key={key}
+                        label={titleForField(
+                          key,
+                        )}
+                        value={value}
+                      />
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -399,9 +3645,6 @@ export default function EvidenceDetailPage() {
 
   const [error, setError] =
     useState<string | null>(null);
-
-  const [showCanonical, setShowCanonical] =
-    useState(false);
 
   const [showProvenance, setShowProvenance] =
     useState(false);
@@ -439,10 +3682,7 @@ export default function EvidenceDetailPage() {
       !Number.isFinite(workspaceId) ||
       !canonicalEvidenceId
     ) {
-      setError(
-        "Invalid evidence record.",
-      );
-
+      setError("Invalid evidence record.");
       setLoading(false);
       return;
     }
@@ -457,175 +3697,53 @@ export default function EvidenceDetailPage() {
     record?.canonical_payload ?? null;
 
   const evidenceType =
-    record?.evidence_type ??
-    (
-      canonical &&
-      typeof canonical.evidence_type === "string"
-        ? canonical.evidence_type
-        : ""
-    );
-
-  const applicability =
-    EVIDENCE_FIELD_APPLICABILITY[evidenceType] ?? {
-      identifiers: [],
-      instrument: [],
-      execution: [],
-      financial: [],
-    };
+    String(
+      record?.evidence_type ??
+      (
+        canonical &&
+        typeof canonical.evidence_type === "string"
+          ? canonical.evidence_type
+          : ""
+      ),
+    ).toUpperCase();
 
   const provenance =
     record?.provenance_payload ?? null;
 
-  const instrument =
-    canonical &&
-    typeof canonical.instrument === "object" &&
-    canonical.instrument !== null
-      ? canonical.instrument as Record<
-          string,
-          unknown
-        >
+  const canonicalRecord =
+    canonical && typeof canonical === "object"
+      ? canonical as UnknownRecord
       : null;
 
-  const execution =
-    canonical &&
-    typeof canonical.execution === "object" &&
-    canonical.execution !== null
-      ? canonical.execution as Record<
-          string,
-          unknown
-        >
+  const provenanceRecord =
+    provenance && typeof provenance === "object"
+      ? provenance as UnknownRecord
       : null;
 
-  const financial =
-    canonical &&
-    typeof canonical.financial === "object" &&
-    canonical.financial !== null
-      ? canonical.financial as Record<
-          string,
-          unknown
-        >
-      : null;
-
-  const identity =
-    canonical &&
-    typeof canonical.identity === "object" &&
-    canonical.identity !== null
-      ? canonical.identity as Record<
-          string,
-          unknown
-        >
-      : null;
-
-  const synchronizedAt = useMemo(() => {
+  const synchronizedAt: string | null = useMemo(() => {
     if (
-      canonical &&
-      typeof canonical.synchronized_at === "string"
+      canonicalRecord &&
+      typeof canonicalRecord.synchronized_at === "string"
     ) {
-      return canonical.synchronized_at;
+      return canonicalRecord.synchronized_at;
+    }
+
+    const timing = canonicalRecord?.timing;
+
+    if (
+      timing &&
+      typeof timing === "object" &&
+      typeof (
+        timing as UnknownRecord
+      ).synchronized_at === "string"
+    ) {
+      return (
+        timing as UnknownRecord
+      ).synchronized_at as string;
     }
 
     return null;
-  }, [canonical]);
-
-  const showIdentifiers =
-    (
-      isFieldApplicable(evidenceType, "identifiers", "ticket") &&
-      hasValue(record?.provider.original_ticket_id)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "identifiers", "order") &&
-      hasValue(record?.provider.original_order_id)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "identifiers", "deal") &&
-      hasValue(record?.provider.original_deal_id)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "identifiers", "position") &&
-      hasValue(record?.provider.original_position_id)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "identifiers", "execution") &&
-      hasValue(record?.provider.original_execution_id)
-    );
-
-  const showInstrument =
-    (
-      isFieldApplicable(evidenceType, "instrument", "symbol") &&
-      hasValue(instrument?.symbol)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "instrument", "asset_class") &&
-      hasValue(instrument?.asset_class)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "instrument", "market") &&
-      hasValue(instrument?.market)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "instrument", "exchange") &&
-      hasValue(instrument?.exchange)
-    );
-
-  const showExecution =
-    (
-      isFieldApplicable(evidenceType, "execution", "side") &&
-      hasValue(execution?.side)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "volume") &&
-      hasValue(execution?.volume)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "entry_price") &&
-      hasValue(execution?.entry_price)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "exit_price") &&
-      hasValue(execution?.exit_price)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "executed_at") &&
-      hasValue(execution?.executed_at)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "order_id") &&
-      hasValue(execution?.order_id)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "deal_id") &&
-      hasValue(execution?.deal_id)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "execution", "position_id") &&
-      hasValue(execution?.position_id)
-    );
-
-  const showFinancial =
-    (
-      isFieldApplicable(evidenceType, "financial", "profit") &&
-      hasValue(financial?.profit)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "financial", "commission") &&
-      hasValue(financial?.commission)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "financial", "swap") &&
-      hasValue(financial?.swap)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "financial", "fees") &&
-      hasValue(financial?.fees)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "financial", "balance") &&
-      hasValue(financial?.balance)
-    ) ||
-    (
-      isFieldApplicable(evidenceType, "financial", "equity") &&
-      hasValue(financial?.equity)
-    );
+  }, [canonicalRecord]);
 
   async function copyEvidenceId() {
     try {
@@ -704,7 +3822,9 @@ export default function EvidenceDetailPage() {
 
           <p className="mt-4 max-w-4xl text-sm leading-6 text-slate-600">
             Authoritative V2 evidence record retrieved directly
-            from the durable evidence registry.
+            from the durable evidence registry. The semantic
+            presentation below follows the canonical evidence
+            contract for the evidence type.
           </p>
         </div>
 
@@ -742,12 +3862,8 @@ export default function EvidenceDetailPage() {
 
         {!loading && !error && record && (
           <div className="space-y-6">
-            {/* ========================================================= */}
-            {/* Identity */}
-            {/* ========================================================= */}
-
-            <Section title="Identity">
-              <div className="grid gap-6 md:grid-cols-3">
+            <Section title="Registry Identity">
+              <div className="grid gap-5 md:grid-cols-3">
                 <Field
                   label="Evidence ID"
                   value={
@@ -765,9 +3881,7 @@ export default function EvidenceDetailPage() {
 
                 <Field
                   label="Lifecycle"
-                  value={
-                    record.lifecycle
-                  }
+                  value={record.lifecycle}
                 />
 
                 <Field
@@ -779,28 +3893,20 @@ export default function EvidenceDetailPage() {
 
                 <Field
                   label="Workspace ID"
-                  value={
-                    record.workspace_id
-                  }
+                  value={record.workspace_id}
                   mono
                 />
 
                 <Field
                   label="Provider ID"
-                  value={
-                    record.provider_id
-                  }
+                  value={record.provider_id}
                   mono
                 />
               </div>
             </Section>
 
-            {/* ========================================================= */}
-            {/* Provider */}
-            {/* ========================================================= */}
-
             <Section title="Provider">
-              <div className="grid gap-6 md:grid-cols-3">
+              <div className="grid gap-5 md:grid-cols-3">
                 <Field
                   label="Provider"
                   value={
@@ -853,12 +3959,8 @@ export default function EvidenceDetailPage() {
               </div>
             </Section>
 
-            {/* ========================================================= */}
-            {/* Synchronization */}
-            {/* ========================================================= */}
-
             <Section title="Synchronization">
-              <div className="grid gap-6 md:grid-cols-3">
+              <div className="grid gap-5 md:grid-cols-3">
                 <Field
                   label="Session"
                   value={
@@ -879,22 +3981,14 @@ export default function EvidenceDetailPage() {
                   label="Registered At"
                   value={
                     record.registered_at_utc
-                      ? `${formatTimestamp(
-                          record.registered_at_utc,
-                        )} UTC`
-                      : null
                   }
+                  formatter={formatTimestamp}
                 />
 
                 <Field
                   label="Synchronized At"
-                  value={
-                    synchronizedAt
-                      ? formatTimestamp(
-                          synchronizedAt,
-                        )
-                      : null
-                  }
+                  value={synchronizedAt}
+                  formatter={formatTimestamp}
                 />
 
                 <Field
@@ -906,294 +4000,20 @@ export default function EvidenceDetailPage() {
               </div>
             </Section>
 
-            {/* ========================================================= */}
-            {/* Identifiers */}
-            {/* ========================================================= */}
+            <EvidenceContractSections
+              evidenceType={evidenceType}
+              record={record}
+              canonical={canonicalRecord}
+              provenance={provenanceRecord}
+            />
 
-            {showIdentifiers && (
-            <Section title="Identifiers">
-              <div className="grid gap-6 md:grid-cols-3">
-                <Field
-                  label="Ticket"
-                  value={record.provider.original_ticket_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "identifiers",
-                    "ticket",
-                  )}
-                />
-
-                <Field
-                  label="Order"
-                  value={record.provider.original_order_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "identifiers",
-                    "order",
-                  )}
-                />
-
-                <Field
-                  label="Deal"
-                  value={record.provider.original_deal_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "identifiers",
-                    "deal",
-                  )}
-                />
-
-                <Field
-                  label="Position"
-                  value={record.provider.original_position_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "identifiers",
-                    "position",
-                  )}
-                />
-
-                <Field
-                  label="Execution"
-                  value={record.provider.original_execution_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "identifiers",
-                    "execution",
-                  )}
-                />
-              </div>
-            </Section>
-            )}
-
-            {/* ========================================================= */}
-            {/* Instrument */}
-            {/* ========================================================= */}
-
-            {showInstrument && (
-            <Section title="Instrument">
-              <div className="grid gap-6 md:grid-cols-4">
-                <Field
-                  label="Symbol"
-                  value={instrument?.symbol}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "instrument",
-                    "symbol",
-                  )}
-                />
-
-                <Field
-                  label="Asset Class"
-                  value={instrument?.asset_class}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "instrument",
-                    "asset_class",
-                  )}
-                />
-
-                <Field
-                  label="Market"
-                  value={instrument?.market}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "instrument",
-                    "market",
-                  )}
-                />
-
-                <Field
-                  label="Exchange"
-                  value={instrument?.exchange}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "instrument",
-                    "exchange",
-                  )}
-                />
-              </div>
-            </Section>
-            )}
-
-            {/* ========================================================= */}
-            {/* Execution */}
-            {/* ========================================================= */}
-
-            {showExecution && (
-            <Section title="Execution">
-              <div className="grid gap-6 md:grid-cols-4">
-                <Field
-                  label="Side"
-                  value={execution?.side}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "side",
-                  )}
-                />
-
-                <Field
-                  label="Volume"
-                  value={execution?.volume}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "volume",
-                  )}
-                />
-
-                <Field
-                  label="Entry Price"
-                  value={execution?.entry_price}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "entry_price",
-                  )}
-                />
-
-                <Field
-                  label="Exit Price"
-                  value={execution?.exit_price}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "exit_price",
-                  )}
-                />
-
-                <Field
-                  label="Executed At"
-                  value={
-                    typeof execution?.executed_at === "string"
-                      ? formatTimestamp(execution.executed_at)
-                      : execution?.executed_at
-                  }
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "executed_at",
-                  )}
-                />
-
-                <Field
-                  label="Order ID"
-                  value={execution?.order_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "order_id",
-                  )}
-                />
-
-                <Field
-                  label="Deal ID"
-                  value={execution?.deal_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "deal_id",
-                  )}
-                />
-
-                <Field
-                  label="Position ID"
-                  value={execution?.position_id}
-                  mono
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "execution",
-                    "position_id",
-                  )}
-                />
-              </div>
-            </Section>
-            )}
-
-            {/* ========================================================= */}
-            {/* Financial */}
-            {/* ========================================================= */}
-
-            {showFinancial && (
-            <Section title="Financial">
-              <div className="grid gap-6 md:grid-cols-3">
-                <Field
-                  label="Profit"
-                  value={financial?.profit}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "financial",
-                    "profit",
-                  )}
-                />
-
-                <Field
-                  label="Commission"
-                  value={financial?.commission}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "financial",
-                    "commission",
-                  )}
-                />
-
-                <Field
-                  label="Swap"
-                  value={financial?.swap}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "financial",
-                    "swap",
-                  )}
-                />
-
-                <Field
-                  label="Fees"
-                  value={financial?.fees}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "financial",
-                    "fees",
-                  )}
-                />
-
-                <Field
-                  label="Balance"
-                  value={financial?.balance}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "financial",
-                    "balance",
-                  )}
-                />
-
-                <Field
-                  label="Equity"
-                  value={financial?.equity}
-                  applicable={isFieldApplicable(
-                    evidenceType,
-                    "financial",
-                    "equity",
-                  )}
-                />
-              </div>
-            </Section>
-            )}
-
-            {/* ========================================================= */}
-            {/* Integrity */}
-            {/* ========================================================= */}
+            <ContractCompletenessSummary
+              evidenceType={evidenceType}
+              provenance={provenanceRecord}
+            />
 
             <Section title="Integrity">
-              <div className="grid gap-6 md:grid-cols-3">
+              <div className="grid gap-5 md:grid-cols-3">
                 <Field
                   label="Evidence Hash"
                   value={
@@ -1229,42 +4049,37 @@ export default function EvidenceDetailPage() {
               </div>
             </Section>
 
-            {/* ========================================================= */}
-            {/* Canonical Identity */}
-            {/* ========================================================= */}
+            {isRecord(canonicalRecord?.identity) && (
+                <Section title="Canonical Identity">
+                  <div className="grid gap-5 md:grid-cols-3">
+                    <Field
+                      label="Canonical Evidence ID"
+                      value={readPath(
+                        canonicalRecord,
+                        "identity.canonical_evidence_id",
+                      )}
+                      mono
+                    />
 
-            {identity && (
-              <Section title="Canonical Identity">
-                <div className="grid gap-6 md:grid-cols-3">
-                  <Field
-                    label="Canonical Evidence ID"
-                    value={
-                      identity.canonical_evidence_id
-                    }
-                    mono
-                  />
+                    <Field
+                      label="Evidence Hash"
+                      value={readPath(
+                        canonicalRecord,
+                        "identity.evidence_hash",
+                      )}
+                      mono
+                    />
 
-                  <Field
-                    label="Evidence Hash"
-                    value={
-                      identity.evidence_hash
-                    }
-                    mono
-                  />
-
-                  <Field
-                    label="Evidence Version"
-                    value={
-                      identity.evidence_version
-                    }
-                  />
-                </div>
-              </Section>
-            )}
-
-            {/* ========================================================= */}
-            {/* Provenance */}
-            {/* ========================================================= */}
+                    <Field
+                      label="Evidence Version"
+                      value={readPath(
+                        canonicalRecord,
+                        "identity.evidence_version",
+                      )}
+                    />
+                  </div>
+                </Section>
+              )}
 
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <button
@@ -1278,11 +4093,13 @@ export default function EvidenceDetailPage() {
               >
                 <div>
                   <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
-                    Provenance
+                    Provenance & Lineage
                   </h2>
 
-                  <p className="mt-1 text-xs text-slate-500">
-                    Immutable lineage and acquisition provenance.
+                  <p className="mt-1 text-xs leading-5 text-slate-500">
+                    Institutional source authority, native identity,
+                    acquisition lineage, synchronization, integrity
+                    and evidence-quality state.
                   </p>
                 </div>
 
@@ -1295,48 +4112,21 @@ export default function EvidenceDetailPage() {
 
               {showProvenance && (
                 <div className="border-t border-slate-200 p-6">
-                  <JsonViewer value={provenance} />
+                  <ProvenanceDashboard
+                    record={record}
+                    provenance={provenanceRecord}
+                    canonical={canonicalRecord}
+                    synchronizedAt={synchronizedAt}
+                  />
                 </div>
               )}
             </section>
 
-            {/* ========================================================= */}
-            {/* Canonical Evidence */}
-            {/* ========================================================= */}
-
-            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <button
-                type="button"
-                onClick={() =>
-                  setShowCanonical(
-                    (value) => !value,
-                  )
-                }
-                className="flex w-full items-center justify-between px-6 py-4 text-left"
-              >
-                <div>
-                  <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
-                    Raw / Canonical Evidence
-                  </h2>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    Expandable audit representation of the persisted canonical payload.
-                  </p>
-                </div>
-
-                {showCanonical ? (
-                  <ChevronDown className="h-5 w-5 text-slate-400" />
-                ) : (
-                  <ChevronRight className="h-5 w-5 text-slate-400" />
-                )}
-              </button>
-
-              {showCanonical && (
-                <div className="border-t border-slate-200 p-6">
-                  <JsonViewer value={canonical} />
-                </div>
-              )}
-            </section>
+            <ForensicPayloadViewer
+              canonical={canonicalRecord}
+              provenance={provenanceRecord}
+              record={record}
+            />
           </div>
         )}
       </main>

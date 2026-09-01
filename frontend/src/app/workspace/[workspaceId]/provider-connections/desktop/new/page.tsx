@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 
@@ -187,11 +187,21 @@ export default function DesktopProviderConnectionPage() {
     // Provider Credentials
     // ============================================================
 
-    const DEFAULT_CREDENTIALS: ProviderFormValues =
-        getInitialProviderFormValues(provider);
+    const providerFormDefinition = useMemo(
+        () => getProviderFormDefinition(provider, "desktop_engine"),
+        [provider],
+    );
 
     const [credentials, setCredentials] =
-        useState<ProviderFormValues>(DEFAULT_CREDENTIALS);
+        useState<ProviderFormValues>(
+            () => getInitialProviderFormValues(provider, "desktop_engine"),
+        );
+
+    useEffect(() => {
+        setCredentials(
+            getInitialProviderFormValues(provider, "desktop_engine"),
+        );
+    }, [provider]);
 
     // ============================================================
     // Runtime UI State
@@ -255,6 +265,19 @@ export default function DesktopProviderConnectionPage() {
         }
 
         return true;
+    }
+
+    function buildSubmittedCredentials(): ProviderFormValues {
+        return Object.fromEntries(
+            Object.entries(credentials).map(
+                ([key, value]) => [
+                    key,
+                    typeof value === "string"
+                        ? value.trim()
+                        : value,
+                ],
+            ),
+        );
     }
 
 
@@ -561,9 +584,9 @@ export default function DesktopProviderConnectionPage() {
             ],
         });
 
-        setCredentials({
-            ...DEFAULT_CREDENTIALS,
-        });
+        setCredentials(
+            getInitialProviderFormValues(provider, "desktop_engine"),
+        );
 
         setProgressOpen(false);
         setCreating(false);
@@ -682,6 +705,7 @@ export default function DesktopProviderConnectionPage() {
                 validateProviderConfiguration(
                     provider,
                     credentials,
+                    "desktop_engine",
                 );
 
             if (providerValidationError) {
@@ -702,6 +726,9 @@ export default function DesktopProviderConnectionPage() {
                 "Testing provider connection...",
             );
 
+            const submittedCredentials =
+                buildSubmittedCredentials();
+
             const response = await testDesktopConnection(
                 workspaceId,
                 {
@@ -714,7 +741,7 @@ export default function DesktopProviderConnectionPage() {
                         configuration.synchronizationProfile,
                     evidence_categories:
                         configuration.evidenceCategories,
-                    credentials,
+                    credentials: submittedCredentials,
                 },
             );
 
@@ -782,6 +809,7 @@ export default function DesktopProviderConnectionPage() {
                 validateProviderConfiguration(
                     provider,
                     credentials,
+                    "desktop_engine",
                 );
 
             if (providerValidationError) {
@@ -802,6 +830,9 @@ export default function DesktopProviderConnectionPage() {
                 "Creating provider connection...",
             );
 
+            const submittedCredentials =
+                buildSubmittedCredentials();
+
             const response = await createDesktopConnection(
                 workspaceId,
                 {
@@ -814,7 +845,7 @@ export default function DesktopProviderConnectionPage() {
                         configuration.synchronizationProfile,
                     evidence_categories:
                         configuration.evidenceCategories,
-                    credentials,
+                    credentials: submittedCredentials,
                 },
             );
 
@@ -1300,6 +1331,17 @@ export default function DesktopProviderConnectionPage() {
                                         )}
                                     />
 
+                                    {provider.trim().toLowerCase() ===
+                                        "sierra chart" ? (
+                                        <PreviewRow
+                                            label="Sierra Account"
+                                            value={
+                                                credentials.account_id?.trim() ||
+                                                "Required"
+                                            }
+                                        />
+                                    ) : null}
+
                                     <PreviewRow
                                         label="Status"
                                         value={getConnectionStatusLabel()}
@@ -1361,9 +1403,7 @@ export default function DesktopProviderConnectionPage() {
                             provider={provider}
                             values={credentials}
                             onChange={setCredentials}
-                            definition={{
-                                ...getProviderFormDefinition(provider),
-                            }}
+                            definition={providerFormDefinition}
                         />
 
                     </div>
@@ -2182,6 +2222,16 @@ export default function DesktopProviderConnectionPage() {
                                     "Workspace",
                                     `Workspace #${workspaceId}`,
                                 ],
+                                ...(provider.trim().toLowerCase() ===
+                                "sierra chart"
+                                    ? [
+                                          [
+                                              "Sierra Account",
+                                              credentials.account_id?.trim() ||
+                                                  "Not selected",
+                                          ] as [string, string],
+                                      ]
+                                    : []),
                                 [
                                     "Status",
                                     getConnectionStatusLabel(),

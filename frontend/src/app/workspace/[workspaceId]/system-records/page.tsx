@@ -12,6 +12,7 @@ import {
 
 import {
     useParams,
+    useRouter,
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
@@ -29,7 +30,12 @@ type SystemTab =
     | "SCRIPTS"
     | "LOGS"
     | "CONFIGURATION"
-    | "CHARTS";
+    | "CHARTS"
+    | "GATEWAYS"
+    | "SESSIONS"
+    | "AUTHENTICATIONS"
+    | "ENDPOINTS"
+    | "CONNECTIONS";
 
 const TABS: Array<{
     key: SystemTab;
@@ -62,6 +68,26 @@ const TABS: Array<{
     {
         key: "CHARTS",
         label: "Charts",
+    },
+    {
+        key: "GATEWAYS",
+        label: "Gateways",
+    },
+    {
+        key: "SESSIONS",
+        label: "Sessions",
+    },
+    {
+        key: "AUTHENTICATIONS",
+        label: "Authentications",
+    },
+    {
+        key: "ENDPOINTS",
+        label: "Endpoints",
+    },
+    {
+        key: "CONNECTIONS",
+        label: "Connections",
     },
 ];
 
@@ -104,6 +130,23 @@ function getRecordMetadataValue(
     ];
 }
 
+function getProviderReference(
+    record: V2EvidenceRegistryRecord,
+) {
+    const runtimeRecord = record as V2EvidenceRegistryRecord & {
+        provider_id?: unknown;
+        provider_reference?: unknown;
+    };
+
+    return (
+        runtimeRecord.provider_reference ??
+        runtimeRecord.provider_id ??
+        record.metadata?.provider_reference ??
+        record.metadata?.native_identifier ??
+        record.provider?.broker_server
+    );
+}
+
 function isTerminalRecord(
     record: V2EvidenceRegistryRecord
 ) {
@@ -141,6 +184,55 @@ function isTerminalRecord(
     );
 }
 
+function isEvidenceTypeRecord(
+    record: V2EvidenceRegistryRecord,
+    evidenceType: string,
+) {
+    const target = String(
+        evidenceType
+    )
+        .trim()
+        .toUpperCase()
+        .replace(/S$/, "");
+
+    const metadata = record.metadata ?? {};
+
+    const candidates = [
+        record.evidence_type,
+        metadata.evidence_type,
+        metadata.evidence_category,
+        metadata.category,
+        metadata.system_category,
+        metadata.source_category,
+        metadata.object_type,
+        metadata.native_object_type,
+        metadata.gateway_evidence_type,
+    ]
+        .filter(
+            (
+                value
+            ) =>
+                value !== null &&
+                value !== undefined &&
+                value !== ""
+        )
+        .map(
+            (
+                value
+            ) =>
+                String(
+                    value
+                )
+                    .trim()
+                    .toUpperCase()
+                    .replace(/S$/, "")
+        );
+
+    return candidates.includes(
+        target
+    );
+}
+
 function matchesSystemTab(
     record: V2EvidenceRegistryRecord,
     tab: SystemTab
@@ -158,6 +250,9 @@ function matchesSystemTab(
         metadata.native_object_type,
         metadata.component_type,
         metadata.component_name,
+        metadata.gateway_evidence_type,
+        metadata.provider_reference,
+        metadata.native_identifier,
     ]
         .filter(
             (
@@ -241,6 +336,21 @@ function matchesSystemTab(
                 "chart_configuration",
             ]);
 
+        case "GATEWAYS":
+            return isEvidenceTypeRecord(record, "GATEWAY");
+
+        case "SESSIONS":
+            return isEvidenceTypeRecord(record, "SESSION");
+
+        case "AUTHENTICATIONS":
+            return isEvidenceTypeRecord(record, "AUTHENTICATION");
+
+        case "ENDPOINTS":
+            return isEvidenceTypeRecord(record, "ENDPOINT");
+
+        case "CONNECTIONS":
+            return isEvidenceTypeRecord(record, "CONNECTION");
+
         default:
             return false;
     }
@@ -254,6 +364,8 @@ export default function SystemRecordsPage() {
     const workspaceId = Number(
         params.workspaceId
     );
+
+    const router = useRouter();
 
     const [
         records,
@@ -293,20 +405,102 @@ export default function SystemRecordsPage() {
             setLoading(true);
             setError(null);
 
+            const systemEvidenceTypes = [
+                "GATEWAY",
+                "SESSION",
+                "AUTHENTICATION",
+                "ENDPOINT",
+                "CONNECTION",
+            ];
+
             const [
                 registryResponse,
+                systemFirstPage,
                 summaryResponse,
             ] = await Promise.all([
                 api.getV2EvidenceRegistry(
                     workspaceId
+                ),
+                api.getV2EvidenceRegistryPage(
+                    workspaceId,
+                    1,
+                    100,
+                    undefined,
+                    systemEvidenceTypes,
                 ),
                 api.getV2EvidenceRegistrySummary(
                     workspaceId
                 ),
             ]);
 
+            const systemRecords: V2EvidenceRegistryRecord[] = [
+                ...systemFirstPage.records,
+            ];
+
+            // The generic /v2 browsing projection may already contain these
+            // records, but the type-filtered endpoint is authoritative for
+            // infrastructure categories. Follow every remaining page so the
+            // System Records surface never silently truncates a category.
+            for (
+                let page = 2;
+                page <= systemFirstPage.pagination.total_pages;
+                page += 1
+            ) {
+                const pageResponse =
+                    await api.getV2EvidenceRegistryPage(
+                        workspaceId,
+                        page,
+                        100,
+                        undefined,
+                        systemEvidenceTypes,
+                    );
+
+                systemRecords.push(
+                    ...pageResponse.records
+                );
+            }
+
+            const merged = new Map<
+                string,
+                V2EvidenceRegistryRecord
+            >();
+
+            for (
+                const record
+                of registryResponse.records
+            ) {
+                merged.set(
+                    record.canonical_evidence_id,
+                    record,
+                );
+            }
+
+            for (
+                const record
+                of systemRecords
+            ) {
+                merged.set(
+                    record.canonical_evidence_id,
+                    record,
+                );
+            }
+
             setRecords(
-                registryResponse.records
+                Array.from(
+                    merged.values()
+                ).sort(
+                    (
+                        left,
+                        right,
+                    ) =>
+                        new Date(
+                            right.registered_at ?? 0
+                        ).getTime()
+                        -
+                        new Date(
+                            left.registered_at ?? 0
+                        ).getTime()
+                )
             );
 
             setSummary(
@@ -318,7 +512,7 @@ export default function SystemRecordsPage() {
             setError(
                 err instanceof Error
                     ? err.message
-                    : "Unable to load V2 system records."
+                    : "Unable to load system records."
             );
         } finally {
             setLoading(false);
@@ -392,7 +586,10 @@ export default function SystemRecordsPage() {
                                 Operational evidence from trading
                                 terminals, configurations, software
                                 components, logs, and trading-system
-                                activity.
+                                activity, Gateway Engine
+                                infrastructure, sessions,
+                                authentications, endpoints,
+                                and connection evidence.
                             </p>
                         </div>
 
@@ -534,7 +731,7 @@ export default function SystemRecordsPage() {
 
                                 <p className="mx-auto mt-3 max-w-2xl text-sm leading-6 text-slate-500">
                                     This workspace currently has no
-                                    registered V2 evidence whose
+                                    registered evidence whose
                                     canonical metadata identifies it as{" "}
                                     {
                                         activeTabLabel.toLowerCase()
@@ -554,7 +751,7 @@ export default function SystemRecordsPage() {
                                             </th>
 
                                             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                                                Provider
+                                                Provider / Reference
                                             </th>
 
                                             <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -583,11 +780,22 @@ export default function SystemRecordsPage() {
                                                     className="border-b border-slate-100 last:border-b-0"
                                                 >
                                                     <td className="px-4 py-4">
-                                                        <div className="font-mono text-xs font-semibold text-slate-900">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                router.push(
+                                                                    `/workspace/${workspaceId}/evidence-explorer/${encodeURIComponent(
+                                                                        record.canonical_evidence_id
+                                                                    )}`
+                                                                )
+                                                            }
+                                                            className="font-mono text-left text-xs font-semibold text-blue-700 underline decoration-blue-200 underline-offset-2 transition hover:text-blue-900 hover:decoration-blue-500"
+                                                            title="Open canonical evidence"
+                                                        >
                                                             {
                                                                 record.canonical_evidence_id
                                                             }
-                                                        </div>
+                                                        </button>
 
                                                         <div className="mt-1 max-w-md break-all text-[10px] text-slate-400">
                                                             {
@@ -606,11 +814,12 @@ export default function SystemRecordsPage() {
                                                             }
                                                         </div>
 
-                                                        <div className="mt-1 text-xs text-slate-500">
+                                                        <div className="mt-1 max-w-sm break-all font-mono text-[10px] text-slate-500">
                                                             {
                                                                 displayValue(
-                                                                    record.provider
-                                                                        ?.broker_server
+                                                                    getProviderReference(
+                                                                        record
+                                                                    )
                                                                 )
                                                             }
                                                         </div>
@@ -663,7 +872,7 @@ export default function SystemRecordsPage() {
 
                             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
                                 These totals are read from the same
-                                authoritative V2 registry used by the
+                                authoritative registry used by the
                                 Evidence Explorer, Trading Records, and
                                 Account Records pages.
                             </p>
@@ -671,7 +880,7 @@ export default function SystemRecordsPage() {
 
                         <div className="text-right">
                             <div className="text-xs uppercase tracking-wider text-slate-400">
-                                Total V2 Evidence
+                                Total Evidence
                             </div>
 
                             <div className="mt-1 text-2xl font-bold text-slate-950">
