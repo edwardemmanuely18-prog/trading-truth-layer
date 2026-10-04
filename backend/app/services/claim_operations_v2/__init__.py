@@ -15,13 +15,30 @@ from .claim_engine import ClaimOperationsEngine
 from .claim_service import (
     ClaimOperationsPersistencePort,
     ClaimOperationsService,
+    InMemoryCanonicalAuthoringContractCache,
+    InMemoryCanonicalClaimCache,
     InMemoryCanonicalSnapshotCache,
-)
-from .claim_service import (
-    ClaimOperationsService,
     SQLAlchemyUCSApplicationPersistence,
 )
 from .models import *
+
+# Claim Intelligence is a public Claim Operations V2 contract.
+# FindingLineage is canonical; ClaimIntelligenceLineage remains exported for
+# compatibility with older callers.
+from .claim_intelligence_contract import (
+    AnalyticalInterpretation,
+    ClaimFinding,
+    ClaimIntent,
+    ClaimIntelligenceLineage,
+    ClaimIntelligenceState,
+    DecisionDimensionAssessment,
+    DecisionDimensionSpec,
+    FindingLineage,
+    IISHandoffSignal,
+    ReliancePosture,
+)
+from .claim_intelligence_context import ClaimIntelligenceContextBuilder
+from .claim_intelligence_rules import ClaimIntelligenceRules
 
 __all__ = [
     "CanonicalClaimInputs",
@@ -32,7 +49,10 @@ __all__ = [
     "ClaimOperationsEngine",
     "ClaimOperationsPersistencePort",
     "ClaimOperationsService",
+    "InMemoryCanonicalAuthoringContractCache",
+    "InMemoryCanonicalClaimCache",
     "InMemoryCanonicalSnapshotCache",
+    "SQLAlchemyUCSApplicationPersistence",
     "UCSFinalGateResult",
     "LifecycleCompatibilityProfile",
     "LifecycleCompatibilityResult",
@@ -44,5 +64,16 @@ __all__ = [
     "validate_authority_model",
     "validate_claim_context",
     "validate_claim_scope",
-    "SQLAlchemyUCSApplicationPersistence",
+    "AnalyticalInterpretation",
+    "ClaimFinding",
+    "ClaimIntent",
+    "ClaimIntelligenceContextBuilder",
+    "ClaimIntelligenceLineage",
+    "ClaimIntelligenceRules",
+    "ClaimIntelligenceState",
+    "DecisionDimensionAssessment",
+    "DecisionDimensionSpec",
+    "FindingLineage",
+    "IISHandoffSignal",
+    "ReliancePosture",
 ]

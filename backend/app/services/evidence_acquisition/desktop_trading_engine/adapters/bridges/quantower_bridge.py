@@ -468,12 +468,22 @@ class QuantowerBridge:
                 return item
 
         for item in normalized:
-            if item.get("selected") is True:
+            if item.get("connected") is True and len(normalized) == 1:
                 return item
 
-        for item in normalized:
-            if item.get("connected") is True:
-                return item
+        # A multi-account Quantower runtime must never silently bind TTL to
+        # an arbitrary account. Require an explicit provider-native account
+        # selection (account_id/account_name or the bridge's selected marker)
+        # when more than one account is exposed.
+        if len(normalized) > 1:
+            for item in normalized:
+                if item.get("selected") is True:
+                    return item
+            raise QuantowerBridgeError(
+                "Quantower exposes multiple trading accounts but no explicit "
+                "TTL account selection was provided. Select an account by "
+                "account_id or account_name before acquiring evidence."
+            )
 
         return normalized[0] if normalized else None
 
@@ -608,6 +618,61 @@ class QuantowerBridge:
         )
         return value
 
+    @staticmethod
+    def _record_account_identity(item: Any) -> tuple[Any, Any]:
+        if not isinstance(item, dict):
+            return None, None
+        account_id = (
+            item.get("account_id")
+            or item.get("accountId")
+            or item.get("account_number")
+            or item.get("AccountId")
+            or item.get("login")
+        )
+        account_name = (
+            item.get("account_name")
+            or item.get("accountName")
+            or item.get("Account")
+            or item.get("account")
+            or item.get("name")
+        )
+        return account_id, account_name
+
+    def _scope_account_collection(self, items: Any) -> Any:
+        """Return only records attributable to the selected native account."""
+        if not isinstance(items, list):
+            return items
+
+        accounts = self.accounts()
+        if len(accounts) <= 1:
+            return list(items)
+
+        selected = self.account()
+        selected_id, selected_name = self._record_account_identity(selected)
+        selected_id = str(selected_id).strip() if selected_id is not None else None
+        selected_name = (
+            str(selected_name).strip().casefold()
+            if selected_name is not None
+            else None
+        )
+
+        scoped: list[Any] = []
+        for item in items:
+            item_id, item_name = self._record_account_identity(item)
+            if item_id is not None and selected_id is not None:
+                if str(item_id).strip() == selected_id:
+                    scoped.append(item)
+                continue
+            if item_name is not None and selected_name is not None:
+                if str(item_name).strip().casefold() == selected_name:
+                    scoped.append(item)
+                continue
+            # In a multi-account runtime an unscoped trading record cannot be
+            # safely attributed to this connection. Preserve the trust gate by
+            # omitting it rather than leaking another account's evidence.
+
+        return scoped
+
     def symbols(self) -> Any:
         return self._snapshot().get("symbols", [])
 
@@ -615,40 +680,42 @@ class QuantowerBridge:
         return self._snapshot().get("prices", [])
 
     def orders(self) -> Any:
-        return self._snapshot().get("orders", [])
+        return self._scope_account_collection(
+            self._snapshot().get("orders", [])
+        )
 
     def executions(self) -> Any:
         snapshot = self._snapshot()
-        return snapshot.get(
-            "executions",
-            snapshot.get("fills", []),
+        return self._scope_account_collection(
+            snapshot.get("executions", snapshot.get("fills", []))
         )
 
     def deals(self) -> Any:
-        return self._snapshot().get("deals", [])
+        return self._scope_account_collection(
+            self._snapshot().get("deals", [])
+        )
 
     def trades(self) -> Any:
         snapshot = self._snapshot()
-        return snapshot.get(
-            "trades",
-            snapshot.get("trade_history", []),
+        return self._scope_account_collection(
+            snapshot.get("trades", snapshot.get("trade_history", []))
         )
 
     def positions(self) -> Any:
-        return self._snapshot().get("positions", [])
+        return self._scope_account_collection(
+            self._snapshot().get("positions", [])
+        )
 
     def history(self) -> Any:
         snapshot = self._snapshot()
-        return snapshot.get(
-            "history",
-            snapshot.get("orders_history", []),
+        return self._scope_account_collection(
+            snapshot.get("history", snapshot.get("orders_history", []))
         )
 
     def activity(self) -> Any:
         snapshot = self._snapshot()
-        return snapshot.get(
-            "activity",
-            snapshot.get("activities", []),
+        return self._scope_account_collection(
+            snapshot.get("activity", snapshot.get("activities", []))
         )
 
     def terminal(self) -> Any:

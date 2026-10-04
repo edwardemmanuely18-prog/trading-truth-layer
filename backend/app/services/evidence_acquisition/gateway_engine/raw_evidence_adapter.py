@@ -70,6 +70,12 @@ class GatewayPackageRawEvidenceAdapter:
         # Account state remains a universal evidence concept.
         "accounts": "ACCOUNT",
 
+        # Financial snapshots are first-class Gateway transport evidence.
+        # Provider capability determines which financial categories are present.
+        "balances": "BALANCE",
+        "equities": "EQUITY",
+        "margins": "MARGIN",
+
         # Gateway instrument observations remain distinct from the legacy
         # desktop SYMBOL category so the Evidence Registry preserves the
         # provider-native taxonomy.
@@ -94,6 +100,9 @@ class GatewayPackageRawEvidenceAdapter:
             "endpoints",
             "connections",
             "accounts",
+            "balances",
+            "equities",
+            "margins",
             "instruments",
             "market_data",
             "quotes",
@@ -109,6 +118,7 @@ class GatewayPackageRawEvidenceAdapter:
         package: GatewayEvidencePackage,
         *,
         workspace_id: int | None = None,
+        provider_source_context_id: str | None = None,
     ) -> List[RawEvidence]:
 
         if package is None:
@@ -253,6 +263,8 @@ class GatewayPackageRawEvidenceAdapter:
                             category,
                     }
                 )
+                if provider_source_context_id:
+                    raw.custom_fields["provider_source_context_id"] = provider_source_context_id
 
                 if item_account_id is not None:
                     raw.custom_fields[
@@ -468,11 +480,22 @@ class GatewayPackageRawEvidenceAdapter:
 
         if item_currency is not None:
             raw.custom_fields["currency"] = str(item_currency)
+            if category in {"balances", "equities", "margins"}:
+                raw.custom_fields["financial_currency"] = str(item_currency)
             # Only ACCOUNT evidence may assert the broker account currency.
             # For orders/positions/executions this field is the instrument or
             # transaction currency and must not be promoted to account currency.
             if category == "accounts":
                 raw.custom_fields["account_currency"] = str(item_currency)
+
+        snapshot_time = self._coerce_datetime(
+            self._first_attr(
+                item,
+                "snapshot_time",
+            )
+        )
+        if snapshot_time is not None:
+            raw.custom_fields["snapshot_time"] = snapshot_time.isoformat()
 
         raw.instrument.symbol = (
             self._first_attr(
@@ -524,9 +547,11 @@ class GatewayPackageRawEvidenceAdapter:
         raw.trading.entry_price = (
             self._first_number(
                 item,
-                "price",
+                "entry_price",
+                "average_entry_price",
                 "average_price",
                 "average_fill_price",
+                "price",
                 "bid_price",
                 "ask_price",
             )
@@ -535,7 +560,24 @@ class GatewayPackageRawEvidenceAdapter:
         raw.trading.exit_price = (
             self._first_number(
                 item,
-                "current_price",
+                "exit_price",
+            )
+        )
+
+        raw.trading.average_entry_price = (
+            self._first_number(
+                item,
+                "average_entry_price",
+                "entry_price",
+                "average_price",
+            )
+        )
+
+        raw.trading.average_exit_price = (
+            self._first_number(
+                item,
+                "average_exit_price",
+                "exit_price",
             )
         )
 
@@ -544,9 +586,41 @@ class GatewayPackageRawEvidenceAdapter:
                 item,
                 "net_pnl",
                 "gross_pnl",
-                "unrealized_pnl",
                 "realized_pnl",
+                "unrealized_pnl",
             )
+        )
+
+        raw.trading.gross_pnl = (
+            self._first_number(item, "gross_pnl")
+        )
+        raw.trading.net_pnl = (
+            self._first_number(item, "net_pnl")
+        )
+        raw.trading.realized_pnl = (
+            self._first_number(item, "realized_pnl")
+        )
+        raw.trading.unrealized_pnl = (
+            self._first_number(item, "unrealized_pnl")
+        )
+
+        raw.trading.limit_price = (
+            self._first_number(item, "limit_price")
+        )
+        raw.trading.stop_price = (
+            self._first_number(item, "stop_price")
+        )
+        raw.trading.average_fill_price = (
+            self._first_number(item, "average_fill_price")
+        )
+        raw.trading.status = (
+            self._first_attr(item, "status")
+        )
+        raw.trading.position_status = (
+            self._first_attr(item, "position_status")
+        )
+        raw.trading.trade_status = (
+            self._first_attr(item, "trade_status")
         )
 
         raw.trading.commission = (
@@ -578,32 +652,74 @@ class GatewayPackageRawEvidenceAdapter:
             "financial",
         ) or {}
 
+        # Account/financial aliases
         raw.trading.balance = self._first_number(
             item,
             "balance",
+            "current_balance",
         )
         if raw.trading.balance is None:
             raw.trading.balance = self._first_number(
                 financial,
                 "balance",
+                "current_balance",
                 "cash",
             )
+        raw.trading.current_balance = raw.trading.balance
 
         raw.trading.equity = self._first_number(
             item,
             "equity",
+            "current_equity",
+            "account_value",
+            "net_liquidation",
+            "net_liquidation_value",
         )
         if raw.trading.equity is None:
             raw.trading.equity = self._first_number(
                 financial,
                 "equity",
+                "current_equity",
                 "account_value",
+                "net_liquidation",
+                "net_liquidation_value",
+            )
+        raw.trading.current_equity = raw.trading.equity
+
+        raw.trading.cash = self._first_number(
+            item,
+            "cash",
+            "cash_balance",
+            "current_balance",
+        )
+        if raw.trading.cash is None:
+            raw.trading.cash = self._first_number(
+                financial,
+                "cash",
+                "cash_balance",
+                "current_balance",
+            )
+
+        raw.trading.available_cash = self._first_number(
+            item,
+            "available_cash",
+            "available_funds",
+            "withdrawable_funds",
+        )
+        if raw.trading.available_cash is None:
+            raw.trading.available_cash = self._first_number(
+                financial,
+                "available_cash",
+                "available_funds",
+                "withdrawable_funds",
+                "free_margin",
             )
 
         raw.trading.margin = self._first_number(
             item,
             "margin",
             "margin_used",
+            "used_margin",
         )
         if raw.trading.margin is None:
             raw.trading.margin = self._first_number(
@@ -612,20 +728,46 @@ class GatewayPackageRawEvidenceAdapter:
                 "margin_used",
                 "used_margin",
             )
+        raw.trading.used_margin = raw.trading.margin
 
         raw.trading.free_margin = self._first_number(
             item,
             "free_margin",
             "margin_free",
+            "available_margin",
         )
         if raw.trading.free_margin is None:
             raw.trading.free_margin = self._first_number(
                 financial,
                 "free_margin",
                 "margin_free",
+                "available_margin",
                 "available_funds",
                 "buying_power",
             )
+
+        raw.trading.available_margin = self._first_number(
+            item,
+            "available_margin",
+            "free_margin",
+        )
+        if raw.trading.available_margin is None:
+            raw.trading.available_margin = self._first_number(
+                financial,
+                "available_margin",
+                "free_margin",
+                "available_funds",
+            )
+
+        raw.trading.initial_margin = self._first_number(
+            item,
+            "initial_margin",
+            "required_margin",
+        )
+        raw.trading.maintenance_margin = self._first_number(
+            item,
+            "maintenance_margin",
+        )
 
         raw.trading.buying_power = self._first_number(
             item,
@@ -644,11 +786,13 @@ class GatewayPackageRawEvidenceAdapter:
         raw.trading.collateral = self._first_number(
             item,
             "collateral",
+            "excess_liquidity",
         )
         if raw.trading.collateral is None:
             raw.trading.collateral = self._first_number(
                 financial,
                 "collateral",
+                "excess_liquidity",
             )
 
         raw.trading.margin_level = self._first_number(
@@ -660,6 +804,37 @@ class GatewayPackageRawEvidenceAdapter:
                 financial,
                 "margin_level",
             )
+
+        raw.trading.available_equity = self._first_number(
+            item,
+            "available_equity",
+        )
+        if raw.trading.available_equity is None:
+            raw.trading.available_equity = self._first_number(
+                financial,
+                "available_equity",
+            )
+
+        raw.trading.current_price = self._first_number(
+            item,
+            "current_price",
+            "price_current",
+        )
+        raw.trading.market_value = self._first_number(
+            item,
+            "market_value",
+            "value",
+        )
+        raw.trading.exposure = self._first_number(
+            item,
+            "exposure",
+            "market_value",
+            "value",
+        )
+        raw.trading.leverage = self._first_number(
+            item,
+            "leverage",
+        )
 
         raw.custom_fields[
             "gateway_fields"
@@ -731,6 +906,10 @@ class GatewayPackageRawEvidenceAdapter:
             ),
             (
                 "timestamp",
+                "observed_at",
+            ),
+            (
+                "snapshot_time",
                 "observed_at",
             ),
             (
@@ -921,6 +1100,7 @@ class GatewayPackageRawEvidenceAdapter:
                 account_currency=(
                     self._first_attr(
                         account,
+                        "account_currency",
                         "currency",
                     )
                 ),
@@ -1134,6 +1314,24 @@ class GatewayPackageRawEvidenceAdapter:
                 cls._first_attr(item, "account_id", "gateway_account_id"),
                 provider_ids.external_id,
             )
+        elif category == "balances":
+            values = (
+                cls._first_attr(item, "balance_id", "provider_reference", "native_identifier"),
+                provider_ids.external_id,
+                cls._first_attr(item, "account_id"),
+            )
+        elif category == "equities":
+            values = (
+                cls._first_attr(item, "equity_id", "provider_reference", "native_identifier"),
+                provider_ids.external_id,
+                cls._first_attr(item, "account_id"),
+            )
+        elif category == "margins":
+            values = (
+                cls._first_attr(item, "margin_id", "provider_reference", "native_identifier"),
+                provider_ids.external_id,
+                cls._first_attr(item, "account_id"),
+            )
         elif category == "instruments":
             values = (
                 cls._first_attr(item, "instrument_id", "security_id"),
@@ -1172,6 +1370,24 @@ class GatewayPackageRawEvidenceAdapter:
             explicit_reference = cls._first_attr(
                 provider_identity,
                 "external_id",
+            )
+
+        # Canonical translators preserve provider_reference/native_identifier
+        # in evidence.metadata.metadata. Read that as a final provider-supplied
+        # identity source; never manufacture a new identifier here.
+        if explicit_reference is None:
+            evidence_metadata = cls._first_attr(
+                item,
+                "metadata",
+            )
+            metadata_map = cls._first_attr(
+                evidence_metadata,
+                "metadata",
+            )
+            explicit_reference = cls._first_attr(
+                metadata_map,
+                "provider_reference",
+                "native_identifier",
             )
 
         for value in (*values, explicit_reference):

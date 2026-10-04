@@ -8,6 +8,7 @@ from .verification_models import (
     VerificationCertificate,
     VerificationScope,
 )
+from app.services.currency_v2 import CurrencyNormalizationMode
 
 
 class TVSService:
@@ -37,15 +38,29 @@ class TVSService:
         claim: Any = None,
         workspace: Any = None,
         tps_performance: Any = None,
+        das_result: Any = None,
+        normalized_calculation_context: Any | None = None,
+        evidence_reasoning_context: Any | None = None,
+        reporting_currency: str | None = None,
+        currency_mode: CurrencyNormalizationMode = CurrencyNormalizationMode.HISTORICAL,
     ) -> VerificationCertificate:
+        """Verify only from the governed CNS/TPS/DAS/reasoning inputs."""
+        if normalized_calculation_context is None:
+            raise RuntimeError(
+                "TVS boundary violation: provide the shared NormalizedCalculationContext; "
+                "TVS no longer performs currency normalization."
+            )
+        projected = getattr(normalized_calculation_context, "projected_registry_context", None)
+        if not isinstance(projected, Mapping):
+            raise ValueError("NormalizedCalculationContext must contain projected_registry_context.")
         context = build_verification_context(
             scope=scope,
-            registry_context=registry_context,
+            registry_context=projected,
             claim=claim,
             workspace=workspace,
             tps_performance=tps_performance,
+            das_result=das_result,
+            normalized_calculation_context=normalized_calculation_context,
+            evidence_reasoning_context=evidence_reasoning_context,
         )
-
-        return self._engine.compute_verification_certificate(
-            context
-        )
+        return self._engine.compute_verification_certificate(context)

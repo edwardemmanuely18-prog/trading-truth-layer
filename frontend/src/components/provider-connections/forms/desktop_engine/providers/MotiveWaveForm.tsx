@@ -6,10 +6,10 @@ export const motiveWaveFormDefinition: ProviderFormDefinition = {
     provider: "MotiveWave",
     engine: "desktop_engine",
 
-    title: "MotiveWave Desktop Bridge",
+    title: "MotiveWave Pairing Agent",
 
     description:
-        "Connect TTL to MotiveWave through the native Desktop Trading Engine bridge. TTL automatically selects the appropriate bridge endpoint and discovers the connected terminal, broker and account context.",
+        "Connect TTL to MotiveWave through the native Desktop Trading Engine pairing agent. TTL automatically selects the appropriate local or production rendezvous endpoint; users do not enter a bridge endpoint or download a generated bridge artifact.",
 
     fields: [
         {
@@ -23,7 +23,7 @@ export const motiveWaveFormDefinition: ProviderFormDefinition = {
 
             options: [
                 {
-                    label: "Local Desktop Bridge — Development",
+                    label: "Local MotiveWave Session — Development",
                     value: "local",
                 },
                 {
@@ -35,13 +35,13 @@ export const motiveWaveFormDefinition: ProviderFormDefinition = {
             required: true,
 
             description:
-                "Use Local when MotiveWave is running with the TTL bridge on this machine. Use TTL Cloud Rendezvous for a client installation that connects outward to the TTL production infrastructure.",
+                "Use Local for development on the same machine as MotiveWave. Use TTL Cloud Rendezvous for production/live deployments. TTL selects the endpoint from the backend provider definition; do not enter a manual bridge endpoint.",
         },
 
         {
             name: "pairing_token",
 
-            label: "Rendezvous Pairing Token",
+            label: "Rendezvous Pairing Token (optional)",
 
             type: "password",
 
@@ -51,7 +51,7 @@ export const motiveWaveFormDefinition: ProviderFormDefinition = {
             required: false,
 
             description:
-                "Required only when TTL has issued a pairing token for authenticated cloud rendezvous. Leave blank for normal local development.",
+                "Leave blank when creating a new connection. TTL generates the connection-scoped pairing credential and returns it after creation. Supply a token only when reconnecting an existing pairing flow that explicitly issued one.",
         },
     ],
 };

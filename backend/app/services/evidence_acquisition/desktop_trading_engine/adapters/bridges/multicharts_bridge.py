@@ -349,99 +349,261 @@ class MultiChartsBridge:
     def profiles(self) -> Any:
         return self.request("profiles")
 
+    @staticmethod
+    def _record_account_identity(item: Any) -> tuple[Any, Any]:
+        if not isinstance(item, dict):
+            return None, None
+        account_id = (
+            item.get("broker_account_id")
+            or item.get("account_id")
+            or item.get("account_number")
+            or item.get("AccountId")
+            or item.get("login")
+            or item.get("account")
+            or item.get("Account")
+        )
+        account_name = (
+            item.get("account_name")
+            or item.get("name")
+        )
+        return account_id, account_name
+
+    @staticmethod
+    def _accounts_from_snapshot(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+        accounts = snapshot.get("accounts")
+        if isinstance(accounts, list):
+            return [dict(item) for item in accounts if isinstance(item, dict)]
+        account = snapshot.get("account")
+        return [dict(account)] if isinstance(account, dict) else []
+
+    def resolve_account(
+        self,
+        snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        snapshot = snapshot or self.snapshot()
+        accounts = self._accounts_from_snapshot(snapshot)
+
+        if self.account_id:
+            target = self.account_id.strip()
+            for item in accounts:
+                account_id, _ = self._record_account_identity(item)
+                if account_id is not None and str(account_id).strip() == target:
+                    return item
+
+        if self.account_name:
+            target = self.account_name.strip().casefold()
+            for item in accounts:
+                _, account_name = self._record_account_identity(item)
+                if isinstance(account_name, str) and account_name.strip().casefold() == target:
+                    return item
+
+        if len(accounts) == 1:
+            return accounts[0]
+
+        if len(accounts) > 1:
+            raise MultiChartsBridgeProtocolError(
+                "MultiCharts exposes multiple native trading accounts but this "
+                "TTL connection has no explicit account_id/account_name. "
+                "Configure the exact native MultiCharts account before acquiring evidence."
+            )
+
+        fallback = snapshot.get("account")
+        return dict(fallback) if isinstance(fallback, dict) else None
+
     def account(self) -> Any:
-        return self.request("account")
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+        if selected is None:
+            return snapshot.get("account")
+        return selected
+
+    def accounts(self) -> list[dict[str, Any]]:
+        return self._accounts_from_snapshot(self.snapshot())
 
     def account_identity(self) -> dict[str, Any]:
-        """
-        Resolve provider-native account identity.
-
-        The MultiCharts adapter remains authoritative only when the
-        terminal exposes the identity. This method does not substitute
-        configured TTL account values as evidence.
-        """
-        data = self.account()
-
-        if not isinstance(data, dict):
-            return {
-                "account_id": None,
-                "account_identity_source": None,
-                "account_identity_confidence": "unavailable",
-            }
-
-        account_id = data.get(
-            "broker_account_id"
-        )
-
+        selected = self.account()
+        account_id, account_name = self._record_account_identity(selected)
         return {
             "account_id": account_id,
-            "account_identity_source": data.get(
-                "account_identity_source"
+            "account_name": account_name,
+            "account_identity_source": (
+                selected.get("account_identity_source")
+                if isinstance(selected, dict)
+                else None
             ),
-            "account_identity_confidence": data.get(
-                "account_identity_confidence"
+            "account_identity_confidence": (
+                selected.get("account_identity_confidence")
+                if isinstance(selected, dict)
+                else "unavailable"
             ),
         }
 
+    def _scope_account_collection(
+        self,
+        items: Any,
+        selected: dict[str, Any],
+    ) -> Any:
+        if not isinstance(items, list):
+            return items
+        accounts = self.accounts()
+        if len(accounts) <= 1:
+            return list(items)
+
+        selected_id, selected_name = self._record_account_identity(selected)
+        selected_id = str(selected_id).strip() if selected_id is not None else None
+        selected_name = str(selected_name).strip().casefold() if selected_name is not None else None
+
+        scoped: list[Any] = []
+        for item in items:
+            item_id, item_name = self._record_account_identity(item)
+            if item_id is not None and selected_id is not None:
+                if str(item_id).strip() == selected_id:
+                    scoped.append(item)
+                continue
+            if item_name is not None and selected_name is not None:
+                if str(item_name).strip().casefold() == selected_name:
+                    scoped.append(item)
+                continue
+        return scoped
+
     def financial(self) -> Any:
-        return self.request("financial")
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+
+        if selected is not None:
+            # Build the canonical singular financial surface from the selected
+            # provider-native account record whenever those fields are present.
+            financial: dict[str, Any] = dict(snapshot.get("financial") or {}) if isinstance(snapshot.get("financial"), dict) else {}
+            for key in (
+                "broker_account_id", "account_id", "account_name",
+                "balance", "equity", "open_pl", "margin",
+                "available_to_trade", "currency",
+            ):
+                if key in selected and selected.get(key) is not None:
+                    financial[key] = selected.get(key)
+            selected_id, selected_name = self._record_account_identity(selected)
+            if selected_id is not None:
+                financial["account_id"] = selected_id
+            if selected_name is not None:
+                financial["account_name"] = selected_name
+            financial.setdefault("source", "MULTICHARTS.NATIVE_ACCOUNT")
+            return financial
+
+        return snapshot.get("financial")
 
     def symbols(self) -> Any:
-        return self.request("symbols")
+        return self.snapshot().get("symbols", [])
 
     def prices(self) -> Any:
-        return self.request("prices")
+        return self.snapshot().get("prices", [])
 
     def orders(self) -> Any:
-        return self.request("orders")
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+        return self._scope_account_collection(snapshot.get("orders", []), selected or {}) if selected else snapshot.get("orders", [])
 
     def executions(self) -> Any:
-        return self.request("executions")
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+        return self._scope_account_collection(snapshot.get("executions", []), selected or {}) if selected else snapshot.get("executions", [])
 
     def deals(self) -> Any:
-        return self.request("deals")
+        snapshot = self.snapshot()
+        value = snapshot.get("deals", [])
+        if isinstance(value, dict) and value.get("supported") is False:
+            return value
+        selected = self.resolve_account(snapshot)
+        return self._scope_account_collection(value, selected or {}) if selected else value
 
     def trades(self) -> Any:
-        return self.request("trades")
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+        return self._scope_account_collection(snapshot.get("trades", []), selected or {}) if selected else snapshot.get("trades", [])
 
     def positions(self) -> Any:
-        return self.request("positions")
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+        return self._scope_account_collection(snapshot.get("positions", []), selected or {}) if selected else snapshot.get("positions", [])
 
     def history(self) -> Any:
-        return self.request("history")
+        snapshot = self.snapshot()
+        value = snapshot.get("history", [])
+        if isinstance(value, dict) and value.get("supported") is False:
+            return value
+        selected = self.resolve_account(snapshot)
+        return self._scope_account_collection(value, selected or {}) if selected else value
 
     def activity(self) -> Any:
-        return self.request("activity")
+        # Activity currently represents bridge/runtime state rather than a
+        # provider trade ledger. Preserve it as provider-native runtime evidence.
+        return self.snapshot().get("activity", [])
 
-    def snapshot(self) -> Any:
-        return self.request("snapshot")
-
-    def diagnostics(self) -> Any:
-        return self.request("diagnostics")
-
-    def acquire(self) -> dict[str, Any]:
-        """
-        Acquire the complete native MultiCharts evidence snapshot.
-
-        The bridge remains transport-only: normalization, canonicalization,
-        verification, and synchronization remain in the adapter/shared engine.
-        """
-        data = self.snapshot()
-
-        if not isinstance(data, dict):
+    def snapshot_scoped(self) -> dict[str, Any]:
+        """Return one internally consistent, account-scoped native snapshot."""
+        snapshot = self.snapshot()
+        selected = self.resolve_account(snapshot)
+        if selected is None:
             raise MultiChartsBridgeProtocolError(
-                "MultiCharts snapshot must be a JSON object."
+                "MultiCharts did not expose a native trading account for this TTL connection."
             )
 
-        return data
+        scoped = dict(snapshot)
+        scoped["accounts"] = [dict(selected)]
+        scoped["account"] = dict(selected)
+        scoped["financial"] = self.financial()
+        scoped["orders"] = self._scope_account_collection(snapshot.get("orders", []), selected)
+        scoped["executions"] = self._scope_account_collection(snapshot.get("executions", []), selected)
+        scoped["trades"] = self._scope_account_collection(snapshot.get("trades", []), selected)
+        scoped["positions"] = self._scope_account_collection(snapshot.get("positions", []), selected)
+        history = snapshot.get("history", [])
+        scoped["history"] = (
+            history
+            if isinstance(history, dict) and history.get("supported") is False
+            else self._scope_account_collection(history, selected)
+        )
 
-    def fetch_evidence_snapshot(
-        self,
-    ) -> dict[str, Any]:
-        """
-        Explicit provider-native snapshot acquisition boundary.
-        """
-        return self.acquire()
+        # Rebuild symbol evidence from the scoped trading records because the
+        # native bridge derives symbols from orders/positions. Prices remain
+        # provider-native market observations and are therefore not account keyed.
+        symbols: dict[str, dict[str, Any]] = {}
+        for record in (
+            scoped.get("orders", []),
+            scoped.get("positions", []),
+            scoped.get("executions", []),
+            scoped.get("trades", []),
+            scoped.get("history", []) if isinstance(scoped.get("history"), list) else [],
+        ):
+            for item in record:
+                if not isinstance(item, dict):
+                    continue
+                symbol = item.get("symbol") or item.get("Symbol") or item.get("SymbolStr")
+                if symbol and str(symbol) not in symbols:
+                    symbols[str(symbol)] = {
+                        "symbol": str(symbol),
+                        "evidence_origin": "provider_native",
+                        "source": "MultiCharts scoped native evidence",
+                    }
+        if symbols:
+            scoped["symbols"] = list(symbols.values())
+            price_items = []
+            for price in snapshot.get("prices", []) if isinstance(snapshot.get("prices"), list) else []:
+                if not isinstance(price, dict):
+                    continue
+                ps = price.get("symbol") or price.get("Symbol") or price.get("name")
+                if ps and str(ps) in symbols:
+                    price_items.append(price)
+            scoped["prices"] = price_items
+
+        scoped["_ttl_scope"] = {
+            "provider": "MultiCharts",
+            "account_id": self._record_account_identity(selected)[0],
+            "account_name": self._record_account_identity(selected)[1],
+            "native_account_count": len(self.accounts()),
+        }
+        return scoped
+
+    def acquire(self) -> dict[str, Any]:
+        return self.snapshot_scoped()
 
     def request(
         self,

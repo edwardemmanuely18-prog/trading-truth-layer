@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useParams } from "next/navigation";
 
@@ -70,6 +70,30 @@ function displayValue(value: unknown) {
   return String(value);
 }
 
+type EvidenceRegistryRecordWithProviderReference =
+  V2EvidenceRegistryRecord & {
+    provider_id?: string | null;
+    provider_reference?: string | null;
+  };
+
+function getProviderReference(
+  record: V2EvidenceRegistryRecord,
+): string | null {
+  const current =
+    record as EvidenceRegistryRecordWithProviderReference;
+
+  return (
+    current.provider_reference ??
+    current.provider_id ??
+    record.provider.original_ticket_id ??
+    record.provider.original_order_id ??
+    record.provider.original_position_id ??
+    record.provider.original_execution_id ??
+    record.provider.original_deal_id ??
+    null
+  );
+}
+
 export default function TradingRecordsPage() {
   const params = useParams<{
     workspaceId: string;
@@ -113,37 +137,64 @@ export default function TradingRecordsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const requestSequenceRef = useRef(0);
+
   async function loadTradingRecords(
     requestedPage: number = page,
     requestedTab: TradingTab = activeTab,
   ) {
+    const requestId = ++requestSequenceRef.current;
+
     try {
       setLoading(true);
       setError(null);
 
-      const [
-        pageResponse,
-        summaryResponse,
-      ] = await Promise.all([
-        api.getV2EvidenceRegistryPage(
+      // Never keep the previous tab/page visible while the new scoped
+      // registry request is in flight. This prevents cross-tab stale data.
+      setRecords([]);
+      setPagination(null);
+
+      const pageResponse =
+        await api.getV2EvidenceRegistryPage(
           workspaceId,
           requestedPage,
           pageSize,
           requestedTab,
-        ),
+        );
 
-        api.getV2EvidenceRegistrySummary(
+      // A slower request from a previous tab/page must never overwrite the
+      // state belonging to the currently active request.
+      if (requestId !== requestSequenceRef.current) {
+        return;
+      }
+
+      setRecords(pageResponse.records);
+      setPagination(pageResponse.pagination);
+    } catch (err) {
+      if (requestId !== requestSequenceRef.current) {
+        return;
+      }
+
+      console.error(err);
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load trading records."
+      );
+    } finally {
+      if (requestId === requestSequenceRef.current) {
+        setLoading(false);
+      }
+    }
+  }
+
+  async function loadTradingSummary() {
+    try {
+      const summaryResponse =
+        await api.getV2EvidenceRegistrySummary(
           workspaceId,
-        ),
-      ]);
-
-      setRecords(
-        pageResponse.records
-      );
-
-      setPagination(
-        pageResponse.pagination
-      );
+        );
 
       const counts =
         summaryResponse.evidence_type_counts;
@@ -158,17 +209,8 @@ export default function TradingRecordsPage() {
         MARKET_DATA: counts.MARKET_DATA ?? 0,
         QUOTE: counts.QUOTE ?? 0,
       });
-
     } catch (err) {
       console.error(err);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load trading records."
-      );
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -179,7 +221,10 @@ export default function TradingRecordsPage() {
       return;
     }
 
-    void loadTradingRecords();
+    void Promise.all([
+      loadTradingRecords(1, activeTab),
+      loadTradingSummary(),
+    ]);
   }, [workspaceId]);
 
   const filteredRecords = records;
@@ -211,10 +256,10 @@ export default function TradingRecordsPage() {
             <button
               type="button"
               onClick={() =>
-                void loadTradingRecords(
-                  page,
-                  activeTab,
-                )
+                void Promise.all([
+                  loadTradingRecords(page, activeTab),
+                  loadTradingSummary(),
+                ])
               }
               disabled={loading}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -397,11 +442,7 @@ export default function TradingRecordsPage() {
                         <td className="px-5 py-4">
                           <div className="font-mono text-xs text-slate-700">
                             {displayValue(
-                            record.provider.original_ticket_id ??
-                                record.provider.original_order_id ??
-                                record.provider.original_position_id ??
-                                record.provider.original_execution_id ??
-                                record.provider.original_deal_id
+                              getProviderReference(record)
                             )}
                           </div>
                         </td>

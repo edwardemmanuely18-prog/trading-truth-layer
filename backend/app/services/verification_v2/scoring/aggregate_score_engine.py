@@ -64,6 +64,7 @@ class VerificationAggregateEngine:
         warnings: list[str] = []
         limitations: list[str] = []
         component_states: dict[str, str] = {}
+        component_details: dict[str, dict[str, Any]] = {}
 
         for component_name, weight_key in CANONICAL_COMPONENT_KEYS:
             component = self._get_component(components, component_name)
@@ -77,6 +78,11 @@ class VerificationAggregateEngine:
                     f"Missing canonical scoring weight for {weight_key}."
                 )
                 component_states[component_name] = "NOT_CONFIGURED"
+                component_details[component_name] = {
+                    "assessment_state": "NOT_CONFIGURED",
+                    "reason": f"No canonical scoring weight exists for {weight_key}.",
+                    "scoring_included": False,
+                }
                 continue
 
             if component is None:
@@ -84,6 +90,12 @@ class VerificationAggregateEngine:
                     f"Missing component assessment: {component_name}."
                 )
                 component_states[component_name] = "NOT_ASSESSED"
+                component_details[component_name] = {
+                    "assessment_state": "NOT_ASSESSED",
+                    "reason": "No materialized component assessment was supplied by TVS.",
+                    "scoring_included": True,
+                    "canonical_maximum": float(target_maximum),
+                }
                 canonical_components.append(
                     CanonicalComponentScore(
                         component=component_name,
@@ -101,8 +113,12 @@ class VerificationAggregateEngine:
                 source_maximum == 0 and earned in (None, 0.0)
             ):
                 component_states[component_name] = "NOT_ASSESSED"
+                component_reason = (
+                    f"Component status is {status or 'UNAVAILABLE'}; no assessed score is available."
+                )
             else:
                 component_states[component_name] = "ASSESSED"
+                component_reason = "Canonical component assessment materialized."
 
             if earned is None:
                 limitations.append(
@@ -161,6 +177,16 @@ class VerificationAggregateEngine:
                     normalized=normalized,
                 )
             )
+            component_details[component_name] = {
+                "assessment_state": component_states[component_name],
+                "source_status": status,
+                "source_earned_points": self._number_field(component, "earned_points"),
+                "source_maximum_points": source_maximum,
+                "canonical_earned_points": round(float(earned), 4),
+                "canonical_maximum": float(target_maximum),
+                "scoring_included": True,
+                "reason": component_reason,
+            }
 
         maximum_score = sum(
             item.maximum_points
@@ -193,6 +219,17 @@ class VerificationAggregateEngine:
             else 0.0
         )
 
+        assessed_maximum_score = sum(
+            item.maximum_points
+            for item in canonical_components
+            if component_states.get(item.component) == "ASSESSED"
+        )
+        assessed_earned_score = sum(
+            item.earned_points
+            for item in canonical_components
+            if component_states.get(item.component) == "ASSESSED"
+        )
+
         if limitations:
             warnings.append(
                 "Aggregate verification state is partial because one or more "
@@ -207,6 +244,8 @@ class VerificationAggregateEngine:
             components=tuple(canonical_components),
             warnings=tuple(dict.fromkeys(warnings)),
             limitations=tuple(dict.fromkeys(limitations)),
+            assessed_verification_score=round(assessed_earned_score, 2),
+            assessed_maximum_score=assessed_maximum_score,
             metadata={
                 "aggregate_engine_version": self.VERSION,
                 "scoring_module": self.scoring_snapshot.module_name,
@@ -226,6 +265,10 @@ class VerificationAggregateEngine:
                     2,
                 ),
                 "component_states": dict(component_states),
+                "component_details": component_details,
+                "assessed_maximum_score": assessed_maximum_score,
+                "assessed_earned_score": round(assessed_earned_score, 2),
+                "score_basis": "CANONICAL_COMPONENT_MAXIMUMS_WITH_EXPLICIT_ASSESSMENT_COVERAGE",
                 "assessment_state": (
                     "COMPLETE"
                     if assessed_components == total_components

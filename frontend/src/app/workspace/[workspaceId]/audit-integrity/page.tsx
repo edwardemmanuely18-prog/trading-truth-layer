@@ -14,7 +14,7 @@ import Navbar from "../../../../components/Navbar";
 
 import {
     api,
-    type AuditEvent,
+    type V2AuditEvent,
     type V2EvidenceRegistryRecord,
     type V2EvidenceRegistrySummary,
 } from "../../../../lib/api";
@@ -95,7 +95,7 @@ function formatDate(
 }
 
 function auditField(
-    event: AuditEvent,
+    event: V2AuditEvent,
     key: string,
 ): unknown {
     return (
@@ -199,7 +199,7 @@ function formatAuditObjectValue(
 }
 
 function resolveAuditActor(
-    event: AuditEvent,
+    event: V2AuditEvent,
 ): string {
     const directActor =
         auditField(
@@ -221,7 +221,7 @@ function resolveAuditActor(
         parseAuditObject(
             auditField(
                 event,
-                "metadata_json",
+                "metadata",
             ),
         );
 
@@ -346,7 +346,7 @@ export default function AuditIntegrityPage() {
     const [
         auditEvents,
         setAuditEvents,
-    ] = useState<AuditEvent[]>(
+    ] = useState<V2AuditEvent[]>(
         [],
     );
 
@@ -386,9 +386,9 @@ export default function AuditIntegrityPage() {
                 evidenceResponse,
                 summaryResponse,
             ] = await Promise.all([
-                api.getAuditEventsForWorkspace(
+                api.getUcsV2AuditEventsForWorkspace(
                     workspaceId,
-                    50,
+                    { limit: 100 },
                 ),
 
                 api.getV2EvidenceRegistryPage(
@@ -463,7 +463,7 @@ export default function AuditIntegrityPage() {
                         displayValue(
                             auditField(
                                 event,
-                                "metadata_json",
+                                "metadata",
                             ),
                         ).toLowerCase();
 
@@ -596,7 +596,7 @@ export default function AuditIntegrityPage() {
                         </div>
 
                         <div className="mt-1 text-xs text-slate-500">
-                            Matching recent audit events
+                            Matching verification events
                         </div>
                     </div>
 
@@ -700,7 +700,7 @@ export default function AuditIntegrityPage() {
                                 <RefreshCw className="mx-auto h-5 w-5 animate-spin text-slate-400" />
 
                                 <div className="mt-3 text-sm text-slate-600">
-                                    Loading governance data...
+                                    Loading audit & integrity data...
                                 </div>
                             </div>
                         ) : (
@@ -711,8 +711,7 @@ export default function AuditIntegrityPage() {
                                         {auditEvents.length ===
                                         0 ? (
                                             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center text-sm text-slate-500">
-                                                No workspace audit events
-                                                were returned.
+                                                No audit events were returned.
                                             </div>
                                         ) : (
                                             auditEvents.map(
@@ -734,29 +733,23 @@ export default function AuditIntegrityPage() {
                                                     >
                                                         <div className="flex flex-wrap items-start justify-between gap-4">
                                                             <div>
-                                                                <div className="font-semibold text-slate-900">
-                                                                    {displayValue(
-                                                                        auditField(
-                                                                            event,
-                                                                            "event_type",
-                                                                        ),
-                                                                    )}
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-600">
+                                                                        {displayValue(auditField(event, "event_category"))}
+                                                                    </span>
+                                                                    <div className="font-semibold text-slate-900">
+                                                                        {displayValue(auditField(event, "event_type"))}
+                                                                    </div>
                                                                 </div>
 
-                                                                <div className="mt-1 text-xs text-slate-500">
-                                                                    {displayValue(
-                                                                        auditField(
-                                                                            event,
-                                                                            "entity_type",
-                                                                        ),
-                                                                    )}
+                                                                <div className="mt-2 text-xs text-slate-500">
+                                                                    Claim {displayValue(auditField(event, "claim_id"))}
+                                                                    {" · V"}
+                                                                    {displayValue(auditField(event, "version_number"))}
                                                                     {" · "}
-                                                                    {displayValue(
-                                                                        auditField(
-                                                                            event,
-                                                                            "entity_id",
-                                                                        ),
-                                                                    )}
+                                                                    {displayValue(auditField(event, "entity_type"))}
+                                                                    {" · "}
+                                                                    {displayValue(auditField(event, "entity_id"))}
                                                                 </div>
                                                             </div>
 
@@ -772,14 +765,33 @@ export default function AuditIntegrityPage() {
                                                             </div>
                                                         </div>
 
+                                                        {displayValue(auditField(event, "summary")) !== "—" && (
+                                                            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                                                                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                                                    Summary
+                                                                </div>
+                                                                <div className="mt-1 text-sm leading-6 text-slate-700">
+                                                                    {displayValue(auditField(event, "summary"))}
+                                                                </div>
+                                                            </div>
+                                                        )}
+
                                                         <div className="mt-3 grid gap-3 md:grid-cols-3">
                                                             <div>
                                                                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
                                                                     Actor
                                                                 </div>
-
                                                                 <div className="mt-1 text-sm text-slate-700">
                                                                     {resolveAuditActor(event)}
+                                                                </div>
+                                                            </div>
+
+                                                            <div>
+                                                                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                                                                    Source
+                                                                </div>
+                                                                <div className="mt-1 text-sm text-slate-700">
+                                                                    {displayValue(auditField(event, "source_system"))}
                                                                 </div>
                                                             </div>
 
@@ -842,7 +854,7 @@ export default function AuditIntegrityPage() {
                                                         {displayValue(
                                                             auditField(
                                                                 event,
-                                                                "metadata_json",
+                                                                "metadata",
                                                             ),
                                                         ) !== "—" && (
                                                             <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50">
@@ -855,7 +867,7 @@ export default function AuditIntegrityPage() {
                                                                         label="Metadata"
                                                                         value={auditField(
                                                                             event,
-                                                                            "metadata_json",
+                                                                            "metadata",
                                                                         )}
                                                                     />
                                                                 </div>
@@ -1062,9 +1074,7 @@ export default function AuditIntegrityPage() {
                                     "VERIFICATION_EVENTS" && (
                                     <div className="space-y-3">
                                         <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-600">
-                                            Showing recent workspace audit events
-                                            whose existing event fields indicate
-                                            verification activity.
+                                            Showing canonical verification events for this workspace.
                                         </div>
 
                                         {verificationEvents.length ===

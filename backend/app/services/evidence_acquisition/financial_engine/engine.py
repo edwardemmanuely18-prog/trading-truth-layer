@@ -5,18 +5,18 @@ Financial Infrastructure Engine
 
 Engine
 
-Institutional façade for the Financial Infrastructure Engine.
+Institutional faÃ§ade for the Financial Infrastructure Engine.
 
 This engine composes all Financial Engine subsystems into a
 single entry point.
 
 Responsibilities
 
-• Provider registration
-• Connector lifecycle
-• Synchronization orchestration
-• Registry access
-• Engine health
+â€¢ Provider registration
+â€¢ Connector lifecycle
+â€¢ Synchronization orchestration
+â€¢ Registry access
+â€¢ Engine health
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ from .synchronizer import (
 )
 
 from .translators import (
+    FinancialTranslator,
     TranslationService,
 )
 
@@ -109,6 +110,15 @@ class FinancialEngine(AcquisitionEngine):
 
         self.translation_service = (
             TranslationService()
+        )
+
+        # SwiftAdapter emits the canonical normalized acquisition surface as
+        # a dictionary. Register the existing provider-neutral FinancialTranslator
+        # once at the engine boundary so the synchronizer receives a
+        # FinancialEvidencePackage rather than a raw dictionary.
+        self.translation_service.register(
+            dict,
+            FinancialTranslator(),
         )
 
         self.validation_service = (
@@ -256,6 +266,30 @@ class FinancialEngine(AcquisitionEngine):
     # ------------------------------------------------------------------
     # Synchronization
     # ------------------------------------------------------------------
+
+    def synchronize_provider(
+        self,
+        provider: FinancialProvider,
+    ) -> object:
+        """
+        Synchronize one explicit FinancialProvider instance.
+
+        This is the connection-scoped entry point used by Provider Connections.
+        The provider is deliberately not inserted into the global provider
+        registry, preventing workspace connection collisions on provider name.
+        """
+
+        if provider is None:
+            raise ValueError(
+                "Financial provider is required."
+            )
+
+        if not self._initialized:
+            self.initialize()
+
+        return self.synchronizer.synchronize_batch(
+            provider,
+        )
 
     def synchronize(
         self,

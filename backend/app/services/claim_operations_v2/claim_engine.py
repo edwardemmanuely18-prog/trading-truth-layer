@@ -94,13 +94,37 @@ class ClaimOperationsEngine:
             or LifecycleCompatibilityProfile()
         )
 
-    @staticmethod
     def _state(
+        self,
         lifecycle: ClaimLifecycle,
     ) -> LifecycleState:
-        visibility, mutable, terminal = ClaimOperationsEngine._STATE_POLICY[
-            lifecycle
-        ]
+        """
+        Build the canonical lifecycle state exclusively from the injected
+        compatibility profile.
+
+        The previous implementation duplicated the profile in a second static
+        policy table. That allowed a custom LifecycleCompatibilityProfile to
+        disagree with the actual transition state. V2 must have one authority.
+        """
+        profile = self.lifecycle_profile
+        visibility = {
+            ClaimLifecycle.DRAFT: profile.draft_visibility,
+            ClaimLifecycle.VERIFIED: profile.verified_visibility,
+            ClaimLifecycle.PUBLISHED: profile.published_visibility,
+            ClaimLifecycle.LOCKED: profile.locked_visibility,
+        }[lifecycle]
+        mutable = {
+            ClaimLifecycle.DRAFT: profile.draft_mutable,
+            ClaimLifecycle.VERIFIED: profile.verified_mutable,
+            ClaimLifecycle.PUBLISHED: profile.published_mutable,
+            ClaimLifecycle.LOCKED: profile.locked_mutable,
+        }[lifecycle]
+        terminal = {
+            ClaimLifecycle.DRAFT: profile.draft_terminal,
+            ClaimLifecycle.VERIFIED: profile.verified_terminal,
+            ClaimLifecycle.PUBLISHED: profile.published_terminal,
+            ClaimLifecycle.LOCKED: profile.locked_terminal,
+        }[lifecycle]
         return LifecycleState(
             lifecycle=lifecycle,
             visibility=visibility,
@@ -114,6 +138,7 @@ class ClaimOperationsEngine:
         workspace_id: int,
         claim_type: ClaimType,
         name: str,
+        institutional_question: str | None = None,
         purpose: str | None = None,
         business_context: str | None = None,
         decision_context: str | None = None,
@@ -129,6 +154,7 @@ class ClaimOperationsEngine:
         canonical_state=None,
         methodology_notes: str | None = None,
         claim_id: int | None = None,
+        claim_number: int | None = None,
         root_claim_id: int | None = None,
         parent_claim_id: int | None = None,
         version_number: int = 1,
@@ -162,10 +188,25 @@ class ClaimOperationsEngine:
             context.claim_type_profile.definition
         )
 
+        clean_institutional_question = (
+            str(institutional_question).strip()
+            if institutional_question is not None
+            else ""
+        )
+        resolved_institutional_question = (
+            clean_institutional_question
+            or definition.institutional_question
+        )
+        if not resolved_institutional_question:
+            raise ValueError(
+                "Institutional question is required."
+            )
+
         return ClaimSpecification(
             identity=ClaimIdentity(
                 claim_id=claim_id,
                 workspace_id=workspace_id,
+                claim_number=claim_number,
                 root_claim_id=(
                     root_claim_id
                     if root_claim_id is not None
@@ -184,7 +225,7 @@ class ClaimOperationsEngine:
                 or definition.purpose
             ),
             institutional_question=(
-                definition.institutional_question
+                resolved_institutional_question
             ),
             business_context=business_context,
             decision_context=decision_context,
@@ -306,35 +347,104 @@ class ClaimOperationsEngine:
         reason: str | None = None,
         now: str | None = None,
     ) -> ClaimOperationResult:
+        """
+        Execute one canonical lifecycle transition.
+
+        This method is deliberately the *state-machine* boundary only. It does
+        not acquire evidence or calculate TVS/TPS. Application-level lifecycle
+        gates must run before this method when substantive verification,
+        publication, or locking conditions are required.
+        """
         current = claim.lifecycle.lifecycle
 
-        allowed = set(
-            self.lifecycle_profile.allowed_transitions
-        )
+        # Never transition a claim whose current lifecycle tuple is already
+        # internally inconsistent.
+        compatibility = self.validate_lifecycle_compatibility(claim)
+        if not compatibility.compatible:
+            raise ValueError(
+                "Cannot transition a claim with lifecycle compatibility "
+                "violations: " + ", ".join(compatibility.violations)
+            )
 
+        allowed = set(self.lifecycle_profile.allowed_transitions)
         if (current, target) not in allowed:
             raise ValueError(
                 f"Invalid lifecycle transition: "
                 f"{current.value} -> {target.value}."
             )
 
-        # Enforce the canonical V1-compatible state model.
         state = self._state(target)
-        expected_visibility = {
+
+        # Validate the profile itself against the transition target.
+        profile_visibility = {
             ClaimLifecycle.DRAFT: self.lifecycle_profile.draft_visibility,
             ClaimLifecycle.VERIFIED: self.lifecycle_profile.verified_visibility,
             ClaimLifecycle.PUBLISHED: self.lifecycle_profile.published_visibility,
             ClaimLifecycle.LOCKED: self.lifecycle_profile.locked_visibility,
         }[target]
-
-        if state.visibility is not expected_visibility:
+        if state.visibility is not profile_visibility:
             raise ValueError(
                 f"Lifecycle compatibility violation for {target.value}: "
-                f"expected visibility {expected_visibility.value}, "
+                f"expected visibility {profile_visibility.value}, "
                 f"got {state.visibility.value}."
             )
 
+        profile_mutable = {
+            ClaimLifecycle.DRAFT: self.lifecycle_profile.draft_mutable,
+            ClaimLifecycle.VERIFIED: self.lifecycle_profile.verified_mutable,
+            ClaimLifecycle.PUBLISHED: self.lifecycle_profile.published_mutable,
+            ClaimLifecycle.LOCKED: self.lifecycle_profile.locked_mutable,
+        }[target]
+        profile_terminal = {
+            ClaimLifecycle.DRAFT: self.lifecycle_profile.draft_terminal,
+            ClaimLifecycle.VERIFIED: self.lifecycle_profile.verified_terminal,
+            ClaimLifecycle.PUBLISHED: self.lifecycle_profile.published_terminal,
+            ClaimLifecycle.LOCKED: self.lifecycle_profile.locked_terminal,
+        }[target]
+        if state.mutable is not profile_mutable or state.terminal is not profile_terminal:
+            raise ValueError(
+                f"Lifecycle compatibility violation for {target.value}: "
+                f"profile/state mismatch."
+            )
+
+        # Detect silent corruption before changing the claim hash.
+        stored_hash = claim.lineage.claim_hash
+        if stored_hash is not None:
+            computed_current_hash = self.compute_claim_hash(claim)
+            if computed_current_hash != stored_hash:
+                raise ValueError(
+                    "Claim integrity check failed: stored claim_hash does not "
+                    "match the canonical claim payload."
+                )
+
         timestamp = now or self._now()
+
+        # Lifecycle timestamps are monotonic. A caller cannot create a new
+        # state with a timestamp earlier than an already-issued lifecycle event.
+        current_ts = {
+            ClaimLifecycle.VERIFIED: claim.verified_at,
+            ClaimLifecycle.PUBLISHED: claim.published_at,
+            ClaimLifecycle.LOCKED: claim.locked_at,
+        }
+        for prior_state, prior_timestamp in current_ts.items():
+            if not prior_timestamp:
+                continue
+            try:
+                previous_dt = datetime.fromisoformat(
+                    prior_timestamp.replace("Z", "+00:00")
+                )
+                new_dt = datetime.fromisoformat(
+                    timestamp.replace("Z", "+00:00")
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid lifecycle timestamp format for {prior_state.value}."
+                ) from exc
+            if new_dt < previous_dt:
+                raise ValueError(
+                    f"Lifecycle timestamp for {target.value} cannot precede "
+                    f"{prior_state.value} timestamp."
+                )
 
         changes: dict[str, Any] = {
             "lifecycle": state,
@@ -383,6 +493,13 @@ class ClaimOperationsEngine:
             actor_id=actor_id,
             reason=reason,
             claim_hash=updated.lineage.claim_hash,
+            metadata={
+                "previous_claim_hash": claim.lineage.claim_hash,
+                "new_claim_hash": updated.lineage.claim_hash,
+                "transition": f"{current.value}->{target.value}",
+                "terminal": state.terminal,
+                "mutable": state.mutable,
+            },
         )
 
         return ClaimOperationResult(
@@ -510,15 +627,47 @@ class ClaimOperationsEngine:
         new_identity = ClaimIdentity(
             claim_id=None,
             workspace_id=identity.workspace_id,
+            claim_number=identity.claim_number,
             root_claim_id=root_claim_id,
             parent_claim_id=parent_claim_id,
             version_number=identity.version_number + 1,
             version_relationship=VersionRelationship.REVISION,
         )
 
-        new_specification = replace(
-            claim.specification,
-            identity=new_identity,
+        # Rebuild the revision specification through the canonical context
+        # builder so the new immutable version consumes the current V2 claim
+        # contract from CLAIM_EVIDENCE_MATRIX / PILLAR_DEFINITIONS.  A revision
+        # must not carry forward stale evidence requirements merely because its
+        # parent version had an older contract.  Authored claim context is
+        # preserved explicitly; contract-derived fields are refreshed from the
+        # current canonical builder.
+        previous_specification = claim.specification
+        new_specification = self.build_specification(
+            workspace_id=identity.workspace_id,
+            claim_type=previous_specification.claim_type,
+            name=previous_specification.name,
+            institutional_question=previous_specification.institutional_question,
+            purpose=previous_specification.purpose,
+            business_context=previous_specification.business_context,
+            decision_context=previous_specification.decision_context,
+            scope=previous_specification.scope,
+            authority=previous_specification.authority_model,
+            consumers=previous_specification.consumers,
+            reliability=previous_specification.reliability_policy,
+            # Intentionally allow the canonical V2 builder to recompute
+            # sufficiency from the refreshed evidence requirement profile.
+            sufficiency_rules=None,
+            materiality_context=previous_specification.materiality_context,
+            freshness_revalidation=previous_specification.freshness_revalidation,
+            verification_method=previous_specification.verification_method,
+            canonical_state=previous_specification.canonical_state,
+            methodology_notes=previous_specification.methodology_notes,
+            claim_id=None,
+            claim_number=identity.claim_number,
+            root_claim_id=root_claim_id,
+            parent_claim_id=parent_claim_id,
+            version_number=identity.version_number + 1,
+            version_relationship=VersionRelationship.REVISION,
         )
 
         draft_state = self._state(
@@ -664,10 +813,17 @@ class ClaimOperationsEngine:
         """
         lineage = claim.lineage
 
+        specification_payload = self._normalize(claim.specification)
+        if isinstance(specification_payload, dict):
+            identity_payload = specification_payload.get("identity")
+            if isinstance(identity_payload, dict):
+                # ``claim_number`` is a workspace-local human identifier. It is
+                # deliberately excluded from the canonical cryptographic hash so
+                # backfilling numbering cannot rewrite historical claim hashes.
+                identity_payload.pop("claim_number", None)
+
         payload = {
-            "specification": self._normalize(
-                claim.specification
-            ),
+            "specification": specification_payload,
             "lineage": {
                 "root_claim_id": lineage.root_claim_id,
                 "parent_claim_id": lineage.parent_claim_id,

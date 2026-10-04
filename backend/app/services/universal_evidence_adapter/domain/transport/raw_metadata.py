@@ -86,9 +86,12 @@ class ProviderInformation:
 class BrokerAccountInformation:
     """
     Broker account identity.
+
+    IEAN external evidence is not broker-account evidence, so the account
+    identifier is optional for the explicit external-acquisition path.
     """
 
-    broker_account_id: str
+    broker_account_id: str | None = None
 
     broker_account_name: str | None = None
 
@@ -207,6 +210,10 @@ class RawMetadata:
         default_factory=SynchronizationQuality
     )
 
+    # Canonical acquisition boundary. Existing trading/financial/gateway
+    # callers retain the default while IEAN uses the explicit external value.
+    acquisition_type: str = "TRADING"
+
     additional_metadata: dict[str, Any] = field(default_factory=dict)
 
     received_at: datetime = field(
@@ -226,8 +233,11 @@ class RawMetadata:
         if not self.provider.provider_platform:
             issues.append("Provider platform is required.")
 
-        if not self.account.broker_account_id:
-            issues.append("Broker account ID is required.")
+        if (
+            self.acquisition_type != "IEAN_EXTERNAL"
+            and not self.account.broker_account_id
+        ):
+            issues.append("Broker account ID is required for non-IEAN acquisitions.")
 
         if not self.synchronization.synchronization_id:
             issues.append("Synchronization ID is required.")
@@ -249,6 +259,7 @@ class RawMetadata:
             "broker_server": self.provider.broker_server,
             "broker_account_id": self.account.broker_account_id,
             "account_state": self.account.account_state,
+            "acquisition_type": self.acquisition_type,
             "workspace_id": self.workspace.workspace_id,
             "provider_id": self.workspace.provider_id,
             "synchronization_id": self.synchronization.synchronization_id,

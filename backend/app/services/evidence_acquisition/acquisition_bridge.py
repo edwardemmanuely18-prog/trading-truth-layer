@@ -59,6 +59,8 @@ class AcquisitionEngineType(str, Enum):
 
     GATEWAY = "gateway"
 
+    REPORTING = "reporting"
+
 
 # ============================================================================
 # Acquisition Result
@@ -107,6 +109,8 @@ class BridgeStatistics:
 
     gateway_registered: bool = False
 
+    reporting_registered: bool = False
+
 
 # ============================================================================
 # Bridge Health
@@ -126,6 +130,8 @@ class BridgeHealth:
     financial: bool
 
     gateway: bool
+
+    reporting: bool
 
 
 # ============================================================================
@@ -193,6 +199,16 @@ class AcquisitionBridge:
             engine,
         )
 
+    def register_reporting_engine(
+        self,
+        engine: AcquisitionEngine,
+    ) -> None:
+
+        self.register_engine(
+            AcquisitionEngineType.REPORTING,
+            engine,
+        )
+
     # ------------------------------------------------------------------
     # Lookup
     # ------------------------------------------------------------------
@@ -238,6 +254,15 @@ class AcquisitionBridge:
             AcquisitionEngineType.GATEWAY
         )
 
+    @property
+    def reporting_engine(
+        self,
+    ) -> AcquisitionEngine | None:
+
+        return self._engines.get(
+            AcquisitionEngineType.REPORTING
+        )
+
     # ------------------------------------------------------------------
     # Statistics
     # ------------------------------------------------------------------
@@ -262,6 +287,9 @@ class AcquisitionBridge:
             is not None,
 
             gateway_registered=self.gateway_engine
+            is not None,
+
+            reporting_registered=self.reporting_engine
             is not None,
         )
 
@@ -306,15 +334,28 @@ class AcquisitionBridge:
             self.gateway_engine
         )
 
+        reporting_ok = _healthy(
+            self.reporting_engine
+        )
+
+        registered = [
+            self.desktop_engine,
+            self.financial_engine,
+            self.gateway_engine,
+            self.reporting_engine,
+        ]
+        registered_health = [
+            desktop_ok,
+            financial_ok,
+            gateway_ok,
+            reporting_ok,
+        ]
+
         return BridgeHealth(
 
             healthy=(
-
-                desktop_ok
-
-                and financial_ok
-
-                and gateway_ok
+                any(engine is not None for engine in registered)
+                and all(health for engine, health in zip(registered, registered_health) if engine is not None)
             ),
 
             desktop=desktop_ok,
@@ -322,6 +363,8 @@ class AcquisitionBridge:
             financial=financial_ok,
 
             gateway=gateway_ok,
+
+            reporting=reporting_ok,
         )
 
         # ------------------------------------------------------------------

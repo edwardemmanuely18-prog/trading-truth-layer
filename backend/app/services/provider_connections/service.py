@@ -36,7 +36,11 @@ from dataclasses import field
 from datetime import datetime
 from typing import Any
 
+from collections.abc import Mapping
+from urllib.parse import quote
+
 import os
+import secrets
 
 from app.services.evidence_acquisition.desktop_trading_engine.engine import (
     desktop_trading_engine,
@@ -48,6 +52,23 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapt
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt4_adapter import (
     MT4Adapter,
+)
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
+    register_mt4_pairing,
+    unregister_mt4_pairing,
+)
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
+    register_motivewave_pairing,
+    unregister_motivewave_pairing,
+)
+from app.services.provider_connections.desktop_bridge_provisioning import (
+    BridgePairingState,
+    DesktopConnectionMode,
+    get_bridge_definition,
+    generate_pairing_token,
+)
+from app.services.provider_connections.bridge_artifact_generator import (
+    build_mql4_artifact,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ibkr_adapter import (
@@ -147,6 +168,31 @@ from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adap
     IBKRGatewayAdapter,
 )
 
+from app.services.evidence_acquisition.gateway_engine.adapters.binance_adapter import (
+    BinanceAdapter,
+    BinanceConfiguration,
+)
+
+from app.services.evidence_acquisition.gateway_engine.adapters.tradestation_adapter import (
+    TradeStationAdapter,
+    TradeStationConfiguration,
+    TRADESTATION_TOKEN_URL,
+    TRADESTATION_LIVE_API,
+    TRADESTATION_SIM_API,
+    DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_HISTORICAL_DAYS,
+)
+
+from app.services.evidence_acquisition.gateway_engine.adapters.bybit_adapter import (
+    BybitAdapter,
+    BybitConfiguration,
+)
+
+from app.services.evidence_acquisition.gateway_engine.adapters.kraken_adapter import (
+    KrakenAdapter,
+    KrakenConfiguration,
+)
+
 from app.services.evidence_acquisition.gateway_engine.connectors import (
     ConnectorConfiguration as GatewayConnectorConfiguration,
 )
@@ -173,6 +219,21 @@ from app.services.evidence_acquisition.gateway_engine.validators import (
 
 from app.services.evidence_acquisition.gateway_engine.provider import (
     BaseGatewayProvider,
+)
+
+from app.services.evidence_acquisition.financial_engine.engine import (
+    financial_engine as financial_acquisition_engine,
+)
+from app.services.evidence_acquisition.financial_engine.financial_runtime import (
+    AdapterBackedFinancialProvider,
+    ProviderConnectionFinancialConnector,
+)
+from app.services.evidence_acquisition.financial_engine.adapters.swift.swift_adapter import (
+    SwiftAdapter,
+    SwiftConfiguration,
+)
+from app.services.evidence_acquisition.financial_engine.raw_evidence_adapter import (
+    FinancialPackageRawEvidenceAdapter,
 )
 
 
@@ -229,6 +290,43 @@ class EngineRuntime:
 # ============================================================
 # Discovery Models
 # ============================================================
+
+
+@dataclass(slots=True)
+class DiscoveredAccountIdentity:
+    """
+    Provider-native account identity discovered from an already available
+    Provider Connection runtime or its persisted, non-secret discovery
+    snapshot.
+
+    This model intentionally contains identity/context fields only. It never
+    carries credentials, tokens, passwords, or private connection settings.
+    """
+
+    account_id: str
+    account_name: str | None = None
+    account_type: str | None = None
+    currency: str | None = None
+    platform: str | None = None
+    source: str = "persisted_discovery"
+    observed_at: datetime = field(default_factory=datetime.utcnow)
+
+
+@dataclass(slots=True)
+class ConnectionAccountDiscovery:
+    """
+    Canonical account-discovery result for one Provider Connection.
+    """
+
+    workspace_id: int
+    connection_id: str
+    provider: str
+    engine: str
+    environment: str
+    verified: bool
+    connected: bool
+    accounts: list[DiscoveredAccountIdentity] = field(default_factory=list)
+    discovery_state: str = "EMPTY"
 
 
 @dataclass(slots=True)
@@ -403,6 +501,14 @@ class ProviderConnectionsService:
         )
         self.gateway_uea = UniversalEvidenceSynchronizer()
 
+        # Financial orchestration uses the same canonical UEA lifecycle, but
+        # keeps its own synchronizer instance so Financial synchronization
+        # state does not share an in-memory registry with Gateway state.
+        self.financial_raw_evidence_adapter = (
+            FinancialPackageRawEvidenceAdapter()
+        )
+        self.financial_uea = UniversalEvidenceSynchronizer()
+
         #
         # Synchronization session registry
         #
@@ -414,6 +520,25 @@ class ProviderConnectionsService:
     # ============================================================
     # Provider Connection Lifecycle
     # ============================================================
+
+    def _ensure_provider_source_context(
+        self,
+        connection: ProviderConnection,
+    ) -> str:
+        """Resolve/create the durable PSC for a Provider Connection."""
+        from app.services.provider_source_context.service import (
+            provider_source_context_service,
+        )
+
+        context = provider_source_context_service.ensure_for_connection(
+            connection,
+        )
+        configuration = dict(connection.configuration or {})
+        if configuration.get("provider_source_context_id") != context.psc_id:
+            configuration["provider_source_context_id"] = context.psc_id
+            connection.configuration = configuration
+            connection.updated_at = datetime.utcnow()
+        return context.psc_id
 
     def _register_connection(
         self,
@@ -427,18 +552,21 @@ class ProviderConnectionsService:
         is never registered without a durable Provider Connection.
         """
 
-        #
-        # Durable persistence first.
-        #
-
+        # Persist the canonical Provider Connection first.
         self.persistence.save(
             runtime.connection,
         )
 
-        #
-        # Runtime registration second.
-        #
+        # Establish/bind the durable PSC and persist only its safe reference
+        # back to the connection. PSC itself never stores raw credentials.
+        self._ensure_provider_source_context(
+            runtime.connection,
+        )
+        self.persistence.update(
+            runtime.connection,
+        )
 
+        # Runtime registration last.
         self.registry.register(
             runtime,
         )
@@ -500,6 +628,9 @@ class ProviderConnectionsService:
         and persistence.
         """
 
+        unregister_mt4_pairing(connection_id=connection_id)
+        unregister_motivewave_pairing(connection_id=connection_id)
+
         self.registry.unregister(connection_id)
 
         self.persistence.delete(connection_id)
@@ -542,6 +673,54 @@ class ProviderConnectionsService:
         )
 
 
+    def _recover_stale_synchronization(
+        self,
+        connection: ProviderConnection,
+    ) -> bool:
+        """
+        Recover a Provider Connection left in SYNCHRONIZING state by a
+        terminated/restarted application process.
+
+        Synchronization sessions are intentionally process-local.  Therefore,
+        after an application restart there cannot be a live in-process
+        synchronization session for a persisted connection.  During normal
+        operation an active synchronization registers its session with
+        ``status=running`` before the provider acquisition begins, so the
+        recovery path does not interrupt an active synchronization in the
+        current process.
+
+        This recovery is lifecycle-only.  It does not acquire evidence, modify
+        provider configuration, change verification state, or count an
+        interrupted run as a failed synchronization.
+        """
+
+        if connection.status != ConnectionStatus.SYNCHRONIZING:
+            return False
+
+        session = self._synchronization_sessions.get(
+            connection.id,
+        )
+
+        if session is not None and session.get("status") == "running":
+            return False
+
+        # No live synchronization session exists in this application process.
+        # The persisted SYNCHRONIZING state is therefore stale and can be
+        # safely normalized back to the last known connectivity state.
+        if connection.connected:
+            connection.status = ConnectionStatus.CONNECTED
+            if connection.health == ConnectionHealth.ERROR:
+                connection.health = ConnectionHealth.WARNING
+        else:
+            connection.status = ConnectionStatus.DISCONNECTED
+
+        connection.updated_at = datetime.utcnow()
+        self.persistence.update(
+            connection,
+        )
+
+        return True
+
     def _load_workspace_connections(
         self,
         workspace_id: int,
@@ -568,6 +747,14 @@ class ProviderConnectionsService:
         )
 
         for connection in persisted_connections:
+
+            # --------------------------------------------------------
+            # Stale synchronization recovery
+            # --------------------------------------------------------
+
+            self._recover_stale_synchronization(
+                connection,
+            )
 
             # --------------------------------------------------------
             # Existing runtime
@@ -641,6 +828,11 @@ class ProviderConnectionsService:
                 f"Provider connection '{connection_id}' "
                 f"was not found in workspace {workspace_id}."
             )
+
+        # Backfill PSC for connections created before the V2 contextual layer.
+        psc_id = self._ensure_provider_source_context(connection)
+        if connection.configuration.get("provider_source_context_id") == psc_id:
+            self.persistence.update(connection)
 
         if self.registry.exists(
             connection_id,
@@ -874,7 +1066,7 @@ class ProviderConnectionsService:
 
             verification_status="pending",
 
-            connection_status="connecting",
+            connection_status=("waiting_for_bridge" if provider.strip().lower() in {"metatrader 4", "mt4"} else "connecting"),
 
             evidence_categories=evidence_categories,
 
@@ -1125,7 +1317,9 @@ class ProviderConnectionsService:
         gateway_engine = EngineOverview(
             name="gateway",
             display_name="Gateway Trading Engine",
-            supported_providers=1,
+            # Runtime Gateway adapters currently wired into this application
+            # service: IBKR, Binance, TradeStation, Bybit, Kraken.
+            supported_providers=5,
             configured_connections=(
                 gateway_configured_connections
             ),
@@ -1152,27 +1346,65 @@ class ProviderConnectionsService:
             ),
         )
 
+        financial_connections = [
+            c
+            for c in connections
+            if c.engine == "financial_engine"
+        ]
+
+        financial_configured_connections = len(
+            financial_connections
+        )
+
+        financial_active_connections = sum(
+            bool(c.connected)
+            for c in financial_connections
+        )
+
+        financial_healthy_connections = sum(
+            c.health == ConnectionHealth.HEALTHY
+            for c in financial_connections
+        )
+
+        financial_synchronizing_connections = sum(
+            c.status == ConnectionStatus.SYNCHRONIZING
+            for c in financial_connections
+        )
+
         financial_engine = EngineOverview(
 
             name="financial",
 
             display_name="Financial Engine",
 
-            supported_providers=0,
+            # Current Financial Engine provider implemented in this
+            # Provider Connections integration.
+            supported_providers=1,
 
-            configured_connections=0,
+            configured_connections=financial_configured_connections,
 
-            active_connections=0,
+            active_connections=financial_active_connections,
 
-            synchronizing_connections=0,
+            synchronizing_connections=(
+                financial_synchronizing_connections
+            ),
 
-            healthy_connections=0,
+            healthy_connections=financial_healthy_connections,
 
-            initialized=False,
+            initialized=(
+                financial_configured_connections > 0
+            ),
 
-            running=False,
+            running=(
+                financial_active_connections > 0
+            ),
 
-            healthy=False,
+            healthy=(
+                financial_configured_connections > 0
+                and
+                financial_healthy_connections
+                == financial_configured_connections
+            ),
 
         )
 
@@ -1388,12 +1620,411 @@ class ProviderConnectionsService:
                 "connected": connection.connected,
 
                 "verified": connection.verified,
+                "provider_source_context_id": connection.configuration.get("provider_source_context_id"),
+                "bridge_required": bool(
+                    (connection.configuration.get("bridge") or {}).get("mode")
+                    in {
+                        DesktopConnectionMode.LOCAL_BRIDGE.value,
+                        DesktopConnectionMode.PAIRING_AGENT.value,
+                    }
+                ),
+                "bridge_mode": (connection.configuration.get("bridge") or {}).get("mode"),
+                "bridge_name": (connection.configuration.get("bridge") or {}).get("name"),
+                "bridge_version": (connection.configuration.get("bridge") or {}).get("version"),
+                "bridge_pairing_state": (connection.configuration.get("bridge") or {}).get(
+                    "pairing_state", BridgePairingState.NOT_APPLICABLE.value
+                ),
 
             }
 
             for connection in self.registry.connections()
 
         ]
+
+    # --------------------------------------------------------
+    # Account Identity Discovery
+    # --------------------------------------------------------
+
+    @staticmethod
+    def _normalize_discovered_account(value: Any) -> DiscoveredAccountIdentity | None:
+        """
+        Normalize provider/runtime account representations without retaining
+        credentials or provider-private connection data.
+        """
+        if value is None or callable(value):
+            return None
+
+        if isinstance(value, Mapping):
+            account_id = (
+                value.get("account_id")
+                or value.get("AccountID")
+                or value.get("account_number")
+                or value.get("account")
+                or value.get("login")
+                or value.get("user")
+                or value.get("acctNumber")
+            )
+            if account_id in (None, ""):
+                return None
+
+            observed_at = value.get("observed_at") or datetime.utcnow()
+            if not isinstance(observed_at, datetime):
+                observed_at = datetime.utcnow()
+
+            return DiscoveredAccountIdentity(
+                account_id=str(account_id).strip(),
+                account_name=(
+                    str(
+                        value.get("account_name")
+                        or value.get("broker_account_name")
+                        or value.get("name")
+                    ).strip()
+                    if value.get("account_name")
+                    or value.get("broker_account_name")
+                    or value.get("name")
+                    else None
+                ),
+                account_type=(
+                    str(value.get("account_type") or value.get("type")).strip()
+                    if value.get("account_type") or value.get("type")
+                    else None
+                ),
+                currency=(
+                    str(
+                        value.get("currency")
+                        or value.get("account_currency")
+                        or value.get("currency_code")
+                    ).strip()
+                    if value.get("currency")
+                    or value.get("account_currency")
+                    or value.get("currency_code")
+                    else None
+                ),
+                platform=(
+                    str(
+                        value.get("platform")
+                        or value.get("provider_platform")
+                        or value.get("system_name")
+                    ).strip()
+                    if value.get("platform")
+                    or value.get("provider_platform")
+                    or value.get("system_name")
+                    else None
+                ),
+                source=str(value.get("source") or "runtime_discovery"),
+                observed_at=observed_at,
+            )
+
+        account_id = (
+            getattr(value, "account_id", None)
+            or getattr(value, "account_number", None)
+            or getattr(value, "account", None)
+            or getattr(value, "login", None)
+            or getattr(value, "user", None)
+        )
+        if account_id in (None, ""):
+            if isinstance(value, (str, int)):
+                account_id = value
+            else:
+                return None
+
+        observed_at = getattr(value, "observed_at", None)
+        if not isinstance(observed_at, datetime):
+            observed_at = datetime.utcnow()
+
+        return DiscoveredAccountIdentity(
+            account_id=str(account_id).strip(),
+            account_name=(
+                str(
+                    getattr(value, "account_name", None)
+                    or getattr(value, "broker_account_name", None)
+                    or getattr(value, "name", None)
+                ).strip()
+                if getattr(value, "account_name", None)
+                or getattr(value, "broker_account_name", None)
+                or getattr(value, "name", None)
+                else None
+            ),
+            account_type=(
+                str(
+                    getattr(value, "account_type", None)
+                    or getattr(value, "type", None)
+                ).strip()
+                if getattr(value, "account_type", None)
+                or getattr(value, "type", None)
+                else None
+            ),
+            currency=(
+                str(
+                    getattr(value, "currency", None)
+                    or getattr(value, "account_currency", None)
+                ).strip()
+                if getattr(value, "currency", None)
+                or getattr(value, "account_currency", None)
+                else None
+            ),
+            platform=(
+                str(
+                    getattr(value, "platform", None)
+                    or getattr(value, "provider_platform", None)
+                    or getattr(value, "system_name", None)
+                ).strip()
+                if getattr(value, "platform", None)
+                or getattr(value, "provider_platform", None)
+                or getattr(value, "system_name", None)
+                else None
+            ),
+            source="runtime_discovery",
+            observed_at=observed_at,
+        )
+
+    @classmethod
+    def _collect_discovered_accounts(cls, value: Any) -> list[DiscoveredAccountIdentity]:
+        """
+        Recursively normalize common provider account containers.
+        """
+        if value is None or callable(value):
+            return []
+
+        if isinstance(value, Mapping):
+            nested = []
+            for key in (
+                "accounts",
+                "managed_accounts",
+                "available_accounts",
+                "provider_accounts",
+            ):
+                if key in value:
+                    nested.extend(cls._collect_discovered_accounts(value.get(key)))
+
+            direct = cls._normalize_discovered_account(value)
+            if direct is not None:
+                nested.append(direct)
+            return nested
+
+        if isinstance(value, (list, tuple, set)):
+            result: list[DiscoveredAccountIdentity] = []
+            for item in value:
+                result.extend(cls._collect_discovered_accounts(item))
+            return result
+
+        direct = cls._normalize_discovered_account(value)
+        return [direct] if direct is not None else []
+
+    @classmethod
+    def _runtime_account_identities(
+        cls,
+        runtime: RuntimeConnection,
+    ) -> list[DiscoveredAccountIdentity]:
+        """
+        Read account identity from a live runtime that is already hydrated.
+
+        This method never calls connect(), synchronize(), or acquire(). It only
+        inspects identities already exposed by the runtime/provider adapters.
+        """
+        provider = runtime.provider
+        holders = [provider]
+
+        connector = getattr(provider, "connector", None)
+        adapter = getattr(connector, "adapter", None) if connector is not None else None
+        session = getattr(adapter, "session", None) if adapter is not None else None
+
+        holders.extend(
+            holder
+            for holder in (connector, adapter, session)
+            if holder is not None
+        )
+
+        result: list[DiscoveredAccountIdentity] = []
+
+        for holder in holders:
+            for attr in (
+                "managed_accounts",
+                "accounts",
+                "available_accounts",
+                "provider_accounts",
+            ):
+                try:
+                    result.extend(
+                        cls._collect_discovered_accounts(
+                            getattr(holder, attr, None)
+                        )
+                    )
+                except Exception:
+                    continue
+
+        # Desktop verification snapshots expose the canonical provider-native
+        # account identifier without requiring evidence synchronization.
+        if getattr(provider, "connected", False):
+            try:
+                snapshot_reader = getattr(
+                    getattr(provider, "connector", None),
+                    "adapter",
+                )
+                snapshot_reader = getattr(
+                    snapshot_reader,
+                    "get_verification_snapshot",
+                    None,
+                )
+                if callable(snapshot_reader):
+                    result.extend(
+                        cls._collect_discovered_accounts(
+                            snapshot_reader()
+                        )
+                    )
+            except Exception:
+                pass
+
+        deduped: dict[str, DiscoveredAccountIdentity] = {}
+        for account in result:
+            account_id = account.account_id.strip()
+            if not account_id:
+                continue
+
+            current = deduped.get(account_id)
+            if current is None:
+                deduped[account_id] = account
+                continue
+
+            deduped[account_id] = DiscoveredAccountIdentity(
+                account_id=account_id,
+                account_name=current.account_name or account.account_name,
+                account_type=current.account_type or account.account_type,
+                currency=current.currency or account.currency,
+                platform=current.platform or account.platform,
+                source=(
+                    current.source
+                    if current.source != "runtime_discovery"
+                    else account.source
+                ),
+                observed_at=account.observed_at,
+            )
+
+        return list(deduped.values())
+
+    def discover_account_identities(
+        self,
+        workspace_id: int,
+    ) -> list[ConnectionAccountDiscovery]:
+        """
+        Discover account identities for the workspace without acquiring
+        evidence.
+
+        Sources, in order of authority:
+          1. already persisted non-secret discovery snapshots
+          2. already hydrated/connected Provider Connection runtimes
+          3. provider-native verification snapshots where available
+
+        The discovered identities are persisted back to the Provider
+        Connection as a safe ``discovered_accounts`` snapshot so subsequent
+        topology reconciliation survives process restarts.
+        """
+        self._load_workspace_connections(
+            workspace_id,
+            connect=False,
+        )
+
+        connections = self.persistence.workspace_connections(workspace_id)
+        results: list[ConnectionAccountDiscovery] = []
+
+        for connection in connections:
+            now = datetime.utcnow()
+            discovered: dict[str, DiscoveredAccountIdentity] = {}
+
+            configuration = dict(connection.configuration or {})
+            persisted_records = configuration.get("discovered_accounts")
+            if isinstance(persisted_records, (list, tuple)):
+                for record in persisted_records:
+                    normalized = self._normalize_discovered_account(record)
+                    if normalized is not None:
+                        normalized.source = "persisted_discovery"
+                        discovered[normalized.account_id] = normalized
+
+            # Provider Connections may already hold an explicit account
+            # identity from creation/verification. Carry that identity into
+            # the discovery contract even when no live runtime is available.
+            for container in (
+                configuration,
+                configuration.get("credentials")
+                if isinstance(configuration.get("credentials"), Mapping)
+                else {},
+            ):
+                if not isinstance(container, Mapping):
+                    continue
+                for key in (
+                    "account_id",
+                    "account_number",
+                    "account",
+                    "login",
+                    "user",
+                ):
+                    value = container.get(key)
+                    if value in (None, ""):
+                        continue
+                    normalized = self._normalize_discovered_account(
+                        {
+                            "account_id": value,
+                            "source": "persisted_connection_identity",
+                        }
+                    )
+                    if normalized is not None:
+                        discovered.setdefault(
+                            normalized.account_id,
+                            normalized,
+                        )
+
+            if self.registry.exists(connection.id):
+                runtime = self.registry.get(connection.id)
+                runtime_accounts = self._runtime_account_identities(runtime)
+                for account in runtime_accounts:
+                    discovered[account.account_id] = account
+
+            safe_snapshot = [
+                {
+                    "account_id": account.account_id,
+                    "account_name": account.account_name,
+                    "account_type": account.account_type,
+                    "currency": account.currency,
+                    "platform": account.platform,
+                    "source": account.source,
+                    "observed_at": account.observed_at.isoformat(),
+                }
+                for account in sorted(
+                    discovered.values(),
+                    key=lambda item: item.account_id,
+                )
+            ]
+
+            if safe_snapshot != configuration.get("discovered_accounts"):
+                configuration["discovered_accounts"] = safe_snapshot
+                connection.configuration = configuration
+                connection.updated_at = now
+                self.persistence.update(connection)
+
+            discovery_state = (
+                "DISCOVERED" if discovered else "EMPTY"
+            )
+
+            results.append(
+                ConnectionAccountDiscovery(
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                    provider=str(connection.provider),
+                    engine=str(connection.engine),
+                    environment=str(connection.environment.value),
+                    verified=bool(connection.verified),
+                    connected=bool(connection.connected),
+                    accounts=list(
+                        sorted(
+                            discovered.values(),
+                            key=lambda item: item.account_id,
+                        )
+                    ),
+                    discovery_state=discovery_state,
+                )
+            )
+
+        return results
 
     # --------------------------------------------------------
     # Connection Detail
@@ -1429,6 +2060,8 @@ class ProviderConnectionsService:
                 f"Provider connection not found: {connection_id}"
             )
 
+        bridge_configuration = connection.configuration.get("bridge", {}) or {}
+
         return {
             "id": connection.id,
             "workspace_id": connection.workspace_id,
@@ -1440,6 +2073,18 @@ class ProviderConnectionsService:
             "health": connection.health.value,
             "verified": connection.verified,
             "connected": connection.connected,
+            "bridge_required": bool(
+                bridge_configuration.get("mode") in {
+                    DesktopConnectionMode.LOCAL_BRIDGE.value,
+                    DesktopConnectionMode.PAIRING_AGENT.value,
+                }
+            ),
+            "bridge_mode": bridge_configuration.get("mode"),
+            "bridge_name": bridge_configuration.get("name"),
+            "bridge_version": bridge_configuration.get("version"),
+            "bridge_pairing_state": bridge_configuration.get(
+                "pairing_state", BridgePairingState.NOT_APPLICABLE.value
+            ),
             "created_at": (
                 connection.created_at.isoformat()
                 if connection.created_at
@@ -1477,78 +2122,31 @@ class ProviderConnectionsService:
         workspace_id: int,
         connection_id: str,
     ) -> DesktopConnectionVerificationResponse:
-        """
-        Execute canonical Desktop Provider Connection verification.
+        """Execute canonical Desktop verification for one persisted connection."""
 
-        Verification is delegated to the Desktop Trading Engine.
-        This application service only:
-
-        • resolves the persisted connection
-        • validates workspace ownership
-        • hydrates the runtime provider
-        • invokes Desktop verification
-        • persists the resulting verified state
-        """
-
-        #
-        # Restore only the requested Provider Connection.
-        #
-        # Verification is scoped to one connection and must never
-        # establish unrelated workspace providers.
-        #
         runtime = self._load_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
             connect=True,
         )
 
-        #
-        # Resolve the runtime connection.
-        #
         runtime = next(
             (
-                runtime_connection
-                for runtime_connection
-                in self.registry.runtimes()
-                if (
-                    runtime_connection.id == connection_id
-                    and runtime_connection.connection.workspace_id
-                    == workspace_id
-                )
+                item
+                for item in self.registry.runtimes()
+                if item.id == connection_id
+                and item.connection.workspace_id == workspace_id
             ),
             None,
         )
-
         if runtime is None:
-            raise KeyError(
-                f"Provider connection not found: {connection_id}"
-            )
+            raise KeyError(f"Provider connection not found: {connection_id}")
 
         connection = runtime.connection
-
-        #
-        # Desktop verification currently applies only to
-        # Desktop Trading Engine connections.
-        #
         if connection.engine != "desktop_trading_engine":
-            raise ValueError(
-                "Provider connection does not belong to "
-                "the Desktop Trading Engine."
-            )
+            raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
 
-        #
-        # Read the persisted provider configuration.
-        #
-        credentials = (
-            connection.configuration.get(
-                "credentials",
-                {},
-            )
-        )
-
-        #
-        # Resolve the configured account identity.
-        #
+        credentials = connection.configuration.get("credentials", {}) or {}
         expected_account_id = (
             credentials.get("account_id")
             or credentials.get("account")
@@ -1556,52 +2154,69 @@ class ProviderConnectionsService:
             or credentials.get("account_number")
             or credentials.get("user")
         )
-
         if expected_account_id is not None:
-            expected_account_id = str(
-                expected_account_id
-            )
+            expected_account_id = str(expected_account_id)
 
-        #
-        # Resolve the configured server identity.
-        #
-        expected_server = (
-            credentials.get("server")
-            or credentials.get("broker_server")
-        )
+        expected_server = credentials.get("server") or credentials.get("broker_server")
 
-        #
-        # Execute the canonical Desktop Verification Engine.
-        #
         result = runtime.provider.verify(
             expected_provider=connection.provider,
             expected_account_id=expected_account_id,
             expected_server=expected_server,
         )
 
-        #
-        # Verification is authoritative for the connection's
-        # verification state.
-        #
         connection.verified = result.verified
+        if result.snapshot is not None:
+            connection.connected = bool(result.snapshot.connected)
 
-        #
-        # Reflect the observed connectivity state.
-        #
-        connection.connected = (
-            result.snapshot.connected
-            if result.snapshot is not None
-            else connection.connected
-        )
+            # Persist only the provider-native account identity observed during
+            # successful verification when the canonical connection does not
+            # already carry an explicit account identity.  This does not change
+            # the verification gate; the provider-native snapshot has already
+            # passed the configured account/server checks above.  Persisting the
+            # observed identity lets downstream projections such as Provider
+            # Reporting bind to the same canonical account without inventing a
+            # second account source.
+            observed_account_id = getattr(
+                result.snapshot,
+                "account_id",
+                None,
+            )
+            if result.verified and observed_account_id not in (None, ""):
+                configuration = dict(connection.configuration or {})
+                credentials = dict(configuration.get("credentials") or {})
+                existing_account_id = (
+                    credentials.get("account_id")
+                    or credentials.get("account")
+                    or credentials.get("login")
+                    or credentials.get("account_number")
+                    or credentials.get("user")
+                )
+                if existing_account_id in (None, ""):
+                    credentials["account_id"] = str(observed_account_id)
+                    configuration["credentials"] = credentials
+                    connection.configuration = configuration
 
-        #
-        # Persist the updated verification state.
-        #
+        bridge = connection.configuration.get("bridge")
+        if isinstance(bridge, dict) and bridge.get("pairing_supported"):
+            bridge["pairing_state"] = (
+                BridgePairingState.PAIRED.value
+                if result.verified
+                else BridgePairingState.PENDING.value
+            )
+
+        if result.verified:
+            connection.status = ConnectionStatus.CONNECTED
+            connection.health = ConnectionHealth.HEALTHY
+        elif connection.connected:
+            connection.status = ConnectionStatus.CONNECTING
+            connection.health = ConnectionHealth.WARNING
+        else:
+            connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
+            connection.health = ConnectionHealth.UNKNOWN
+
         connection.updated_at = datetime.utcnow()
-
-        self.persistence.update(
-            connection,
-        )
+        self.persistence.update(connection)
 
         return DesktopConnectionVerificationResponse(
             provider=result.provider,
@@ -1617,11 +2232,7 @@ class ProviderConnectionsService:
                 for check in result.checks
             ],
             error=result.error,
-            snapshot=(
-                result.to_dict().get("snapshot")
-                if result.snapshot is not None
-                else None
-            ),
+            snapshot=result.to_dict().get("snapshot") if result.snapshot is not None else None,
         )
 
     def _gateway_connection_state(
@@ -1901,17 +2512,28 @@ class ProviderConnectionsService:
             self.gateway_raw_evidence_adapter.adapt(
                 package,
                 workspace_id=connection.workspace_id,
+                provider_source_context_id=connection.configuration.get("provider_source_context_id"),
             )
         )
 
-        # Backfill provider-native references on both newly created and
-        # previously persisted Gateway records before the UEA deduplicator can
-        # legitimately skip already-known fingerprints.
-        provider_reference_repair = (
-            self._repair_gateway_provider_references(
-                raw_evidence,
-            )
-        )
+        # Provider-native references are expected to arrive with RawEvidence
+        # and be persisted by the canonical UEA path. Do not traverse the
+        # durable V2 registry here before synchronization: that creates an
+        # N+1 database lookup/update path on every Gateway synchronization and
+        # can turn an otherwise valid acquisition into a hard database failure.
+        #
+        # Historical provider-reference repair remains available through the
+        # dedicated repair helper, but it is intentionally not part of the
+        # hot synchronization path.
+        provider_reference_repair = {
+            "repaired": 0,
+            "skipped": len(raw_evidence),
+            "deferred": True,
+            "reason": (
+                "historical provider-reference repair is not part "
+                "of hot synchronization"
+            ),
+        }
 
         uea_result = (
             self.gateway_uea.synchronize_batch(
@@ -2398,6 +3020,128 @@ class ProviderConnectionsService:
 
         )
 
+    @staticmethod
+    def _gateway_provider_descriptor(adapter: Any) -> Any:
+        """
+        Resolve the ProviderDescriptor exposed by a Gateway adapter.
+
+        Gateway Engine adapters currently expose this descriptor through either
+        ``adapter.descriptor`` or ``adapter.provider``. This application-service
+        compatibility boundary keeps provider-specific differences out of the
+        persistence/runtime hydration paths.
+        """
+        descriptor = getattr(adapter, "descriptor", None)
+        if descriptor is not None:
+            return descriptor
+
+        descriptor = getattr(adapter, "provider", None)
+        if descriptor is not None:
+            return descriptor
+
+        raise AttributeError(
+            f"Gateway adapter '{adapter.__class__.__name__}' does not expose "
+            "a ProviderDescriptor via 'descriptor' or 'provider'."
+        )
+
+    def _build_financial_provider(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        environment: str,
+        credentials: dict[str, Any],
+        connect: bool = False,
+    ):
+        """
+        Compose one connection-scoped Financial provider.
+
+        The current implemented provider boundary is SWIFT. The persisted
+        ProviderConnection must explicitly supply the provider-issued
+        endpoint and OAuth credentials. No synthetic demo/sandbox endpoint
+        is inferred here.
+        """
+
+        provider_key = provider.strip().lower()
+
+        if provider_key not in {
+            "swift",
+            "swift api",
+        }:
+            raise ValueError(
+                f"Unsupported financial provider '{provider}'."
+            )
+
+        values = dict(credentials or {})
+
+        def required(name: str) -> str:
+            value = values.get(name)
+            if value is None or not str(value).strip():
+                raise ValueError(
+                    f"Financial provider credential '{name}' is required."
+                )
+            return str(value).strip()
+
+        token_url = required("token_url")
+        client_id = required("client_id")
+        client_secret = required("client_secret")
+        api_base_url = required("api_base_url")
+
+        timeout_value = values.get("timeout", 30)
+        try:
+            timeout = max(1, int(timeout_value))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "Financial provider timeout must be an integer."
+            ) from exc
+
+        configuration = SwiftConfiguration(
+            token_url=token_url,
+            client_id=client_id,
+            client_secret=client_secret,
+            api_base_url=api_base_url,
+            timeout=timeout,
+            # Replay is intentionally never enabled through a persisted
+            # production ProviderConnection.
+            replay_enabled=False,
+        )
+
+        connector = ProviderConnectionFinancialConnector(
+            provider_name=provider_key,
+            endpoint=api_base_url,
+            timeout_seconds=timeout,
+            metadata={
+                "workspace_id": str(workspace_id),
+                "environment": str(environment),
+                "engine": "financial_engine",
+                "provider_connection": "true",
+            },
+        )
+
+        adapter = SwiftAdapter(
+            connector=connector,
+            configuration=configuration,
+        )
+
+        connector.set_authenticator(
+            adapter.authentication.authenticate,
+        )
+
+        financial_provider = AdapterBackedFinancialProvider(
+            descriptor=adapter.descriptor(),
+            capability=adapter.capability(),
+            adapter=adapter,
+            connector=connector,
+            connection_id=None,
+            workspace_id=workspace_id,
+            environment=environment,
+        )
+
+        if connect:
+            financial_provider.connect()
+            financial_provider.authenticate()
+
+        return financial_provider
+
     def _hydrate_runtime_connection(
         self,
         connection: ProviderConnection,
@@ -2418,6 +3162,23 @@ class ProviderConnectionsService:
                 {},
             )
         )
+
+        provider_key = str(connection.provider).strip().lower()
+
+        if provider_key in {"metatrader 4", "mt4"} and credentials.get("pairing_token"):
+            register_mt4_pairing(
+                pairing_token=str(credentials["pairing_token"]),
+                connection_id=connection.id,
+                workspace_id=connection.workspace_id,
+                environment=connection.environment.value,
+            )
+        elif provider_key == "motivewave" and credentials.get("pairing_token"):
+            register_motivewave_pairing(
+                pairing_token=str(credentials["pairing_token"]),
+                connection_id=connection.id,
+                workspace_id=connection.workspace_id,
+                environment=connection.environment.value,
+            )
 
         if connection.engine == (
             "desktop_trading_engine"
@@ -2489,7 +3250,9 @@ class ProviderConnectionsService:
             )
 
             gateway_provider = BaseGatewayProvider(
-                connector.adapter.descriptor,
+                self._gateway_provider_descriptor(
+                    connector.adapter
+                ),
                 connector,
             )
 
@@ -2501,6 +3264,27 @@ class ProviderConnectionsService:
             return RuntimeConnection(
                 connection=connection,
                 provider=gateway_provider,
+            )
+
+        if connection.engine == (
+            "financial_engine"
+        ):
+
+            financial_provider = (
+                self._build_financial_provider(
+                    workspace_id=connection.workspace_id,
+                    provider=connection.provider,
+                    environment=connection.environment.value,
+                    credentials=credentials,
+                    connect=connect,
+                )
+            )
+
+            financial_provider.connection_id = connection.id
+
+            return RuntimeConnection(
+                connection=connection,
+                provider=financial_provider,
             )
 
         raise ValueError(
@@ -2518,15 +3302,59 @@ class ProviderConnectionsService:
         """
         Resolve the canonical Gateway provider adapter.
 
-        Provider-specific construction remains inside the Gateway
-        application-service boundary. The adapter itself owns all
-        provider-native I/O.
-        """
+        Provider-specific construction remains inside the Provider Connections
+        application-service boundary. The adapter owns provider-native I/O.
 
-        provider_key = (
-            provider.strip().lower()
+        Credential precedence:
+            1. Provider Connection credentials submitted by the user.
+            2. Provider-specific backend environment variables.
+
+        No provider secret is logged or included in the returned runtime
+        diagnostics.
+        """
+        provider_key = provider.strip().lower()
+        credentials = dict(credentials or {})
+
+        def _first_credential(
+            *names: str,
+            env_names: tuple[str, ...] = (),
+        ):
+            for name in names:
+                value = credentials.get(name)
+                if value is not None and str(value).strip():
+                    return value
+
+            for env_name in env_names:
+                value = os.getenv(env_name)
+                if value is not None and str(value).strip():
+                    return value
+
+            return None
+
+        def _csv_list(value):
+            if value is None:
+                return None
+
+            if isinstance(value, (list, tuple)):
+                values = value
+            else:
+                values = str(value).split(",")
+
+            normalized = [
+                str(item).strip().upper()
+                for item in values
+                if str(item).strip()
+            ]
+
+            return normalized or None
+
+        normalized_environment = (
+            str(environment or "live").strip().lower()
         )
 
+        # ------------------------------------------------------------------
+        # Interactive Brokers Gateway
+        # ------------------------------------------------------------------
         if provider_key in {
             "interactive_brokers",
             "interactive brokers",
@@ -2534,7 +3362,6 @@ class ProviderConnectionsService:
             "ibkr gateway",
             "ibkr_gateway",
         }:
-
             host = (
                 credentials.get("host")
                 or os.getenv(
@@ -2567,12 +3394,566 @@ class ProviderConnectionsService:
                 host=host,
                 port=port,
                 client_id=client_id,
-                environment=environment,
+            )
+
+        # ------------------------------------------------------------------
+        # Binance Spot
+        # ------------------------------------------------------------------
+        if provider_key in {
+            "binance",
+            "binance spot",
+        }:
+            api_key = _first_credential(
+                "api_key",
+                "binance_api_key",
+                env_names=("BINANCE_API_KEY",),
+            )
+            api_secret = _first_credential(
+                "api_secret",
+                "binance_api_secret",
+                env_names=("BINANCE_API_SECRET",),
+            )
+
+            if not api_key:
+                raise RuntimeError(
+                    "Binance API key is not configured. "
+                    "Enter it in the Binance Gateway form or set "
+                    "BINANCE_API_KEY on the backend."
+                )
+
+            if not api_secret:
+                raise RuntimeError(
+                    "Binance API secret is not configured. "
+                    "Enter it in the Binance Gateway form or set "
+                    "BINANCE_API_SECRET on the backend."
+                )
+
+            base_url = _first_credential(
+                "base_url",
+                "binance_base_url",
+                env_names=("BINANCE_BASE_URL",),
+            )
+
+            recv_window = int(
+                _first_credential(
+                    "recv_window",
+                    env_names=("BINANCE_RECV_WINDOW",),
+                )
+                or 10000
+            )
+
+            timeout_seconds = int(
+                _first_credential(
+                    "timeout_seconds",
+                    env_names=("BINANCE_TIMEOUT_SECONDS",),
+                )
+                or 10
+            )
+
+            history_symbols = _csv_list(
+                _first_credential(
+                    "history_symbols",
+                    env_names=("BINANCE_HISTORY_SYMBOLS",),
+                )
+            )
+
+            market_symbols = _csv_list(
+                _first_credential(
+                    "market_symbols",
+                    env_names=("BINANCE_MARKET_SYMBOLS",),
+                )
+            )
+
+            return BinanceAdapter(
+                BinanceConfiguration(
+                    api_key=str(api_key),
+                    api_secret=str(api_secret),
+                    environment=normalized_environment,
+                    base_url=(
+                        str(base_url).strip().rstrip("/")
+                        if base_url
+                        else None
+                    ),
+                    ttl_base_url=(
+                        os.getenv("TTL_BASE_URL")
+                        or os.getenv("NEXT_PUBLIC_APP_URL")
+                    ),
+                    public_base_url=(
+                        _first_credential(
+                            "public_base_url",
+                            env_names=("BINANCE_PUBLIC_BASE_URL",),
+                        )
+                    ),
+                    recv_window=recv_window,
+                    timeout_seconds=timeout_seconds,
+                    history_symbols=history_symbols,
+                    market_symbols=market_symbols,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # TradeStation
+        # ------------------------------------------------------------------
+        if provider_key in {
+            "tradestation",
+            "trade station",
+            "trade_station",
+        }:
+            client_id = _first_credential(
+                "client_id",
+                "tradestation_client_id",
+                env_names=("TRADESTATION_CLIENT_ID",),
+            )
+            client_secret = _first_credential(
+                "client_secret",
+                "tradestation_client_secret",
+                env_names=("TRADESTATION_CLIENT_SECRET",),
+            )
+            refresh_token = _first_credential(
+                "refresh_token",
+                "tradestation_refresh_token",
+                env_names=("TRADESTATION_REFRESH_TOKEN",),
+            )
+
+            if not client_id:
+                raise RuntimeError(
+                    "TradeStation client ID is not configured."
+                )
+
+            if not client_secret:
+                raise RuntimeError(
+                    "TradeStation client secret is not configured."
+                )
+
+            if not refresh_token:
+                raise RuntimeError(
+                    "TradeStation refresh token is not configured."
+                )
+
+            requested_api_base = _first_credential(
+                "api_base",
+                "tradestation_api_base",
+                env_names=("TRADESTATION_API_BASE",),
+            )
+
+            is_demo = normalized_environment in {
+                "demo",
+                "paper",
+                "sandbox",
+            }
+
+            if requested_api_base:
+                candidate_api_base = (
+                    str(requested_api_base)
+                    .strip()
+                    .rstrip("/")
+                )
+                # The TradeStation form defaults API Base to the live URL.
+                # When the operator selects Demo/Paper/Sandbox, protect the
+                # connection path from accidentally using live infrastructure
+                # merely because the UI supplied its live default.
+                if is_demo and candidate_api_base == TRADESTATION_LIVE_API:
+                    api_base = TRADESTATION_SIM_API
+                else:
+                    api_base = candidate_api_base
+            elif is_demo:
+                api_base = TRADESTATION_SIM_API
+            else:
+                api_base = TRADESTATION_LIVE_API
+
+            token_url = _first_credential(
+                "token_url",
+                "tradestation_token_url",
+                env_names=("TRADESTATION_TOKEN_URL",),
+            ) or TRADESTATION_TOKEN_URL
+
+            timeout_raw = _first_credential(
+                "timeout_seconds",
+                "tradestation_timeout_seconds",
+                env_names=("TRADESTATION_TIMEOUT_SECONDS",),
+            )
+            try:
+                timeout_seconds = int(
+                    timeout_raw
+                    if timeout_raw is not None
+                    else DEFAULT_TIMEOUT_SECONDS
+                )
+            except (TypeError, ValueError):
+                timeout_seconds = DEFAULT_TIMEOUT_SECONDS
+            timeout_seconds = max(5, min(timeout_seconds, 120))
+
+            history_raw = _first_credential(
+                "historical_days",
+                "history_days",
+                "tradestation_historical_days",
+                env_names=("TRADESTATION_HISTORICAL_DAYS",),
+            )
+            try:
+                historical_days = int(
+                    history_raw
+                    if history_raw is not None
+                    else DEFAULT_HISTORICAL_DAYS
+                )
+            except (TypeError, ValueError):
+                historical_days = DEFAULT_HISTORICAL_DAYS
+            historical_days = max(1, min(historical_days, DEFAULT_HISTORICAL_DAYS))
+
+            market_symbols = _csv_list(
+                _first_credential(
+                    "market_symbols",
+                    "tradestation_market_symbols",
+                    env_names=("TRADESTATION_MARKET_SYMBOLS",),
+                )
+            ) or []
+
+            return TradeStationAdapter(
+                TradeStationConfiguration(
+                    client_id=str(client_id),
+                    client_secret=str(client_secret),
+                    refresh_token=str(refresh_token),
+                    api_base=api_base,
+                    environment=normalized_environment,
+                    token_url=str(token_url).strip(),
+                    timeout_seconds=timeout_seconds,
+                    historical_days=historical_days,
+                    market_symbols=market_symbols,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Bybit V5
+        # ------------------------------------------------------------------
+        if provider_key in {
+            "bybit",
+            "bybit v5",
+        }:
+            api_key = _first_credential(
+                "api_key",
+                "bybit_api_key",
+                env_names=("BYBIT_API_KEY",),
+            )
+            api_secret = _first_credential(
+                "api_secret",
+                "bybit_api_secret",
+                env_names=("BYBIT_API_SECRET",),
+            )
+
+            if not api_key:
+                raise RuntimeError(
+                    "Bybit API key is not configured."
+                )
+
+            if not api_secret:
+                raise RuntimeError(
+                    "Bybit API secret is not configured."
+                )
+
+            requested_base_url = _first_credential(
+                "base_url",
+                "bybit_base_url",
+                env_names=("BYBIT_BASE_URL",),
+            )
+            requested_websocket_url = _first_credential(
+                "websocket_url",
+                "bybit_websocket_url",
+                env_names=("BYBIT_WEBSOCKET_URL",),
+            )
+
+            # Bybit distinguishes Mainnet, Testnet and Mainnet Demo.
+            # A Demo API key must be sent to api-demo.bybit.com; it must not
+            # silently be routed to api-testnet.bybit.com. Conversely, an
+            # explicit Testnet URL supplied by the user remains authoritative.
+            if requested_base_url:
+                base_url = (
+                    str(requested_base_url)
+                    .strip()
+                    .rstrip("/")
+                )
+            elif normalized_environment in {
+                "demo",
+                "paper",
+                "sandbox",
+            }:
+                base_url = "https://api-demo.bybit.com"
+            elif normalized_environment == "testnet":
+                base_url = "https://api-testnet.bybit.com"
+            else:
+                base_url = "https://api.bybit.com"
+
+            base_host = base_url.lower()
+            if "api-demo.bybit.com" in base_host:
+                provider_environment = "demo"
+            elif "api-testnet.bybit.com" in base_host:
+                provider_environment = "testnet"
+            else:
+                provider_environment = "mainnet"
+
+            if requested_websocket_url:
+                websocket_url = (
+                    str(requested_websocket_url)
+                    .strip()
+                    .rstrip("/")
+                )
+            elif provider_environment == "demo":
+                websocket_url = (
+                    "wss://stream-demo.bybit.com/v5/private"
+                )
+            elif provider_environment == "testnet":
+                websocket_url = (
+                    "wss://stream-testnet.bybit.com/v5/private"
+                )
+            else:
+                websocket_url = (
+                    "wss://stream.bybit.com/v5/private"
+                )
+
+            recv_window = int(
+                _first_credential(
+                    "recv_window",
+                    "bybit_recv_window",
+                    env_names=("BYBIT_RECV_WINDOW",),
+                )
+                or 5000
+            )
+            timeout_seconds = int(
+                _first_credential(
+                    "timeout_seconds",
+                    "bybit_timeout_seconds",
+                    env_names=("BYBIT_TIMEOUT_SECONDS",),
+                )
+                or 30
+            )
+            history_days = int(
+                _first_credential(
+                    "history_days",
+                    "bybit_history_days",
+                    env_names=("BYBIT_HISTORY_DAYS",),
+                )
+                or 7
+            )
+            categories = _csv_list(
+                _first_credential(
+                    "categories",
+                    "bybit_categories",
+                    env_names=("BYBIT_CATEGORIES",),
+                )
+            ) or ["linear", "spot"]
+            market_symbols = _csv_list(
+                _first_credential(
+                    "market_symbols",
+                    "bybit_market_symbols",
+                    env_names=("BYBIT_MARKET_SYMBOLS",),
+                )
+            ) or []
+            linear_settle_coins = _csv_list(
+                _first_credential(
+                    "linear_settle_coins",
+                    "bybit_linear_settle_coins",
+                    env_names=("BYBIT_LINEAR_SETTLE_COINS",),
+                )
+            ) or ["USDT", "USDC"]
+
+            return BybitAdapter(
+                BybitConfiguration(
+                    api_key=str(api_key),
+                    api_secret=str(api_secret),
+                    base_url=base_url,
+                    websocket_url=websocket_url,
+                    environment=provider_environment,
+                    recv_window=max(1000, recv_window),
+                    timeout_seconds=max(5, timeout_seconds),
+                    history_days=max(1, min(7, history_days)),
+                    categories=categories,
+                    market_symbols=market_symbols,
+                    linear_settle_coins=linear_settle_coins,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Kraken Spot
+        # ------------------------------------------------------------------
+        if provider_key in {
+            "kraken",
+            "kraken spot",
+        }:
+            api_key = _first_credential(
+                "api_key",
+                "kraken_api_key",
+                env_names=("KRAKEN_API_KEY",),
+            )
+            api_secret = _first_credential(
+                "api_secret",
+                "kraken_api_secret",
+                env_names=("KRAKEN_API_SECRET",),
+            )
+
+            if not api_key:
+                raise RuntimeError(
+                    "Kraken API key is not configured."
+                )
+
+            if not api_secret:
+                raise RuntimeError(
+                    "Kraken API secret is not configured."
+                )
+
+            requested_base_url = _first_credential(
+                "base_url",
+                "kraken_base_url",
+                env_names=("KRAKEN_BASE_URL",),
+            )
+
+            is_demo = normalized_environment in {
+                "demo",
+                "paper",
+                "sandbox",
+            }
+
+            # The current Kraken adapter has no separate demo endpoint.
+            # Do not silently connect a Demo-labelled connection to Kraken
+            # Live when no explicit endpoint was provided.
+            if is_demo and not requested_base_url:
+                raise RuntimeError(
+                    "Kraken Spot does not have a separate Demo endpoint "
+                    "in the current Gateway adapter. Select Live or provide "
+                    "an explicit Kraken base URL."
+                )
+
+            base_url = (
+                str(requested_base_url)
+                .strip()
+                .rstrip("/")
+                if requested_base_url
+                else "https://api.kraken.com"
+            )
+
+            timeout_raw = _first_credential(
+                "timeout_seconds",
+                "kraken_timeout_seconds",
+                env_names=("KRAKEN_TIMEOUT_SECONDS",),
+            )
+            try:
+                timeout_seconds = int(
+                    timeout_raw if timeout_raw is not None else 30
+                )
+            except (TypeError, ValueError):
+                timeout_seconds = 30
+            timeout_seconds = max(5, min(timeout_seconds, 120))
+
+            history_raw = _first_credential(
+                "historical_days",
+                "history_days",
+                "kraken_historical_days",
+                env_names=("KRAKEN_HISTORICAL_DAYS",),
+            )
+            try:
+                historical_days = int(
+                    history_raw if history_raw is not None else 7
+                )
+            except (TypeError, ValueError):
+                historical_days = 7
+            historical_days = max(1, min(historical_days, 30))
+
+            max_pages_raw = _first_credential(
+                "max_history_pages",
+                "kraken_max_history_pages",
+                env_names=("KRAKEN_MAX_HISTORY_PAGES",),
+            )
+            try:
+                max_history_pages = int(
+                    max_pages_raw if max_pages_raw is not None else 20
+                )
+            except (TypeError, ValueError):
+                max_history_pages = 20
+            max_history_pages = max(1, min(max_history_pages, 100))
+
+            market_symbols = _csv_list(
+                _first_credential(
+                    "market_symbols",
+                    "kraken_market_symbols",
+                    env_names=("KRAKEN_MARKET_SYMBOLS",),
+                )
+            ) or ["XBT/USD", "ETH/USD"]
+
+            request_ws_raw = _first_credential(
+                "request_websocket_token",
+                "kraken_request_websocket_token",
+                env_names=("KRAKEN_REQUEST_WEBSOCKET_TOKEN",),
+            )
+            request_ws = str(request_ws_raw or "").strip().lower() in {
+                "1", "true", "yes", "on"
+            }
+
+            return KrakenAdapter(
+                KrakenConfiguration(
+                    api_key=str(api_key),
+                    api_secret=str(api_secret),
+                    base_url=base_url,
+                    public_ws=(
+                        _first_credential(
+                            "public_ws",
+                            "public_websocket_url",
+                            env_names=("KRAKEN_PUBLIC_WS",),
+                        )
+                        or "wss://ws.kraken.com"
+                    ),
+                    private_ws=(
+                        _first_credential(
+                            "private_ws",
+                            "private_websocket_url",
+                            env_names=("KRAKEN_PRIVATE_WS",),
+                        )
+                        or "wss://ws-auth.kraken.com"
+                    ),
+                    environment=normalized_environment,
+                    timeout_seconds=timeout_seconds,
+                    historical_days=historical_days,
+                    max_history_pages=max_history_pages,
+                    market_symbols=market_symbols,
+                    request_websocket_token=request_ws,
+                )
             )
 
         raise ValueError(
             f"Unsupported Gateway provider '{provider}'."
         )
+
+    @staticmethod
+    def _persist_gateway_runtime_credentials(
+        connection: ProviderConnection,
+        provider: Any,
+        persistence: BaseConnectionPersistence,
+    ) -> None:
+        """Persist provider-issued runtime credential rotations safely.
+
+        TradeStation refresh tokens can rotate. The provider adapter owns the
+        OAuth exchange; the application service owns durable ProviderConnection
+        configuration. This bridge persists only the rotated refresh token and
+        never exposes it in diagnostics or responses.
+        """
+        if connection.provider.strip().lower() not in {
+            "tradestation",
+            "trade station",
+            "trade_station",
+        }:
+            return
+
+        connector = getattr(provider, "connector", None)
+        adapter = getattr(connector, "adapter", None) or provider
+        rotated_token = getattr(adapter, "refresh_token", None)
+        if rotated_token in (None, ""):
+            return
+
+        configuration = dict(connection.configuration or {})
+        credentials = dict(configuration.get("credentials") or {})
+        if credentials.get("refresh_token") == rotated_token:
+            return
+
+        credentials["refresh_token"] = str(rotated_token)
+        configuration["credentials"] = credentials
+        connection.configuration = configuration
+        connection.updated_at = datetime.utcnow()
+        persistence.update(connection)
 
     def _resolve_desktop_adapter(
         self,
@@ -3057,6 +4438,33 @@ class ProviderConnectionsService:
 
         self._ensure_desktop_engine_running()
 
+        provider_key = provider.strip().lower()
+
+        if provider_key in {"metatrader 4", "mt4"}:
+            return self._desktop_response(
+                success=False,
+                message=(
+                    "MT4 uses bridge pairing rather than pre-create authentication. "
+                    "Create the MT4 connection first, copy its pairing token into "
+                    "TTLBridge.mq4, then test or synchronize the paired connection."
+                ),
+                connection=self._connection_overview(
+                    workspace_id=workspace_id,
+                    provider=provider,
+                    connection_name=connection_name,
+                    environment=environment,
+                    synchronization_profile=synchronization_profile,
+                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
+                ),
+                discovery=self._provider_discovery(
+                    provider=provider,
+                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
+                ),
+                synchronization=self._synchronization_overview(
+                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
+                ),
+            )
+
         #
         # Resolve supported evidence.
         #
@@ -3148,7 +4556,7 @@ class ProviderConnectionsService:
                 ->
             GatewayConnector
                 ->
-            IBKRGatewayAdapter
+            Provider Gateway Adapter
                 ->
             GatewaySynchronizer
                 ->
@@ -3191,25 +4599,27 @@ class ProviderConnectionsService:
             ]
         )
 
-        connector = (
-            self._build_gateway_connector(
-                workspace_id=workspace_id,
-                provider=provider,
-                environment=environment,
-                synchronization_profile=(
-                    synchronization_profile
-                    or "institutional"
-                ),
-                evidence_categories=(
-                    supported_evidence
-                ),
-                credentials=dict(credentials),
-            )
-        )
-
-        adapter = connector.adapter
+        connector = None
+        adapter = None
 
         try:
+            connector = (
+                self._build_gateway_connector(
+                    workspace_id=workspace_id,
+                    provider=provider,
+                    environment=environment,
+                    synchronization_profile=(
+                        synchronization_profile
+                        or "institutional"
+                    ),
+                    evidence_categories=(
+                        supported_evidence
+                    ),
+                    credentials=dict(credentials),
+                )
+            )
+
+            adapter = connector.adapter
             connector.initialize()
 
             connector.connect()
@@ -3231,23 +4641,46 @@ class ProviderConnectionsService:
                 and validation.valid
             )
 
-            managed_accounts = []
-
-            session = getattr(
-                adapter,
-                "session",
-                None,
+            managed_accounts = list(
+                getattr(
+                    adapter,
+                    "managed_accounts",
+                    [],
+                )
+                or []
             )
 
-            if session is not None:
-                managed_accounts = list(
-                    getattr(
-                        session,
-                        "managed_accounts",
-                        [],
-                    )
-                    or []
+            # Preserve compatibility with providers whose managed account
+            # identity is exposed through a session object.
+            if not managed_accounts:
+                session = getattr(
+                    adapter,
+                    "session",
+                    None,
                 )
+                if session is not None:
+                    managed_accounts = list(
+                        getattr(
+                            session,
+                            "managed_accounts",
+                            [],
+                        )
+                        or []
+                    )
+
+            if not managed_accounts:
+                managed_accounts = [
+                    str(
+                        account.get("account_id")
+                        or account.get("AccountID")
+                    )
+                    for account in (
+                        getattr(adapter, "accounts", [])
+                        or []
+                    )
+                    if account.get("account_id")
+                    or account.get("AccountID")
+                ]
 
             synchronization_statistics = (
                 getattr(
@@ -3389,10 +4822,6 @@ class ProviderConnectionsService:
                             )
                             else {}
                         ),
-                        "provider_reference_repair":
-                            provider_reference_repair,
-                        "registry_errors":
-                            registry_errors,
                     },
                 },
 
@@ -3469,10 +4898,92 @@ class ProviderConnectionsService:
                 },
             }
 
+        except Exception as exc:
+            safe_message = str(exc).strip() or "Unknown Gateway connection test error."
+            error_payload = {
+                "type": type(exc).__name__,
+                "message": safe_message[:1000],
+            }
+            return {
+                "success": False,
+                "message": (
+                    f"Gateway provider connection test failed: "
+                    f"{safe_message[:1000]}"
+                ),
+                "connection": {
+                    "workspace_id": workspace_id,
+                    "provider": provider,
+                    "connection_name": connection_name,
+                    "environment": environment,
+                    "synchronization_profile": synchronization_profile,
+                    "connection_status": (
+                        "connected"
+                        if adapter is not None
+                        and bool(getattr(adapter, "is_connected", False))
+                        else "disconnected"
+                    ),
+                },
+                "discovery": {
+                    "provider": provider.lower(),
+                    "provider_registered": False,
+                    "provider_version": getattr(
+                        adapter,
+                        "provider_version",
+                        None,
+                    ) if adapter is not None else None,
+                    "connected": bool(
+                        adapter is not None
+                        and getattr(adapter, "is_connected", False)
+                    ),
+                    "healthy": False,
+                    "account_ids": [],
+                    "account_count": 0,
+                    "evidence_categories": supported_evidence,
+                    "evidence_counts": {},
+                    "synchronization_id": None,
+                    "metadata": {},
+                },
+                "synchronization": {
+                    "successful": False,
+                    "synchronization_id": None,
+                    "evidence_count": 0,
+                    "evidence_counts": {},
+                    "validation_errors": [],
+                    "translation_errors": [],
+                    "warnings": [],
+                    "error": error_payload,
+                    "statistics": None,
+                },
+                "runtime": {
+                    "state": getattr(
+                        getattr(adapter, "state", None),
+                        "value",
+                        getattr(adapter, "state", "unknown")
+                        if adapter is not None
+                        else "uninitialized",
+                    ),
+                    "health": "unhealthy",
+                    "adapter": (
+                        adapter.__class__.__name__
+                        if adapter is not None
+                        else None
+                    ),
+                    "connector": (
+                        connector.__class__.__name__
+                        if connector is not None
+                        else None
+                    ),
+                },
+                "error": error_payload,
+            }
+
         finally:
-            try:
-                connector.disconnect()
-            except Exception:
+            if connector is not None:
+                try:
+                    connector.disconnect()
+                except Exception:
+                    pass
+            elif adapter is not None:
                 try:
                     adapter.disconnect()
                 except Exception:
@@ -3604,11 +5115,11 @@ class ProviderConnectionsService:
                     ),
             },
 
-            status=ConnectionStatus.CONNECTED,
+            status=(ConnectionStatus.WAITING_FOR_BRIDGE if mt4_waiting else ConnectionStatus.CONNECTED),
 
-            health=ConnectionHealth.HEALTHY,
+            health=(ConnectionHealth.UNKNOWN if mt4_waiting else ConnectionHealth.HEALTHY),
 
-            connected=True,
+            connected=(False if mt4_waiting else True),
 
             verified=False,
         )
@@ -3627,13 +5138,27 @@ class ProviderConnectionsService:
         )
 
         gateway_provider = BaseGatewayProvider(
-            connector.adapter.descriptor,
+            self._gateway_provider_descriptor(
+                connector.adapter
+            ),
             connector,
         )
 
         gateway_provider.initialize()
 
         gateway_provider.connect()
+
+        # TradeStation may rotate the refresh token during OAuth refresh.
+        # Capture the provider-issued token before the first durable save.
+        rotated_refresh_token = getattr(
+            getattr(connector, "adapter", None),
+            "refresh_token",
+            None,
+        )
+        if rotated_refresh_token:
+            normalized_credentials["refresh_token"] = str(
+                rotated_refresh_token
+            )
 
         runtime = RuntimeConnection(
             connection=runtime_connection,
@@ -3664,6 +5189,191 @@ class ProviderConnectionsService:
                 runtime_connection.created_at,
         }
 
+    def _synchronize_financial_batch(
+        self,
+        *,
+        connection: ProviderConnection,
+        batch: Any,
+    ) -> dict[str, Any]:
+        """
+        Route a canonical FinancialSynchronizationBatch through the single
+        broker-neutral evidence path.
+
+        Financial Engine acquisition/translation/validation ends at the
+        canonical financial batch. The Financial -> RawEvidence adapter then
+        hands the batch to the existing UEA lifecycle for deduplication,
+        provenance, canonicalization and publication.
+        """
+
+        raw_evidence = self.financial_raw_evidence_adapter.adapt_batch(
+            batch,
+            workspace_id=connection.workspace_id,
+            provider_source_context_id=connection.configuration.get("provider_source_context_id"),
+        )
+
+        uea_result = self.financial_uea.synchronize_batch(
+            raw_evidence,
+        )
+
+        registered = int(
+            getattr(
+                uea_result.metrics,
+                "registered",
+                0,
+            )
+        )
+        published = int(
+            getattr(
+                uea_result.metrics,
+                "published",
+                0,
+            )
+        )
+        failed = int(
+            getattr(
+                uea_result.metrics,
+                "failed",
+                0,
+            )
+        )
+        duplicates = int(
+            getattr(
+                uea_result.metrics,
+                "duplicates",
+                0,
+            )
+        )
+
+        registry_complete = (
+            registered + duplicates >= len(raw_evidence)
+            and failed == 0
+            and not getattr(uea_result, "errors", None)
+        )
+
+        return {
+            "raw_evidence_count": len(raw_evidence),
+            "uea_synchronization_id": getattr(
+                uea_result,
+                "synchronization_id",
+                None,
+            ),
+            "uea_status": getattr(
+                getattr(uea_result, "status", None),
+                "value",
+                getattr(uea_result, "status", None),
+            ),
+            "registered": registered,
+            "published": published,
+            "failed": failed,
+            "duplicates": duplicates,
+            "successful": registry_complete,
+            "errors": [
+                {
+                    "stage": error.stage,
+                    "error": error.error,
+                    "evidence_hash": error.evidence_hash,
+                    "provider_name": error.provider_name,
+                    "broker_account_id": error.broker_account_id,
+                }
+                for error in (
+                    getattr(uea_result, "errors", None) or []
+                )
+            ],
+        }
+
+    def create_financial_connection(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        connection_name: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+        credentials: dict[str, Any],
+    ) -> dict[str, Any]:
+        """
+        Create and persist a Financial Provider Connection.
+
+        Creation is allowed only after the provider authentication test
+        succeeds. The ProviderConnection stores the explicit provider-issued
+        endpoint/credential configuration required to reconstruct the runtime.
+
+        This method does not introduce a manual document/evidence upload path.
+        """
+
+        provider = provider.strip()
+        connection_name = " ".join(
+            connection_name.strip().split()
+        )
+
+        connection_environment = ConnectionEnvironment(
+            environment.lower()
+        )
+
+        # Build and authenticate the exact provider connection submitted for
+        # this workspace. No provider configuration is inferred.
+        financial_provider = self._build_financial_provider(
+            workspace_id=workspace_id,
+            provider=provider,
+            environment=environment,
+            credentials=credentials,
+            connect=True,
+        )
+
+        financial_provider.connector.connection.state = (
+            financial_provider.connector.connection.state
+        )
+
+        runtime_connection = ProviderConnection(
+            id=(
+                f"{workspace_id}:"
+                f"{provider}:"
+                f"{connection_name}"
+            ),
+            workspace_id=workspace_id,
+            connection_name=connection_name,
+            provider=provider,
+            engine="financial_engine",
+            environment=connection_environment,
+            configuration={
+                "credentials": dict(credentials),
+                "synchronization_profile": (
+                    synchronization_profile
+                ),
+                "evidence_categories": list(
+                    evidence_categories
+                ),
+            },
+            status=ConnectionStatus.CONNECTED,
+            health=ConnectionHealth.HEALTHY,
+            connected=financial_provider.connected(),
+            verified=financial_provider.authenticated(),
+        )
+
+        financial_provider.connection_id = runtime_connection.id
+
+        runtime = RuntimeConnection(
+            connection=runtime_connection,
+            provider=financial_provider,
+        )
+
+        self._register_connection(
+            runtime
+        )
+
+        return {
+            "id": runtime_connection.id,
+            "provider": runtime_connection.provider,
+            "connection_name": runtime_connection.connection_name,
+            "engine": runtime_connection.engine,
+            "environment": runtime_connection.environment.value,
+            "status": runtime_connection.status.value,
+            "health": runtime_connection.health.value,
+            "verified": runtime_connection.verified,
+            "created_at": runtime_connection.created_at,
+        }
+
     def create_desktop_connection(
         self,
         *,
@@ -3674,289 +5384,197 @@ class ProviderConnectionsService:
         synchronization_profile: str,
         evidence_categories: list[str],
         credentials: dict[str, Any],
-    ) -> DesktopConnectionResponse:
+    ) -> DesktopConnectionCreateResponse:
         """
-        Create a Desktop Provider Connection.
+        Create and persist a Desktop Provider Connection.
 
-        This method is the canonical application-service entry
-        point responsible for orchestrating provider connection
-        creation.
-
-        It intentionally does NOT:
-
-            • connect to providers
-            • synchronize providers
-            • acquire evidence
-            • verify evidence
-
-        Those responsibilities remain owned by the
-        Desktop Trading Engine.
+        Bridge-enabled providers are provisioned without attempting to
+        connect to an absent local terminal session. Direct providers retain
+        their existing create-time connection behavior.
         """
-
-        #
-        # Ensure Desktop Trading Engine availability.
-        #
 
         self._ensure_desktop_engine_running()
 
-        #
-        # Normalize desktop credentials.
-        #
         desktop_credentials = dict(credentials)
-
-        connection_name = " ".join(
-            connection_name.strip().split()
-        )
-
-        provider_key = provider.strip().lower()
-
+        connection_name = " ".join(connection_name.strip().split())
+        provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
 
-        #
-        # Sierra Chart provider-owned connection configuration.
-        #
-        # The frontend supplies only the native account context.
-        # TTL owns the DTC transport/runtime defaults and persists them
-        # with the ProviderConnection so synchronization does not depend
-        # on the local shell/process environment.
-        #
-        if provider_key in {
-            "sierra chart",
-            "sierrachart",
-        }:
-            desktop_credentials.setdefault(
-                "dtc_host",
-                "127.0.0.1",
-            )
+        bridge_definition = get_bridge_definition(provider)
+        # Bridge-capable Desktop providers use the common onboarding lifecycle
+        # without changing their validated acquisition transport. PAIRING_AGENT
+        # providers receive a connection-scoped pairing credential; the
+        # provider-specific artifact/install path remains authoritative.
+        # LOCAL_BRIDGE providers reuse their already-installed native/local
+        # bridge and therefore do not receive a synthetic pairing credential.
+        pairing_supported = bool(
+            bridge_definition.pairing_supported
+        )
+        bridge_required = (
+            pairing_supported
+            or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
+        )
+        waiting_for_bridge = bridge_required
 
-            desktop_credentials.setdefault(
-                "dtc_port",
-                11099,
-            )
+        pairing_token: str | None = None
+        if pairing_supported:
+            pairing_token = generate_pairing_token()
+            desktop_credentials["pairing_token"] = pairing_token
 
-            desktop_credentials.setdefault(
-                "timeout",
-                10,
-            )
-
-            desktop_credentials.setdefault(
-                "heartbeat_interval",
-                20,
-            )
-
-            #
-            # Historical fill acquisition requires an explicit bounded
-            # lookback. Keep this as TTL-owned connection configuration.
-            #
-            desktop_credentials.setdefault(
-                "history_days",
-                30,
-            )
-
-            #
-            # Canonicalize common account aliases without inventing an
-            # account. If no account identity is supplied, leave it unset.
-            #
+        if provider_key in {"sierra chart", "sierrachart"}:
+            desktop_credentials.setdefault("dtc_host", "127.0.0.1")
+            desktop_credentials.setdefault("dtc_port", 11099)
+            desktop_credentials.setdefault("timeout", 10)
+            desktop_credentials.setdefault("heartbeat_interval", 20)
+            desktop_credentials.setdefault("history_days", 30)
             if not desktop_credentials.get("account_id"):
-                for account_key in (
-                    "account",
-                    "login",
-                    "account_number",
-                    "user",
-                ):
-                    account_value = desktop_credentials.get(
-                        account_key,
-                    )
-
-                    if account_value not in (
-                        None,
-                        "",
-                    ):
-                        desktop_credentials["account_id"] = (
-                            str(account_value)
-                        )
+                for account_key in ("account", "login", "account_number", "user"):
+                    account_value = desktop_credentials.get(account_key)
+                    if account_value not in (None, ""):
+                        desktop_credentials["account_id"] = str(account_value)
                         break
 
-        if provider_key in {
-            "metatrader 5",
-            "mt5",
-        }:
-            desktop_credentials.setdefault(
-                "server",
-                os.getenv("MT5_SERVER"),
-            )
-
-            desktop_credentials.setdefault(
-                "terminal_path",
-                os.getenv("MT5_TERMINAL"),
-            )
-
-        #
-        # Resolve the canonical Desktop Provider.
-        #
+        if provider_key in {"metatrader 5", "mt5"}:
+            desktop_credentials.setdefault("server", os.getenv("MT5_SERVER"))
+            desktop_credentials.setdefault("terminal_path", os.getenv("MT5_TERMINAL"))
 
         desktop_provider = self._build_desktop_provider(
-
             workspace_id=workspace_id,
-
             provider=provider,
-
             environment=environment,
-
             credentials=desktop_credentials,
-
         )
 
-        #
-        # Establish the underlying provider connection.
-        #
-
-        if not desktop_provider.connected:
+        if not waiting_for_bridge and not desktop_provider.connected:
             desktop_provider.connect()
 
-        #
-        # Build canonical runtime connection.
-        #
+        bridge_configuration = {
+            "mode": bridge_definition.mode.value,
+            "name": bridge_definition.bridge_name,
+            "version": bridge_definition.bridge_version,
+            "pairing_supported": pairing_supported,
+            "pairing_state": (
+                BridgePairingState.PENDING.value
+                if pairing_supported
+                else BridgePairingState.NOT_APPLICABLE.value
+            ),
+        }
+        if pairing_token is not None:
+            bridge_configuration["pairing_token"] = pairing_token
 
         runtime_connection = ProviderConnection(
-
-            id=f"{workspace_id}:{provider.strip()}:{connection_name}",
-
+            id=f"{workspace_id}:{provider}:{connection_name}",
             workspace_id=workspace_id,
-
             connection_name=connection_name,
-
             provider=provider,
-
             engine="desktop_trading_engine",
-
-            environment=ConnectionEnvironment(
-                environment.lower(),
-            ),
-
+            environment=ConnectionEnvironment(environment.lower()),
             configuration={
-
                 "credentials": desktop_credentials,
-
+                "bridge": bridge_configuration,
+                "synchronization_profile": synchronization_profile,
+                "evidence_categories": list(evidence_categories),
             },
-
-            status=ConnectionStatus.CONNECTED,
-
-            health=ConnectionHealth.HEALTHY,
-
-            connected=True,
-
+            status=(
+                ConnectionStatus.WAITING_FOR_BRIDGE
+                if waiting_for_bridge
+                else ConnectionStatus.CONNECTED
+            ),
+            health=(
+                ConnectionHealth.UNKNOWN
+                if waiting_for_bridge
+                else ConnectionHealth.HEALTHY
+            ),
+            connected=not waiting_for_bridge,
             verified=False,
-
         )
 
         runtime = RuntimeConnection(
-
             connection=runtime_connection,
-
             provider=desktop_provider,
-
         )
+        self._register_connection(runtime)
 
-        #
-        # Register runtime + persistence.
-        #
-
-        self._register_connection(
-            runtime,
-        )
-
-        #
-        # Refresh runtime after registration.
-        #
-
-        runtime_statistics = self.desktop_engine.statistics()
-
-        runtime_health = self.desktop_engine.health()
-
-        #
-        # Resolve supported evidence.
-        #
-
-        supported_evidence = (
-
-            evidence_categories
-
-            or
-
-            self._supported_evidence_categories(
-                provider,
+        if (
+            provider_key in {"metatrader 4", "mt4"}
+            and pairing_token is not None
+        ):
+            register_mt4_pairing(
+                pairing_token=pairing_token,
+                connection_id=runtime_connection.id,
+                workspace_id=workspace_id,
+                environment=environment,
+            )
+        elif (
+            provider_key == "motivewave"
+            and pairing_token is not None
+        ):
+            register_motivewave_pairing(
+                pairing_token=pairing_token,
+                connection_id=runtime_connection.id,
+                workspace_id=workspace_id,
+                environment=environment,
             )
 
-        )
-
-        #
-        # Build canonical connection model.
-        #
-
-        connection_overview = self._connection_overview(
-
-            workspace_id=workspace_id,
-
-            provider=provider,
-
-            connection_name=connection_name,
-
-            environment=environment,
-
-            synchronization_profile=synchronization_profile,
-
-            evidence_categories=supported_evidence,
-
-        )
-
-        #
-        # Discover provider metadata.
-        #
-
-        discovery = self._provider_discovery(
-
-            provider=provider,
-
-            evidence_categories=supported_evidence,
-
-        )
-
-        #
-        # Build synchronization model.
-        #
-
-        synchronization = self._synchronization_overview(
-
-            evidence_categories=supported_evidence,
-
-        )
-
-        #
-        # Persistence
-        #
-        # Provider Connection has already been durably persisted
-        # during runtime registration.
-        #
-        # Future synchronization-session registration and automatic
-        # synchronization scheduling remain separate lifecycle concerns.
-        #
-
+        supported_evidence = evidence_categories or self._supported_evidence_categories(provider)
         return DesktopConnectionCreateResponse(
-
             id=runtime_connection.id,
-
             provider=runtime_connection.provider,
-
             connection_name=runtime_connection.connection_name,
-
             status=runtime_connection.status.value,
-
             synchronization_profile=synchronization_profile,
-
             created_at=runtime_connection.created_at,
-
+            bridge_required=bridge_required,
+            bridge_pairing_state=bridge_configuration["pairing_state"],
+            bridge_name=bridge_definition.bridge_name,
+            bridge_version=bridge_definition.bridge_version,
+            bridge_download_url=(
+                f"/api/workspaces/{workspace_id}/provider-connections/"
+                f"{quote(runtime_connection.id, safe='')}/bridge/download"
+                if bridge_definition.template_path and pairing_token
+                else None
+            ),
+            bridge_pairing_token=pairing_token,
         )
+
+    def download_desktop_bridge(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+    ) -> tuple[str, bytes, str]:
+        """Generate the personalized bridge artifact for one connection."""
+
+        persisted_connections = self.persistence.workspace_connections(workspace_id)
+        connection = next((item for item in persisted_connections if item.id == connection_id), None)
+        if connection is None:
+            raise KeyError(f"Provider connection '{connection_id}' was not found in workspace {workspace_id}.")
+        if connection.engine != "desktop_trading_engine":
+            raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
+
+        bridge = connection.configuration.get("bridge", {}) or {}
+        token = bridge.get("pairing_token")
+        if not token:
+            raise ValueError("This provider connection has no active bridge pairing credential.")
+
+        definition = get_bridge_definition(connection.provider)
+        if not definition.template_path:
+            raise NotImplementedError(
+                f"A downloadable bridge artifact is not configured for '{connection.provider}'."
+            )
+
+        artifact = build_mql4_artifact(
+            definition=definition,
+            token=str(token),
+            environment=connection.environment.value,
+            template_path=definition.template_path,
+        )
+        safe_name = "".join(
+            ch if ch.isalnum() or ch in {"-", "_"} else "_"
+            for ch in connection.connection_name
+        ).strip("_") or "connection"
+        filename = f"TTLBridge_{safe_name}.mq4"
+        return filename, artifact.content, "application/octet-stream"
 
     # =====================================================================
     # Synchronization
@@ -3971,8 +5589,8 @@ class ProviderConnectionsService:
         """
         Synchronize one configured Provider Connection.
 
-        Desktop and Gateway connections are dispatched through
-        their respective canonical engine boundaries.
+        Desktop, Gateway and Financial connections are dispatched
+        through their respective canonical engine boundaries.
         """
 
         runtime = self._load_connection(
@@ -3982,6 +5600,7 @@ class ProviderConnectionsService:
         )
 
         connection = runtime.connection
+        psc_id = self._ensure_provider_source_context(connection)
 
         if connection.engine == (
             "desktop_trading_engine"
@@ -3991,6 +5610,7 @@ class ProviderConnectionsService:
                 .synchronize_connection(
                     workspace_id=workspace_id,
                     connection_id=connection_id,
+                    provider_source_context_id=psc_id,
                 )
             )
 
@@ -4001,6 +5621,29 @@ class ProviderConnectionsService:
             gateway_provider = (
                 runtime.provider
             )
+
+            # Register the in-process synchronization session before the
+            # persisted status is changed.  This prevents the stale-recovery
+            # path from mistaking a live synchronization for an orphaned one.
+            synchronization_session = self._register_synchronization_session(
+                connection_id=connection_id,
+                workspace_id=workspace_id,
+                provider=connection.provider,
+                synchronization_profile=(
+                    connection.configuration.get(
+                        "synchronization_profile",
+                        self._default_synchronization_profile(),
+                    )
+                ),
+                evidence_categories=list(
+                    connection.configuration.get(
+                        "evidence_categories",
+                        [],
+                    )
+                ),
+            )
+            synchronization_session["status"] = "running"
+            synchronization_session["started_at"] = datetime.utcnow().isoformat()
 
             #
             # Mark the connection as actively synchronizing before
@@ -4018,6 +5661,12 @@ class ProviderConnectionsService:
             try:
                 package = (
                     gateway_provider.synchronize()
+                )
+
+                self._persist_gateway_runtime_credentials(
+                    connection,
+                    gateway_provider,
+                    self.persistence,
                 )
 
                 registry_result = (
@@ -4151,6 +5800,11 @@ class ProviderConnectionsService:
                     connection,
                 )
 
+                synchronization_session["status"] = (
+                    "completed" if synchronization_successful else "completed_with_warnings"
+                )
+                synchronization_session["completed_at"] = datetime.utcnow().isoformat()
+
                 return {
                     "connection_id":
                         connection_id,
@@ -4199,6 +5853,8 @@ class ProviderConnectionsService:
                 }
 
             except Exception:
+                synchronization_session["status"] = "failed"
+                synchronization_session["failed_at"] = datetime.utcnow().isoformat()
                 connection.statistics.synchronization_count += 1
                 connection.statistics.failed_synchronizations += 1
                 connection.updated_at = datetime.utcnow()
@@ -4232,6 +5888,157 @@ class ProviderConnectionsService:
 
                 raise
 
+        if connection.engine == (
+            "financial_engine"
+        ):
+
+            financial_provider = runtime.provider
+
+            synchronization_session = (
+                self._register_synchronization_session(
+                    connection_id=connection_id,
+                    workspace_id=workspace_id,
+                    provider=connection.provider,
+                    synchronization_profile=(
+                        connection.configuration.get(
+                            "synchronization_profile",
+                            self._default_synchronization_profile(),
+                        )
+                    ),
+                    evidence_categories=list(
+                        connection.configuration.get(
+                            "evidence_categories",
+                            [],
+                        )
+                    ),
+                )
+            )
+
+            synchronization_session["status"] = "running"
+            synchronization_session["started_at"] = (
+                datetime.utcnow().isoformat()
+            )
+
+            connection.status = (
+                ConnectionStatus.SYNCHRONIZING
+            )
+            connection.updated_at = datetime.utcnow()
+
+            self.persistence.update(
+                connection
+            )
+
+            try:
+                batch = (
+                    financial_acquisition_engine
+                    .synchronize_provider(
+                        financial_provider,
+                    )
+                )
+
+                registry_result = self._synchronize_financial_batch(
+                    connection=connection,
+                    batch=batch,
+                )
+
+                synchronization_successful = bool(
+                    registry_result.get(
+                        "successful",
+                        False,
+                    )
+                )
+
+                connection.statistics.synchronization_count += 1
+                connection.statistics.evidence_packages += 1
+                connection.statistics.last_synchronization = (
+                    datetime.utcnow()
+                )
+
+                connection.status = (
+                    ConnectionStatus.CONNECTED
+                    if synchronization_successful
+                    else ConnectionStatus.CONNECTED
+                )
+                connection.health = (
+                    ConnectionHealth.HEALTHY
+                    if synchronization_successful
+                    else ConnectionHealth.WARNING
+                )
+                connection.connected = (
+                    financial_provider.connected()
+                )
+                connection.verified = (
+                    financial_provider.authenticated()
+                )
+                connection.updated_at = datetime.utcnow()
+
+                synchronization_session["status"] = (
+                    "completed"
+                    if synchronization_successful
+                    else "completed_with_warnings"
+                )
+                synchronization_session["completed_at"] = (
+                    datetime.utcnow().isoformat()
+                )
+
+                if synchronization_successful:
+                    connection.statistics.successful_synchronizations += 1
+                else:
+                    connection.statistics.failed_synchronizations += 1
+
+                self.persistence.update(
+                    connection
+                )
+
+                return {
+                    "success": synchronization_successful,
+                    "engine": "financial_engine",
+                    "provider": connection.provider,
+                    "connection_id": connection.id,
+                    "evidence_count": len(
+                        getattr(
+                            batch,
+                            "evidences",
+                            [],
+                        )
+                    ),
+                    "batch": batch,
+                    "registry": registry_result,
+                    "registered_evidence_count": registry_result[
+                        "registered"
+                    ],
+                    "published_evidence_count": registry_result[
+                        "published"
+                    ],
+                    "failed_evidence_count": registry_result[
+                        "failed"
+                    ],
+                    "duplicate_evidence_count": registry_result[
+                        "duplicates"
+                    ],
+                    "uea_synchronization_id": registry_result[
+                        "uea_synchronization_id"
+                    ],
+                }
+
+            except Exception:
+                connection.statistics.failed_synchronizations += 1
+                connection.status = ConnectionStatus.FAILED
+                connection.health = ConnectionHealth.ERROR
+                connection.connected = False
+                connection.updated_at = datetime.utcnow()
+
+                synchronization_session["status"] = "failed"
+                synchronization_session["completed_at"] = (
+                    datetime.utcnow().isoformat()
+                )
+
+                self.persistence.update(
+                    connection
+                )
+
+                raise
+
         raise ValueError(
             f"Unsupported Provider Connection engine "
             f"'{connection.engine}'."
@@ -4249,6 +6056,10 @@ __all__ = [
     "ProviderConnectionsOverview",
 
     "ProviderConnectionsService",
+
+    "DiscoveredAccountIdentity",
+
+    "ConnectionAccountDiscovery",
 
     "provider_connections_service",
 

@@ -315,6 +315,7 @@ class GatewayEngine(AcquisitionEngine):
         provider_name: str,
         *,
         workspace_id: int | None = None,
+        provider_source_context_id: str | None = None,
     ) -> list[Any]:
         package = self.synchronize_provider(
             provider_name
@@ -323,6 +324,7 @@ class GatewayEngine(AcquisitionEngine):
         return self.raw_evidence_adapter.adapt(
             package,
             workspace_id=workspace_id,
+            provider_source_context_id=provider_source_context_id,
         )
 
     def synchronize_evidence(

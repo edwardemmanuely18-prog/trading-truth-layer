@@ -245,6 +245,7 @@ class DesktopTradingEngine(AcquisitionEngine):
         connector: BaseConnector,
         *,
         workspace_id: int | None = None,
+        provider_source_context_id: str | None = None,
     ):
         """
         Acquire broker-neutral RawEvidence objects.
@@ -259,6 +260,7 @@ class DesktopTradingEngine(AcquisitionEngine):
         return self.adapter.adapt(
             package,
             workspace_id=workspace_id,
+            provider_source_context_id=provider_source_context_id,
         )
 
     def synchronize_evidence(
@@ -266,6 +268,7 @@ class DesktopTradingEngine(AcquisitionEngine):
         connector: BaseConnector,
         *,
         workspace_id: int,
+        provider_source_context_id: str | None = None,
     ):
         """
         Execute the complete synchronization pipeline.
@@ -282,6 +285,7 @@ class DesktopTradingEngine(AcquisitionEngine):
         raw_evidence = self.acquire_raw_evidence(
             connector,
             workspace_id=workspace_id,
+            provider_source_context_id=provider_source_context_id,
         )
 
         return self.uea.synchronize_batch(

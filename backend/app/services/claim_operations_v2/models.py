@@ -3,6 +3,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Mapping
 
+from app.services.evidence_contract_v2.registry import CLAIM_ANALYTICAL_CONTRACTS, ENGINE_SOURCE_EVIDENCE_TYPES, EVIDENCE_EXPLORER_TYPES, EVIDENCE_TYPE_SPECS
+from .evidence_taxonomy import (
+    EVIDENCE_TYPE_SEMANTIC_MAP,
+    semantic_types_for_evidence_type,
+)
+
+CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-4"
+
 class TrustLayer(str, Enum):
     LAYER_I_FOUNDATIONAL = "LAYER_I_FOUNDATIONAL"
     LAYER_II_OPERATIONAL = "LAYER_II_OPERATIONAL"
@@ -94,9 +102,19 @@ class PillarDefinition:
 
 @dataclass(frozen=True, slots=True)
 class ClaimIdentity:
-    claim_id: int|None; workspace_id: int; root_claim_id: int|None
-    parent_claim_id: int|None; version_number: int
-    version_relationship: VersionRelationship
+    """Canonical identity for one UCS V2 claim version.
+
+    ``claim_id`` is the internal/global persistence identity.
+    ``claim_number`` is the human-facing claim number scoped to one workspace.
+    The workspace-local number remains stable across revisions of the same claim.
+    """
+    claim_id: int|None
+    workspace_id: int
+    claim_number: int|None = None
+    root_claim_id: int|None = None
+    parent_claim_id: int|None = None
+    version_number: int = 1
+    version_relationship: VersionRelationship = VersionRelationship.ROOT
 
 
 class AuthorityType(str, Enum):
@@ -210,9 +228,10 @@ class EvidenceRequirement:
     role: EvidenceRole
     origin: EvidenceOrigin
     source_engines: tuple[str,...]=()
-    authority: AuthorityRequirement=AuthorityRequirement.REQUIRED
-    min_independent_sources: int=1; coverage_required: bool=True
+    authority: AuthorityRequirement=AuthorityRequirement.NOT_REQUIRED
+    min_independent_sources: int=0; coverage_required: bool=True
     freshness_required: bool=False; reconciliation_required: bool=False
+    conditional_required: bool=False
     notes: str|None=None
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +240,7 @@ class EvidenceRequirementProfile:
     requirements: tuple[EvidenceRequirement,...]
     minimum_sufficiency: str = "SUFFICIENT"
     verification_depth: VerificationDepth = VerificationDepth.STANDARD
-    methodology_version: str = "UCS-V2-2"
+    methodology_version: str = CANONICAL_EVIDENCE_CONTRACT_VERSION
     revalidation_required: bool = False
 
     @property
@@ -229,6 +248,15 @@ class EvidenceRequirementProfile:
         return tuple(
             item for item in self.requirements
             if item.level is EvidenceRequirementLevel.REQUIRED
+            and not item.conditional_required
+        )
+
+    @property
+    def conditional_required_requirements(self) -> tuple[EvidenceRequirement, ...]:
+        return tuple(
+            item for item in self.requirements
+            if item.level is EvidenceRequirementLevel.REQUIRED
+            and item.conditional_required
         )
 
     @property
@@ -289,7 +317,7 @@ class EvidenceRequirementProfile:
                 item.min_independent_sources
                 for item in self.required_requirements
             ),
-            default=1,
+            default=0,
         )
 
     @property
@@ -391,8 +419,8 @@ class ConsumerProfile:
 class SufficiencyRule:
     minimum_required_items: int = 1
     minimum_required_coverage_ratio: float = 1.0
-    minimum_independent_sources: int = 1
-    require_authority: bool = True
+    minimum_independent_sources: int = 0
+    require_authority: bool = False
     require_reconciliation: bool = False
     allow_partial: bool = True
     allow_conditional: bool = True
@@ -415,6 +443,11 @@ class MaterialityContext:
 
 @dataclass(frozen=True, slots=True)
 class FreshnessRevalidationPolicy:
+    # Structured Plane-A freshness/revalidation contract. The legacy
+    # ``policy_mode`` / ``policy_basis`` names remain supported for existing
+    # persisted claims and downstream consumers.
+    freshness_mode: str = "UNSPECIFIED"
+    freshness_basis: str | None = None
     expected_freshness_seconds: int | None = None
     evidence_age_limit_seconds: int | None = None
     change_sensitive: bool = False
@@ -423,6 +456,12 @@ class FreshnessRevalidationPolicy:
     revalidation_scope: tuple[str, ...] = ()
     adaptive_monitoring: bool = True
     stale_outcome: EvidenceState = EvidenceState.STALE
+    # Explicit semantic policy state. These describe the contract rather than
+    # asserting that evidence is currently stale.
+    policy_mode: str = "UNSPECIFIED"
+    policy_basis: str | None = None
+    stale_policy: str | None = None
+    notes: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -546,7 +585,37 @@ class EvidenceStateSummary:
     evidence_count: int = 0
     evidence_type_count: int = 0
     evidence_type_counts: Mapping[str, int] = field(default_factory=dict)
-    coverage_ratio: float = 0.0
+    coverage_ratio: float | None = None
+    # Eligible object coverage is eligible / registered, never a proxy for
+    # required-evidence coverage. Kept under the legacy name for compatibility.
+    object_coverage_ratio: float | None = None
+    eligible_object_coverage_ratio: float | None = None
+    evidence_class_coverage_ratio: float | None = None
+    # Distinct required evidence classes observed in the claim-mapped population.
+    observed_required_evidence_class_count: int | None = None
+    # Canonical required evidence-class denominator.
+    required_evidence_class_count: int | None = None
+    # Distinct required evidence classes that crossed strict eligibility.
+    eligible_required_evidence_class_count: int | None = None
+    # Eligible required-class coverage is kept separate from observed class coverage.
+    eligible_evidence_class_coverage_ratio: float | None = None
+    required_evidence_coverage_ratio: float | None = None
+    source_count_state: str = "UNAVAILABLE"
+    # Explicit canonical count of independently identified evidence sources.
+    # None means the Registry did not provide an explicit independent-source
+    # determination; UCS must not infer one from ordinary source volume.
+    independent_source_count: int | None = None
+    coverage_basis: str | None = None
+    mapped_count: int | None = None
+    eligible_count: int | None = None
+    excluded_count: int | None = None
+    mapped_excluded_count: int | None = None
+    unmapped_count: int | None = None
+    non_eligible_or_unmapped_count: int | None = None
+    required_requirement_count: int = 0
+    matched_required_requirement_count: int = 0
+    missing_required_requirement_count: int = 0
+    requirement_status: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     evidence_quality: str | None = None
     primary_tier: str | None = None
     freshness_status: str | None = None
@@ -584,6 +653,9 @@ class PerformanceStateSummary:
     workspace_scope: bool = False
     generated_at: str | None = None
     derived_outputs: Mapping[str, Any] = field(default_factory=dict)
+    derived_output_metadata: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    derived_output_states: Mapping[str, str] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -591,6 +663,10 @@ class VerificationStateSummary:
     available: bool = False
     version: str | None = None
     verification_score: float | None = None
+    verification_maximum: float | None = None
+    assessed_verification_score: float | None = None
+    assessed_verification_maximum: float | None = None
+    score_basis: str | None = None
     verification_band: str | None = None
     verification_state: str | None = None
     evidence_score: float | None = None
@@ -601,7 +677,22 @@ class VerificationStateSummary:
     network_score: float | None = None
     review_score: float | None = None
     dispute_score: float | None = None
+    # TVS-owned denominators for transparent score presentation. These are read
+    # from the verification certificate components; UCS never invents them.
+    evidence_maximum: float | None = None
+    integrity_maximum: float | None = None
+    governance_maximum: float | None = None
+    transparency_maximum: float | None = None
+    stability_maximum: float | None = None
+    network_maximum: float | None = None
+    review_maximum: float | None = None
+    dispute_maximum: float | None = None
+    # Canonical TVS component assessment states.
+    component_states: Mapping[str, str] = field(default_factory=dict)
+    component_details: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     certificate_id: str | None = None
+    notes: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
     generated_at: str | None = None
 
 
@@ -640,7 +731,14 @@ class ObservedEvidenceScope:
 
 @dataclass(frozen=True, slots=True)
 class ClaimFindingsState:
-    """Materialized claim findings owned by UCS/downstream governance state."""
+    """
+    Materialized claim findings owned by UCS/downstream governance state.
+
+    The core narrative fields remain backward compatible while the extended
+    fields carry the canonical Plane-B finding metadata produced by the
+    downstream claim materialization layer. These fields are transport state;
+    UCS does not calculate the underlying analytical signals itself.
+    """
 
     institutional_verdict: str | None = None
     key_findings: tuple[str, ...] = ()
@@ -650,6 +748,36 @@ class ClaimFindingsState:
     observed_controls: tuple[str, ...] = ()
     confidence: float | str | None = None
     recommendations: tuple[str, ...] = ()
+
+    # Canonical Plane-B finding metadata used by downstream materialization.
+    claim_type: str | None = None
+    profile_version: str | None = None
+    intelligence_version: str | None = None
+    institutional_question: str | None = None
+    purpose: str | None = None
+    decision_context: str | None = None
+    scope_summary: str | None = None
+    intelligence_summary: str | None = None
+    evidence_posture: Mapping[str, Any] = field(default_factory=dict)
+    analytical_posture: Mapping[str, Any] = field(default_factory=dict)
+    reasoning_posture: Mapping[str, Any] = field(default_factory=dict)
+    verification_posture: Mapping[str, Any] = field(default_factory=dict)
+    temporal_posture: Mapping[str, Any] = field(default_factory=dict)
+    materiality_posture: Mapping[str, Any] = field(default_factory=dict)
+    trust_contribution: Mapping[str, Any] = field(default_factory=dict)
+    public_trust_posture: Mapping[str, Any] = field(default_factory=dict)
+    intelligence_rule_ids: tuple[str, ...] = ()
+    intelligence_relationships: tuple[Mapping[str, Any], ...] = ()
+    finding_records: tuple[Mapping[str, Any], ...] = ()
+    material_finding_count: int = 0
+    affected_metrics: tuple[str, ...] = ()
+    verification_impact: tuple[str, ...] = ()
+    trust_impact: tuple[str, ...] = ()
+    revalidation_impact: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+    analytical_interpretations: tuple[Mapping[str, Any], ...] = ()
+    claim_intelligence_status: str = "NOT_MATERIALIZED"
+
     generated_at: str | None = None
 
 
@@ -678,8 +806,24 @@ class AnalyticsState:
     # DAS-backed deterministic domain analytics.
     domain_outputs: Mapping[str, Any] = field(default_factory=dict)
     domain_output_states: Mapping[str, str] = field(default_factory=dict)
+    domain_output_metadata: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    metric_contexts: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     domain_output_count: int = 0
     domain_unavailable_count: int = 0
+    domain_insufficient_count: int = 0
+    domain_not_applicable_count: int = 0
+    domain_unknown_count: int = 0
+    analytical_coverage_ratio: float | None = None
+    # Claim-level analytical interpretation metadata. TPS/DAS remain owners of
+    # the underlying measurements.
+    claim_type: str | None = None
+    claim_profile_version: str | None = None
+    analytics_families: tuple[str, ...] = ()
+    elite_relationships: tuple[str, ...] = ()
+    applicable_output_count: int = 0
+    applicable_output_coverage_ratio: float | None = None
+    interpretation: str | None = None
+    population_context: Mapping[str, Any] = field(default_factory=dict)
     domains_executed: tuple[str, ...] = ()
     analytics_version: str | None = None
     registry_snapshot_id: str | None = None
@@ -693,6 +837,7 @@ class AnalyticsState:
 class GovernanceState:
     """Materialized governance state; no browser-side reconstruction."""
 
+    materialization_status: str = "NOT_MATERIALIZED"
     lifecycle: str | None = None
     version: int | str | None = None
     claim_graph: tuple[Any, ...] = ()
@@ -708,19 +853,43 @@ class GovernanceState:
 class RelationshipState:
     """Materialized claim dependency and consumer relationships."""
 
+    materialization_status: str = "NOT_MATERIALIZED"
     supports: tuple[Any, ...] = ()
     consumed_by: tuple[Any, ...] = ()
     depends_on: tuple[Any, ...] = ()
     related_claims: tuple[Any, ...] = ()
     verification_certificate: str | None = None
     capital_assessment: Any | None = None
+    # Claim Intelligence relationship projection. These are structured graph
+    # records, not acquisition or verification truth.
+    source_nodes: tuple[Mapping[str, Any], ...] = ()
+    processing_nodes: tuple[Mapping[str, Any], ...] = ()
+    institutional_consumers: tuple[str, ...] = ()
+    relationship_edges: tuple[Mapping[str, Any], ...] = ()
+    relationship_summary: str | None = None
+    intelligence_version: str | None = None
     generated_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class PublicTrustState:
-    """Materialized public-trust/disclosure state."""
+    """
+    Materialized public-trust/disclosure state.
 
+    Claim-specific disclosure metadata is transported from the downstream
+    materialization layer; UCS does not invent public exposure or verification
+    results.
+    """
+
+    materialization_status: str = "NOT_MATERIALIZED"
+    claim_type: str | None = None
+    profile_version: str | None = None
+    # Canonical claim-owned policy context; populated without inventing public outputs.
+    visibility: str | None = None
+    lifecycle: str | None = None
+    disclosure_class: str | None = None
+    reliance_class: str | None = None
+    portability: str | None = None
     public_url: str | None = None
     verification_url: str | None = None
     qr: Any | None = None
@@ -728,6 +897,19 @@ class PublicTrustState:
     redactions: tuple[Any, ...] = ()
     public_summary: str | None = None
     institutional_summary: str | None = None
+    permitted_fields: tuple[str, ...] = ()
+    disclosure_eligible: bool = False
+    disclosure_reasons: tuple[str, ...] = ()
+    currentness: str | None = None
+    posture_summary: str | None = None
+    publication_basis: tuple[str, ...] = ()
+    blocked_fields: tuple[str, ...] = ()
+    blocking_conditions: tuple[str, ...] = ()
+    verification_limitations: tuple[str, ...] = ()
+    lifecycle_dependency: str | None = None
+    revalidation_triggers: tuple[str, ...] = ()
+    intelligence_summary: str | None = None
+    limitations: tuple[str, ...] = ()
     generated_at: str | None = None
 
 
@@ -735,6 +917,7 @@ class PublicTrustState:
 class GovernanceHistoryState:
     """Materialized historical governance records."""
 
+    materialization_status: str = "NOT_MATERIALIZED"
     audit_timeline: tuple[Any, ...] = ()
     disputes: tuple[Any, ...] = ()
     reviews: tuple[Any, ...] = ()
@@ -767,6 +950,9 @@ class ClaimStateSnapshot:
     verification: VerificationStateSummary
     observed_scope: ObservedEvidenceScope = field(default_factory=ObservedEvidenceScope)
     findings: ClaimFindingsState = field(default_factory=ClaimFindingsState)
+    # First-class bounded claim-level intelligence projection. The legacy
+    # ``findings`` field remains as a compatibility projection of this state.
+    claim_intelligence: Mapping[str, Any] = field(default_factory=dict)
     analytics: AnalyticsState = field(default_factory=AnalyticsState)
     governance: GovernanceState = field(default_factory=GovernanceState)
     relationships: RelationshipState = field(default_factory=RelationshipState)
@@ -774,6 +960,10 @@ class ClaimStateSnapshot:
     governance_history: GovernanceHistoryState = field(default_factory=GovernanceHistoryState)
     governance_metadata: Mapping[str, Any] = field(default_factory=dict)
     trust_intelligence: Mapping[str, Any] = field(default_factory=dict)
+    normalized_calculation_context: Any | None = None
+    das_result: Any | None = None
+    evidence_reasoning_context: Any | None = None
+    calculation_run_id: str | None = None
     generated_at: str | None = None
     state_source: CanonicalStateSource = CanonicalStateSource.UCS
     snapshot_id: str | None = None
@@ -799,6 +989,7 @@ class CanonicalIntegrationEnvelope:
     tvs_certificate: Any | None = None
     observed_scope: ObservedEvidenceScope = field(default_factory=ObservedEvidenceScope)
     findings: ClaimFindingsState = field(default_factory=ClaimFindingsState)
+    claim_intelligence: Mapping[str, Any] = field(default_factory=dict)
     analytics: AnalyticsState = field(default_factory=AnalyticsState)
     governance: GovernanceState = field(default_factory=GovernanceState)
     relationships: RelationshipState = field(default_factory=RelationshipState)
@@ -806,6 +997,10 @@ class CanonicalIntegrationEnvelope:
     governance_history: GovernanceHistoryState = field(default_factory=GovernanceHistoryState)
     governance_metadata: Mapping[str, Any] = field(default_factory=dict)
     trust_intelligence: Mapping[str, Any] = field(default_factory=dict)
+    normalized_calculation_context: Any | None = None
+    das_result: Any | None = None
+    evidence_reasoning_context: Any | None = None
+    calculation_run_id: str | None = None
     snapshot_id: str | None = None
     generated_at: str | None = None
 
@@ -914,6 +1109,7 @@ class CanonicalSnapshotBundle:
     verification: Any | None = None
     observed_scope: ObservedEvidenceScope = field(default_factory=ObservedEvidenceScope)
     findings: ClaimFindingsState = field(default_factory=ClaimFindingsState)
+    claim_intelligence: Mapping[str, Any] = field(default_factory=dict)
     analytics: AnalyticsState = field(default_factory=AnalyticsState)
     governance: GovernanceState = field(default_factory=GovernanceState)
     relationships: RelationshipState = field(default_factory=RelationshipState)
@@ -925,6 +1121,10 @@ class CanonicalSnapshotBundle:
     trust_intelligence: Mapping[str, Any] = field(
         default_factory=dict
     )
+    normalized_calculation_context: Any | None = None
+    das_result: Any | None = None
+    evidence_reasoning_context: Any | None = None
+    calculation_run_id: str | None = None
     evidence_meta: SnapshotMetadata | None = None
     performance_meta: SnapshotMetadata | None = None
     verification_meta: SnapshotMetadata | None = None
@@ -952,6 +1152,7 @@ class ClaimStateAssemblyRequest:
     )
     observed_scope: ObservedEvidenceScope = field(default_factory=ObservedEvidenceScope)
     findings: ClaimFindingsState = field(default_factory=ClaimFindingsState)
+    claim_intelligence: Mapping[str, Any] = field(default_factory=dict)
     analytics: AnalyticsState = field(default_factory=AnalyticsState)
     governance: GovernanceState = field(default_factory=GovernanceState)
     relationships: RelationshipState = field(default_factory=RelationshipState)
@@ -963,6 +1164,10 @@ class ClaimStateAssemblyRequest:
     trust_intelligence: Mapping[str, Any] = field(
         default_factory=dict
     )
+    normalized_calculation_context: Any | None = None
+    das_result: Any | None = None
+    evidence_reasoning_context: Any | None = None
+    calculation_run_id: str | None = None
     snapshot_id: str | None = None
     generated_at: str | None = None
 
@@ -1098,15 +1303,15 @@ def _p(t,l,n,title,q,purpose,examples,ev,eng): return PillarDefinition(t,l,n,tit
 
 PILLAR_DEFINITIONS = {
 ClaimType.IDENTITY:_p(ClaimType.IDENTITY,_LAYER1,1,"Identity","Who are you and can your environment be trusted?","Establish the identity of the trading participant.",("Identity Verified","Organization Verified","Broker Account Verified","Ownership Verified","Provider Identity Verified"),("user","broker","account","authentication"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.INFRASTRUCTURE:_p(ClaimType.INFRASTRUCTURE,_LAYER1,2,"Infrastructure","Who are you and can your environment be trusted?","Establish trust in the operating environment.",("Desktop Environment Verified","Gateway Connectivity Verified","Trading Environment Verified","Platform Integrity Verified","Authentication Verified","Provider Synchronization Verified"),("terminal","server","gateway","session","authentication","connection"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
-ClaimType.FINANCIAL:_p(ClaimType.FINANCIAL,_LAYER1,3,"Financial","Who are you and can your environment be trusted?","Establish financial legitimacy.",("Capital Verified","Funding Verified","Settlement Verified","Custody Verified","Cash Flow Verified","Collateral Verified","Payment Verification"),("cash_balance","cash_transfer","settlement_confirmation","custody_holding","funding_event","collateral","payment"),("FINANCIAL_ENGINE",)),
-ClaimType.TRADING:_p(ClaimType.TRADING,_LAYER2,4,"Trading","How do you actually operate?","Measure trading operations.",("Trading Performance","Execution Quality","Position Management","Portfolio Performance","Trade History","Strategy Statistics"),("order","execution","position","trade","price","quote","market_data"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
-ClaimType.RISK:_p(ClaimType.RISK,_LAYER2,5,"Risk","How do you actually operate?","Measure institutional risk discipline.",("Risk Management","Drawdown Control","Exposure Control","Position Sizing","Margin Discipline","Leverage Management","Concentration Risk"),("position","margin","equity","balance","buying_power","order","trade","collateral"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.GOVERNANCE:_p(ClaimType.GOVERNANCE,_LAYER2,6,"Governance","How do you actually operate?","Measure operational governance.",("Governance Framework","Policy Compliance","Operational Governance","Decision Governance","Workflow Governance","Control Framework"),("audit_event","approval_record","policy_record","decision_record","workflow_record"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.DUE_DILIGENCE:_p(ClaimType.DUE_DILIGENCE,_LAYER3,7,"Due Diligence","Can independent institutions verify everything?","Establish institutional review readiness.",("Due Diligence Ready","Allocator Ready","Institutional Review Ready","Investment Committee Ready","Operational Review Ready"),("claim","evidence_record","verification_result","audit_event"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.TRANSPARENCY:_p(ClaimType.TRANSPARENCY,_LAYER3,8,"Transparency","Can independent institutions verify everything?","Establish evidence visibility.",("Evidence Transparency","Disclosure Completeness","Traceability","Audit Trail","Evidence Availability"),("evidence_record","audit_event","registry_snapshot","verification_artifact"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.INTEGRITY:_p(ClaimType.INTEGRITY,_LAYER3,9,"Integrity","Can independent institutions verify everything?","Establish evidence authenticity.",("Evidence Integrity","Provenance Verified","Manipulation Detection","Data Consistency","Evidence Authenticity"),("evidence_record","provenance","hash","integrity_scan","evidence_graph"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.COMPLIANCE:_p(ClaimType.COMPLIANCE,_LAYER4,10,"Compliance","Should institutions trust you?","Establish regulatory trust.",("AML","KYC","Regulatory Compliance","Licensing","Jurisdiction Verification"),("identity","authorization","jurisdiction","compliance_record"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.INFRASTRUCTURE:_p(ClaimType.INFRASTRUCTURE,_LAYER1,2,"Infrastructure","Who are you and can your environment be trusted?","Establish trust in the operating environment.",("Desktop Environment Verified","Gateway Connectivity Verified","Trading Environment Verified","Platform Integrity Verified","Authentication Verified","Provider Synchronization Verified"),("terminal","server","gateway","session","authentication","connection","endpoint"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.FINANCIAL:_p(ClaimType.FINANCIAL,_LAYER1,3,"Financial","Who are you and can your environment be trusted?","Establish financial legitimacy.",("Capital Verified","Funding Verified","Settlement Verified","Custody Verified","Cash Flow Verified","Collateral Verified","Payment Verification"),("cash_balance","cash_transfer","settlement_confirmation","custody_holding","funding_event","balance","corporate_action","balance_adjustment","collateral","payment"),("FINANCIAL_ENGINE",)),
+ClaimType.TRADING:_p(ClaimType.TRADING,_LAYER2,4,"Trading","How do you actually operate?","Measure trading operations.",("Trading Performance","Execution Quality","Position Management","Portfolio Performance","Trade History","Strategy Statistics"),("order","execution","position","trade","symbol","instrument","price","quote","market_data","history","trade_cost","corporate_action","equity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.RISK:_p(ClaimType.RISK,_LAYER2,5,"Risk","How do you actually operate?","Measure institutional risk discipline.",("Risk Management","Drawdown Control","Exposure Control","Position Sizing","Margin Discipline","Leverage Management","Concentration Risk"),("position","margin","equity","balance","buying_power","symbol","instrument","price","quote","market_data","order","trade","balance_adjustment","collateral"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.GOVERNANCE:_p(ClaimType.GOVERNANCE,_LAYER2,6,"Governance","How do you actually operate?","Measure operational governance.",("Governance Framework","Policy Compliance","Operational Governance","Decision Governance","Workflow Governance","Control Framework"),("account","audit_event","authentication","session","connection","endpoint","gateway","terminal","activity","order","execution","trade","position"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.DUE_DILIGENCE:_p(ClaimType.DUE_DILIGENCE,_LAYER3,7,"Due Diligence","Can independent institutions verify everything?","Establish institutional review readiness.",("Due Diligence Ready","Allocator Ready","Institutional Review Ready","Investment Committee Ready","Operational Review Ready"),("identity_claim","financial_claim","trading_claim","risk_claim","governance_claim","evidence_record","verification_result"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.TRANSPARENCY:_p(ClaimType.TRANSPARENCY,_LAYER3,8,"Transparency","Can independent institutions verify everything?","Establish evidence visibility.",("Evidence Transparency","Disclosure Completeness","Traceability","Audit Trail","Evidence Availability"),("evidence_record","audit_event","registry_snapshot","verification_artifact","history","activity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.INTEGRITY:_p(ClaimType.INTEGRITY,_LAYER3,9,"Integrity","Can independent institutions verify everything?","Establish evidence authenticity.",("Evidence Integrity","Provenance Verified","Manipulation Detection","Data Consistency","Evidence Authenticity"),("evidence_record","provenance","hash","integrity_scan","evidence_graph","activity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.COMPLIANCE:_p(ClaimType.COMPLIANCE,_LAYER4,10,"Compliance","Should institutions trust you?","Establish regulatory trust.",("Account & Identity Evidence","Authentication & Access","Broker / Provider Verification","Operational Activity Monitoring","Account Controls","System Controls","Compliance Evidence Completeness"),("user","account","authentication","broker","session","connection","endpoint","gateway","trade","order","position","execution","balance","equity","margin"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
 ClaimType.REPUTATION:_p(ClaimType.REPUTATION,_LAYER4,11,"Reputation","Should institutions trust you?","Establish market confidence.",("Independent Reviews","Institutional References","Counterparty Reputation","Professional Reputation","External Validation"),("review","reference","counterparty_record","external_validation"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
 ClaimType.TRUST_INTELLIGENCE:_p(ClaimType.TRUST_INTELLIGENCE,_LAYER4,12,"Trust Intelligence","Should institutions trust you?","Synthesize institutional trust across lower pillars.",("Institutional Trust Score","Capital Allocation Readiness","Trust Stability","Trust Trend","Confidence Rating","Institutional Confidence Index"),("identity_claim","infrastructure_claim","financial_claim","trading_claim","risk_claim","governance_claim","due_diligence_claim","transparency_claim","integrity_claim","compliance_claim","reputation_claim"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
 }
@@ -1115,24 +1320,40 @@ ClaimType.TRUST_INTELLIGENCE:_p(ClaimType.TRUST_INTELLIGENCE,_LAYER4,12,"Trust I
 # Semantic evidence types produced directly by the three acquisition engines.
 # These names are deliberately provider-neutral.
 ENGINE_EVIDENCE_TYPES = {
-    "DESKTOP_TRADING_ENGINE": (
-        "terminal", "user", "broker", "server", "account", "balance",
-        "margin", "equity", "buying_power", "symbol", "price", "order",
-        "execution", "position", "trade",
-    ),
-    "GATEWAY_ENGINE": (
-        "gateway", "session", "authentication", "endpoint", "connection",
-        "account", "instrument", "market_data", "quote", "order",
-        "execution", "position", "trade",
-    ),
-    "FINANCIAL_ENGINE": (
-        "cash_balance", "cash_transfer", "settlement_instruction",
-        "settlement_confirmation", "custody_holding", "funding_event",
-        "corporate_action", "bank_statement", "letter_of_credit",
-        "bank_guarantee", "collateral", "margin", "payment",
-    ),
+    engine: tuple(value.lower() for value in values)
+    for engine, values in ENGINE_SOURCE_EVIDENCE_TYPES.items()
 }
 
+# Evidence Explorer exposes a few semantic classes that historically were not
+# listed in the engine vocabulary even though the Registry can persist them. Add
+# them to the aggregate acquisition vocabulary without inventing provider
+# ownership in the claim contracts. The requirement source_engines still decide
+# which producer is admissible for a specific requirement.
+_ENGINE_SEMANTIC_EXTRAS: dict[str, tuple[str, ...]] = {
+    "DESKTOP_TRADING_ENGINE": (
+        "history",
+        "activity",
+        "trade_cost",
+        "balance_adjustment",
+        "provider_report",
+    ),
+    "GATEWAY_ENGINE": (
+        "history",
+        "activity",
+        "trade_cost",
+        "balance_adjustment",
+        "provider_report",
+    ),
+    "FINANCIAL_ENGINE": (
+        "activity",
+        "balance_adjustment",
+        "provider_report",
+    ),
+}
+ENGINE_EVIDENCE_TYPES = {
+    engine: tuple(dict.fromkeys(tuple(values) + _ENGINE_SEMANTIC_EXTRAS.get(engine, ())))
+    for engine, values in ENGINE_EVIDENCE_TYPES.items()
+}
 DERIVED_EVIDENCE_TYPES = (
     "audit_event", "approval_record", "policy_record", "decision_record",
     "workflow_record", "claim", "evidence_record", "verification_result",
@@ -1154,11 +1375,12 @@ def _requirement(
     role: EvidenceRole,
     origin: EvidenceOrigin,
     source_engines: tuple[str, ...] = (),
-    authority: AuthorityRequirement = AuthorityRequirement.REQUIRED,
-    min_independent_sources: int = 1,
+    authority: AuthorityRequirement = AuthorityRequirement.NOT_REQUIRED,
+    min_independent_sources: int = 0,
     coverage_required: bool = True,
     freshness_required: bool = False,
     reconciliation_required: bool = False,
+    conditional_required: bool = False,
     notes: str | None = None,
 ) -> EvidenceRequirement:
     return EvidenceRequirement(
@@ -1172,6 +1394,7 @@ def _requirement(
         coverage_required=coverage_required,
         freshness_required=freshness_required,
         reconciliation_required=reconciliation_required,
+        conditional_required=conditional_required,
         notes=notes,
     )
 
@@ -1203,6 +1426,45 @@ _CORR = EvidenceRole.CORROBORATING
 # Domain engines such as TPS, execution analytics, risk analytics,
 # reconciliation, etc. remain the owners of computation.
 #
+# ---------------------------------------------------------------------------
+# Canonical cross-pillar claim-state capability catalog
+# ---------------------------------------------------------------------------
+#
+# Trust Intelligence consumes lower-pillar claim states, not provider evidence
+# objects. These capability descriptors therefore describe the semantic
+# contribution of a versioned canonical claim projection without pretending
+# that the projection is raw evidence or calculating any analytics.
+#
+CROSS_PILLAR_CLAIM_CAPABILITIES: dict[str, EvidenceCapability] = {
+    f"{claim_type}_CLAIM": EvidenceCapability(
+        evidence_type=f"{claim_type}_CLAIM",
+        establishes=(f"canonical_{claim_type.lower()}_claim_state",),
+        derived_outputs=(),
+        processing_domain="CLAIM_STATE_PROJECTION",
+        downstream_domains=("TRUST_INTELLIGENCE",),
+        minimum_inputs=(f"{claim_type}_CLAIM",),
+        notes=(
+            "Canonical versioned lower-pillar claim state projected into Trust "
+            "Intelligence. The projection preserves claim/version lineage and "
+            "does not substitute for source evidence or TVS verification."
+        ),
+    )
+    for claim_type in (
+        "IDENTITY",
+        "INFRASTRUCTURE",
+        "FINANCIAL",
+        "TRADING",
+        "RISK",
+        "GOVERNANCE",
+        "DUE_DILIGENCE",
+        "TRANSPARENCY",
+        "INTEGRITY",
+        "COMPLIANCE",
+        "REPUTATION",
+    )
+}
+
+
 EVIDENCE_CAPABILITIES: dict[str, EvidenceCapability] = {
 
     "TRADE": EvidenceCapability(
@@ -1671,6 +1933,200 @@ EVIDENCE_CAPABILITIES: dict[str, EvidenceCapability] = {
         ),
     ),
 
+    "TERMINAL": EvidenceCapability(
+        evidence_type="TERMINAL",
+        establishes=(
+            "terminal_identity",
+            "terminal_environment",
+            "terminal_operating_state",
+        ),
+        derived_outputs=(
+            "desktop_environment_context",
+            "terminal_operating_state",
+        ),
+        processing_domain="INFRASTRUCTURE_CONTEXT",
+        downstream_domains=(
+            "IDENTITY",
+            "INFRASTRUCTURE",
+            "TRADING",
+            "VERIFICATION",
+            "INTEGRITY",
+            "DUE_DILIGENCE",
+            "INVESTIGATION",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("TERMINAL",),
+        notes=(
+            "Terminal evidence establishes the desktop trading environment "
+            "without by itself establishing authenticated gateway connectivity."
+        ),
+    ),
+
+    "SERVER": EvidenceCapability(
+        evidence_type="SERVER",
+        establishes=(
+            "server_identity",
+            "server_environment",
+            "server_operating_context",
+        ),
+        derived_outputs=(
+            "server_environment_context",
+            "server_operating_state",
+        ),
+        processing_domain="INFRASTRUCTURE_CONTEXT",
+        downstream_domains=(
+            "INFRASTRUCTURE",
+            "VERIFICATION",
+            "INTEGRITY",
+            "DUE_DILIGENCE",
+            "INVESTIGATION",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("SERVER",),
+        notes=(
+            "Server evidence establishes the backend/server environment "
+            "context without by itself establishing an authenticated session."
+        ),
+    ),
+
+    "GATEWAY": EvidenceCapability(
+        evidence_type="GATEWAY",
+        establishes=(
+            "gateway_identity",
+            "gateway_type",
+            "gateway_environment",
+            "gateway_version",
+            "gateway_endpoint_context",
+            "gateway_connectivity_context",
+        ),
+        derived_outputs=(
+            "gateway_environment_context",
+            "gateway_connectivity_state",
+            "gateway_endpoint_context",
+        ),
+        processing_domain="INFRASTRUCTURE_CONTEXT",
+        downstream_domains=(
+            "IDENTITY",
+            "INFRASTRUCTURE",
+            "TRADING",
+            "VERIFICATION",
+            "INTEGRITY",
+            "TRANSPARENCY",
+            "DUE_DILIGENCE",
+            "INVESTIGATION",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("GATEWAY",),
+        notes=(
+            "Gateway evidence establishes gateway presence and operating "
+            "context. It does not by itself establish authenticated session "
+            "state or end-to-end channel connectivity."
+        ),
+    ),
+
+    "SESSION": EvidenceCapability(
+        evidence_type="SESSION",
+        establishes=(
+            "session_identity",
+            "session_status",
+            "session_environment",
+            "session_activity_state",
+            "session_authentication_state",
+            "session_lifecycle",
+        ),
+        derived_outputs=(
+            "session_operating_state",
+            "authenticated_session_state",
+            "session_lifecycle_state",
+            "session_liveness_context",
+        ),
+        processing_domain="INFRASTRUCTURE_CONTEXT",
+        downstream_domains=(
+            "IDENTITY",
+            "INFRASTRUCTURE",
+            "TRADING",
+            "VERIFICATION",
+            "INTEGRITY",
+            "TRANSPARENCY",
+            "DUE_DILIGENCE",
+            "INVESTIGATION",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("SESSION",),
+        notes=(
+            "Session evidence establishes the gateway operating-session "
+            "context and its authenticated/lifecycle state."
+        ),
+    ),
+
+    "AUTHENTICATION": EvidenceCapability(
+        evidence_type="AUTHENTICATION",
+        establishes=(
+            "authentication_identity",
+            "authenticated_principal",
+            "authentication_state",
+            "authentication_method",
+            "authentication_permissions",
+            "authentication_account_context",
+        ),
+        derived_outputs=(
+            "authentication_state",
+            "authenticated_principal_context",
+            "authorization_context",
+        ),
+        processing_domain="INFRASTRUCTURE_CONTEXT",
+        downstream_domains=(
+            "IDENTITY",
+            "INFRASTRUCTURE",
+            "COMPLIANCE",
+            "VERIFICATION",
+            "INTEGRITY",
+            "TRANSPARENCY",
+            "DUE_DILIGENCE",
+            "INVESTIGATION",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("AUTHENTICATION",),
+        notes=(
+            "Authentication evidence establishes provider-supplied "
+            "authentication identity and state. Authorization conclusions "
+            "remain limited to permissions explicitly present in the evidence."
+        ),
+    ),
+
+    "CONNECTION": EvidenceCapability(
+        evidence_type="CONNECTION",
+        establishes=(
+            "connection_identity",
+            "connection_status",
+            "connection_lifecycle",
+            "connection_health_context",
+            "connection_security_context",
+        ),
+        derived_outputs=(
+            "connection_operating_state",
+            "connection_lifecycle_state",
+            "connection_latency_context",
+            "connection_security_context",
+        ),
+        processing_domain="INFRASTRUCTURE_CONTEXT",
+        downstream_domains=(
+            "INFRASTRUCTURE",
+            "TRADING",
+            "VERIFICATION",
+            "INTEGRITY",
+            "TRANSPARENCY",
+            "DUE_DILIGENCE",
+            "INVESTIGATION",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("CONNECTION",),
+        notes=(
+            "Connection evidence establishes the supplied channel state, "
+            "lifecycle, heartbeat/latency context, and explicit security state."
+        ),
+    ),
+
     "PERFORMANCE_METRICS": EvidenceCapability(
         evidence_type="PERFORMANCE_METRICS",
         establishes=(
@@ -1692,8 +2148,240 @@ EVIDENCE_CAPABILITIES: dict[str, EvidenceCapability] = {
             "represented as provider-source evidence."
         ),
     ),
+
+    "EVIDENCE_RECORD": EvidenceCapability(
+        evidence_type="EVIDENCE_RECORD",
+        establishes=(
+            "canonical_evidence_identity",
+            "evidence_provenance",
+            "evidence_scope",
+            "evidence_registration_state",
+            "evidence_reconciliation_context",
+        ),
+        derived_outputs=(
+            "evidence_record_count",
+            "evidence_coverage",
+            "evidence_reconciliation_state",
+            "evidence_availability",
+            "disclosure_completeness",
+            "traceability",
+        ),
+        processing_domain="EVIDENCE_REGISTRY_V2",
+        downstream_domains=(
+            "DUE_DILIGENCE",
+            "TRANSPARENCY",
+            "INTEGRITY",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("EVIDENCE_REGISTRY_V2",),
+        notes=(
+            "A semantic projection of durable Evidence Registry records. "
+            "Each projected object retains its originating canonical evidence "
+            "identifier and registry provenance; no synthetic evidence object is created."
+        ),
+    ),
+
+    "PROVENANCE": EvidenceCapability(
+        evidence_type="PROVENANCE",
+        establishes=(
+            "evidence_provenance",
+            "source_lineage",
+            "registration_lineage",
+        ),
+        derived_outputs=(
+            "provenance_coverage",
+            "evidence_integrity_coverage",
+        ),
+        processing_domain="EVIDENCE_REGISTRY",
+        downstream_domains=(
+            "INTEGRITY",
+            "TRANSPARENCY",
+            "DUE_DILIGENCE",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("EVIDENCE_REGISTRY_V2",),
+        notes=(
+            "Semantic projection of explicit provenance facts already present on "
+            "durable Registry records; no provenance quality is inferred."
+        ),
+    ),
+
+    "HASH": EvidenceCapability(
+        evidence_type="HASH",
+        establishes=(
+            "evidence_hash",
+            "content_integrity_identifier",
+        ),
+        derived_outputs=(
+            "hash_coverage",
+            "evidence_integrity_coverage",
+        ),
+        processing_domain="EVIDENCE_REGISTRY",
+        downstream_domains=(
+            "INTEGRITY",
+            "DUE_DILIGENCE",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("EVIDENCE_REGISTRY_V2",),
+        notes=(
+            "Semantic projection of explicit evidence hashes already stored by "
+            "the durable Registry."
+        ),
+    ),
+
+    "REGISTRY_SNAPSHOT": EvidenceCapability(
+        evidence_type="REGISTRY_SNAPSHOT",
+        establishes=(
+            "registry_snapshot_identity",
+            "registry_query_boundary",
+            "claim_scoped_registry_context",
+        ),
+        derived_outputs=(
+            "disclosure_completeness",
+        ),
+        processing_domain="EVIDENCE_REGISTRY_V2",
+        downstream_domains=(
+            "TRANSPARENCY",
+            "INTEGRITY",
+            "DUE_DILIGENCE",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("EVIDENCE_REGISTRY_V2",),
+        notes=(
+            "A semantic projection of the canonical Registry context boundary. "
+            "It represents the actual claim-scoped Registry snapshot identity "
+            "returned by the read service and is not a provider observation."
+        ),
+    ),
+
+    "AUDIT_EVENT": EvidenceCapability(
+        evidence_type="AUDIT_EVENT",
+        establishes=(
+            "audit_history",
+            "audit_lineage",
+            "workflow_event_visibility",
+        ),
+        derived_outputs=(
+            "audit_coverage",
+        ),
+        processing_domain="GOVERNANCE",
+        downstream_domains=(
+            "TRANSPARENCY",
+            "DUE_DILIGENCE",
+            "INTEGRITY",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("GOVERNANCE",),
+        notes=(
+            "Claim-scoped audit history supplied by the canonical Governance "
+            "producer; DAS does not infer source semantics from event presence."
+        ),
+    ),
+
+    "VERIFICATION_ARTIFACT": EvidenceCapability(
+        evidence_type="VERIFICATION_ARTIFACT",
+        establishes=(
+            "verification_artifact_identity",
+            "verification_artifact_availability",
+        ),
+        derived_outputs=(),
+        processing_domain="TVS",
+        downstream_domains=(
+            "TRANSPARENCY",
+            "INTEGRITY",
+            "DUE_DILIGENCE",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("TVS",),
+        notes=(
+            "A read-only projection of an already-produced TVS verification "
+            "artifact. It is not recomputed by DAS."
+        ),
+    ),
+
+    "VERIFICATION_RESULT": EvidenceCapability(
+        evidence_type="VERIFICATION_RESULT",
+        establishes=(
+            "claim_verification_state",
+            "verification_certificate_identity",
+            "verification_lifecycle_state",
+        ),
+        derived_outputs=(
+            "verification_result_count",
+            "verification_coverage",
+            "verification_gap_count",
+        ),
+        processing_domain="TVS",
+        downstream_domains=(
+            "DUE_DILIGENCE",
+            "TRANSPARENCY",
+            "INTEGRITY",
+            "TRUST_INTELLIGENCE",
+        ),
+        minimum_inputs=("TVS",),
+        notes=(
+            "A read-only projection of already-materialized TVS verification state "
+            "for dependent claim versions. It is never treated as provider evidence."
+        ),
+    ),
 }
 
+
+
+def _install_v2_semantic_capabilities() -> None:
+    for _etype in EVIDENCE_EXPLORER_TYPES:
+        if _etype in EVIDENCE_CAPABILITIES:
+            continue
+        _spec = EVIDENCE_TYPE_SPECS.get(_etype, {})
+        _downstream = []
+        for _contract in CLAIM_ANALYTICAL_CONTRACTS.values():
+            _uses = tuple(_contract.get("primary", ())) + tuple(_contract.get("supporting", ())) + tuple(_contract.get("corroborating", ()))
+            if _etype in _uses:
+                _downstream.extend(_contract.get("tps", ()))
+                _downstream.extend(_contract.get("das", ()))
+                _downstream.extend(_contract.get("tvs", ()))
+        EVIDENCE_CAPABILITIES[_etype] = EvidenceCapability(
+            evidence_type=_etype,
+            establishes=tuple(_spec.get("fields", ()))[:12],
+            derived_outputs=(),
+            processing_domain="SEMANTIC_EVIDENCE_CONTEXT",
+            downstream_domains=tuple(dict.fromkeys(_downstream)),
+            minimum_inputs=(_etype,),
+            notes="V2 shared evidence-contract surface; availability and sufficiency remain runtime states.",
+        )
+
+_install_v2_semantic_capabilities()
+
+
+def _install_canonical_semantic_capabilities() -> None:
+    """Expose every frozen semantic evidence class to Plane-B capability output."""
+    _notes = {
+        "HISTORY": "Coverage/context record; never substitutes for the underlying trading records.",
+        "ACTIVITY": "Operational activity context; it is not equivalent to a governance audit event.",
+        "TRADE_COST": "Provider-reported trading cost detail; it enriches execution/trade economics.",
+        "BALANCE_ADJUSTMENT": "Provider-reported balance adjustment detail; it is not itself a cash ledger authority.",
+        "PROVIDER_REPORT": "Provider/report surface; report-specific metrics remain source-reported and are not recomputed here.",
+    }
+    for _raw, _semantic_types in EVIDENCE_TYPE_SEMANTIC_MAP.items():
+        for _semantic in _semantic_types:
+            _key = str(_semantic).strip().upper()
+            if not _key or _key in EVIDENCE_CAPABILITIES:
+                continue
+            EVIDENCE_CAPABILITIES[_key] = EvidenceCapability(
+                evidence_type=_key,
+                establishes=(),
+                derived_outputs=(),
+                processing_domain="SEMANTIC_EVIDENCE_CONTEXT",
+                downstream_domains=(),
+                minimum_inputs=(_key,),
+                notes=_notes.get(
+                    _key,
+                    "Canonical semantic evidence class; availability and sufficiency remain runtime states.",
+                ),
+            )
+
+
+_install_canonical_semantic_capabilities()
 
 # Canonical three-engine × twelve-claim-type requirement matrix.
 #
@@ -1702,10 +2390,21 @@ EVIDENCE_CAPABILITIES: dict[str, EvidenceCapability] = {
 # UCS from pretending that, for example, a TVS result is provider evidence.
 CLAIM_EVIDENCE_MATRIX = {
     ClaimType.IDENTITY: (
+        # USER evidence is supporting corroboration when a provider exposes a
+        # distinct operator/user record. Identity must remain computable from
+        # required ACCOUNT + AUTHENTICATION evidence when USER is unavailable.
         _requirement(
-            "user", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            "user", level=_SUP, role=_SUPPORT, origin=_ACQ,
             source_engines=("DESKTOP_TRADING_ENGINE",),
-            min_independent_sources=1,
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
+            coverage_required=False,
+            notes=(
+                "Supporting user/operator evidence. It may enrich or corroborate "
+                "identity when explicitly supplied, but its absence must not "
+                "block Identity when required account and authentication evidence "
+                "is available."
+            ),
         ),
         _requirement(
             "authentication", level=_REQ, role=_PRIMARY, origin=_ACQ,
@@ -1716,6 +2415,7 @@ CLAIM_EVIDENCE_MATRIX = {
             source_engines=(
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
+                "PROVIDER_REPORTING_ENGINE",
             ),
         ),
         _requirement(
@@ -1734,29 +2434,64 @@ CLAIM_EVIDENCE_MATRIX = {
     ),
 
     ClaimType.INFRASTRUCTURE: (
+        # Contextual desktop infrastructure evidence. These establish the
+        # operating environment but do not, by themselves, establish that
+        # the gateway operating session was authenticated and connected.
         _requirement(
-            "terminal", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            "terminal", level=_SUP, role=_PRIMARY, origin=_ACQ,
             source_engines=("DESKTOP_TRADING_ENGINE",),
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
+            notes=(
+                "Supporting desktop environment evidence. It contextualizes "
+                "the operating environment but does not constitute institutional "
+                "authority on its own."
+            ),
         ),
         _requirement(
-            "server", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            "server", level=_SUP, role=_PRIMARY, origin=_ACQ,
             source_engines=("DESKTOP_TRADING_ENGINE",),
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
+            notes=(
+                "Supporting server/environment evidence. It is operational "
+                "evidence and does not establish institutional authority."
+            ),
         ),
+        # Infrastructure is an operational claim. The lifecycle contract must
+        # follow the evidence actually acquired by Desktop/Gateway engines.
+        # Gateway/session/authentication/connection are therefore required
+        # operational evidence classes, while institutional authority and
+        # independent-source corroboration are not implicit obligations.
         _requirement(
             "gateway", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
         ),
         _requirement(
-            "session", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            "session", level=_REQ, role=_SUPPORT, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
         ),
         _requirement(
-            "authentication", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            "authentication", level=_REQ, role=_SUPPORT, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
         ),
         _requirement(
             "connection", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
+            authority=AuthorityRequirement.NOT_REQUIRED,
+            min_independent_sources=0,
+        ),
+        _requirement(
+            "endpoint", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+            coverage_required=False,
+            notes="Endpoint metadata maps the concrete Gateway connection surface; it does not replace connection/session evidence.",
         ),
     ),
 
@@ -1773,6 +2508,46 @@ CLAIM_EVIDENCE_MATRIX = {
             freshness_required=True,
             reconciliation_required=True,
         ),
+        # Direct directional funding evidence is a first-class Financial
+        # requirement. These records are persisted by the Registry under their
+        # native DEPOSIT / WITHDRAWAL evidence classes and may originate from
+        # any of the canonical funding-producing engines. Keeping these as
+        # supporting requirements makes their absence non-fatal while ensuring
+        # eligible direct evidence is not rejected merely because it came from
+        # Gateway or Provider Reporting rather than Financial Engine.
+        _requirement(
+            "deposit", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "GATEWAY_ENGINE",
+                "FINANCIAL_ENGINE",
+                "PROVIDER_REPORTING_ENGINE",
+            ),
+            freshness_required=True,
+            reconciliation_required=True,
+            coverage_required=False,
+            notes="Direct DEPOSIT evidence is admitted under its native evidence class; amount-dependent analytics remain separately bounded by explicit numeric fields.",
+        ),
+        _requirement(
+            "withdrawal", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "GATEWAY_ENGINE",
+                "FINANCIAL_ENGINE",
+                "PROVIDER_REPORTING_ENGINE",
+            ),
+            freshness_required=True,
+            reconciliation_required=True,
+            coverage_required=False,
+            notes="Direct WITHDRAWAL evidence is admitted under its native evidence class; amount-dependent analytics remain separately bounded by explicit numeric fields.",
+        ),
+        _requirement(
+            "balance", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+                "FINANCIAL_ENGINE",
+            ),
+            freshness_required=True,
+        ),
         _requirement(
             "settlement_confirmation", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("FINANCIAL_ENGINE",),
@@ -1788,6 +2563,22 @@ CLAIM_EVIDENCE_MATRIX = {
             "funding_event", level=_SUP, role=_SUPPORT, origin=_ACQ,
             source_engines=("FINANCIAL_ENGINE",),
             freshness_required=True,
+        ),
+        _requirement(
+            "corporate_action", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("FINANCIAL_ENGINE",),
+            freshness_required=True,
+            coverage_required=False,
+        ),
+        _requirement(
+            "balance_adjustment", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+                "FINANCIAL_ENGINE",
+            ),
+            freshness_required=True,
+            coverage_required=False,
         ),
         _requirement(
             "bank_statement", level=_CORR, role=_CORR, origin=_ACQ,
@@ -1853,8 +2644,44 @@ CLAIM_EVIDENCE_MATRIX = {
             freshness_required=True,
         ),
         _requirement(
-            "performance_metrics", level=_SUP, role=_SUPPORT, origin=_SYS,
-            notes="Supplied by TPS V2; not raw provider evidence.",
+            "symbol", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "instrument", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+            coverage_required=False,
+        ),
+        _requirement(
+            "history", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+            freshness_required=False,
+            notes="History is a coverage/context record; it does not replace underlying trade/order/execution records.",
+        ),
+        _requirement(
+            "trade_cost", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            freshness_required=True,
+            coverage_required=False,
+        ),
+        _requirement(
+            "corporate_action", level=_OPT, role=_CORR, origin=_ACQ,
+            source_engines=("FINANCIAL_ENGINE",),
+            coverage_required=False,
+            notes="Optional total-return/portfolio context; not a universal Trading prerequisite.",
+        ),
+        _requirement(
+            "equity", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "provider_report", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
+            notes="Only claim-compatible report surfaces are eligible; source-reported metrics are not recomputed by the mapper.",
         ),
     ),
 
@@ -1899,28 +2726,132 @@ CLAIM_EVIDENCE_MATRIX = {
             freshness_required=True,
         ),
         _requirement(
-            "risk_metrics", level=_SUP, role=_SUPPORT, origin=_SYS,
-            notes="Derived risk metrics may be consumed after source evidence is registered.",
+            "symbol", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "instrument", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+            coverage_required=False,
+        ),
+        _requirement(
+            "price", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE",),
+            coverage_required=False,
+        ),
+        _requirement(
+            "quote", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+            coverage_required=False,
+        ),
+        _requirement(
+            "market_data", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+            coverage_required=False,
+        ),
+        _requirement(
+            "order", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "trade", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "balance_adjustment", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
         ),
     ),
 
     ClaimType.GOVERNANCE: (
+        # ACCOUNT is supporting operating context for Governance. It is not a
+        # governance proof by itself; its purpose is to materialize the
+        # explicit account/environment/provider boundary used by Plan B.
         _requirement(
-            "claim", level=_REQ, role=_PRIMARY, origin=_REG,
-            coverage_required=True,
-        ),
-        _requirement(
-            "audit_event", level=_REQ, role=_PRIMARY, origin=_REG,
+            "account", level=_SUP, role=_SUPPORT, origin=_ACQ,
             source_engines=(
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
-                "FINANCIAL_ENGINE",
+                "PROVIDER_REPORTING_ENGINE",
             ),
-            min_independent_sources=1,
+            notes=(
+                "Supporting account operating context. Account evidence may be "
+                "supplied by Desktop, Gateway, or Provider Reporting acquisition "
+                "paths. It informs the Governance Plan-B operating environment "
+                "projection but does not by itself establish governance "
+                "effectiveness or verification."
+            ),
+        ),
+        # Source-originated audit events are conditionally required only when
+        # their Desktop/Gateway source semantics are explicitly verified.  The
+        # conditional requirement is represented by a note and is excluded from
+        # unconditional lifecycle sufficiency until activation is explicit.
+        _requirement(
+            "audit_event", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+            conditional_required=True,
+            notes=(
+                "Conditionally required only where a genuinely source-originated "
+                "Desktop/Gateway audit event is present and its source semantics "
+                "are explicitly verified. Application-generated audit events do not "
+                "satisfy this source-originated requirement."
+            ),
         ),
         _requirement(
-            "approval_record", level=_REQ, role=_PRIMARY, origin=_REG,
-            coverage_required=True,
+            "authentication", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "session", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "connection", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "endpoint", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+        ),
+        _requirement(
+            "gateway", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+        ),
+        _requirement(
+            "terminal", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE",),
+        ),
+        _requirement(
+            "order", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "execution", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "trade", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "position", level=_SUP, role=_CORR, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+        ),
+        _requirement(
+            "activity", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
+            notes="Operational activity context. ACTIVITY must not be treated as an equivalent substitute for source-originated audit_event.",
+        ),
+        # Canonical registry-derived governance records remain available to the
+        # claim context for governance process analysis.
+        _requirement(
+            "approval_record", level=_SUP, role=_SUPPORT, origin=_REG,
         ),
         _requirement(
             "policy_record", level=_SUP, role=_SUPPORT, origin=_REG,
@@ -1934,28 +2865,33 @@ CLAIM_EVIDENCE_MATRIX = {
     ),
 
     ClaimType.DUE_DILIGENCE: (
+        # DD consumes already-established lower-pillar claims as exact
+        # cross-pillar dependencies. Their independent-source sufficiency is
+        # established by the source claim, not re-required at DD level.
         _requirement(
             "identity_claim", level=_REQ, role=_PRIMARY, origin=_XP,
-            min_independent_sources=1,
+            min_independent_sources=0,
         ),
         _requirement(
             "financial_claim", level=_REQ, role=_PRIMARY, origin=_XP,
-            min_independent_sources=1,
+            min_independent_sources=0,
         ),
         _requirement(
             "trading_claim", level=_REQ, role=_PRIMARY, origin=_XP,
-            min_independent_sources=1,
+            min_independent_sources=0,
         ),
         _requirement(
             "risk_claim", level=_REQ, role=_PRIMARY, origin=_XP,
-            min_independent_sources=1,
+            min_independent_sources=0,
         ),
         _requirement(
             "governance_claim", level=_SUP, role=_SUPPORT, origin=_XP,
         ),
+        # Registry evidence remains required, but DD no longer makes the
+        # Registry's reconciliation verdict a lifecycle prerequisite.
         _requirement(
             "evidence_record", level=_REQ, role=_PRIMARY, origin=_REG,
-            reconciliation_required=True,
+            reconciliation_required=False,
         ),
         _requirement(
             "verification_result", level=_REQ, role=_PRIMARY, origin=_SYS,
@@ -1979,6 +2915,22 @@ CLAIM_EVIDENCE_MATRIX = {
         _requirement(
             "verification_artifact", level=_SUP, role=_SUPPORT, origin=_SYS,
         ),
+        _requirement(
+            "history", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
+            coverage_required=False,
+            notes="Registry coverage context supporting transparency/readiness; it does not substitute for evidence_record.",
+        ),
+        _requirement(
+            "activity", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "provider_report", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
+        ),
     ),
 
     ClaimType.INTEGRITY: (
@@ -2001,12 +2953,46 @@ CLAIM_EVIDENCE_MATRIX = {
             "evidence_graph", level=_SUP, role=_SUPPORT, origin=_SYS,
             reconciliation_required=True,
         ),
+        _requirement(
+            "activity", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
+        ),
+        _requirement(
+            "provider_report", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE", "FINANCIAL_ENGINE"),
+            coverage_required=False,
+        ),
     ),
 
     ClaimType.COMPLIANCE: (
+        # Lifecycle-required evidence is limited to canonical TTL acquisition
+        # classes that are currently produced and persisted by the platform.
+        # Regulatory-specific classes (KYC/AML/legal authorization/jurisdiction/
+        # licensing/compliance records) remain future acquisition capabilities
+        # until TTL has an explicit producer for each semantic class.
         _requirement(
-            "user", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            "user", level=_SUP, role=_SUPPORT, origin=_ACQ,
             source_engines=("DESKTOP_TRADING_ENGINE",),
+            coverage_required=False,
+            notes="Supporting operator/user identity context when explicitly exposed by the acquisition source.",
+        ),
+        _requirement(
+            "account", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+                "PROVIDER_REPORTING_ENGINE",
+            ),
+            coverage_required=True,
+        ),
+        _requirement(
+            "authentication", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            ),
+            coverage_required=True,
         ),
         _requirement(
             "broker", level=_SUP, role=_CORR, origin=_ACQ,
@@ -2017,23 +3003,74 @@ CLAIM_EVIDENCE_MATRIX = {
             authority=AuthorityRequirement.PREFERRED,
         ),
         _requirement(
-            "account", level=_REQ, role=_PRIMARY, origin=_ACQ,
+            "session", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
+        ),
+        _requirement(
+            "connection", level=_SUP, role=_SUPPORT, origin=_ACQ,
             source_engines=(
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
             ),
         ),
         _requirement(
-            "authorization", level=_REQ, role=_PRIMARY, origin=_REG,
-            authority=AuthorityRequirement.REQUIRED,
+            "endpoint", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
         ),
         _requirement(
-            "jurisdiction", level=_REQ, role=_PRIMARY, origin=_REG,
-            authority=AuthorityRequirement.REQUIRED,
+            "gateway", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=("GATEWAY_ENGINE",),
         ),
         _requirement(
-            "compliance_record", level=_REQ, role=_PRIMARY, origin=_REG,
-            freshness_required=True,
+            "trade", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            ),
+        ),
+        _requirement(
+            "order", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            ),
+        ),
+        _requirement(
+            "position", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            ),
+        ),
+        _requirement(
+            "execution", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            ),
+        ),
+        _requirement(
+            "balance", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+                "FINANCIAL_ENGINE",
+            ),
+        ),
+        _requirement(
+            "equity", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            ),
+        ),
+        _requirement(
+            "margin", level=_SUP, role=_SUPPORT, origin=_ACQ,
+            source_engines=(
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+                "FINANCIAL_ENGINE",
+            ),
         ),
     ),
 
@@ -2094,6 +3131,56 @@ CLAIM_EVIDENCE_MATRIX = {
     ),
 }
 
+
+def _merge_v2_claim_analytical_contracts() -> None:
+    derived = {str(value).upper() for value in DERIVED_EVIDENCE_TYPES}
+    for _claim_name, _contract in CLAIM_ANALYTICAL_CONTRACTS.items():
+        try:
+            _claim_type = ClaimType[str(_claim_name).upper()]
+        except KeyError:
+            continue
+        _existing = {
+            str(req.evidence_type).strip().lower()
+            for req in CLAIM_EVIDENCE_MATRIX.get(_claim_type, ())
+        }
+        _requirements = list(CLAIM_EVIDENCE_MATRIX.get(_claim_type, ()))
+        for _role_name, _level, _role in (("primary", _REQ, _PRIMARY), ("supporting", _SUP, _SUPPORT), ("corroborating", _OPT, _CORR)):
+            for _evidence_type in tuple(_contract.get(_role_name, ())):
+                _etype = str(_evidence_type).strip().upper()
+                if not _etype or _etype in derived or _etype.endswith("_CLAIM"):
+                    continue
+                _semantic_types = semantic_types_for_evidence_type(_etype)
+                # Raw/provider aliases are never promoted to standalone claim
+                # evidence requirements. For multi-semantic raw types such as
+                # DEAL -> (execution, deal), discard the raw self-label and retain
+                # the canonical claim semantic (execution). Multi-semantic
+                # transfers such as DEPOSIT/WITHDRAWAL retain their distinct
+                # semantic contributions because neither equals the raw label.
+                if len(_semantic_types) > 1:
+                    _semantic_types = tuple(
+                        value
+                        for value in _semantic_types
+                        if str(value).strip().lower() != _etype.lower()
+                    )
+                _spec = EVIDENCE_TYPE_SPECS.get(_etype, {})
+                for _semantic_type in _semantic_types:
+                    _semantic_lower = _semantic_type.lower()
+                    if not _semantic_lower or _semantic_lower in _existing:
+                        continue
+                    _requirements.append(_requirement(
+                        _semantic_lower, level=_level, role=_role, origin=_ACQ,
+                        source_engines=tuple(_spec.get("source_engines", ())),
+                        authority=AuthorityRequirement.REQUIRED if _role is _PRIMARY else AuthorityRequirement.NOT_REQUIRED,
+                        coverage_required=_role is not _CORR,
+                        freshness_required=_etype in {"TRADE","ORDER","EXECUTION","POSITION","BALANCE","EQUITY","MARGIN","ACCOUNT","SESSION","CONNECTION"},
+                        reconciliation_required=_role is _PRIMARY and _claim_type in {ClaimType.TRADING,ClaimType.RISK,ClaimType.FINANCIAL,ClaimType.DUE_DILIGENCE},
+                        notes="V2 analytical contract semantic mapping; runtime availability, detail completeness and sufficiency are evaluated separately.",
+                    ))
+                    _existing.add(_semantic_lower)
+        CLAIM_EVIDENCE_MATRIX[_claim_type] = tuple(_requirements)
+
+_merge_v2_claim_analytical_contracts()
+
 # Replace the previous ad-hoc default evidence names with the canonical matrix.
 # The pillar definitions remain the human-readable summary surface.
 
@@ -2106,6 +3193,8 @@ __all__ = [
     "AuthorityType",
     "AuthorityStatus",
     "AuthorityBasis",
+    "CANONICAL_EVIDENCE_CONTRACT_VERSION",
+    "EVIDENCE_TYPE_SEMANTIC_MAP",
     "AuthorityRequirement",
     "CanonicalClaim",
     "UCSFinalGateResult",
@@ -2155,6 +3244,7 @@ __all__ = [
     "ENGINE_EVIDENCE_TYPES",
     "EvidenceCapability",
     "EvidenceCapabilityState",
+    "CROSS_PILLAR_CLAIM_CAPABILITIES",
     "EVIDENCE_CAPABILITIES",
     "EvidenceOrigin",
     "EvidenceRequirement",

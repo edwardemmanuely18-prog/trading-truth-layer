@@ -7,6 +7,10 @@ import ProviderConnectionForm from "../ProviderConnectionForm";
 
 import fixFormDefinition from "./providers/FIXForm";
 import interactiveBrokersFormDefinition from "./providers/InteractiveBrokersForm";
+import binanceFormDefinition from "./providers/BinanceForm";
+import tradeStationFormDefinition from "./providers/TradeStationForm";
+import bybitFormDefinition from "./providers/BybitForm";
+import krakenFormDefinition from "./providers/KrakenForm";
 import twsFormDefinition from "./providers/TWSForm";
 import restFormDefinition from "./providers/RESTForm";
 import webSocketFormDefinition from "./providers/WebSocketForm";
@@ -16,6 +20,10 @@ import openApiFormDefinition from "./providers/OpenAPIForm";
 const DEFINITIONS: ProviderFormDefinition[] = [
     fixFormDefinition,
     interactiveBrokersFormDefinition,
+    binanceFormDefinition,
+    tradeStationFormDefinition,
+    bybitFormDefinition,
+    krakenFormDefinition,
     twsFormDefinition,
     restFormDefinition,
     webSocketFormDefinition,
@@ -24,21 +32,40 @@ const DEFINITIONS: ProviderFormDefinition[] = [
 ];
 
 const ALIASES: Record<string, string> = {
-    "fix": "fix",
+    fix: "fix",
+
     "interactive brokers": "interactive_brokers",
     "interactive brokers gateway": "interactive_brokers",
-    "ibkr": "interactive_brokers",
+    ibkr: "interactive_brokers",
     "ibkr gateway": "interactive_brokers",
-    "tws": "tws",
+
+    binance: "binance",
+    "binance spot": "binance",
+
+    tradestation: "tradestation",
+    "trade station": "tradestation",
+    "trade station api": "tradestation",
+
+    bybit: "bybit",
+    "bybit v5": "bybit",
+
+    kraken: "kraken",
+    "kraken spot": "kraken",
+
+    tws: "tws",
     "trader workstation": "tws",
     "trader workstation (tws)": "tws",
-    "rest": "rest",
+
+    rest: "rest",
     "rest api": "rest",
-    "websocket": "websocket",
+
+    websocket: "websocket",
     "websocket api": "websocket",
-    "grpc": "grpc",
+
+    grpc: "grpc",
     "grpc services": "grpc",
-    "openapi": "openapi",
+
+    openapi: "openapi",
     "openapi services": "openapi",
 };
 

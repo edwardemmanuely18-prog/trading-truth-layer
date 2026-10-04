@@ -88,6 +88,7 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       fields: [
         "trade_status",
         "side",
+        "executed_at",
         "opened_at",
         "closed_at",
         "duration",
@@ -112,6 +113,7 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
         "average_entry_price",
         "average_exit_price",
         "volume",
+        "quote_quantity",
         "entry_execution",
         "exit_execution",
         "order_id",
@@ -126,7 +128,9 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
         "gross_pnl",
         "net_pnl",
         "commission",
+        "commission_asset",
         "fees",
+        "role",
         "swap",
         "slippage",
       ],
@@ -375,14 +379,81 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       ],
     },
   ],
+  DEPOSIT: [
+    {
+      title: "Funding Activity",
+      fields: [
+        "amount",
+        "activity_kind",
+        "source_deal_id",
+        "timestamp",
+      ],
+    },
+    {
+      title: "Account",
+      fields: [
+        "account_id",
+        "account_name",
+        "currency",
+        "provider_reference",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  WITHDRAWAL: [
+    {
+      title: "Funding Activity",
+      fields: [
+        "amount",
+        "activity_kind",
+        "source_deal_id",
+        "timestamp",
+      ],
+    },
+    {
+      title: "Account",
+      fields: [
+        "account_id",
+        "account_name",
+        "currency",
+        "provider_reference",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
   ACCOUNT: [
     {
       title: "Identity",
       fields: [
         "account_id",
         "account_number",
-        "account_name",
+        "provider_account_id",
         "provider_account_key",
+        "user_id",
+        "account_name",
+        "account_type",
+        "date_opened",
+        "date_funded",
       ],
     },
     {
@@ -394,6 +465,11 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
         "account_state",
         "trading_enabled",
         "read_only",
+        "can_trade",
+        "can_withdraw",
+        "can_deposit",
+        "permissions",
+        "access_rights",
         "investor_mode",
       ],
     },
@@ -405,6 +481,19 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
         "margin_mode",
         "hedging_enabled",
         "netting_enabled",
+        "maker_commission",
+        "taker_commission",
+        "buyer_commission",
+        "seller_commission",
+        "commission_rates",
+      ],
+    },
+    {
+      title: "Provider Controls",
+      fields: [
+        "brokered",
+        "require_self_trade_prevention",
+        "prevent_sor",
       ],
     },
     {
@@ -412,7 +501,6 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       fields: [
         "broker",
         "server_name",
-        "user_id",
         "broker_id",
         "source",
         "provenance_level",
@@ -428,15 +516,25 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       fields: [
         "timestamp",
         "account_id",
+        "provider_account_id",
         "currency",
+        "balance_asset",
+        "transaction_id",
+        "activity_kind",
       ],
     },
     {
       title: "Financial",
       fields: [
         "balance",
+        "free",
+        "locked",
+        "funds_in_order",
         "cash",
         "available_cash",
+        "balance_delta",
+        "closed_trade_profit_loss",
+        "trade_fee",
         "deposits",
         "withdrawals",
       ],
@@ -493,14 +591,23 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       ],
     },
     {
-      title: "Margin",
+      title: "Margin Utilization",
       fields: [
         "used_margin",
+        "position_margin",
+        "initial_margin",
+        "intraday_margin",
+        "maintenance_margin",
+      ],
+    },
+    {
+      title: "Margin Capacity",
+      fields: [
+        "buying_power",
+        "excess_initial_margin",
+        "excess_maintenance_margin",
         "free_margin",
         "margin_level",
-        "maintenance_margin",
-        "initial_margin",
-        "buying_power",
       ],
     },
     {
@@ -1047,21 +1154,29 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       ],
     },
   ],
-  CUSTOM: [
+  DIVIDEND_INCOME: [
     {
-      title: "Custom Evidence",
+      title: "Dividend / Income Activity",
       fields: [
-        "schema_id",
-        "schema_version",
-        "evidence_role",
+        "transaction_id",
         "description",
+        "amount",
+        "timestamp",
+        "account_id",
+        "currency",
+        "asset_class",
+        "symbol",
+        "conid",
+        "security_id",
+        "security_id_type",
+        "provider_reference",
       ],
     },
     {
-      title: "Provider Extension",
+      title: "Source",
       fields: [
         "provider",
-        "provider_platform",
+        "platform",
         "source",
         "provenance_level",
         "native_identifiers",
@@ -1070,12 +1185,142 @@ const EVIDENCE_DETAIL_CONTRACTS: Record<
       ],
     },
   ],
+  FEE_COMMISSION: [
+    {
+      title: "Fee / Commission",
+      fields: [
+        "transaction_id",
+        "activity_kind",
+        "amount",
+        "fee_amount",
+        "commission",
+        "currency",
+        "account_id",
+        "symbol",
+        "order_id",
+        "execution_id",
+        "provider_reference",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "platform",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+  ADJUSTMENT: [
+    {
+      title: "Balance Adjustment",
+      fields: [
+        "transaction_id",
+        "activity_kind",
+        "amount",
+        "adjustment_amount",
+        "balance_delta",
+        "currency",
+        "account_id",
+        "provider_reference",
+      ],
+    },
+    {
+      title: "Source",
+      fields: [
+        "provider",
+        "platform",
+        "source",
+        "provenance_level",
+        "native_identifiers",
+        "evidence_hash",
+        "synchronization",
+      ],
+    },
+  ],
+
 };
 
 const FIELD_LABELS: Record<string, string> = {
+  provider_report_surface: "Provider Report Surface",
+  report_id: "Report ID",
+  report_definition: "Report",
+  product: "Product",
+  coverage_status: "Coverage Status",
+  supported: "Supported",
+  reason: "Reason",
+  statement_categories: "Statement Categories",
+  provider_account_id: "Provider Account ID",
+  account_number: "Account Number",
+  account_type: "Account Type",
+  can_trade: "Can Trade",
+  can_withdraw: "Can Withdraw",
+  can_deposit: "Can Deposit",
+  trading_enabled: "Trading Enabled",
+  read_only: "Read Only",
+  access_rights: "Access Rights",
+  brokered: "Brokered",
+  require_self_trade_prevention: "Self-Trade Prevention Required",
+  prevent_sor: "Prevent SOR",
+  maker_commission: "Maker Commission",
+  taker_commission: "Taker Commission",
+  buyer_commission: "Buyer Commission",
+  seller_commission: "Seller Commission",
+  commission_rates: "Commission Rates",
+  balance_asset: "Asset",
+  free: "Available Balance",
+  locked: "Funds in Order",
+  funds_in_order: "Funds in Order",
   trade_id: "Trade ID",
   broker_trade_id: "Provider Trade ID",
+  executed_at: "Executed At",
+  quote_quantity: "Quote Quantity",
+  commission_asset: "Fee Currency",
+  role: "Role",
   trade_reference: "Trade Reference",
+  sierra_report_surface: "Sierra Report Surface",
+  metric_name: "Metric",
+  daily_pnl: "Daily P/L",
+  open_pnl: "Open P/L",
+  closed_pnl: "Closed P/L",
+  daily_net_pnl: "Daily Net P/L",
+  last_trade_pnl: "Last Trade P/L",
+  last_price_used: "Last Price Used",
+  open_quantity: "Open Quantity",
+  open_avg_price: "Open Average Price",
+  total_fills_daily: "Total Fills (Daily)",
+  total_profit: "Total Profit",
+  total_loss: "Total Loss",
+  num_trades: "Number of Trades",
+  percent_profitable: "Percent Profitable",
+  flat_to_flat_percent_profitable: "Flat-to-Flat % Profitable",
+  total_quantity_filled: "Total Quantity Filled",
+  total_flat_to_flat_trades: "Total Flat-to-Flat Trades",
+  maximum_open_profit: "Maximum Open Profit",
+  maximum_open_loss: "Maximum Open Loss",
+  expectancy: "Expectancy",
+  average_trade: "Average Trade",
+  avg_winner: "Average Winner",
+  avg_loser: "Average Loser",
+  largest_winner: "Largest Winner",
+  largest_loser: "Largest Loser",
+  entry_efficiency: "Entry Efficiency",
+  exit_efficiency: "Exit Efficiency",
+  total_efficiency: "Total Efficiency",
+  order_fills_start_datetime: "Order Fills Start Date-Time",
+  first_fill: "First Fill",
+  last_fill: "Last Fill",
+  daily_date: "Daily Date",
+  symbol_scope: "Symbol Scope",
+  account_scope: "Account Scope",
+  currency_display: "Currency Display",
+  statistics_groups: "Statistics Groups",
+  row_role: "Row Role",
+  report_generated_at: "Report Generated At",
   parent_trade_id: "Parent Trade ID",
   trade_status: "Status",
   side: "Side",
@@ -1132,13 +1377,13 @@ const FIELD_LABELS: Record<string, string> = {
   market_position: "Market Position",
   account_id: "Account ID",
   account_name: "Account Name",
+  date_opened: "Date Opened",
+  date_funded: "Date Funded",
   provider: "Provider",
   platform: "Platform",
   currency: "Currency",
   environment: "Environment",
   account_state: "Account State",
-  trading_enabled: "Trading Enabled",
-  read_only: "Read Only",
   investor_mode: "Investor Mode",
   leverage: "Leverage",
   margin_mode: "Margin Mode",
@@ -1155,6 +1400,36 @@ const FIELD_LABELS: Record<string, string> = {
   evidence_hash: "Evidence Hash",
   synchronization: "Synchronization",
   timestamp: "Timestamp",
+  activity_kind: "Activity Kind",
+  activity_type: "Activity Type",
+  category: "Category",
+  severity: "Severity",
+  message: "Message",
+  occurred_at: "Occurred At",
+  reference_id: "Reference ID",
+  terminal_id: "Terminal ID",
+  server_id: "Server ID",
+  details: "Details",
+  internal_order_id: "Internal Order ID",
+  service_order_id: "Service Order ID",
+  fill_execution_service_id: "Fill Execution Service ID",
+  exchange_order_id: "Exchange Order ID",
+  parent_internal_order_id: "Parent Internal Order ID",
+  transaction_id: "Transaction ID",
+  fee_amount: "Fee Amount",
+  amount: "Amount",
+  adjustment_amount: "Adjustment Amount",
+  balance_delta: "Balance Delta",
+  closed_trade_profit_loss: "Closed Trade P&L",
+  trade_fee: "Trade Fee",
+  trade_fee_currency: "Fee Currency",
+  cash_balance: "Cash Balance",
+  position_quantity_signed: "Signed Position Quantity",
+  bid_price: "Bid",
+  ask_price: "Ask",
+  last_market_price: "Last Price",
+  requested_price: "Requested Price",
+  source_username: "Source Username",
   balance: "Balance",
   cash: "Cash",
   available_cash: "Available Cash",
@@ -1167,7 +1442,11 @@ const FIELD_LABELS: Record<string, string> = {
   margin_level: "Margin Level",
   maintenance_margin: "Maintenance Margin",
   initial_margin: "Initial Margin",
+  intraday_margin: "Intraday Margin",
+  position_margin: "Position Margin",
   buying_power: "Buying Power",
+  excess_initial_margin: "Excess Initial Margin",
+  excess_maintenance_margin: "Excess Maintenance Margin",
   available_margin: "Available Margin",
   available_equity: "Available Equity",
   maximum_position_value: "Maximum Position Value",
@@ -1208,19 +1487,17 @@ const FIELD_LABELS: Record<string, string> = {
   total_deals: "Deals Covered",
   total_positions: "Positions Covered",
   activity_id: "Activity ID",
-  activity_type: "Activity Type",
-  category: "Category",
-  severity: "Severity",
-  message: "Message",
-  occurred_at: "Occurred At",
-  reference_id: "Reference ID",
-  terminal_id: "Terminal ID",
-  server_id: "Server ID",
-  details: "Details",
   schema_id: "Schema ID",
   schema_version: "Schema Version",
   evidence_role: "Evidence Role",
   description: "Description",
+  record_type: "Record Type",
+  section: "Section",
+  provider_xml_tag: "Provider XML Tag",
+  transaction_type: "Transaction Type",
+  provider_reference: "Provider Reference",
+  conid: "ConID",
+  security_id_type: "Security ID Type",
   provider_platform: "Platform",
   deal_type: "Deal Type",
   deal_time: "Deal Time",
@@ -1293,8 +1570,6 @@ const FIELD_LABELS: Record<string, string> = {
   open_interest: "Open Interest",
   market_timestamp: "Market Timestamp",
   quote_id: "Quote ID",
-  bid_price: "Bid Price",
-  ask_price: "Ask Price",
   quote_timestamp: "Quote Timestamp",
   executable: "Executable",
   strategy: "Strategy",
@@ -1464,6 +1739,41 @@ function readFirst(
   return undefined;
 }
 
+function readPathWithPresence(
+  root: unknown,
+  path: string,
+): { found: boolean; value: unknown } {
+  if (
+    root === null ||
+    root === undefined ||
+    typeof root !== "object"
+  ) {
+    return { found: false, value: undefined };
+  }
+
+  let current: unknown = root;
+
+  for (const part of path.split(".")) {
+    if (
+      current === null ||
+      current === undefined ||
+      typeof current !== "object"
+    ) {
+      return { found: false, value: undefined };
+    }
+
+    const object = current as Record<string, unknown>;
+
+    if (!Object.prototype.hasOwnProperty.call(object, part)) {
+      return { found: false, value: undefined };
+    }
+
+    current = object[part];
+  }
+
+  return { found: true, value: current };
+}
+
 function Section({
   title,
   children,
@@ -1553,6 +1863,179 @@ function titleForField(field: string): string {
   );
 }
 
+function customSurfaceFromEvidence(
+  record: V2EvidenceRegistryDetail,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): string | undefined {
+  return readFirst(
+    [
+      canonical,
+      canonical?.metadata,
+      provenance,
+      provenance?.metadata,
+      record.metadata,
+    ],
+    [
+      "provider_report_surface",
+      "metadata.provider_report_surface",
+      "custom_fields.provider_report_surface",
+      "sierra_report_surface",
+      "metadata.sierra_report_surface",
+      "custom_fields.sierra_report_surface",
+    ],
+  ) as string | undefined;
+}
+
+const CUSTOM_PROVIDER_CONTEXT_FIELDS = [
+  "provider",
+  "platform",
+  "account_id",
+  "account_name",
+  "environment",
+  "currency",
+  "broker",
+  "server_name",
+  "source",
+  "provenance_level",
+  "native_identifiers",
+  "evidence_hash",
+  "synchronization",
+] as const;
+
+function customEvidenceSections(
+  record: V2EvidenceRegistryDetail,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): readonly EvidenceDetailSection[] {
+  const surface = String(
+    customSurfaceFromEvidence(record, canonical, provenance) ?? "",
+  ).trim().toLowerCase();
+  if (surface === "account_statistics") {
+    return [
+      {
+        title: "Account Statistics",
+        fields: [
+          "record_type",
+          "sierra_report_surface",
+          "symbol_scope",
+          "account_scope",
+          "row_role",
+          "symbol",
+          "account_id",
+          "currency",
+          "daily_pnl",
+          "open_pnl",
+          "net_pnl",
+          "profit",
+          "num_trades",
+          "total_flat_to_flat_trades",
+          "total_quantity_filled",
+          "provider_reference",
+        ],
+      },
+      {
+        title: "Provider Context & Provenance",
+        fields: CUSTOM_PROVIDER_CONTEXT_FIELDS,
+      },
+    ];
+  }
+
+  if (surface === "trade_statistics_for_charts") {
+    const rowRole = String(
+      canonicalFieldValue(
+        "row_role",
+        record,
+        canonical,
+        provenance,
+      ) ?? "",
+    ).trim().toUpperCase();
+
+    const detailFields = [
+      "record_type",
+      "sierra_report_surface",
+      "symbol_scope",
+      "account_scope",
+      "row_role",
+      "symbol",
+      "chart",
+      "account_id",
+      "currency",
+      "daily_pnl",
+      "open_pnl",
+      "open_quantity",
+      "open_avg_price",
+      "total_fills_daily",
+      "runup",
+      "drawdown",
+      "closed_pnl",
+      "daily_net_pnl",
+      "last_trade_pnl",
+      "last_price_used",
+      "order_fills_start_datetime",
+      "provider_reference",
+    ];
+
+    const totalsFields = [
+      "record_type",
+      "sierra_report_surface",
+      "symbol_scope",
+      "account_scope",
+      "row_role",
+      "account_id",
+      "currency",
+      "daily_pnl",
+      "open_pnl",
+      "closed_pnl",
+      "daily_net_pnl",
+      "provider_reference",
+    ];
+
+    return [
+      ...(rowRole === "TOTALS"
+        ? [
+            {
+              title: "Trade Statistics for Charts — Aggregate Totals",
+              fields: totalsFields,
+            },
+          ]
+        : [
+            {
+              title: "Trade Statistics for Charts",
+              fields: detailFields,
+            },
+          ]),
+      {
+        title: "Provider Context & Provenance",
+        fields: CUSTOM_PROVIDER_CONTEXT_FIELDS,
+      },
+    ];
+  }
+
+  return [
+    {
+      title: "Custom Evidence",
+      fields: [
+        "record_type",
+        "provider_report_surface",
+        "sierra_report_surface",
+        "report_id",
+        "report_definition",
+        "product",
+        "coverage_status",
+        "supported",
+        "statement_categories",
+        "provider_reference",
+        "reason",
+      ],
+    },
+    {
+      title: "Provider Context & Provenance",
+      fields: CUSTOM_PROVIDER_CONTEXT_FIELDS,
+    },
+  ];
+}
+
 function detailSectionsFor(
   evidenceType: string,
 ): readonly EvidenceDetailSection[] {
@@ -1598,6 +2081,7 @@ function canonicalFieldValue(
     provenance?.metadata,
     record.provider,
     record.metadata,
+    record,
   ];
 
   const aliases: Record<
@@ -1750,6 +2234,8 @@ function canonicalFieldValue(
     ],
     permissions: [
       "permissions",
+      "metadata.permissions",
+      "custom_fields.permissions",
     ],
     endpoint_id: [
       "endpoint_id",
@@ -1876,7 +2362,15 @@ function canonicalFieldValue(
     current_price: [
       "current_price",
       "trading.current_price",
+      "financial.current_price",
       "metadata.current_price",
+      "metadata.last_price",
+      "metadata.last_market_price",
+      "metadata.last_price_used",
+      "custom_fields.current_price",
+      "custom_fields.last_market_price",
+      "custom_fields.last_price_used",
+      "market_data.last",
     ],
     market_value: [
       "market_value",
@@ -1943,6 +2437,27 @@ function canonicalFieldValue(
       "trading.trade_reference",
       "trade_reference",
     ],
+    executed_at: [
+      "timing.executed_at",
+      "executed_at",
+      "metadata.executed_at",
+      "custom_fields.executed_at",
+    ],
+    quote_quantity: [
+      "quote_quantity",
+      "metadata.quote_quantity",
+      "custom_fields.quote_quantity",
+    ],
+    commission_asset: [
+      "commission_asset",
+      "metadata.commission_asset",
+      "custom_fields.commission_asset",
+    ],
+    role: [
+      "role",
+      "metadata.role",
+      "custom_fields.role",
+    ],
     parent_trade_id: [
       "trading.parent_trade_id",
       "parent_trade_id",
@@ -1951,28 +2466,41 @@ function canonicalFieldValue(
       "trading.trade_status",
       "trade_status",
       "metadata.trade_status",
-      "metadata.status",
     ],
     side: [
+      "custom_fields.side",
+      "metadata.side",
+      "side",
       "trading.side",
       "execution.side",
-      "side",
+      "metadata.buy_sell",
+      "custom_fields.buy_sell",
     ],
     opened_at: [
       "timing.opened_at",
       "opened_at",
       "trading.opened_at",
+      "metadata.opened_at",
     ],
     closed_at: [
       "timing.closed_at",
       "closed_at",
       "trading.closed_at",
     ],
-    duration: [],
+    duration: [
+      "duration",
+      "trade_duration",
+      "metadata.duration",
+      "metadata.trade_duration",
+      "custom_fields.duration",
+      "custom_fields.trade_duration",
+    ],
     symbol: [
       "instrument.symbol",
       "symbol",
       "trading.symbol",
+      "metadata.symbol",
+      "custom_fields.symbol",
     ],
     asset_class: [
       "instrument.asset_class",
@@ -2037,16 +2565,18 @@ function canonicalFieldValue(
       "execution.exit_execution_id",
     ],
     position_status: [
-      "trading.position_status",
-      "position_status",
+      "custom_fields.position_status",
       "metadata.position_status",
-      "metadata.status",
+      "position_status",
+      "trading.position_status",
     ],
     margin_used: [
       "trading.margin_used",
       "financial.used_margin",
+      "financial.margin_used",
       "margin_used",
       "metadata.margin_used",
+      "metadata.used_margin",
     ],
     order_id: [
       "execution.order_id",
@@ -2069,8 +2599,14 @@ function canonicalFieldValue(
     realized_pnl: [
       "trading.realized_pnl",
       "financial.realized_pnl",
+      "financial.realized_profit",
       "financial.profit",
+      "realized_profit",
+      "metadata.realized_pnl",
+      "metadata.realized_profit",
       "realized_pnl",
+      "metadata.closed_trade_profit_loss",
+      "custom_fields.closed_trade_profit_loss",
     ],
     gross_pnl: [
       "trading.gross_pnl",
@@ -2082,11 +2618,20 @@ function canonicalFieldValue(
       "financial.net_pnl",
       "financial.profit",
       "net_pnl",
+      "net_profit_loss",
+      "metadata.net_pnl",
+      "metadata.net_profit_loss",
+      "custom_fields.net_pnl",
+      "custom_fields.net_profit_loss",
     ],
     commission: [
       "trading.commission",
       "financial.commission",
       "commission",
+      "total_commissions",
+      "metadata.commission",
+      "custom_fields.commission",
+      "custom_fields.total_commissions",
     ],
     fees: [
       "trading.fees",
@@ -2124,8 +2669,12 @@ function canonicalFieldValue(
       "order_type",
     ],
     quantity: [
-      "trading.quantity",
+      "custom_fields.quantity",
+      "custom_fields.position_quantity",
+      "metadata.quantity",
+      "metadata.position_quantity",
       "quantity",
+      "trading.quantity",
       "trading.volume",
       "volume",
     ],
@@ -2136,18 +2685,30 @@ function canonicalFieldValue(
     remaining_quantity: [
       "trading.remaining_quantity",
       "remaining_quantity",
+      "metadata.remaining_quantity",
+      "custom_fields.remaining_quantity",
     ],
     average_fill_price: [
       "trading.average_fill_price",
       "average_fill_price",
+      "metadata.average_fill_price",
+      "custom_fields.average_fill_price",
+      "metadata.fill_price",
+      "custom_fields.fill_price",
     ],
     limit_price: [
       "trading.limit_price",
       "limit_price",
+      "metadata.limit_price",
+      "custom_fields.limit_price",
+      "custom_fields.price",
     ],
     stop_price: [
       "trading.stop_price",
       "stop_price",
+      "metadata.stop_price",
+      "custom_fields.stop_price",
+      "custom_fields.price",
     ],
     time_in_force: [
       "trading.time_in_force",
@@ -2165,7 +2726,9 @@ function canonicalFieldValue(
     updated_at: [
       "timing.modified_at",
       "timing.updated_at",
+      "timing.observed_at",
       "updated_at",
+      "observed_at",
     ],
     execution_id: [
       "execution.execution_id",
@@ -2177,31 +2740,65 @@ function canonicalFieldValue(
       "execution.price",
       "execution.execution_price",
       "price",
+      "metadata.execution_price",
+      "custom_fields.execution_price",
+      "metadata.fill_price",
+      "custom_fields.fill_price",
     ],
     execution_time: [
       "timing.executed_at",
       "execution.executed_at",
       "execution_time",
+      "metadata.execution_time",
+      "custom_fields.execution_time",
+      "metadata.timestamp",
+      "custom_fields.timestamp",
     ],
     entry_exit_classification: [
       "trading.entry_exit_classification",
       "execution.entry_exit_classification",
       "entry_exit_classification",
+      "metadata.entry_exit_classification",
+      "custom_fields.entry_exit_classification",
+      "custom_fields.open_close",
     ],
     market_position: [
       "trading.market_position",
       "execution.market_position",
       "market_position",
+      "metadata.market_position",
+      "custom_fields.market_position",
+      "custom_fields.position_quantity",
     ],
     account_id: [
       "provider.broker_account_id",
       "broker_account_id",
       "account_id",
+      "metadata.account_id",
+      "custom_fields.account_id",
     ],
     account_name: [
       "provider.broker_account_name",
       "broker_account_name",
       "account_name",
+      "metadata.account_name",
+      "custom_fields.account_name",
+    ],
+    account_type: [
+      "account.account_type",
+      "metadata.account_type",
+      "account_type",
+      "custom_fields.account_type",
+    ],
+    date_opened: [
+      "metadata.date_opened",
+      "date_opened",
+      "custom_fields.date_opened",
+    ],
+    date_funded: [
+      "metadata.date_funded",
+      "date_funded",
+      "custom_fields.date_funded",
     ],
     provider: [
       "provider.provider_name",
@@ -2218,6 +2815,12 @@ function canonicalFieldValue(
       "provider.account_currency",
       "account_currency",
       "currency",
+      "currency_display",
+      "metadata.currency",
+      "metadata.account_currency",
+      "custom_fields.currency",
+      "custom_fields.account_currency",
+      "custom_fields.currency_display",
     ],
     environment: [
       "metadata.environment",
@@ -2225,6 +2828,8 @@ function canonicalFieldValue(
       "provider.account_state",
       "account_state",
       "metadata.account_state",
+      "custom_fields.environment",
+      "custom_fields.account_environment",
     ],
     account_state: [
       "provider.account_state",
@@ -2232,15 +2837,22 @@ function canonicalFieldValue(
     ],
     trading_enabled: [
       "trading_enabled",
+      "metadata.trading_enabled",
+      "custom_fields.trading_enabled",
+      "can_trade",
     ],
     read_only: [
       "read_only",
+      "metadata.read_only",
+      "custom_fields.read_only",
     ],
     investor_mode: [
       "investor_mode",
     ],
     leverage: [
       "leverage",
+      "trading.leverage",
+      "metadata.leverage",
     ],
     margin_mode: [
       "margin_mode",
@@ -2268,18 +2880,161 @@ function canonicalFieldValue(
       "provider.broker_server",
       "broker_server",
       "server_name",
+      "custom_fields.broker_server",
+      "custom_fields.server_name",
+      "metadata.broker_server",
+      "metadata.server_name",
     ],
     user_id: [
       "user_id",
+      "metadata.user_id",
+      "custom_fields.user_id",
+      "custom_fields.username",
+      "custom_fields.source_username",
     ],
     source: [
       "source",
       "metadata.source",
       "provider.source",
+      "custom_fields.source",
     ],
     provenance_level: [
       "provenance.provenance_level",
       "provenance_level",
+      "metadata.provenance_level",
+      "custom_fields.provenance_level",
+    ],
+    provider_report_surface: [
+      "provider_report_surface",
+      "metadata.provider_report_surface",
+      "custom_fields.provider_report_surface",
+    ],
+    report_id: [
+      "report_id",
+      "metadata.report_id",
+      "custom_fields.report_id",
+    ],
+    report_definition: [
+      "report_definition",
+      "metadata.report_definition",
+      "custom_fields.report_definition",
+    ],
+    product: [
+      "product",
+      "metadata.product",
+      "custom_fields.product",
+    ],
+    coverage_status: [
+      "coverage_status",
+      "metadata.coverage_status",
+      "custom_fields.coverage_status",
+    ],
+    supported: [
+      "supported",
+      "metadata.supported",
+      "custom_fields.supported",
+    ],
+    statement_categories: [
+      "statement_categories",
+      "metadata.statement_categories",
+      "custom_fields.statement_categories",
+    ],
+    provider_account_id: [
+      "provider_account_id",
+      "metadata.provider_account_id",
+      "custom_fields.provider_account_id",
+    ],
+    account_number: [
+      "account_number",
+      "metadata.account_number",
+      "custom_fields.account_number",
+    ],
+    can_trade: [
+      "can_trade",
+      "metadata.can_trade",
+      "custom_fields.can_trade",
+    ],
+    can_withdraw: [
+      "can_withdraw",
+      "metadata.can_withdraw",
+      "custom_fields.can_withdraw",
+    ],
+    can_deposit: [
+      "can_deposit",
+      "metadata.can_deposit",
+      "custom_fields.can_deposit",
+    ],
+    access_rights: [
+      "access_rights",
+      "metadata.access_rights",
+      "custom_fields.access_rights",
+    ],
+    brokered: [
+      "brokered",
+      "metadata.brokered",
+      "custom_fields.brokered",
+    ],
+    require_self_trade_prevention: [
+      "require_self_trade_prevention",
+      "metadata.require_self_trade_prevention",
+      "custom_fields.require_self_trade_prevention",
+    ],
+    prevent_sor: [
+      "prevent_sor",
+      "metadata.prevent_sor",
+      "custom_fields.prevent_sor",
+    ],
+    maker_commission: [
+      "maker_commission",
+      "metadata.maker_commission",
+      "custom_fields.maker_commission",
+    ],
+    taker_commission: [
+      "taker_commission",
+      "metadata.taker_commission",
+      "custom_fields.taker_commission",
+    ],
+    buyer_commission: [
+      "buyer_commission",
+      "metadata.buyer_commission",
+      "custom_fields.buyer_commission",
+    ],
+    seller_commission: [
+      "seller_commission",
+      "metadata.seller_commission",
+      "custom_fields.seller_commission",
+    ],
+    commission_rates: [
+      "commission_rates",
+      "metadata.commission_rates",
+      "custom_fields.commission_rates",
+    ],
+    balance_asset: [
+      "balance_asset",
+      "asset",
+      "metadata.balance_asset",
+      "custom_fields.balance_asset",
+      "custom_fields.asset",
+    ],
+    free: [
+      "free",
+      "metadata.free",
+      "custom_fields.free",
+    ],
+    locked: [
+      "locked",
+      "metadata.locked",
+      "custom_fields.locked",
+    ],
+    funds_in_order: [
+      "funds_in_order",
+      "metadata.funds_in_order",
+      "custom_fields.funds_in_order",
+    ],
+    reason: [
+      "reason",
+      "metadata.reason",
+      "custom_fields.reason",
     ],
     native_identifiers: [
       "provider.original_ticket_id",
@@ -2287,6 +3042,14 @@ function canonicalFieldValue(
       "provider.original_execution_id",
       "provider.original_deal_id",
       "provider.original_position_id",
+      "metadata.native_identifiers",
+      "custom_fields.native_identifiers",
+      "metadata.internal_order_id",
+      "metadata.service_order_id",
+      "metadata.fill_execution_service_id",
+      "custom_fields.internal_order_id",
+      "custom_fields.service_order_id",
+      "custom_fields.fill_execution_service_id",
     ],
     evidence_hash: [
       "evidence_hash",
@@ -2299,17 +3062,43 @@ function canonicalFieldValue(
       "synchronization_session",
     ],
     timestamp: [
+      "timing.observed_at",
       "timing.executed_at",
       "timing.created_at",
+      "metadata.observed_at",
+      "metadata.timestamp",
+      "metadata.performance_timestamp",
+      "metadata.report_generated_at",
+      "custom_fields.performance_timestamp",
+      "custom_fields.equity_snapshot_timestamp",
+      "custom_fields.report_generated_at",
+      "performance_timestamp",
+      "equity_snapshot_timestamp",
+      "report_generated_at",
+      "observed_at",
+      "metadata.timestamp",
       "timestamp",
     ],
     balance: [
       "financial.balance",
+      "financial.current_balance",
+      "financial.cash",
+      "current_balance",
+      "cash_balance",
       "balance",
+      "metadata.balance",
+      "custom_fields.balance",
+      "metadata.account_balance",
+      "custom_fields.account_balance",
     ],
     cash: [
       "financial.cash",
       "cash",
+      "metadata.cash",
+      "metadata.cash_balance",
+      "custom_fields.cash",
+      "custom_fields.cash_balance",
+      "custom_fields.account_balance",
     ],
     available_cash: [
       "financial.available_cash",
@@ -2325,10 +3114,20 @@ function canonicalFieldValue(
     ],
     equity: [
       "financial.equity",
+      "financial.current_equity",
+      "current_equity",
+      "account_value",
       "equity",
     ],
     unrealized_pnl: [
       "financial.unrealized_pnl",
+      "financial.unrealized_profit",
+      "financial.floating_profit",
+      "trading.unrealized_pnl",
+      "unrealized_profit",
+      "floating_profit",
+      "metadata.unrealized_pnl",
+      "metadata.unrealized_profit",
       "unrealized_pnl",
     ],
     used_margin: [
@@ -2351,9 +3150,25 @@ function canonicalFieldValue(
       "financial.initial_margin",
       "initial_margin",
     ],
+    intraday_margin: [
+      "financial.intraday_margin",
+      "intraday_margin",
+    ],
+    position_margin: [
+      "financial.position_margin",
+      "position_margin",
+    ],
     buying_power: [
       "financial.buying_power",
       "buying_power",
+    ],
+    excess_initial_margin: [
+      "financial.excess_initial_margin",
+      "excess_initial_margin",
+    ],
+    excess_maintenance_margin: [
+      "financial.excess_maintenance_margin",
+      "excess_maintenance_margin",
     ],
     available_margin: [
       "financial.available_margin",
@@ -2466,6 +3281,8 @@ function canonicalFieldValue(
     period: [
       "history.period",
       "period",
+      "metadata.period",
+      "custom_fields.period",
     ],
     from_time: [
       "timing.from_time",
@@ -2499,28 +3316,126 @@ function canonicalFieldValue(
       "history.total_positions",
       "total_positions",
     ],
+    record_type: [
+      "record_type",
+      "metadata.record_type",
+      "custom_fields.record_type",
+    ],
+    section: [
+      "section",
+      "metadata.section",
+      "custom_fields.section",
+    ],
+    provider_xml_tag: [
+      "provider_xml_tag",
+      "metadata.provider_xml_tag",
+      "custom_fields.provider_xml_tag",
+    ],
+    transaction_id: [
+      "transaction_id",
+      "metadata.transaction_id",
+      "custom_fields.transaction_id",
+    ],
+    amount: [
+      "financial.amount",
+      "amount",
+      "metadata.amount",
+      "custom_fields.amount",
+    ],
+    fee_amount: [
+      "fee_amount",
+      "metadata.fee_amount",
+      "custom_fields.fee_amount",
+      "trade_fee",
+      "metadata.trade_fee",
+      "custom_fields.trade_fee",
+    ],
+    adjustment_amount: [
+      "adjustment_amount",
+      "metadata.adjustment_amount",
+      "custom_fields.adjustment_amount",
+      "balance_adjustment_amount",
+      "metadata.balance_adjustment_amount",
+      "custom_fields.balance_adjustment_amount",
+    ],
+    trade_fee: [
+      "trade_fee",
+      "metadata.trade_fee",
+      "custom_fields.trade_fee",
+    ],
+    transaction_type: [
+      "transaction_type",
+      "metadata.transaction_type",
+      "custom_fields.transaction_type",
+    ],
+    conid: [
+      "conid",
+      "metadata.conid",
+      "custom_fields.conid",
+    ],
+    security_id_type: [
+      "instrument.security_id_type",
+      "security_id_type",
+      "metadata.security_id_type",
+      "custom_fields.security_id_type",
+    ],
+    provider_reference: [
+      "provider_reference",
+      "metadata.provider_reference",
+      "custom_fields.provider_reference",
+    ],
+    activity_kind: [
+      "activity_kind",
+      "metadata.activity_kind",
+      "custom_fields.activity_kind",
+    ],
+    source_deal_id: [
+      "source_deal_id",
+      "metadata.source_deal_id",
+      "provider.original_deal_id",
+      "deal_id",
+    ],
     activity_id: [
       "activity_id",
       "metadata.activity_id",
     ],
     activity_type: [
       "activity_type",
+      "metadata.activity_type",
+      "custom_fields.activity_type",
     ],
     category: [
       "category",
+      "metadata.category",
+      "custom_fields.category",
     ],
     severity: [
       "severity",
+      "metadata.severity",
+      "custom_fields.severity",
     ],
     message: [
       "message",
+      "metadata.message",
+      "custom_fields.message",
+      "metadata.order_action_source",
+      "custom_fields.order_action_source",
+      "custom_fields.note",
     ],
     occurred_at: [
       "timing.created_at",
       "occurred_at",
+      "metadata.occurred_at",
+      "custom_fields.occurred_at",
+      "metadata.timestamp",
+      "custom_fields.timestamp",
     ],
     reference_id: [
       "reference_id",
+      "metadata.reference_id",
+      "custom_fields.reference_id",
+      "metadata.transaction_id",
+      "custom_fields.transaction_id",
     ],
     terminal_id: [
       "terminal_id",
@@ -2532,6 +3447,9 @@ function canonicalFieldValue(
       "details",
       "custom_fields.details",
       "metadata.details",
+      "metadata.order_action_source",
+      "custom_fields.order_action_source",
+      "custom_fields.note",
     ],
     schema_id: [
       "custom_fields.schema_id",
@@ -2557,13 +3475,387 @@ function canonicalFieldValue(
       "timing.executed_at",
       "deal_time",
     ],
+    // Sierra Chart provider-derived CUSTOM report fields.
+    sierra_report_surface: [
+      "sierra_report_surface",
+      "metadata.sierra_report_surface",
+      "custom_fields.sierra_report_surface",
+    ],
+    symbol_scope: [
+      "symbol_scope",
+      "metadata.symbol_scope",
+      "custom_fields.symbol_scope",
+    ],
+    account_scope: [
+      "account_scope",
+      "metadata.account_scope",
+      "custom_fields.account_scope",
+    ],
+    currency_display: [
+      "currency_display",
+      "metadata.currency_display",
+      "custom_fields.currency_display",
+    ],
+    statistics_groups: [
+      "statistics_groups",
+      "metadata.statistics_groups",
+      "custom_fields.statistics_groups",
+    ],
+    row_role: [
+      "row_role",
+      "metadata.row_role",
+      "custom_fields.row_role",
+    ],
+    report_generated_at: [
+      "report_generated_at",
+      "metadata.report_generated_at",
+      "custom_fields.report_generated_at",
+      "custom_fields.report_when_generated",
+    ],
+    metric_name: [
+      "metric_name",
+      "metadata.metric_name",
+      "custom_fields.metric_name",
+    ],
+    chart: [
+      "chart",
+      "metadata.chart",
+      "custom_fields.chart",
+    ],
+    daily_pnl: [
+      "daily_pnl",
+      "daily_profit_loss",
+      "daily_pl",
+      "metadata.daily_pnl",
+      "metadata.daily_profit_loss",
+      "custom_fields.daily_pnl",
+      "custom_fields.daily_profit_loss",
+    ],
+    open_pnl: [
+      "open_pnl",
+      "open_profit_loss",
+      "open_pl",
+      "metadata.open_pnl",
+      "metadata.open_profit_loss",
+      "custom_fields.open_pnl",
+      "custom_fields.open_profit_loss",
+    ],
+    closed_pnl: [
+      "closed_pnl",
+      "closed_profit_loss",
+      "closed_pl",
+      "closed_trade_profit_loss",
+      "closed_trades_profit_loss",
+      "metadata.closed_pnl",
+      "metadata.closed_profit_loss",
+      "custom_fields.closed_pnl",
+      "custom_fields.closed_profit_loss",
+      "custom_fields.closed_trade_profit_loss",
+      "custom_fields.closed_trades_profit_loss",
+    ],
+    daily_net_pnl: [
+      "daily_net_pnl",
+      "daily_net_profit_loss",
+      "daily_net_pl",
+      "metadata.daily_net_pnl",
+      "custom_fields.daily_net_pnl",
+    ],
+    last_trade_pnl: [
+      "last_trade_pnl",
+      "last_trade_profit_loss",
+      "last_trade_pl",
+      "metadata.last_trade_pnl",
+      "custom_fields.last_trade_pnl",
+    ],
+    last_price_used: [
+      "last_price_used",
+      "last_price",
+      "last_trade_price",
+      "metadata.last_price_used",
+      "metadata.last_price",
+      "custom_fields.last_price_used",
+      "custom_fields.last_price",
+    ],
+    open_quantity: [
+      "open_quantity",
+      "open_position_quantity",
+      "open_trades_open_quantity",
+      "metadata.open_quantity",
+      "custom_fields.open_quantity",
+    ],
+    open_avg_price: [
+      "open_avg_price",
+      "open_average_price",
+      "metadata.open_avg_price",
+      "custom_fields.open_avg_price",
+    ],
+    total_fills_daily: [
+      "total_fills_daily",
+      "total_fills",
+      "daily_fills",
+      "number_of_fills",
+      "metadata.total_fills_daily",
+      "custom_fields.total_fills_daily",
+    ],
+    total_profit: [
+      "total_profit",
+      "closed_trades_total_profit",
+      "total_profit_loss",
+      "metadata.total_profit",
+      "metadata.closed_trades_total_profit",
+      "metadata.total_profit_loss",
+      "custom_fields.total_profit",
+      "custom_fields.closed_trades_total_profit",
+      "custom_fields.total_profit_loss",
+    ],
+    total_loss: [
+      "total_loss",
+      "closed_trades_total_loss",
+      "total_loss_amount",
+      "metadata.total_loss",
+      "metadata.closed_trades_total_loss",
+      "metadata.total_loss_amount",
+      "custom_fields.total_loss",
+      "custom_fields.closed_trades_total_loss",
+      "custom_fields.total_loss_amount",
+    ],
+    num_trades: [
+      "num_trades",
+      "total_trades",
+      "number_of_trades",
+      "number_of_trade",
+      "metadata.num_trades",
+      "metadata.total_trades",
+      "metadata.number_of_trades",
+      "custom_fields.num_trades",
+      "custom_fields.total_trades",
+      "custom_fields.number_of_trades",
+    ],
+    percent_profitable: [
+      "percent_profitable",
+      "metadata.percent_profitable",
+      "custom_fields.percent_profitable",
+    ],
+    flat_to_flat_percent_profitable: [
+      "flat_to_flat_percent_profitable",
+      "metadata.flat_to_flat_percent_profitable",
+      "custom_fields.flat_to_flat_percent_profitable",
+    ],
+    total_quantity_filled: [
+      "total_quantity_filled",
+      "total_filled_quantity",
+      "metadata.total_quantity_filled",
+      "metadata.total_filled_quantity",
+      "custom_fields.total_quantity_filled",
+      "custom_fields.total_filled_quantity",
+    ],
+    total_flat_to_flat_trades: [
+      "total_flat_to_flat_trades",
+      "total_flattoflat_trades",
+      "metadata.total_flat_to_flat_trades",
+      "custom_fields.total_flat_to_flat_trades",
+    ],
+    drawdown: [
+      "drawdown",
+      "drawdown_daily",
+      "maximum_drawdown",
+      "max_drawdown",
+      "metadata.drawdown",
+      "metadata.drawdown_daily",
+      "custom_fields.drawdown",
+      "custom_fields.drawdown_daily",
+      "metadata.maximum_drawdown",
+      "custom_fields.maximum_drawdown",
+    ],
+    runup: [
+      "runup",
+      "runup_daily",
+      "maximum_runup",
+      "max_runup",
+      "metadata.runup",
+      "metadata.runup_daily",
+      "custom_fields.runup",
+      "custom_fields.runup_daily",
+      "metadata.maximum_runup",
+      "custom_fields.maximum_runup",
+    ],
+    equity_peak: [
+      "equity_peak",
+      "peak_equity",
+      "highest_equity",
+      "equity_high",
+      "metadata.equity_peak",
+      "custom_fields.equity_peak",
+    ],
+    equity_valley: [
+      "equity_valley",
+      "valley_equity",
+      "lowest_equity",
+      "equity_low",
+      "metadata.equity_valley",
+      "custom_fields.equity_valley",
+    ],
+    maximum_open_profit: [
+      "maximum_open_profit",
+      "max_open_profit",
+      "metadata.maximum_open_profit",
+      "custom_fields.maximum_open_profit",
+    ],
+    maximum_open_loss: [
+      "maximum_open_loss",
+      "max_open_loss",
+      "metadata.maximum_open_loss",
+      "custom_fields.maximum_open_loss",
+    ],
+    flat_to_flat_max_open_profit: [
+      "flat_to_flat_max_open_profit",
+      "metadata.flat_to_flat_max_open_profit",
+      "custom_fields.flat_to_flat_max_open_profit",
+    ],
+    flat_to_flat_max_open_loss: [
+      "flat_to_flat_max_open_loss",
+      "metadata.flat_to_flat_max_open_loss",
+      "custom_fields.flat_to_flat_max_open_loss",
+    ],
+    expectancy: [
+      "expectancy",
+      "metadata.expectancy",
+      "custom_fields.expectancy",
+    ],
+    average_trade: [
+      "average_trade",
+      "avg_trade",
+      "average_trade_profit_loss",
+      "metadata.average_trade",
+      "metadata.avg_trade",
+      "custom_fields.average_trade",
+      "custom_fields.avg_trade",
+    ],
+    avg_winner: [
+      "avg_winner",
+      "average_winning_trade",
+      "metadata.avg_winner",
+      "custom_fields.avg_winner",
+    ],
+    avg_loser: [
+      "avg_loser",
+      "average_losing_trade",
+      "metadata.avg_loser",
+      "custom_fields.avg_loser",
+    ],
+    largest_winner: [
+      "largest_winner",
+      "largest_winning_trade",
+      "metadata.largest_winner",
+      "custom_fields.largest_winner",
+    ],
+    largest_loser: [
+      "largest_loser",
+      "largest_losing_trade",
+      "metadata.largest_loser",
+      "custom_fields.largest_loser",
+    ],
+    entry_efficiency: [
+      "entry_efficiency",
+      "metadata.entry_efficiency",
+      "custom_fields.entry_efficiency",
+    ],
+    exit_efficiency: [
+      "exit_efficiency",
+      "metadata.exit_efficiency",
+      "custom_fields.exit_efficiency",
+    ],
+    total_efficiency: [
+      "total_efficiency",
+      "metadata.total_efficiency",
+      "custom_fields.total_efficiency",
+    ],
+    order_fills_start_datetime: [
+      "order_fills_start_datetime",
+      "order_fills_start_date_time",
+      "metadata.order_fills_start_datetime",
+      "custom_fields.order_fills_start_datetime",
+    ],
+    first_fill: [
+      "first_fill",
+      "first_fill_time",
+      "metadata.first_fill",
+      "custom_fields.first_fill",
+    ],
+    last_fill: [
+      "last_fill",
+      "last_fill_time",
+      "metadata.last_fill",
+      "custom_fields.last_fill",
+    ],
+    daily_date: [
+      "daily_date",
+      "metadata.daily_date",
+      "custom_fields.daily_date",
+    ],
+    flat_to_flat_profit_loss: [
+      "flat_to_flat_profit_loss",
+      "metadata.flat_to_flat_profit_loss",
+      "custom_fields.flat_to_flat_profit_loss",
+    ],
+    stat_all_trades_value: [
+      "stat_all_trades_value",
+      "metadata.stat_all_trades_value",
+      "custom_fields.stat_all_trades_value",
+    ],
+    stat_long_trades_value: [
+      "stat_long_trades_value",
+      "metadata.stat_long_trades_value",
+      "custom_fields.stat_long_trades_value",
+    ],
+    stat_short_trades_value: [
+      "stat_short_trades_value",
+      "metadata.stat_short_trades_value",
+      "custom_fields.stat_short_trades_value",
+    ],
+    stat_daily_trades_value: [
+      "stat_daily_trades_value",
+      "metadata.stat_daily_trades_value",
+      "custom_fields.stat_daily_trades_value",
+    ],
     average_price: [
       "trading.average_price",
       "average_price",
     ],
+
   };
 
   if (field === "duration") {
+    const providerDuration = readFirst(
+      roots,
+      aliases.duration,
+    );
+    if (hasValue(providerDuration)) {
+      return providerDuration;
+    }
+
+    const surfaceValue = readFirst(
+      roots,
+      [
+        "sierra_report_surface",
+        "metadata.sierra_report_surface",
+        "custom_fields.sierra_report_surface",
+      ],
+    );
+    const aggregateSierraSurface = [
+      "trade_statistics",
+      "trade_statistics_for_charts",
+      "account_statistics",
+      "period_trade_statistics",
+    ].includes(String(surfaceValue ?? ""));
+
+    // Sierra aggregate/custom report surfaces do not define lifecycle duration
+    // for the aggregate record. Do not synthesize 0m 0s from unrelated timing
+    // fields; the original Evidence Explorer semantics are Not captured.
+    if (aggregateSierraSurface) {
+      return undefined;
+    }
+
     const openedAt = canonicalFieldValue(
       "opened_at",
       record,
@@ -2592,6 +3884,43 @@ function canonicalFieldValue(
         record.provider.original_deal_id,
       position_id:
         record.provider.original_position_id,
+      trade_id: readFirst(
+        roots,
+        [
+          "trading.broker_trade_id",
+          "broker_trade_id",
+          "metadata.broker_trade_id",
+          "custom_fields.broker_trade_id",
+          "trading.provider_trade_id",
+          "provider_trade_id",
+        ],
+      ),
+      trade_reference: readFirst(
+        roots,
+        [
+          "trading.trade_reference",
+          "trade_reference",
+          "metadata.trade_reference",
+          "custom_fields.trade_reference",
+        ],
+      ),
+      transaction_id: readFirst(
+        roots,
+        [
+          "transaction_id",
+          "metadata.transaction_id",
+          "custom_fields.transaction_id",
+        ],
+      ),
+      security_id: readFirst(
+        roots,
+        [
+          "instrument.security_id",
+          "security_id",
+          "metadata.security_id",
+          "custom_fields.security_id",
+        ],
+      ),
     };
   }
 
@@ -2611,6 +3940,54 @@ function canonicalFieldValue(
             : undefined
         ),
     };
+  }
+
+  // Margin fields are provider financial-state facts. For these fields we must
+  // preserve an explicit null instead of skipping it and falling through to a
+  // synthetic/default zero from another wrapper layer. Conversely, a provider
+  // value of 0 is valid and must continue to render as 0. Prefer the closest
+  // provider/record surfaces before normalized canonical payloads.
+  const marginFields = new Set([
+    "used_margin",
+    "free_margin",
+    "margin_level",
+    "maintenance_margin",
+    "initial_margin",
+    "intraday_margin",
+    "position_margin",
+    "buying_power",
+    "excess_initial_margin",
+    "excess_maintenance_margin",
+  ]);
+
+  if (marginFields.has(field)) {
+    const marginRoots: unknown[] = [
+      record.provider,
+      record,
+      record.metadata,
+      canonical?.financial,
+      canonical?.provider,
+      canonical,
+      canonical?.metadata,
+      provenance,
+      provenance?.metadata,
+    ];
+
+    const marginPaths = aliases[field] ?? [
+      `financial.${field}`,
+      field,
+    ];
+
+    for (const root of marginRoots) {
+      for (const path of marginPaths) {
+        const result = readPathWithPresence(root, path);
+        if (result.found) {
+          return result.value;
+        }
+      }
+    }
+
+    return undefined;
   }
 
   return readFirst(
@@ -2633,6 +4010,44 @@ function formatNativeIdentifiers(value: unknown): string {
     execution_id: "Execution",
     deal_id: "Deal",
     position_id: "Position",
+    trade_id: "Trade",
+    trade_reference: "Trade Reference",
+  sierra_report_surface: "Sierra Report Surface",
+  metric_name: "Metric",
+  daily_pnl: "Daily P/L",
+  open_pnl: "Open P/L",
+  net_pnl: "Net P/L",
+  closed_pnl: "Closed P/L",
+  daily_net_pnl: "Daily Net P/L",
+  last_trade_pnl: "Last Trade P/L",
+  last_price_used: "Last Price Used",
+  open_quantity: "Open Quantity",
+  open_avg_price: "Open Average Price",
+  total_fills_daily: "Total Fills (Daily)",
+  total_profit: "Total Profit",
+  total_loss: "Total Loss",
+  num_trades: "Number of Trades",
+  percent_profitable: "Percent Profitable",
+  flat_to_flat_percent_profitable: "Flat-to-Flat % Profitable",
+  total_quantity_filled: "Total Quantity Filled",
+  total_flat_to_flat_trades: "Total Flat-to-Flat Trades",
+  maximum_open_profit: "Maximum Open Profit",
+  maximum_open_loss: "Maximum Open Loss",
+  expectancy: "Expectancy",
+  average_trade: "Average Trade",
+  avg_winner: "Average Winner",
+  avg_loser: "Average Loser",
+  largest_winner: "Largest Winner",
+  largest_loser: "Largest Loser",
+  entry_efficiency: "Entry Efficiency",
+  exit_efficiency: "Exit Efficiency",
+  total_efficiency: "Total Efficiency",
+  order_fills_start_datetime: "Order Fills Start Date-Time",
+  first_fill: "First Fill",
+  last_fill: "Last Fill",
+  daily_date: "Daily Date",
+    transaction_id: "Transaction",
+    security_id: "Security ID",
   };
 
   const entries = Object.entries(value)
@@ -2673,6 +4088,7 @@ function formatterForField(
       "closed_at",
       "created_at",
       "updated_at",
+      "executed_at",
       "execution_time",
       "timestamp",
       "occurred_at",
@@ -2849,7 +4265,9 @@ function EvidenceContractSections({
   provenance: UnknownRecord | null;
 }) {
   const sections =
-    detailSectionsFor(evidenceType);
+    evidenceType === "CUSTOM"
+      ? customEvidenceSections(record, canonical, provenance)
+      : detailSectionsFor(evidenceType);
 
   return (
     <div className="space-y-6">
@@ -2860,13 +4278,14 @@ function EvidenceContractSections({
         >
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {section.fields.map((field) => {
-              const value =
+              const rawValue =
                 canonicalFieldValue(
                   field,
                   record,
                   canonical,
                   provenance,
                 );
+              const value = rawValue;
 
               return (
                 <Field
@@ -3084,7 +4503,27 @@ function ProvenanceDashboard({
           />
           <Field
             label="Broker / Server"
-            value={provider.broker_server}
+            value={readFirst(
+              [
+                canonical,
+                canonical?.provider,
+                canonical?.metadata,
+                provenance,
+                provenance?.metadata,
+                record.provider,
+                record.metadata,
+                record,
+              ],
+              [
+                "provider.broker_server",
+                "broker_server",
+                "server_name",
+                "metadata.broker_server",
+                "metadata.server_name",
+                "custom_fields.broker_server",
+                "custom_fields.server_name",
+              ],
+            )}
           />
           <Field
             label="Currency"
@@ -3307,7 +4746,27 @@ function ForensicPayloadViewer({
     account_name: record.provider.broker_account_name,
     environment: record.provider.account_state,
     currency: record.provider.account_currency,
-    broker_server: record.provider.broker_server,
+    broker_server: readFirst(
+      [
+        canonical,
+        canonical?.provider,
+        canonical?.metadata,
+        provenance,
+        provenance?.metadata,
+        record.provider,
+        record.metadata,
+        record,
+      ],
+      [
+        "provider.broker_server",
+        "broker_server",
+        "server_name",
+        "metadata.broker_server",
+        "metadata.server_name",
+        "custom_fields.broker_server",
+        "custom_fields.server_name",
+      ],
+    ),
     original_ticket_id:
       record.provider.original_ticket_id,
     original_order_id:
@@ -3480,7 +4939,27 @@ function ForensicPayloadViewer({
               />
               <Field
                 label="Broker / Server"
-                value={record.provider.broker_server}
+                value={readFirst(
+                  [
+                    canonical,
+                    canonical?.provider,
+                    canonical?.metadata,
+                    provenance,
+                    provenance?.metadata,
+                    record.provider,
+                    record.metadata,
+                    record,
+                  ],
+                  [
+                    "provider.broker_server",
+                    "broker_server",
+                    "server_name",
+                    "metadata.broker_server",
+                    "metadata.server_name",
+                    "custom_fields.broker_server",
+                    "custom_fields.server_name",
+                  ],
+                )}
               />
             </div>
 
@@ -3924,7 +5403,12 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Broker / Server"
                   value={
-                    record.provider.broker_server
+                    canonicalFieldValue(
+                      "server_name",
+                      record,
+                      canonicalRecord,
+                      provenanceRecord,
+                    )
                   }
                 />
 
@@ -3999,6 +5483,20 @@ export default function EvidenceDetailPage() {
                 />
               </div>
             </Section>
+
+            {evidenceType === "CUSTOM" && (
+              <Section title="Custom Evidence">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                  <div className="text-sm font-semibold text-slate-900">
+                    Provider-native custom evidence
+                  </div>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                    This record contains provider-specific Activity Flex data that does not map to a dedicated canonical evidence class.
+                    The fields below are shown exactly from the persisted canonical/provider metadata.
+                  </p>
+                </div>
+              </Section>
+            )}
 
             <EvidenceContractSections
               evidenceType={evidenceType}

@@ -28,9 +28,16 @@ from typing import Any
 
 from ..verification_context import VerificationContext
 from ..verification_models import ComponentResult, EvidenceAssessment
-
+from ..scoring.claim_evidence_scoring import score_claim_evidence
 
 EVIDENCE_AUTHENTICITY_WEIGHT = 30.0
+
+# Legacy compatibility-only decomposition retained for historical parity.
+# It is NOT used by the canonical V2 TVS Evidence component.
+TIER_QUALITY_WEIGHT = 16.0
+CONSISTENCY_WEIGHT = 6.0
+INTEGRITY_WEIGHT = 4.0
+SAMPLE_CONFIDENCE_WEIGHT = 4.0
 
 
 class EvidenceAssessmentEngine:
@@ -41,117 +48,71 @@ class EvidenceAssessmentEngine:
         context: VerificationContext,
     ) -> tuple[EvidenceAssessment, ComponentResult]:
         assessment = self._build_assessment(context)
-        trades = self._legacy_trade_evidence(context)
+        records = tuple(context.eligible_evidence_records)
 
-        if not trades:
-            if assessment.evidence_count > 0:
-                status = self._v2_readiness_status(
-                    assessment,
-                    context,
-                )
-                reason = (
-                    "Canonical evidence exists, but the historical V1 "
-                    "authenticity formula has no trade-provenance input."
-                )
-            else:
-                status = "UNAVAILABLE"
-                reason = (
-                    "No canonical evidence objects or historical trade "
-                    "provenance are available."
-                )
-
+        if not records:
+            status = self._v2_readiness_status(assessment, context)
             component = ComponentResult(
                 name=self.NAME,
                 earned_points=0.0,
                 maximum_points=EVIDENCE_AUTHENTICITY_WEIGHT,
                 status=status,
-                reason=reason,
+                reason=(
+                    "No eligible claim-scoped canonical evidence is available "
+                    "for the Evidence component."
+                ),
                 details={
                     "raw_subscore": 0.0,
                     "trade_count": 0,
+                    "eligible_evidence_count": 0,
                     "primary_tier": None,
+                    "scoring_basis": "CLAIM_SCOPED_ELIGIBLE_EVIDENCE",
                     "v2_evidence_count": assessment.evidence_count,
-                    "v2_source_count": assessment.source_count,
-                    "v2_evidence_type_count": (
-                        assessment.evidence_type_count
-                    ),
                     "v2_readiness": status,
-                    "reconciliation_state": (
-                        context.reconciliation_context.get(
-                            "state"
-                        )
-                        if isinstance(
-                            context.reconciliation_context,
-                            Mapping,
-                        )
-                        else None
-                    ),
-                    "sufficiency_state": (
-                        context.sufficiency_context.get(
-                            "state"
-                        )
-                        if isinstance(
-                            context.sufficiency_context,
-                            Mapping,
-                        )
-                        else None
-                    ),
-                    "dependency_state": (
-                        context.dependency_context.get(
-                            "state"
-                        )
-                        if isinstance(
-                            context.dependency_context,
-                            Mapping,
-                        )
-                        else None
-                    ),
+                    "tier_scoring": False,
                 },
-                warnings=tuple(
-                    assessment.limitations
-                ),
+                warnings=tuple(assessment.limitations),
             )
             return assessment, component
 
+        scope_metadata = getattr(context.scope, "metadata", {}) if hasattr(context.scope, "metadata") else {}
+        claim_type = str(
+            scope_metadata.get("claim_type", "") if isinstance(scope_metadata, Mapping) else ""
+        ).strip().upper()
+
+        # Canonical V2 evidence assessment is claim-specific for every claim type.
+        # Acquisition provenance/tier metadata may remain attached to evidence,
+        # but it must never determine the TVS Evidence component score.
         try:
-            score_details = self._calculate_legacy_authenticity(
-                trades
-            )
+            score_details = score_claim_evidence(context)
         except Exception as exc:
-            component = ComponentResult(
+            return assessment, ComponentResult(
                 name=self.NAME,
                 earned_points=0.0,
                 maximum_points=EVIDENCE_AUTHENTICITY_WEIGHT,
                 status="ERROR",
-                reason=(
-                    "Historical Evidence Authenticity parity calculation "
-                    "could not resolve the supplied trading evidence."
-                ),
+                reason="Claim-specific evidence assessment failed.",
                 details={
                     "error": repr(exc),
-                    "trade_count": len(trades),
-                    "v2_evidence_count": assessment.evidence_count,
+                    "claim_type": claim_type or "UNKNOWN",
+                    "scoring_profile": "CLAIM_SPECIFIC_EVIDENCE_V2",
+                    "tier_scoring": False,
                 },
                 warnings=(
-                    "The parity adapter could not resolve the legacy trade "
-                    "provenance contract.",
+                    "TVS Evidence scoring does not use acquisition-tier contributions.",
                 ),
             )
-            return assessment, component
 
-        v2_status = self._v2_readiness_status(
-            assessment,
-            context,
-        )
-
+        v2_status = self._v2_readiness_status(assessment, context)
         component = ComponentResult(
             name=self.NAME,
             earned_points=score_details["earned_points"],
             maximum_points=EVIDENCE_AUTHENTICITY_WEIGHT,
             status=v2_status,
             reason=(
-                "V2 preserves the V1 Evidence Authenticity score while "
-                "separating evidence readiness from provenance tier."
+                "Evidence is assessed from the claim-specific UCS evidence contract. "
+                "Acquisition method, provenance and source context remain evidence metadata; "
+                "Tier 1/2/3 is not a canonical TVS scoring dimension."
             ),
             details={
                 **score_details,
@@ -159,43 +120,81 @@ class EvidenceAssessmentEngine:
                 "v2_source_count": assessment.source_count,
                 "v2_evidence_type_count": assessment.evidence_type_count,
                 "v2_readiness": v2_status,
-                "reconciliation_state": (
-                    context.reconciliation_context.get(
-                        "state"
-                    )
-                    if isinstance(
-                        context.reconciliation_context,
-                        Mapping,
-                    )
-                    else None
-                ),
-                "sufficiency_state": (
-                    context.sufficiency_context.get(
-                        "state"
-                    )
-                    if isinstance(
-                        context.sufficiency_context,
-                        Mapping,
-                    )
-                    else None
-                ),
-                "dependency_state": (
-                    context.dependency_context.get(
-                        "state"
-                    )
-                    if isinstance(
-                        context.dependency_context,
-                        Mapping,
-                    )
-                    else None
-                ),
+                "tier_scoring": False,
             },
-            warnings=tuple(
-                assessment.limitations
-            ),
+            warnings=tuple(assessment.limitations),
+        )
+        return assessment, component
+
+    @staticmethod
+    def _calculate_legacy_tier_authenticity(provenance: Sequence[Any]) -> dict[str, Any]:
+        total = len(provenance)
+        if total <= 0:
+            raise ValueError("No claim-scoped evidence provenance records.")
+
+        tier_counts = {
+            tier: sum(1 for item in provenance if item.verification_tier == tier)
+            for tier in ("tier_1", "tier_2", "tier_3")
+        }
+
+        average_authenticity = sum(
+            item.authenticity_points for item in provenance
+        ) / total
+        tier_quality = (average_authenticity / 30.0) * 14.0
+
+        dominant_ratio = max(tier_counts.values()) / total
+        consistency = dominant_ratio * 6.0
+
+        modified_ratio = sum(
+            1 for item in provenance if item.manually_modified
+        ) / total
+        integrity = max(0.0, 6.0 - (modified_ratio * 6.0))
+
+        if total >= 10:
+            sufficiency = 4.0
+        elif total >= 5:
+            sufficiency = 3.0
+        elif total >= 2:
+            sufficiency = 2.0
+        else:
+            sufficiency = 1.0
+
+        raw_subscore = round(
+            max(0.0, min(tier_quality + consistency + integrity + sufficiency, 30.0)),
+            2,
         )
 
-        return assessment, component
+        primary_tier = max(
+            tier_counts,
+            key=lambda tier: (tier_counts[tier], {"tier_1": 3, "tier_2": 2, "tier_3": 1}[tier]),
+        )
+        primary_source = next(
+            (item.source for item in provenance if item.verification_tier == primary_tier and item.source),
+            None,
+        )
+
+        return {
+            "earned_points": raw_subscore,
+            "raw_subscore": raw_subscore,
+            "tier_quality_score": round(tier_quality, 2),
+            "consistency_score": round(consistency, 2),
+            "integrity_score": round(integrity, 2),
+            "sufficiency_score": round(sufficiency, 2),
+            "primary_tier": primary_tier,
+            "primary_source": primary_source,
+            "eligible_evidence_count": total,
+            "tier1_count": tier_counts["tier_1"],
+            "tier2_count": tier_counts["tier_2"],
+            "tier3_count": tier_counts["tier_3"],
+            "manually_modified_count": sum(1 for item in provenance if item.manually_modified),
+            "component_maximum": EVIDENCE_AUTHENTICITY_WEIGHT,
+            "scoring_scale": {
+                "tier_quality_maximum": 14.0,
+                "consistency_maximum": 6.0,
+                "integrity_maximum": 6.0,
+                "sufficiency_maximum": 4.0,
+            },
+        }
 
     @staticmethod
     def _v2_readiness_status(
@@ -273,16 +272,39 @@ class EvidenceAssessmentEngine:
         }:
             return "CONTEXT_INCOMPLETE"
 
-        required = (
-            assessment.provenance_observed,
-            assessment.authority_context_available,
-            assessment.independence_context_available,
-            assessment.coverage_observed,
-            assessment.freshness_observed,
-            assessment.reconciliation_observed,
-            assessment.sufficiency_context_available,
-            assessment.dependency_context_available,
+        claim_type = str(
+            getattr(context.scope, "metadata", {}).get("claim_type", "")
+            if hasattr(context.scope, "metadata")
+            else ""
+        ).strip().upper()
+        metadata = context.evidence_profile.metadata if isinstance(context.evidence_profile.metadata, Mapping) else {}
+        contract = metadata.get("v2_claim_analytical_contract") if isinstance(metadata, Mapping) else None
+        requirements = tuple(
+            req for req in (contract.get("requirements", ()) if isinstance(contract, Mapping) else ())
+            if isinstance(req, Mapping)
         )
+
+        authority_required = any(str(req.get("authority", "")).strip().upper() == "REQUIRED" for req in requirements)
+        independence_required = any(int(req.get("min_independent_sources") or 0) > 0 for req in requirements)
+        freshness_required = any(bool(req.get("freshness_required")) for req in requirements)
+        reconciliation_required = any(bool(req.get("reconciliation_required")) for req in requirements)
+        dependency_required = claim_type in {"DUE_DILIGENCE", "TRUST_INTELLIGENCE"}
+
+        required = [
+            assessment.provenance_observed,
+            assessment.coverage_observed,
+            assessment.sufficiency_context_available,
+        ]
+        if authority_required:
+            required.append(assessment.authority_context_available)
+        if independence_required:
+            required.append(assessment.independence_context_available)
+        if freshness_required:
+            required.append(assessment.freshness_observed)
+        if reconciliation_required:
+            required.append(assessment.reconciliation_observed)
+        if dependency_required:
+            required.append(assessment.dependency_context_available)
 
         if all(required):
             return "READY_FOR_VERIFICATION"
@@ -337,7 +359,7 @@ class EvidenceAssessmentEngine:
 
         tier_quality = (
             average_authenticity / 30.0
-        ) * 8.0
+        ) * TIER_QUALITY_WEIGHT
 
         consistency = (
             max(
@@ -345,26 +367,26 @@ class EvidenceAssessmentEngine:
                 tier2_ratio,
                 tier3_ratio,
             )
-            * 3.0
+            * CONSISTENCY_WEIGHT
         )
 
         integrity = max(
             0.0,
-            2.0 - (
-                manual_ratio * 2.0
+            INTEGRITY_WEIGHT - (
+                manual_ratio * INTEGRITY_WEIGHT
             ),
         )
 
         if total >= 100:
-            sample = 2.0
+            sample = SAMPLE_CONFIDENCE_WEIGHT
         elif total >= 50:
-            sample = 1.5
+            sample = SAMPLE_CONFIDENCE_WEIGHT * 0.75
         elif total >= 20:
-            sample = 1.0
+            sample = SAMPLE_CONFIDENCE_WEIGHT * 0.50
         elif total >= 10:
-            sample = 0.75
+            sample = SAMPLE_CONFIDENCE_WEIGHT * 0.375
         else:
-            sample = 0.50
+            sample = SAMPLE_CONFIDENCE_WEIGHT * 0.25
 
         raw_subscore = round(
             max(
@@ -374,7 +396,7 @@ class EvidenceAssessmentEngine:
                     + consistency
                     + integrity
                     + sample,
-                    15.0,
+                    EVIDENCE_AUTHENTICITY_WEIGHT,
                 ),
             ),
             2,
@@ -410,6 +432,13 @@ class EvidenceAssessmentEngine:
                 manual_ratio,
                 4,
             ),
+            "component_maximum": EVIDENCE_AUTHENTICITY_WEIGHT,
+            "scoring_scale": {
+                "tier_quality_maximum": TIER_QUALITY_WEIGHT,
+                "consistency_maximum": CONSISTENCY_WEIGHT,
+                "integrity_maximum": INTEGRITY_WEIGHT,
+                "sample_confidence_maximum": SAMPLE_CONFIDENCE_WEIGHT,
+            },
         }
 
     @staticmethod
@@ -435,6 +464,18 @@ class EvidenceAssessmentEngine:
             ):
                 return tuple(candidate)
 
+        # V2 production contexts carry claim-scoped evidence collections.
+        # Only the explicit trading collection can feed the trade-provenance
+        # authenticity formula. Do not scan every evidence family and infer that
+        # an identity/financial/risk object is a trade merely because it happens
+        # to expose a symbol, timestamp, or provenance field.
+        try:
+            trading = context.evidence_collection("trading")
+            if trading:
+                return tuple(trading)
+        except Exception:
+            pass
+
         for attr in (
             "trades",
             "claim_trades",
@@ -455,16 +496,7 @@ class EvidenceAssessmentEngine:
             ):
                 return tuple(value)
 
-        try:
-            return tuple(
-                obj
-                for obj in context.all_evidence()
-                if EvidenceAssessmentEngine._looks_like_trade(
-                    obj
-                )
-            )
-        except Exception:
-            return ()
+        return ()
 
     @staticmethod
     def _looks_like_trade(
@@ -536,7 +568,11 @@ class EvidenceAssessmentEngine:
             source_count=len(
                 profile.providers
             ),
-            evidence_count=profile.total_objects,
+            evidence_count=(
+                len(context.eligible_evidence_records)
+                if context.eligible_evidence_records
+                else profile.total_objects
+            ),
             evidence_type_count=len(
                 profile.evidence_types
             ),

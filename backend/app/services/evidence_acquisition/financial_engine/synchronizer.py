@@ -1,3 +1,4 @@
+
 """
 Trading Truth Layer (TTL)
 
@@ -290,7 +291,7 @@ class FinancialSynchronizer:
         provider: FinancialProvider,
     ) -> bool:
 
-        return provider.is_connected()
+        return provider.connected()
 
 
 # ============================================================================

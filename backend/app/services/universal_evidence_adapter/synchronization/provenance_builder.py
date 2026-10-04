@@ -725,6 +725,89 @@ class ProvenanceBuilder:
         # penalized for fields it simply does not expose.
         return False
 
+
+    _IEAN_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+        "REVIEW": (
+            "reviewer_name",
+            "relationship_to_institution",
+            "assessment",
+            "assessment_basis",
+            "attestation_statement",
+        ),
+        "REFERENCE": (
+            "reference_provider_name",
+            "relationship_to_institution",
+            "relationship_period",
+            "reference_statement",
+            "attestation_statement",
+        ),
+        "COUNTERPARTY_RECORD": (
+            "counterparty_name",
+            "representative_name",
+            "relationship_type",
+            "relationship_period",
+            "counterparty_statement",
+            "attestation_statement",
+        ),
+        "EXTERNAL_VALIDATION": (
+            "validator_name",
+            "validation_type",
+            "validation_status",
+            "effective_date",
+            "validation_statement",
+            "attestation_statement",
+        ),
+    }
+
+    # ------------------------------------------------------------------
+    # IEAN external-attestation completeness
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def _assess_iean_completeness(
+        cls,
+        evidence: RawEvidence,
+    ) -> CompletenessAssessment:
+        """Assess the structural IEAN attestation contract, not truthfulness."""
+        evidence_type = cls._evidence_type_key(evidence)
+        assessment = CompletenessAssessment(evidence_type=evidence_type)
+        required = cls._IEAN_REQUIRED_FIELDS.get(evidence_type, ())
+
+        for field_name in required:
+            value = cls._read(
+                evidence,
+                f"custom_fields.{field_name}",
+                f"raw_payload.{field_name}",
+            )
+            present = cls._has_value(value)
+            state = FieldState.PRESENT if present else FieldState.MISSING_REQUIRED
+            assessment.required_total += 1
+            if present:
+                assessment.required_present += 1
+            else:
+                assessment.required_missing += 1
+            assessment.fields.append(
+                FieldCompleteness(
+                    field=field_name,
+                    state=state,
+                    requirement="required",
+                    section="IEAN Attestation",
+                    weight=1.0,
+                    value_present=present,
+                    description="Required field for the IEAN semantic evidence contract.",
+                )
+            )
+
+        if assessment.required_total == 0:
+            assessment.score = 100.0
+        else:
+            assessment.score = round(
+                (assessment.required_present / assessment.required_total) * 100.0,
+                2,
+            )
+
+        return assessment
+
     # ------------------------------------------------------------------
     # Field-level assessment
     # ------------------------------------------------------------------
@@ -739,6 +822,9 @@ class ProvenanceBuilder:
         Contract.
         """
         evidence_type = cls._evidence_type_key(evidence)
+        if evidence_type in cls._IEAN_REQUIRED_FIELDS:
+            return cls._assess_iean_completeness(evidence)
+
         contracts = cls._load_contract_registry()
 
         contract = contracts.get(evidence_type)
@@ -924,18 +1010,39 @@ class ProvenanceBuilder:
         if not text:
             return None
 
+        # A source-engine value may include a reporting acquisition suffix,
+        # e.g. ``PROVIDER_REPORTING:AUTHENTICATED_ACCOUNT_RUNTIME``.
+        prefix = text.split(":", 1)[0].strip()
+
         aliases = {
             "DESKTOP_TRADING_ENGINE": "DESKTOP_TRADING_ENGINE",
             "DESKTOP TRADING ENGINE": "DESKTOP_TRADING_ENGINE",
             "DESKTOP_ENGINE": "DESKTOP_TRADING_ENGINE",
             "DESKTOP ENGINE": "DESKTOP_TRADING_ENGINE",
+            "DESKTOP": "DESKTOP_TRADING_ENGINE",
+            "DESKTOP_SYNC": "DESKTOP_TRADING_ENGINE",
             "GATEWAY_ENGINE": "GATEWAY_ENGINE",
             "GATEWAY ENGINE": "GATEWAY_ENGINE",
+            "GATEWAY": "GATEWAY_ENGINE",
+            "GATEWAY_SYNC": "GATEWAY_ENGINE",
             "FINANCIAL_ENGINE": "FINANCIAL_ENGINE",
             "FINANCIAL ENGINE": "FINANCIAL_ENGINE",
+            "FINANCIAL": "FINANCIAL_ENGINE",
+            "FINANCIAL_SYNC": "FINANCIAL_ENGINE",
+            "PROVIDER_REPORTING_ENGINE": "PROVIDER_REPORTING_ENGINE",
+            "PROVIDER REPORTING ENGINE": "PROVIDER_REPORTING_ENGINE",
+            "PROVIDER_REPORTING": "PROVIDER_REPORTING_ENGINE",
+            "PROVIDER REPORTING": "PROVIDER_REPORTING_ENGINE",
+            "PROVIDER-REPORTING": "PROVIDER_REPORTING_ENGINE",
+            "PROVIDER-REPORTING-ENGINE": "PROVIDER_REPORTING_ENGINE",
+            "REPORTING": "PROVIDER_REPORTING_ENGINE",
+            "IEAN_EXTERNAL_ACQUISITION": "IEAN_EXTERNAL_ACQUISITION",
+            "IEAN_EXTERNAL": "IEAN_EXTERNAL_ACQUISITION",
+            "IEAN": "IEAN_EXTERNAL_ACQUISITION",
+            "IEAN_EXTERNAL_ENGINE": "IEAN_EXTERNAL_ACQUISITION",
         }
 
-        return aliases.get(text)
+        return aliases.get(text) or aliases.get(prefix)
 
     @classmethod
     def _resolve_source_engine(
@@ -980,8 +1087,10 @@ class ProvenanceBuilder:
             if normalized is not None:
                 return normalized
 
-        # RawMetadata currently carries the acquisition engine through
-        # provider_platform for the shared UEA transport boundary.
+        # Provider Reporting and the existing engines may also carry the
+        # engine identity in the provider-platform field at the transport
+        # boundary. This fallback remains conservative because only canonical
+        # engine labels are accepted by _canonical_source_engine().
         return cls._canonical_source_engine(
             cls._read(evidence, "metadata.provider.provider_platform")
         )
@@ -1180,7 +1289,11 @@ class ProvenanceBuilder:
             original_position_id=evidence.provider_ids.position_id,
             original_execution_id=evidence.provider_ids.execution_id,
             metadata={
-                "completeness_contract": "desktop_v2",
+                "completeness_contract": (
+                    "iean_external_v1"
+                    if self._evidence_type_key(evidence) in self._IEAN_REQUIRED_FIELDS
+                    else "desktop_v2"
+                ),
                 "completeness_version": "1.0",
             },
             completeness=completeness,

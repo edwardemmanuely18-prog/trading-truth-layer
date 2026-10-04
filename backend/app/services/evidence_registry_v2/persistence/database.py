@@ -8,12 +8,14 @@ SQLAlchemy-backed durable persistence.
 
 from __future__ import annotations
 
+from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from sqlalchemy import cast, func, String
+from sqlalchemy.exc import OperationalError
 
 from app.core.db import SessionLocal
 from app.models.evidence_registry import EvidenceRegistryModel
@@ -53,6 +55,77 @@ class DatabaseEvidenceRegistryPersistence(
     def _session(self) -> Session:
         return self.session_factory()
 
+    @staticmethod
+    def _is_closed_connection_error(error: OperationalError) -> bool:
+        """
+        Return True only for retryable database-connection loss.
+
+        SQLAlchemy exposes connection-invalidated state on disconnect errors;
+        that signal is preferred over string matching. Conservative message
+        fallbacks cover DBAPI/driver variants while ordinary SQL, schema,
+        constraint, and programming errors remain non-retryable.
+        """
+        if bool(getattr(error, "connection_invalidated", False)):
+            return True
+
+        original = getattr(error, "orig", None)
+        message = str(original or error).lower()
+
+        return any(
+            marker in message
+            for marker in (
+                "ssl connection has been closed unexpectedly",
+                "server closed the connection unexpectedly",
+                "connection reset by peer",
+                "connection already closed",
+                "connection is closed",
+                "connection not open",
+            )
+        )
+
+    def _close_session_safely(self, db: Session) -> None:
+        """
+        Close a Session without allowing a dead PostgreSQL socket to mask the
+        actual operation result.
+
+        Normal Sessions are simply closed. If Session.close() itself exposes
+        a recognized disconnect, the Session is invalidated locally and no
+        application-wide Engine disposal occurs.
+        """
+        try:
+            db.close()
+        except OperationalError as error:
+            if not self._is_closed_connection_error(error):
+                raise
+
+            try:
+                db.invalidate()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _invalidate_session_after_connection_failure(db: Session) -> None:
+        """
+        Tear down only the failed Session before a bounded read retry.
+
+        The shared SQLAlchemy Engine/pool remains alive so unrelated requests
+        can continue using healthy pooled connections.
+        """
+        try:
+            db.rollback()
+        except Exception:
+            pass
+
+        try:
+            db.invalidate()
+        except Exception:
+            pass
+
+        try:
+            db.close()
+        except Exception:
+            pass
+
     # ========================================================
     # Serialization helpers
     # ========================================================
@@ -67,6 +140,9 @@ class DatabaseEvidenceRegistryPersistence(
 
         if isinstance(value, datetime):
             return value.isoformat()
+
+        if is_dataclass(value) and not isinstance(value, type):
+            return DatabaseEvidenceRegistryPersistence._json_safe(asdict(value))
 
         if isinstance(value, dict):
             return {
@@ -269,10 +345,10 @@ class DatabaseEvidenceRegistryPersistence(
         metadata = dict(model.metadata_payload or {})
 
         if include_payload:
-            metadata["__ttl_canonical_payload"] = dict(
+            metadata["__ttl_canonical_payload"] = (
                 model.canonical_payload or {}
             )
-            metadata["__ttl_provenance_payload"] = dict(
+            metadata["__ttl_provenance_payload"] = (
                 model.provenance_payload or {}
             )
 
@@ -382,6 +458,54 @@ class DatabaseEvidenceRegistryPersistence(
                 )
             }
 
+            evidence_hashes = sorted(
+                {
+                    str(item.record.evidence_hash).strip()
+                    for item in items
+                    if str(item.record.evidence_hash).strip()
+                }
+            )
+
+            existing_hashes = {
+                row[0]
+                for row in (
+                    db.query(
+                        EvidenceRegistryModel.evidence_hash
+                    )
+                    .filter(
+                        EvidenceRegistryModel.workspace_id == items[0].record.workspace_id,
+                        EvidenceRegistryModel.evidence_hash.in_(evidence_hashes),
+                    )
+                    .all()
+                )
+            }
+
+            seen_hashes: set[str] = set()
+            eligible_items: list[EvidenceRegistryPersistenceItem] = []
+
+            for item in items:
+                canonical_id = item.record.canonical_evidence_id
+                evidence_hash = str(item.record.evidence_hash).strip()
+
+                if canonical_id in existing_ids:
+                    continue
+
+                if evidence_hash and evidence_hash in existing_hashes:
+                    # Durable deduplication: the unique workspace/hash constraint
+                    # is authoritative. Treat an already-registered fingerprint
+                    # as an idempotent retry rather than attempting a second INSERT.
+                    continue
+
+                if evidence_hash and evidence_hash in seen_hashes:
+                    # Prevent two records in the same batch from colliding with
+                    # one another even before PostgreSQL enforces the constraint.
+                    continue
+
+                if evidence_hash:
+                    seen_hashes.add(evidence_hash)
+
+                eligible_items.append(item)
+
             models = [
                 self._to_model(
                     item.record,
@@ -390,9 +514,7 @@ class DatabaseEvidenceRegistryPersistence(
                     payload_hash=item.payload_hash,
                     evidence_payload_size=item.evidence_payload_size,
                 )
-                for item in items
-                if item.record.canonical_evidence_id
-                not in existing_ids
+                for item in eligible_items
             ]
 
             if models:
@@ -773,7 +895,11 @@ class DatabaseEvidenceRegistryPersistence(
                 ),
                 "workspace_id": model.workspace_id,
                 "provider_id": model.provider_id,
-                "provider_reference": model.provider_id,
+                "provider_reference": (
+                    (model.metadata_payload or {}).get("provider_reference")
+                    or (model.metadata_payload or {}).get("native_identifier")
+                    or model.provider_id
+                ),
                 "evidence_type": model.evidence_type,
                 "evidence_hash": model.evidence_hash,
                 "evidence_version": model.evidence_version,
@@ -871,7 +997,8 @@ class DatabaseEvidenceRegistryPersistence(
                     EvidenceRegistryModel
                 )
                 .order_by(
-                    EvidenceRegistryModel.registered_at.desc()
+                    EvidenceRegistryModel.registered_at.desc(),
+                    EvidenceRegistryModel.canonical_evidence_id.desc(),
                 )
                 .all()
             )
@@ -891,6 +1018,7 @@ class DatabaseEvidenceRegistryPersistence(
         evidence_type: str | None = None,
         evidence_types: list[str] | tuple[str, ...] | None = None,
         include_payload: bool = False,
+        preserve_order: bool = True,
     ) -> list[EvidenceRegistryRecord]:
         """
         Return workspace registry records, optionally bounded by evidence type.
@@ -898,34 +1026,33 @@ class DatabaseEvidenceRegistryPersistence(
         The unfiltered call remains available for registry browsing. Claim
         materialization must pass ``evidence_types`` so PostgreSQL performs the
         claim-specific reduction before records are hydrated into Python.
-        """
 
+        Claim-materialization batches are converted into domain records while the
+        ORM instances are still attached to their active SQLAlchemy Session.
+        This is important because the PostgreSQL connection may be recovered
+        between batches. ORM instances from an invalidated Session must never be
+        retained for later conversion.
+        """
         db = self._session()
 
-        try:
+        normalized_types = sorted(
+            {
+                str(value).strip().upper()
+                for value in (evidence_types or ())
+                if str(value).strip()
+            }
+        )
+
+        def build_query(session: Session):
             query = (
-                db.query(
-                    EvidenceRegistryModel
-                )
+                session.query(EvidenceRegistryModel)
                 .filter(
                     EvidenceRegistryModel.workspace_id
                     == workspace_id
                 )
             )
 
-            normalized_types = sorted(
-                {
-                    str(value).strip().upper()
-                    for value in (evidence_types or ())
-                    if str(value).strip()
-                }
-            )
-
             if normalized_types:
-                # Evidence types are semantically case-insensitive across the
-                # V2 stack. Normalize the persisted DB value at query time so
-                # claim selection works whether historical rows contain
-                # "position", "POSITION", "Position", etc.
                 query = query.filter(
                     func.upper(
                         cast(
@@ -936,33 +1063,194 @@ class DatabaseEvidenceRegistryPersistence(
                 )
             elif evidence_type:
                 query = query.filter(
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
-                        )
-                    )
+                    EvidenceRegistryModel.evidence_type
                     == str(evidence_type).strip().upper()
                 )
 
-            models = (
-                query
-                .order_by(
-                    EvidenceRegistryModel.registered_at.desc()
+            if preserve_order:
+                query = query.order_by(
+                    EvidenceRegistryModel.registered_at.desc(),
+                    EvidenceRegistryModel.canonical_evidence_id.desc(),
                 )
-                .all()
-            )
 
-            return [
-                self._to_domain(
-                    model,
-                    include_payload=include_payload,
-                )
-                for model in models
-            ]
+            return query
+
+        try:
+            try:
+                # ------------------------------------------------------------
+                # Claim materialization path
+                #
+                # Never retain ORM objects across a Session replacement.
+                # Convert each successful batch to immutable domain records
+                # before the next batch can trigger a DB connection recovery.
+                # ------------------------------------------------------------
+                if include_payload and normalized_types and not preserve_order:
+                    records: list[EvidenceRegistryRecord] = []
+
+                    batch_size = 1000
+                    cursor_registered_at = None
+                    cursor_evidence_id = None
+                    batch_index = 0
+
+                    while True:
+                        batch_query = build_query(db).order_by(
+                            EvidenceRegistryModel.registered_at.desc(),
+                            EvidenceRegistryModel.canonical_evidence_id.desc(),
+                        )
+
+                        if cursor_registered_at is not None:
+                            batch_query = batch_query.filter(
+                                (
+                                    EvidenceRegistryModel.registered_at
+                                    < cursor_registered_at
+                                )
+                                | (
+                                    (
+                                        EvidenceRegistryModel.registered_at
+                                        == cursor_registered_at
+                                    )
+                                    & (
+                                        EvidenceRegistryModel.canonical_evidence_id
+                                        < cursor_evidence_id
+                                    )
+                                )
+                            )
+
+                        try:
+                            batch = batch_query.limit(batch_size).all()
+
+                        except OperationalError as error:
+                            if not self._is_closed_connection_error(error):
+                                raise
+
+                            self._invalidate_session_after_connection_failure(db)
+
+                            print(
+                                "[V2 REGISTRY][DB_RETRY] "
+                                "Recovered a closed PostgreSQL connection while loading "
+                                f"claim batch for workspace={workspace_id}; "
+                                "retrying the current batch once on a fresh Session.",
+                                flush=True,
+                            )
+
+                            # A new Session is now used. No ORM instances from the
+                            # invalidated Session are retained in the result path.
+                            db = self._session()
+
+                            batch_query = build_query(db).order_by(
+                                EvidenceRegistryModel.registered_at.desc(),
+                                EvidenceRegistryModel.canonical_evidence_id.desc(),
+                            )
+
+                            if cursor_registered_at is not None:
+                                batch_query = batch_query.filter(
+                                    (
+                                        EvidenceRegistryModel.registered_at
+                                        < cursor_registered_at
+                                    )
+                                    | (
+                                        (
+                                            EvidenceRegistryModel.registered_at
+                                            == cursor_registered_at
+                                        )
+                                        & (
+                                            EvidenceRegistryModel.canonical_evidence_id
+                                            < cursor_evidence_id
+                                        )
+                                    )
+                                )
+
+                            batch = batch_query.limit(batch_size).all()
+
+                        if not batch:
+                            break
+
+                        # ----------------------------------------------------
+                        # Capture the pagination cursor while the ORM objects
+                        # are still attached to the active Session.
+                        # ----------------------------------------------------
+                        last = batch[-1]
+                        next_cursor_registered_at = last.registered_at
+                        next_cursor_evidence_id = last.canonical_evidence_id
+
+                        # ----------------------------------------------------
+                        # CRITICAL FIX:
+                        # Convert ORM -> domain immediately.
+                        #
+                        # After this point, ``records`` contains plain domain
+                        # objects and is independent of SQLAlchemy Session
+                        # lifetime.
+                        # ----------------------------------------------------
+                        batch_records = [
+                            self._to_domain(
+                                model,
+                                include_payload=include_payload,
+                            )
+                            for model in batch
+                        ]
+
+                        records.extend(batch_records)
+
+                        batch_index += 1
+
+                        print(
+                            "[V2 REGISTRY][CLAIM_BATCH]",
+                            {
+                                "workspace_id": workspace_id,
+                                "batch_index": batch_index,
+                                "batch_size": len(batch_records),
+                                "hydrated_record_count": len(records),
+                            },
+                            flush=True,
+                        )
+
+                        cursor_registered_at = next_cursor_registered_at
+                        cursor_evidence_id = next_cursor_evidence_id
+
+                        if len(batch_records) < batch_size:
+                            break
+
+                    return records
+
+                # ------------------------------------------------------------
+                # Normal non-materialization path.
+                # This remains unchanged semantically: models are converted
+                # while the current Session is still active.
+                # ------------------------------------------------------------
+                else:
+                    try:
+                        models = build_query(db).all()
+
+                    except OperationalError as error:
+                        if not self._is_closed_connection_error(error):
+                            raise
+
+                        self._invalidate_session_after_connection_failure(db)
+
+                        print(
+                            "[V2 REGISTRY][DB_RETRY] "
+                            "Recovered a closed PostgreSQL connection while loading "
+                            f"workspace={workspace_id}; retrying workspace_records once "
+                            "on a fresh Session.",
+                            flush=True,
+                        )
+
+                        db = self._session()
+                        models = build_query(db).all()
+
+                    return [
+                        self._to_domain(
+                            model,
+                            include_payload=include_payload,
+                        )
+                        for model in models
+                    ]
+
+            except OperationalError:
+                raise
 
         finally:
-            db.close()
+            self._close_session_safely(db)
 
     def workspace_records_page(
         self,
@@ -1015,7 +1303,8 @@ class DatabaseEvidenceRegistryPersistence(
             models = (
                 query
                 .order_by(
-                    EvidenceRegistryModel.registered_at.desc()
+                    EvidenceRegistryModel.registered_at.desc(),
+                    EvidenceRegistryModel.canonical_evidence_id.desc(),
                 )
                 .offset(offset)
                 .limit(limit)

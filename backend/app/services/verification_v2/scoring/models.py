@@ -39,6 +39,8 @@ class VerificationAggregateResult:
     components: tuple[CanonicalComponentScore, ...]
     warnings: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
+    assessed_verification_score: float | None = None
+    assessed_maximum_score: float | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
 

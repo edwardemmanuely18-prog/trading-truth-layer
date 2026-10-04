@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useParams } from "next/navigation";
 
@@ -16,6 +16,15 @@ type AccountTab =
     | "PORTFOLIO"
     | "MARGIN"
     | "EQUITY"
+    | "BUYING_POWER"
+    | "COLLATERAL"
+    | "CASH_FUNDING_TRANSACTION"
+    | "DEPOSIT"
+    | "WITHDRAWAL"
+    | "FEE_COMMISSION"
+    | "DIVIDEND_INCOME"
+    | "CORPORATE_ACTION"
+    | "ADJUSTMENT"
     | "RISK";
 
 const TABS: Array<{
@@ -23,43 +32,24 @@ const TABS: Array<{
     label: string;
     evidenceTypes: string[];
 }> = [
-    {
-        key: "ACCOUNT",
-        label: "Accounts",
-        evidenceTypes: ["ACCOUNT"],
-    },
-    {
-        key: "BALANCE",
-        label: "Balances",
-        evidenceTypes: ["BALANCE"],
-    },
-    {
-        key: "PORTFOLIO",
-        label: "Portfolio",
-        evidenceTypes: [
-            "ACCOUNT",
-            "BALANCE",
-            "EQUITY",
-            "MARGIN",
-        ],
-    },
-    {
-        key: "MARGIN",
-        label: "Margin",
-        evidenceTypes: ["MARGIN"],
-    },
-    {
-        key: "EQUITY",
-        label: "Equity",
-        evidenceTypes: ["EQUITY"],
-    },
+    { key: "ACCOUNT", label: "Accounts", evidenceTypes: ["ACCOUNT"] },
+    { key: "BALANCE", label: "Balances", evidenceTypes: ["BALANCE"] },
+    { key: "PORTFOLIO", label: "Portfolio", evidenceTypes: ["POSITION"] },
+    { key: "EQUITY", label: "Equity", evidenceTypes: ["EQUITY"] },
+    { key: "MARGIN", label: "Margin", evidenceTypes: ["MARGIN"] },
+    { key: "BUYING_POWER", label: "Buying Power", evidenceTypes: ["BUYING_POWER"] },
+    { key: "COLLATERAL", label: "Collateral", evidenceTypes: ["COLLATERAL"] },
+    { key: "CASH_FUNDING_TRANSACTION", label: "Cash / Funding", evidenceTypes: ["CASH_FUNDING_TRANSACTION"] },
+    { key: "DEPOSIT", label: "Deposits", evidenceTypes: ["DEPOSIT"] },
+    { key: "WITHDRAWAL", label: "Withdrawals", evidenceTypes: ["WITHDRAWAL"] },
+    { key: "FEE_COMMISSION", label: "Fees / Commissions", evidenceTypes: ["FEE_COMMISSION"] },
+    { key: "DIVIDEND_INCOME", label: "Dividends / Income", evidenceTypes: ["DIVIDEND_INCOME"] },
+    { key: "CORPORATE_ACTION", label: "Corporate Actions", evidenceTypes: ["CORPORATE_ACTION"] },
+    { key: "ADJUSTMENT", label: "Adjustments", evidenceTypes: ["ADJUSTMENT"] },
     {
         key: "RISK",
         label: "Risk",
-        evidenceTypes: [
-            "EQUITY",
-            "MARGIN",
-        ],
+        evidenceTypes: ["EQUITY", "MARGIN", "BUYING_POWER", "COLLATERAL"],
     },
 ];
 
@@ -154,6 +144,15 @@ export default function AccountRecordsPage() {
         PORTFOLIO: 0,
         MARGIN: 0,
         EQUITY: 0,
+        BUYING_POWER: 0,
+        COLLATERAL: 0,
+        CASH_FUNDING_TRANSACTION: 0,
+        DEPOSIT: 0,
+        WITHDRAWAL: 0,
+        FEE_COMMISSION: 0,
+        DIVIDEND_INCOME: 0,
+        CORPORATE_ACTION: 0,
+        ADJUSTMENT: 0,
         RISK: 0,
     });
 
@@ -169,36 +168,40 @@ export default function AccountRecordsPage() {
         null,
     );
 
+    const requestSequenceRef = useRef(0);
+
     async function loadAccountRecords(
         requestedPage: number = page,
         requestedTab: AccountTab = activeTab,
     ) {
+        const requestId = ++requestSequenceRef.current;
+
         try {
             setLoading(true);
             setError(null);
 
             const tab = TABS.find(
                 (item) =>
-                    item.key ===
-                    requestedTab,
+                    item.key === requestedTab,
             );
 
-            const [
-                pageResponse,
-                summaryResponse,
-            ] = await Promise.all([
-                api.getV2EvidenceRegistryPage(
+            // Prevent the previous section from remaining visible while a
+            // new server-filtered page is loading.
+            setRecords([]);
+            setPagination(null);
+
+            const pageResponse =
+                await api.getV2EvidenceRegistryPage(
                     workspaceId,
                     requestedPage,
                     pageSize,
                     undefined,
                     tab?.evidenceTypes,
-                ),
+                );
 
-                api.getV2EvidenceRegistrySummary(
-                    workspaceId,
-                ),
-            ]);
+            if (requestId !== requestSequenceRef.current) {
+                return;
+            }
 
             setRecords(
                 pageResponse.records,
@@ -207,43 +210,11 @@ export default function AccountRecordsPage() {
             setPagination(
                 pageResponse.pagination,
             );
-
-            const counts =
-                summaryResponse
-                    .evidence_type_counts;
-
-            const accountCount =
-                counts.ACCOUNT ?? 0;
-
-            const balanceCount =
-                counts.BALANCE ?? 0;
-
-            const equityCount =
-                counts.EQUITY ?? 0;
-
-            const marginCount =
-                counts.MARGIN ?? 0;
-
-            setTabCounts({
-                ACCOUNT: accountCount,
-
-                BALANCE: balanceCount,
-
-                PORTFOLIO:
-                    accountCount +
-                    balanceCount +
-                    equityCount +
-                    marginCount,
-
-                MARGIN: marginCount,
-
-                EQUITY: equityCount,
-
-                RISK:
-                    equityCount +
-                    marginCount,
-            });
         } catch (err) {
+            if (requestId !== requestSequenceRef.current) {
+                return;
+            }
+
             console.error(err);
 
             setError(
@@ -252,7 +223,73 @@ export default function AccountRecordsPage() {
                     : "Unable to load account records.",
             );
         } finally {
-            setLoading(false);
+            if (requestId === requestSequenceRef.current) {
+                setLoading(false);
+            }
+        }
+    }
+
+    async function loadAccountSummary() {
+        try {
+            const summaryResponse =
+                await api.getV2EvidenceRegistrySummary(
+                    workspaceId,
+                );
+
+            const counts =
+                summaryResponse
+                    .evidence_type_counts;
+
+            const accountCount =
+                counts.ACCOUNT ?? 0;
+            const balanceCount =
+                counts.BALANCE ?? 0;
+            const equityCount =
+                counts.EQUITY ?? 0;
+            const marginCount =
+                counts.MARGIN ?? 0;
+            const buyingPowerCount =
+                counts.BUYING_POWER ?? 0;
+            const collateralCount =
+                counts.COLLATERAL ?? 0;
+            const cashFundingCount =
+                counts.CASH_FUNDING_TRANSACTION ?? 0;
+            const depositCount =
+                counts.DEPOSIT ?? 0;
+            const withdrawalCount =
+                counts.WITHDRAWAL ?? 0;
+            const feeCommissionCount =
+                counts.FEE_COMMISSION ?? 0;
+            const dividendIncomeCount =
+                counts.DIVIDEND_INCOME ?? 0;
+            const corporateActionCount =
+                counts.CORPORATE_ACTION ?? 0;
+            const adjustmentCount =
+                counts.ADJUSTMENT ?? 0;
+
+            setTabCounts({
+                ACCOUNT: accountCount,
+                BALANCE: balanceCount,
+                PORTFOLIO: counts.POSITION ?? 0,
+                MARGIN: marginCount,
+                EQUITY: equityCount,
+                BUYING_POWER: buyingPowerCount,
+                COLLATERAL: collateralCount,
+                CASH_FUNDING_TRANSACTION: cashFundingCount,
+                DEPOSIT: depositCount,
+                WITHDRAWAL: withdrawalCount,
+                FEE_COMMISSION: feeCommissionCount,
+                DIVIDEND_INCOME: dividendIncomeCount,
+                CORPORATE_ACTION: corporateActionCount,
+                ADJUSTMENT: adjustmentCount,
+                RISK:
+                    equityCount +
+                    marginCount +
+                    buyingPowerCount +
+                    collateralCount,
+            });
+        } catch (err) {
+            console.error(err);
         }
     }
 
@@ -270,7 +307,10 @@ export default function AccountRecordsPage() {
             return;
         }
 
-        void loadAccountRecords();
+        void Promise.all([
+            loadAccountRecords(1, activeTab),
+            loadAccountSummary(),
+        ]);
     }, [workspaceId]);
 
     return (
@@ -306,10 +346,10 @@ export default function AccountRecordsPage() {
                         <button
                             type="button"
                             onClick={() =>
-                                void loadAccountRecords(
-                                    page,
-                                    activeTab,
-                                )
+                                void Promise.all([
+                                    loadAccountRecords(page, activeTab),
+                                    loadAccountSummary(),
+                                ])
                             }
                             disabled={
                                 loading

@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.services.claim_operations_v2 import (
     ClaimOperationsService,
+    InMemoryCanonicalAuthoringContractCache,
+    InMemoryCanonicalClaimCache,
     InMemoryCanonicalSnapshotCache,
     SQLAlchemyUCSApplicationPersistence,
 )
@@ -156,9 +158,9 @@ def require_platform_owner(
 # UCS V2 APPLICATION SERVICE
 # ============================================================
 
-_ucs_snapshot_cache = (
-    InMemoryCanonicalSnapshotCache()
-)
+_ucs_claim_cache = InMemoryCanonicalClaimCache()
+_ucs_snapshot_cache = InMemoryCanonicalSnapshotCache()
+_ucs_authoring_contract_cache = InMemoryCanonicalAuthoringContractCache()
 
 
 def get_ucs_service(
@@ -177,5 +179,7 @@ def get_ucs_service(
                 db
             )
         ),
+        claim_cache=_ucs_claim_cache,
         snapshot_cache=_ucs_snapshot_cache,
+        authoring_contract_cache=_ucs_authoring_contract_cache,
     )

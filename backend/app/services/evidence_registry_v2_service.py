@@ -21,11 +21,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from math import ceil
+from time import perf_counter
 from typing import Any, Mapping
 
 from app.services.evidence_registry_v2.persistence.database import (
     database_evidence_registry_persistence,
 )
+from app.services.evidence_contract_v2.registry import canonical_evidence_type
 
 
 def _serialize_utc_timestamp(
@@ -143,7 +145,7 @@ def _build_observed_scope(records: list[dict[str, Any]]) -> dict[str, Any]:
         "source_count": 0,
         "resolution_status": "UNSET",
         "scope_notes": None,
-        "generated_at": None,
+        "generated_at": _serialize_utc_timestamp(datetime.now(timezone.utc)),
     }
 
     for record in records:
@@ -180,7 +182,8 @@ def _build_observed_scope(records: list[dict[str, Any]]) -> dict[str, Any]:
             )
 
         observed["evidence_types"] = _unique_values(
-            observed["evidence_types"] + [record.get("evidence_type")]
+            observed["evidence_types"]
+            + [canonical_evidence_type(record.get("evidence_type"))]
         )
 
     source_keys: set[str] = set()
@@ -261,6 +264,30 @@ def _build_provenance_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         ]
     )
 
+    def explicit_state(*keys: str) -> Any:
+        values: list[Any] = []
+        for record in records:
+            metadata = record.get("metadata") or {}
+            if not isinstance(metadata, Mapping):
+                metadata = {}
+            canonical = record.get("canonical_payload") or {}
+            if not isinstance(canonical, Mapping):
+                canonical = {}
+            provenance = record.get("provenance_payload") or {}
+            if not isinstance(provenance, Mapping):
+                provenance = {}
+            for container in (metadata, provenance, canonical):
+                for key in keys:
+                    value = container.get(key)
+                    if _non_empty(value):
+                        values.append(value)
+        unique = _unique_values(values)
+        if not unique:
+            return None
+        if len(unique) == 1:
+            return unique[0]
+        return "MIXED"
+
     return {
         "provider_names": providers,
         "provider_account_ids": provider_accounts,
@@ -282,7 +309,97 @@ def _build_provenance_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
             if records
             else "UNAVAILABLE"
         ),
+        "evidence_quality": explicit_state("evidence_quality", "quality", "quality_state"),
+        "primary_tier": explicit_state("primary_tier", "evidence_trust_tier", "trust_tier"),
+        "freshness_status": explicit_state("freshness_status", "freshness"),
+        "reconciliation_status": explicit_state("reconciliation_status", "reconciliation"),
+        "generated_at_utc": _serialize_utc_timestamp(datetime.now(timezone.utc)),
     }
+
+
+
+def _promote_explicit_numeric_fields(
+    serialized: dict[str, Any],
+    canonical_payload: Mapping[str, Any],
+) -> None:
+    """
+    Promote explicitly supplied risk/capital numeric fields to the stable
+    registry projection.
+
+    Canonical evidence may carry these fields in known typed sections
+    (financial/account/risk/margin/capital). The projection searches only those
+    bounded containers and never derives a value from an unrelated quantity.
+    This deliberately avoids recursively walking large order/position payloads
+    for every claim-materialization record.
+    """
+    aliases: dict[str, tuple[str, ...]] = {
+        "buying_power": (
+            "buying_power",
+            "available_buying_power",
+            "buyingPower",
+            "availableBuyingPower",
+        ),
+        "margin_used": (
+            "margin_used",
+            "used_margin",
+            "marginUsed",
+            "usedMargin",
+        ),
+        "free_margin": (
+            "free_margin",
+            "freeMargin",
+        ),
+        "margin_level": (
+            "margin_level",
+            "marginLevel",
+        ),
+    }
+
+    containers: list[Mapping[str, Any]] = []
+    if isinstance(canonical_payload, Mapping):
+        containers.append(canonical_payload)
+        for key in (
+            "financial",
+            "account",
+            "risk",
+            "margin",
+            "capital",
+            "balance",
+            "equity",
+            "buying_power",
+        ):
+            candidate = canonical_payload.get(key)
+            if isinstance(candidate, Mapping):
+                containers.append(candidate)
+            elif isinstance(candidate, (list, tuple)):
+                containers.extend(
+                    item for item in candidate if isinstance(item, Mapping)
+                )
+
+    for container in containers:
+        for output_name, names in aliases.items():
+            if serialized.get(output_name) is not None:
+                continue
+
+            for name in names:
+                candidate = container.get(name)
+                if candidate is None:
+                    continue
+
+                if isinstance(candidate, Mapping):
+                    for wrapper in ("value", "amount", "numeric_value"):
+                        wrapped = candidate.get(wrapper)
+                        if wrapped is not None:
+                            candidate = wrapped
+                            break
+
+                if candidate is not None and not isinstance(
+                    candidate,
+                    (Mapping, list, tuple, set),
+                ):
+                    serialized[output_name] = candidate
+                    break
+
 
 
 def _serialize_record(record: Any) -> dict[str, Any]:
@@ -297,11 +414,26 @@ def _serialize_record(record: Any) -> dict[str, Any]:
     provider = record.provider
     metadata = dict(record.metadata or {})
 
-    canonical_payload = _mapping(
-        metadata.pop("__ttl_canonical_payload", None)
+    # The durable Registry record already owns these payload mappings. Extract
+    # them from the metadata envelope rather than copying each large mapping a
+    # second time before the claim-scoped projection is built.
+    canonical_payload_value = metadata.pop(
+        "__ttl_canonical_payload",
+        None,
     )
-    provenance_payload = _mapping(
-        metadata.pop("__ttl_provenance_payload", None)
+    provenance_payload_value = metadata.pop(
+        "__ttl_provenance_payload",
+        None,
+    )
+    canonical_payload = (
+        canonical_payload_value
+        if isinstance(canonical_payload_value, Mapping)
+        else {}
+    )
+    provenance_payload = (
+        provenance_payload_value
+        if isinstance(provenance_payload_value, Mapping)
+        else {}
     )
 
     canonical_identity = _mapping(canonical_payload.get("identity"))
@@ -315,6 +447,9 @@ def _serialize_record(record: Any) -> dict[str, Any]:
     canonical_quote = _mapping(canonical_payload.get("quote"))
     canonical_price = _mapping(canonical_payload.get("price"))
     canonical_market_data = _mapping(canonical_payload.get("market_data"))
+    canonical_trade = _mapping(canonical_payload.get("trade"))
+    canonical_trading = _mapping(canonical_payload.get("trading"))
+    canonical_custom_fields = _mapping(canonical_payload.get("custom_fields"))
 
     evidence_type = (
         record.evidence_type.value
@@ -322,17 +457,50 @@ def _serialize_record(record: Any) -> dict[str, Any]:
         else str(record.evidence_type)
     )
 
+    # Existing durable rows may predate provider-reference propagation. The
+    # presentation layer therefore resolves the strongest already-persisted
+    # provider-native reference without mutating the registry.
+    presentation_provider_reference = (
+        record.provider_id
+        or metadata.get("provider_reference")
+        or metadata.get("native_identifier")
+    )
+
+    if not _non_empty(presentation_provider_reference):
+        type_specific_candidates: tuple[Any, ...]
+        normalized_type = evidence_type.strip().upper()
+        if normalized_type == "INSTRUMENT":
+            type_specific_candidates = (
+                instrument.get("instrument_id"),
+                instrument.get("security_id"),
+                instrument.get("symbol"),
+            )
+        elif normalized_type == "MARKET_DATA":
+            type_specific_candidates = (
+                canonical_market_data.get("market_data_id"),
+                canonical_market_data.get("instrument_id"),
+                canonical_market_data.get("symbol"),
+            )
+        elif normalized_type == "QUOTE":
+            type_specific_candidates = (
+                canonical_quote.get("quote_id"),
+                canonical_quote.get("instrument_id"),
+                canonical_quote.get("symbol"),
+            )
+        else:
+            type_specific_candidates = ()
+
+        for candidate in type_specific_candidates:
+            if _non_empty(candidate):
+                presentation_provider_reference = candidate
+                break
+
     serialized: dict[str, Any] = {
         "canonical_evidence_id": record.canonical_evidence_id,
         "evidence_type": evidence_type,
         "workspace_id": record.workspace_id,
-
-        # ``provider_id`` remains the canonical registry field.
-        # ``provider_reference`` is the stable presentation alias consumed by
-        # Evidence Explorer / Trading Records. Both values intentionally point
-        # to the same provider-native identifier.
         "provider_id": record.provider_id,
-        "provider_reference": record.provider_id,
+        "provider_reference": presentation_provider_reference,
 
         "evidence_hash": record.evidence_hash,
         "evidence_version": record.evidence_version,
@@ -392,6 +560,9 @@ def _serialize_record(record: Any) -> dict[str, Any]:
     # Type-specific canonical payloads. These are explicit projections only;
     # they do not infer or synthesize analytical values.
     for section in (
+        canonical_trade,
+        canonical_trading,
+        canonical_custom_fields,
         canonical_order,
         canonical_position,
         canonical_quote,
@@ -407,6 +578,7 @@ def _serialize_record(record: Any) -> dict[str, Any]:
             "price", "execution_price", "fill_price", "entry_price",
             "exit_price", "current_price", "market_price", "close",
             "notional_value", "notional", "market_value", "exposure",
+            "profit", "realized_pnl", "gross_pnl", "net_pnl", "net_profit",
             "unrealized_pnl", "unrealized_profit", "floating_pnl",
             "submitted_at", "placed_at", "order_time", "requested_at",
             "completed_at", "filled_at", "cancelled_at", "rejected_at",
@@ -462,6 +634,30 @@ def _serialize_record(record: Any) -> dict[str, Any]:
         "net_profit",
         "net_pnl",
     )
+    if profit is None:
+        profit = _payload_value(
+            canonical_trading,
+            "profit",
+            "net_profit",
+            "net_pnl",
+            "realized_pnl",
+        )
+    if profit is None:
+        profit = _payload_value(
+            canonical_trade,
+            "profit",
+            "net_profit",
+            "net_pnl",
+            "realized_pnl",
+        )
+    if profit is None:
+        profit = _payload_value(
+            canonical_custom_fields,
+            "profit",
+            "net_profit",
+            "net_pnl",
+            "realized_pnl",
+        )
     if profit is not None:
         serialized["profit"] = profit
         serialized["net_profit"] = profit
@@ -473,9 +669,32 @@ def _serialize_record(record: Any) -> dict[str, Any]:
         "fees",
         "balance",
         "equity",
+        "currency",
+        "account_currency",
+        "financial_currency",
+        "buying_power",
+        "available_buying_power",
+        "available",
+        "available_balance",
+        "margin",
+        "margin_used",
+        "used_margin",
+        "free_margin",
+        "margin_level",
     ):
         if financial.get(key) is not None:
             serialized[key] = financial[key]
+
+    # Explicit risk/capital fields may live in a different canonical typed
+    # section depending on acquisition source. Promote exact supplied values
+    # without deriving or fabricating them.
+    _promote_explicit_numeric_fields(
+        serialized,
+        canonical_payload,
+    )
+
+    if serialized.get("currency") is None and metadata.get("account_currency") is not None:
+        serialized["currency"] = metadata["account_currency"]
 
     # Provenance fields are claim-eligibility inputs where present.
     merged_provenance: dict[str, Any] = {}
@@ -560,10 +779,39 @@ def _all_workspace_records(
     )
 
 
+def _expand_evidence_type_query_variants(
+    evidence_types: list[str] | tuple[str, ...] | None,
+) -> tuple[str, ...]:
+    """
+    Expand semantic Registry evidence types into bounded storage-name variants.
+
+    Claim contracts use canonical semantic names while persisted collection
+    names may use plural forms. This helper only widens the exact type query;
+    claim eligibility remains responsible for semantic matching.
+    """
+    normalized = {
+        str(value).strip().upper()
+        for value in (evidence_types or ())
+        if str(value).strip()
+    }
+    variants = set(normalized)
+
+    for evidence_type in normalized:
+        if evidence_type.endswith("Y") and len(evidence_type) > 1:
+            variants.add(evidence_type[:-1] + "IES")
+        elif evidence_type.endswith(("S", "X", "Z", "CH", "SH")):
+            variants.add(evidence_type + "ES")
+        else:
+            variants.add(evidence_type + "S")
+
+    return tuple(sorted(variants))
+
+
 def _claim_workspace_records(
     workspace_id: int,
     *,
     required_evidence_types: list[str] | tuple[str, ...] | None = None,
+    preserve_order: bool = True,
 ) -> list[Any]:
     """
     Collect only the evidence classes required by one claim type.
@@ -584,24 +832,46 @@ def _claim_workspace_records(
     if not normalized_types:
         return []
 
+    # The canonical claim matrix uses semantic evidence names (usually
+    # singular), while durable Registry collections may expose plural names.
+    query_types = _expand_evidence_type_query_variants(normalized_types)
+
     import inspect
 
     loader = database_evidence_registry_persistence.workspace_records
     parameters = inspect.signature(loader).parameters
 
     kwargs: dict[str, Any] = {
-        "evidence_types": normalized_types,
+        "evidence_types": list(query_types),
     }
 
     # Payload hydration is explicitly limited to claim materialization.
     # Browsing/search surfaces keep using the lightweight registry projection.
     if "include_payload" in parameters:
         kwargs["include_payload"] = True
+    if "preserve_order" in parameters:
+        kwargs["preserve_order"] = preserve_order
 
-    return loader(
+    started = perf_counter()
+    records = loader(
         workspace_id,
         **kwargs,
     )
+    elapsed = perf_counter() - started
+    print(
+        "[UCS DEBUG][REGISTRY][CLAIM_FETCH]",
+        {
+            "workspace_id": workspace_id,
+            "requested_type_count": len(normalized_types),
+            "query_variant_count": len(query_types),
+            "returned_record_count": len(records),
+            "include_payload": kwargs.get("include_payload", False),
+            "preserve_order": preserve_order,
+            "elapsed_seconds": round(elapsed, 6),
+        },
+        flush=True,
+    )
+    return records
 
 
 def get_v2_evidence_registry(
@@ -633,6 +903,7 @@ def get_v2_claim_registry_context(
     scope: Any | None = None,
     required_evidence_types: list[str] | tuple[str, ...] | None = None,
     evidence_types: list[str] | tuple[str, ...] | None = None,
+    preserve_order: bool = True,
 ) -> dict[str, Any]:
     """
     Return the canonical V2 Evidence Registry context for one claim.
@@ -674,6 +945,7 @@ def get_v2_claim_registry_context(
     records = _claim_workspace_records(
         workspace_id,
         required_evidence_types=normalized_types,
+        preserve_order=preserve_order,
     )
 
     records.sort(
@@ -688,23 +960,57 @@ def get_v2_claim_registry_context(
     ]
 
     evidence_by_type: dict[str, list[dict[str, Any]]] = {}
+    raw_evidence_type_counts: dict[str, int] = {}
+    semantic_evidence_type_counts: dict[str, int] = {}
+    seen_canonical_ids: set[tuple[str, str]] = set()
 
     for record in serialized_records:
-        evidence_type = str(
+        raw_evidence_type = str(
             record.get(
                 "evidence_type",
                 "",
             )
         ).upper()
+        semantic_evidence_type = canonical_evidence_type(raw_evidence_type)
+
+        raw_evidence_type_counts[raw_evidence_type] = (
+            raw_evidence_type_counts.get(raw_evidence_type, 0) + 1
+        )
+
+        canonical_id = str(
+            record.get("canonical_evidence_id")
+            or record.get("evidence_id")
+            or record.get("id")
+            or ""
+        ).strip()
+        dedupe_key = (semantic_evidence_type, canonical_id) if canonical_id else ()
+        if dedupe_key and dedupe_key in seen_canonical_ids:
+            continue
+        if dedupe_key:
+            seen_canonical_ids.add(dedupe_key)
+
+        projected_record = dict(record)
+        projected_record["registry_evidence_type"] = raw_evidence_type
+        projected_record["semantic_evidence_type"] = semantic_evidence_type
+
+        semantic_evidence_type_counts[semantic_evidence_type] = (
+            semantic_evidence_type_counts.get(semantic_evidence_type, 0) + 1
+        )
 
         evidence_by_type.setdefault(
-            evidence_type,
+            semantic_evidence_type,
             [],
-        ).append(record)
+        ).append(projected_record)
+
+    canonical_records = [
+        record
+        for collection in evidence_by_type.values()
+        for record in collection
+    ]
 
     provider_counts: dict[str, int] = {}
 
-    for record in serialized_records:
+    for record in canonical_records:
         provider = record.get(
             "provider",
             {},
@@ -766,6 +1072,18 @@ def get_v2_claim_registry_context(
             "source_ids": list(getattr(scope, "source_ids", ()) or ()),
         }
 
+    provenance_summary = _build_provenance_summary(canonical_records)
+    explicit_reconciliation_status = provenance_summary.get("reconciliation_status")
+    reconciliation_context = (
+        {
+            "status": explicit_reconciliation_status,
+            "reconciliation_status": explicit_reconciliation_status,
+            "source": "EVIDENCE_REGISTRY_V2_PROVENANCE",
+        }
+        if explicit_reconciliation_status is not None
+        else {}
+    )
+
     return {
         "workspace_id": workspace_id,
         "claim_id": claim_id,
@@ -774,18 +1092,22 @@ def get_v2_claim_registry_context(
         "evidence": evidence_by_type,
         "records": serialized_records,
         "evidence_profile": {
-            "total_objects": len(serialized_records),
+            "total_objects": len(canonical_records),
             "providers": provider_counts,
             "evidence_types": {
                 evidence_type: len(items)
                 for evidence_type, items
                 in evidence_by_type.items()
             },
-            "required_evidence_types": tuple(normalized_types),
+            "raw_evidence_type_counts": dict(sorted(raw_evidence_type_counts.items())),
+            "semantic_evidence_type_counts": dict(sorted(semantic_evidence_type_counts.items())),
+            "required_evidence_types": tuple(canonical_evidence_type(value) for value in normalized_types),
             "claim_scoped": True,
+            "reconciliation_status": explicit_reconciliation_status,
         },
-        "observed_scope": _build_observed_scope(serialized_records),
-        "provenance": _build_provenance_summary(serialized_records),
+        "observed_scope": _build_observed_scope(canonical_records),
+        "provenance": provenance_summary,
+        "reconciliation_context": reconciliation_context,
         "metadata": {
             "source": "EVIDENCE_REGISTRY_V2",
             "workspace_id": workspace_id,
@@ -795,6 +1117,7 @@ def get_v2_claim_registry_context(
             "declared_scope": scope_metadata,
             "query_mode": "CLAIM_SCOPED_EVIDENCE_TYPES",
             "observed_scope_source": "MATERIALIZED_REGISTRY_RECORDS",
+            "reconciliation_status": explicit_reconciliation_status,
         },
     }
 
@@ -814,7 +1137,7 @@ def get_v2_evidence_registry_page(
     page = max(page, 1)
     page_size = min(
         max(page_size, 1),
-        100,
+        50,
     )
 
     normalized_evidence_type = (
@@ -894,7 +1217,7 @@ def get_v2_evidence_packages_page(
 
     page_size = min(
         max(page_size, 1),
-        100,
+        50,
     )
 
     total_packages = (

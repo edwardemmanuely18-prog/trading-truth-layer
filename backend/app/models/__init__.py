@@ -61,6 +61,30 @@ from app.models.provider_connection import ProviderConnectionModel
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.models.ucs_claim import UCSClaim
 from app.models.ucs_claim_snapshot import UCSClaimSnapshot
+from app.models.claim_governance import UCSClaimGovernanceRecord
+from app.models.ucs_audit_event import UCSAuditEvent
+
+from app.models.external_participant import (
+    ExternalParticipant,
+)
+
+from app.models.iean_evidence_request import (
+    IEANEvidenceRequest,
+)
+
+from app.models.iean_invitation import (
+    IEANInvitation,
+)
+
+from app.models.iean_submission import (
+    IEANSubmission,
+)
+
+from app.models.iean_submission_session import (
+    IEANSubmissionSession,
+)
+
+from app.models.authorization_v2_grant import AuthorizationV2Grant
 
 
 __all__ = [
@@ -95,4 +119,12 @@ __all__ = [
     "EvidenceRegistryModel",
     "UCSClaim",
     "UCSClaimSnapshot",
+    "UCSClaimGovernanceRecord",
+    "UCSAuditEvent",
+    "ExternalParticipant",
+    "IEANEvidenceRequest",
+    "IEANInvitation",
+    "IEANSubmission",
+    "IEANSubmissionSession",
+    "AuthorizationV2Grant",
 ]

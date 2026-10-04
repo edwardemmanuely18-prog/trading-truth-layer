@@ -155,18 +155,15 @@ class TradingVerificationEngine:
             *aggregate.warnings,
         )
 
-        limitations = (
-            *aggregate.limitations,
-            "Certificate issuance remains downstream of aggregate "
-            "verification scoring and must preserve historical scope, "
-            "confidence, lineage, and limitations.",
+        # Runtime limitations must contain only actual limitations produced
+        # by aggregate/component assessment. The certificate-issuance
+        # dependency is an architectural policy, not a claim-specific runtime
+        # limitation, so it must not make every certificate appear limited.
+        limitations = tuple(
+            aggregate.limitations
         )
 
-        verification_state = (
-            "V2_SCORE_READY"
-            if not aggregate.limitations
-            else "V2_SCORE_LIMITED"
-        )
+        verification_state = self._claim_verification_state(context=context, aggregate=aggregate)
 
         result = VerificationResult(
             claim_schema_id=context.claim_schema_id,
@@ -179,6 +176,9 @@ class TradingVerificationEngine:
             evidence_assessment=evidence_assessment,
             components=components,
             tps_performance=context.tps_performance,
+            das_result=context.das_result,
+            normalized_calculation_context=context.normalized_calculation_context,
+            evidence_reasoning_context=context.evidence_reasoning_context,
             warnings=tuple(
                 dict.fromkeys(warnings)
             ),
@@ -198,6 +198,15 @@ class TradingVerificationEngine:
                 "registry_snapshot_id": (
                     context.evidence_profile.registry_snapshot_id
                 ),
+                "calculation_run_id": getattr(context.normalized_calculation_context, "calculation_run_id", None),
+                "cns_normalization_id": getattr(context.normalized_calculation_context, "normalization_id", None),
+                "das_available": context.das_result is not None,
+                "evidence_reasoning_available": context.evidence_reasoning_context is not None,
+                "reasoning_conflict_count": getattr(getattr(context.evidence_reasoning_context, "reconciliation_context", None), "unresolved_conflict_count", None),
+                "reasoning_authority_status": getattr(getattr(context.evidence_reasoning_context, "authority_context", None), "status", None),
+                "reasoning_coverage_status": getattr(getattr(context.evidence_reasoning_context, "coverage_context", None), "status", None),
+                "reasoning_independence_status": getattr(getattr(context.evidence_reasoning_context, "independence_context", None), "status", None),
+                "reasoning_representation_status": getattr(getattr(context.evidence_reasoning_context, "representation_context", None), "status", None),
                 "verification_score": (
                     aggregate.verification_score
                 ),
@@ -250,6 +259,36 @@ class TradingVerificationEngine:
                 "v2_score_source": (
                     "verification_v2.scoring.aggregate_score_engine"
                 ),
+                "score_purpose": "claim_specific_compatibility_measure",
+                "universal_trust_score": False,
+                "verification_state_semantics": "claim_specific_evidence_establishment_state",
+                # Persist the aggregate engine's canonical component metadata at
+                # the result boundary as well as inside the aggregate object.
+                # This prevents component states, denominators and assessment
+                # basis from disappearing during certificate/snapshot projection.
+                "component_states": dict(aggregate.metadata.get("component_states", {})),
+                "component_details": dict(aggregate.metadata.get("component_details", {})),
+                "component_scores": {
+                    item.component: {
+                        "earned_points": item.earned_points,
+                        "maximum_points": item.maximum_points,
+                        "source_earned_points": item.source_earned_points,
+                        "source_maximum_points": item.source_maximum_points,
+                        "normalized": item.normalized,
+                    }
+                    for item in aggregate.components
+                },
+                "verification_maximum": aggregate.maximum_score,
+                "assessed_verification_score": aggregate.assessed_verification_score,
+                "assessed_verification_maximum": aggregate.assessed_maximum_score,
+                "score_basis": aggregate.metadata.get("score_basis"),
+                "assessment_coverage_ratio": aggregate.metadata.get("assessment_coverage_ratio"),
+                "assessment_state": aggregate.metadata.get("assessment_state"),
+                "certificate_issuance_policy": (
+                    "Certificate issuance remains downstream of aggregate "
+                    "verification scoring and must preserve historical scope, "
+                    "confidence, lineage, and limitations."
+                ),
             },
         )
 
@@ -267,13 +306,48 @@ class TradingVerificationEngine:
             verification_state=verification_state,
             verification_score=aggregate.verification_score,
             verification_band=aggregate.verification_band,
+            verification_maximum=aggregate.maximum_score,
             result=result,
             metadata={
                 "tvs_version": self.VERSION,
                 "scoring_ready": True,
                 "score_maximum": aggregate.maximum_score,
+                "component_states": dict(aggregate.metadata.get("component_states", {})),
+                "component_details": dict(aggregate.metadata.get("component_details", {})),
+                "component_scores": {
+                    item.component: {
+                        "earned_points": item.earned_points,
+                        "maximum_points": item.maximum_points,
+                        "source_earned_points": item.source_earned_points,
+                        "source_maximum_points": item.source_maximum_points,
+                        "normalized": item.normalized,
+                    }
+                    for item in aggregate.components
+                },
+                "verification_maximum": aggregate.maximum_score,
+                "assessed_verification_score": aggregate.assessed_verification_score,
+                "assessed_verification_maximum": aggregate.assessed_maximum_score,
+                "score_basis": aggregate.metadata.get("score_basis"),
+                "assessment_coverage_ratio": aggregate.metadata.get("assessment_coverage_ratio"),
+                "assessment_state": aggregate.metadata.get("assessment_state"),
             },
         )
+
+    @staticmethod
+    def _claim_verification_state(*, context, aggregate) -> str:
+        profile = context.evidence_profile
+        if not profile.total_objects:
+            return "UNRECOGNIZED"
+        if aggregate.limitations:
+            return "LIMITED_OR_CONDITIONAL"
+        sufficiency = context.sufficiency_context or {}
+        reasoning_available = context.evidence_reasoning_context is not None
+        sufficiency_state = str(sufficiency.get("state") or sufficiency.get("outcome") or "").upper()
+        if sufficiency_state in {"INSUFFICIENT", "INCONCLUSIVE", "PARTIAL", "UNKNOWN"}:
+            return "LIMITED_OR_CONDITIONAL"
+        if not reasoning_available or not sufficiency:
+            return "INCONCLUSIVE"
+        return "ESTABLISHMENT_READY" if aggregate.verification_score is not None else "INCONCLUSIVE"
 
     @staticmethod
     def _build_component_set(

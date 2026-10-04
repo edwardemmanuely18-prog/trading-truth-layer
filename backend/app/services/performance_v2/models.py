@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 
-TPS_SCHEMA_VERSION = "2.5"
+TPS_SCHEMA_VERSION = "2.8"
 
 
 
@@ -76,12 +76,51 @@ DERIVED_OUTPUT_KEYS: tuple[str, ...] = (
     "valuation_reference",
     "volatility",
     "win_rate",
+    # Institutional analytical expansion
+    "pnl_distribution",
+    "symbol_performance",
+    "trade_lifecycle_completeness",
+    "order_execution_conversion",
+    "execution_trade_conversion",
+    "deal_trade_conversion",
+    "lifecycle_completeness",
+    "equity_return_series",
+    "latest_balance",
+    "latest_equity",
+    "latest_buying_power",
+    "latest_margin",
+    "latest_cash_balance",
+    "total_commission",
+    "total_fees",
+    "deal_count",
+    "data_sufficiency",
+    # Canonical aliases aligned with the Evidence Capability vocabulary.
+    "drawdown",
+    "p_and_l_distribution",
+    "symbol_attribution",
+    "strategy_attribution",
+    "analytical_sufficiency",
+    "equity_curve",
+    "periodic_returns",
+    "equity_growth",
+    "return_stability",
 )
 
 
 class PerformanceCalculationMode(str, Enum):
     CLAIM = "claim"
     WORKSPACE = "workspace"
+
+
+
+class PerformanceOutputState(str, Enum):
+    """Canonical state of one TPS-derived analytical output."""
+
+    COMPUTED = "COMPUTED"
+    INSUFFICIENT = "INSUFFICIENT"
+    UNAVAILABLE = "UNAVAILABLE"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    UNKNOWN = "UNKNOWN"
 
 
 class PerformanceDataState(str, Enum):
@@ -157,6 +196,14 @@ class PerformanceMetadata:
 
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
+    # Measurement semantics for each canonical derived output. This is
+    # descriptive metadata, not a verification/trust score. Monetary outputs
+    # use an explicit ISO 4217 currency code when Currency V2 provides one;
+    # no currency code is inferred merely from a price quote or mixed-symbol
+    # population.
+    derived_output_metadata: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    derived_output_states: Mapping[str, str] = field(default_factory=dict)
+
 
 @dataclass(slots=True, frozen=True)
 class PerformanceWarning:
@@ -191,6 +238,9 @@ class PerformanceEvidenceProfile:
 
     providers: tuple[str, ...] = ()
     evidence_types: tuple[str, ...] = ()
+    evidence_type_counts: Mapping[str, int] = field(default_factory=dict)
+    observed_field_counts: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    semantic_catalog_version: str | None = None
 
     coverage_state: PerformanceCoverageState = PerformanceCoverageState.UNKNOWN
     coverage_start: datetime | None = None
@@ -222,6 +272,20 @@ class PerformanceContext:
     executions: tuple[Any, ...] = ()
     deals: tuple[Any, ...] = ()
     positions: tuple[Any, ...] = ()
+    deposits: tuple[Any, ...] = ()
+    withdrawals: tuple[Any, ...] = ()
+    activities: tuple[Any, ...] = ()
+    history: tuple[Any, ...] = ()
+    dividend_income: tuple[Any, ...] = ()
+    fee_commissions: tuple[Any, ...] = ()
+    adjustments: tuple[Any, ...] = ()
+    accounts: tuple[Any, ...] = ()
+    instruments: tuple[Any, ...] = ()
+    gateway: tuple[Any, ...] = ()
+    sessions: tuple[Any, ...] = ()
+    authentications: tuple[Any, ...] = ()
+    endpoints: tuple[Any, ...] = ()
+    connections: tuple[Any, ...] = ()
 
     # Market evidence
     symbols: tuple[Any, ...] = ()
@@ -262,6 +326,10 @@ class PerformanceContext:
 
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
+    # Shared CNS context supplied by Claim Operations. TPS does not create
+    # or refresh currency normalization in the governed V2 path.
+    normalized_calculation_context: Any | None = None
+
     @property
     def workspace_id(self) -> int:
         return self.scope.workspace_id
@@ -277,6 +345,14 @@ class PerformanceContext:
             *self.executions,
             *self.deals,
             *self.positions,
+        )
+
+    def supplementary_evidence_objects(self) -> tuple[Any, ...]:
+        return (
+            *self.deposits, *self.withdrawals, *self.activities, *self.history,
+            *self.dividend_income, *self.fee_commissions, *self.adjustments,
+            *self.accounts, *self.instruments, *self.gateway, *self.sessions,
+            *self.authentications, *self.endpoints, *self.connections,
         )
 
     def market_objects(self) -> tuple[Any, ...]:
@@ -317,6 +393,7 @@ class PerformanceContext:
             *self.market_objects(),
             *self.account_financial_objects(),
             *self.financial_infrastructure_objects(),
+            *self.supplementary_evidence_objects(),
         )
 
 

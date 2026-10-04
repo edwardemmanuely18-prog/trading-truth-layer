@@ -15,7 +15,9 @@ import { ProviderConnectionForm,
 } from "../../../../../../components/provider-connections/forms";
 import {
     testDesktopConnection,
+    testPairedDesktopConnection,
     createDesktopConnection,
+    downloadDesktopBridge,
 } from "../../../../../../lib/api";
 
 type Environment = "demo" | "live";
@@ -63,6 +65,15 @@ type EvidenceCategory =
     | "history";
 
 
+const OPERATIONAL_DESKTOP_PROVIDERS = new Set([
+    "MetaTrader 5",
+    "MetaTrader 4",
+    "cTrader",
+    "NinjaTrader",
+    "MotiveWave",
+    "Sierra Chart",
+].map((value) => value.toLowerCase()));
+
 export default function DesktopProviderConnectionPage() {
 
     const searchParams = useSearchParams();
@@ -75,6 +86,19 @@ export default function DesktopProviderConnectionPage() {
 
     const provider =
         searchParams.get("provider")?.trim() ?? "";
+
+    const providerKey = provider.toLowerCase();
+
+    useEffect(() => {
+        if (
+            provider &&
+            !OPERATIONAL_DESKTOP_PROVIDERS.has(providerKey)
+        ) {
+            router.replace(
+                `/workspace/${workspaceId}/provider-connections/desktop`,
+            );
+        }
+    }, [provider, providerKey, router, workspaceId]);
 
     // ============================================================
     // Desktop Connection Configuration
@@ -214,6 +238,7 @@ export default function DesktopProviderConnectionPage() {
         | "test_failed"
         | "creating"
         | "created"
+        | "waiting_for_bridge"
         | "create_failed";
 
     const [progressOpen, setProgressOpen] = useState(false);
@@ -229,6 +254,15 @@ export default function DesktopProviderConnectionPage() {
         useState<
             Awaited<ReturnType<typeof testDesktopConnection>> | null
         >(null);
+
+    const [bridgePairingToken, setBridgePairingToken] =
+        useState<string | null>(null);
+
+    const [createdConnectionId, setCreatedConnectionId] =
+        useState<string | null>(null);
+
+    const [bridgeDownloadUrl, setBridgeDownloadUrl] =
+        useState<string | null>(null);
 
     // ============================================================
     // UI Action Feedback
@@ -280,6 +314,32 @@ export default function DesktopProviderConnectionPage() {
         );
     }
 
+
+    const providerKeyForFlow = provider.trim().toLowerCase();
+    const isMT4 =
+        providerKeyForFlow === "metatrader 4" ||
+        providerKeyForFlow === "mt4";
+    const isMotiveWave = providerKeyForFlow === "motivewave";
+
+    async function handleDownloadBridge() {
+        if (!createdConnectionId) {
+            showActionFeedback("error", "Create the provider connection before downloading its bridge.");
+            return;
+        }
+        try {
+            setSubmitting(true);
+            showActionFeedback("working", "Preparing your personalized bridge...");
+            await downloadDesktopBridge(workspaceId, createdConnectionId, bridgeDownloadUrl ?? undefined);
+            showActionFeedback("success", "Personalized bridge downloaded successfully.");
+        } catch (error) {
+            showActionFeedback(
+                "error",
+                error instanceof Error ? error.message : "Unable to download the bridge.",
+            );
+        } finally {
+            setSubmitting(false);
+        }
+    }
 
     function toggleEvidenceCategory(
         category: EvidenceCategory,
@@ -593,6 +653,9 @@ export default function DesktopProviderConnectionPage() {
         setSubmitting(false);
         setWorkflowState("idle");
         setTestResponse(null);
+        setBridgePairingToken(null);
+        setCreatedConnectionId(null);
+        setBridgeDownloadUrl(null);
 
         setActionFeedback({
             state: "idle",
@@ -641,6 +704,11 @@ export default function DesktopProviderConnectionPage() {
             case "created":
                 return "Created";
 
+            case "waiting_for_bridge":
+                return isMotiveWave
+                    ? "Waiting for MotiveWave Bridge"
+                    : "Waiting for MT4 Bridge";
+
             case "create_failed":
                 return "Creation Failed";
 
@@ -659,7 +727,7 @@ export default function DesktopProviderConnectionPage() {
             status:
                 workflowState === "creating"
                     ? "running"
-                    : workflowState === "created"
+                    : (workflowState === "created" || workflowState === "waiting_for_bridge")
                         ? "completed"
                         : workflowState === "create_failed"
                             ? "failed"
@@ -689,103 +757,75 @@ export default function DesktopProviderConnectionPage() {
 
     async function handleTestConnection() {
         try {
-            if (!validateSelectedProvider()) {
+            if (!validateSelectedProvider()) return;
+
+            if (isMT4) {
+                if (!createdConnectionId) {
+                    showActionFeedback("error", "Create the MT4 connection first.");
+                    setWorkflowState("waiting_for_bridge");
+                    return;
+                }
+
+                setTestResponse(null);
+                setSubmitting(true);
+                setWorkflowState("testing");
+                showActionFeedback("working", "Checking the paired MT4 bridge and verifying the trading account...");
+
+                const response = await testPairedDesktopConnection(workspaceId, createdConnectionId);
+                setTestResponse(response as any);
+
+                if (!response.verified) {
+                    setWorkflowState("test_failed");
+                    showActionFeedback("error", response.error || "MT4 bridge verification failed.");
+                    return;
+                }
+
+                setWorkflowState("test_success");
+                showActionFeedback("success", "MT4 bridge paired and provider connection verified successfully.");
                 return;
             }
 
             if (!configuration.connectionName.trim()) {
-                showActionFeedback(
-                    "error",
-                    "Connection name is required before testing the provider connection.",
-                );
+                showActionFeedback("error", "Connection name is required before testing the provider connection.");
                 return;
             }
 
-            const providerValidationError =
-                validateProviderConfiguration(
-                    provider,
-                    credentials,
-                    "desktop_engine",
-                );
-
+            const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
             if (providerValidationError) {
-                showActionFeedback(
-                    "error",
-                    providerValidationError,
-                );
+                showActionFeedback("error", providerValidationError);
                 return;
             }
 
             setTestResponse(null);
-
             setSubmitting(true);
             setWorkflowState("testing");
+            showActionFeedback("working", "Testing provider connection...");
 
-            showActionFeedback(
-                "working",
-                "Testing provider connection...",
-            );
+            const response = await testDesktopConnection(workspaceId, {
+                provider,
+                connection_name: configuration.connectionName,
+                environment: configuration.environment,
+                synchronization_profile: configuration.synchronizationProfile,
+                evidence_categories: configuration.evidenceCategories,
+                credentials: buildSubmittedCredentials(),
+            });
 
-            const submittedCredentials =
-                buildSubmittedCredentials();
-
-            const response = await testDesktopConnection(
-                workspaceId,
-                {
-                    provider,
-                    connection_name:
-                        configuration.connectionName,
-                    environment:
-                        configuration.environment,
-                    synchronization_profile:
-                        configuration.synchronizationProfile,
-                    evidence_categories:
-                        configuration.evidenceCategories,
-                    credentials: submittedCredentials,
-                },
-            );
-
-            console.log(
-                "Desktop provider connection test response:",
-                response,
-            );
-
+            setTestResponse(response);
             if (!response.success) {
-                setTestResponse(response);               
                 setWorkflowState("test_failed");
-
-                showActionFeedback(
-                    "error",
-                    response.message ||
-                        "Provider connection test failed.",
-                );
-
+                showActionFeedback("error", response.message || "Provider connection test failed.");
                 return;
             }
 
-            setTestResponse(response);
             setWorkflowState("test_success");
-
-            const accountSummary = response.discovery.account_number
+            const accountSummary = response.discovery?.account_number
                 ? ` Account ${response.discovery.account_number} authenticated successfully.`
                 : "";
-
-            showActionFeedback(
-                "success",
-                `Provider connection test completed successfully.${accountSummary}`,
-            );
+            showActionFeedback("success", `Provider connection test completed successfully.${accountSummary}`);
         } catch (error) {
-            console.error(
-                "Desktop provider connection test failed:",
-                error,
-            );
-
-            showActionFeedback(
-                "error",
-                error instanceof Error
-                    ? error.message
-                    : "Unable to test provider connection.",
-            );
+            console.error("Desktop provider connection test failed:", error);
+            setWorkflowState("test_failed");
+            showActionFeedback("error", error instanceof Error ? error.message : "Unable to test provider connection.");
         } finally {
             setSubmitting(false);
         }
@@ -793,30 +833,15 @@ export default function DesktopProviderConnectionPage() {
 
     async function handleCreateConnection() {
         try {
-            if (!validateSelectedProvider()) {
-                return;
-            }
-
+            if (!validateSelectedProvider()) return;
             if (!configuration.connectionName.trim()) {
-                showActionFeedback(
-                    "error",
-                    "Connection name is required before creating the provider connection.",
-                );
+                showActionFeedback("error", "Connection name is required before creating the provider connection.");
                 return;
             }
 
-            const providerValidationError =
-                validateProviderConfiguration(
-                    provider,
-                    credentials,
-                    "desktop_engine",
-                );
-
+            const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
             if (providerValidationError) {
-                showActionFeedback(
-                    "error",
-                    providerValidationError,
-                );
+                showActionFeedback("error", providerValidationError);
                 return;
             }
 
@@ -824,73 +849,56 @@ export default function DesktopProviderConnectionPage() {
             setCreating(true);
             setProgressOpen(true);
             setWorkflowState("creating");
-
             showActionFeedback(
                 "working",
-                "Creating provider connection...",
+                isMT4
+                    ? "Generating your personalized MT4 Bridge..."
+                    : isMotiveWave
+                        ? "Creating the MotiveWave Provider Connection and secure pairing credential..."
+                        : "Creating provider connection...",
             );
 
-            const submittedCredentials =
-                buildSubmittedCredentials();
-
-            const response = await createDesktopConnection(
-                workspaceId,
-                {
-                    provider,
-                    connection_name:
-                        configuration.connectionName,
-                    environment:
-                        configuration.environment,
-                    synchronization_profile:
-                        configuration.synchronizationProfile,
-                    evidence_categories:
-                        configuration.evidenceCategories,
-                    credentials: submittedCredentials,
-                },
-            );
-
-            console.log(
-                "Provider connection created:",
-                response,
-            );
+            const response = await createDesktopConnection(workspaceId, {
+                provider,
+                connection_name: configuration.connectionName,
+                environment: configuration.environment,
+                synchronization_profile: configuration.synchronizationProfile,
+                evidence_categories: configuration.evidenceCategories,
+                credentials: buildSubmittedCredentials(),
+            });
 
             if (!response?.id) {
                 setWorkflowState("create_failed");
+                showActionFeedback("error", "Provider connection creation returned an invalid response.");
+                return;
+            }
 
+            setCreatedConnectionId(response.id);
+            setBridgePairingToken(response.bridge_pairing_token ?? null);
+            setBridgeDownloadUrl(response.bridge_download_url ?? null);
+
+            if (response.bridge_required) {
+                setWorkflowState(response.bridge_pairing_state === "paired" ? "test_success" : "waiting_for_bridge");
                 showActionFeedback(
-                    "error",
-                    "Provider connection creation returned an invalid response.",
+                    "success",
+                    response.bridge_download_url
+                        ? "Your personalized bridge is ready. Download and install it on the trading terminal."
+                        : isMotiveWave
+                            ? "Provider connection created. Use the secure pairing credential with the existing TTL MotiveWave Bridge, then verify the provider connection."
+                            : "Provider connection created. Complete the bridge setup before verification.",
                 );
-
                 return;
             }
 
             setWorkflowState("created");
-
-            showActionFeedback(
-                "success",
-                `Provider connection "${response.connection_name}" created successfully.`,
-            );
-
+            showActionFeedback("success", `Provider connection "${response.connection_name}" created successfully.`);
             setCreating(false);
             setProgressOpen(false);
-
-            router.push(
-                `/workspace/${workspaceId}/provider-connections`,
-            );
-
+            router.push(`/workspace/${workspaceId}/provider-connections`);
         } catch (error) {
-            console.error(
-                "Provider connection creation failed:",
-                error,
-            );
-
-            showActionFeedback(
-                "error",
-                error instanceof Error
-                    ? error.message
-                    : "Unable to create provider connection.",
-            );
+            console.error("Provider connection creation failed:", error);
+            setWorkflowState("create_failed");
+            showActionFeedback("error", error instanceof Error ? error.message : "Unable to create provider connection.");
         } finally {
             setSubmitting(false);
             setCreating(false);
@@ -955,14 +963,11 @@ export default function DesktopProviderConnectionPage() {
 
                         <p className="mt-6 text-lg leading-8 text-slate-600">
 
-                            Establish an authenticated provider connection
-                            between the Trading Truth Layer Desktop Trading
-                            Engine and a supported desktop trading platform.
-                            The Desktop Trading Engine will authenticate the
-                            selected provider, validate the connection,
-                            synchronize the selected canonical evidence
-                            categories and publish standardized evidence into
-                            the institutional Evidence Acquisition Runtime.
+                            {isMT4
+                                ? "Create the MT4 Provider Connection first, pair the TTL MT4 Bridge with the generated token, then test the paired terminal before synchronization."
+                                : isMotiveWave
+                                    ? "Create the MotiveWave Provider Connection first, pair the existing TTL MotiveWave Bridge with the generated connection-scoped credential, then test the paired terminal before synchronization."
+                                    : "Establish an authenticated provider connection between the Trading Truth Layer Desktop Trading Engine and a supported desktop trading platform. The Desktop Trading Engine will authenticate the selected provider, validate the connection, synchronize the selected canonical evidence categories and publish standardized evidence into the institutional Evidence Acquisition Runtime."}
 
                         </p>
 
@@ -1043,7 +1048,7 @@ export default function DesktopProviderConnectionPage() {
 
                         <div className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-700">
 
-                            SUPPORTED
+                            OPERATIONAL
 
                         </div>
 
@@ -1375,15 +1380,10 @@ export default function DesktopProviderConnectionPage() {
 
                             <p className="mt-2 max-w-5xl text-slate-600 leading-7">
 
-                                Enter only the credentials required to authenticate with the
-                                selected trading platform.
-
-                                After successful authentication the Desktop Trading Engine
-                                automatically discovers the installed trading terminal,
-                                broker identity, server, account information, platform
-                                capabilities and runtime metadata.
-
-                                No manual platform configuration is required.
+                                {provider.trim().toLowerCase() === "metatrader 4" ||
+                                provider.trim().toLowerCase() === "mt4"
+                                    ? "MT4 broker credentials are not entered into TTL. Create the connection first, then download the personalized TTLBridge.mq4 artifact. The pairing credential is already embedded in the downloaded bridge; no token copy or manual token entry is required. The authenticated MT4 terminal supplies the broker, server, account and terminal context."
+                                    : "Enter only the credentials required to authenticate with the selected trading platform. After successful authentication the Desktop Trading Engine automatically discovers the installed trading terminal, broker identity, server, account information, platform capabilities and runtime metadata. No manual platform configuration is required."}
 
                             </p>
 
@@ -1408,6 +1408,121 @@ export default function DesktopProviderConnectionPage() {
 
                     </div>
 
+                    {isMT4 && (createdConnectionId || bridgePairingToken) ? (
+                        <section className="mt-8 rounded-2xl border border-blue-200 bg-blue-50 p-8">
+                            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                                <div>
+                                    <div className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-700">
+                                        MT4 BRIDGE SETUP
+                                    </div>
+                                    <h2 className="mt-2 text-2xl font-semibold text-slate-900">
+                                        Your personalized bridge is ready
+                                    </h2>
+                                    <p className="mt-2 max-w-3xl leading-7 text-slate-600">
+                                        Download the bridge generated for this Provider Connection. The pairing credential is already embedded, so you do not need to copy or edit a token manually.
+                                    </p>
+                                </div>
+                                <div className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-blue-700">
+                                    {workflowState === "test_success" ? "VERIFIED" : "WAITING FOR BRIDGE"}
+                                </div>
+                            </div>
+
+                            <div className="mt-6 grid gap-4 md:grid-cols-3">
+                                <div className="rounded-xl bg-white p-5">
+                                    <div className="font-semibold text-slate-900">1. Download</div>
+                                    <div className="mt-2 text-sm leading-6 text-slate-600">Download the personalized TTL MT4 Bridge file.</div>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadBridge}
+                                        disabled={submitting || !bridgeDownloadUrl}
+                                        className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                                    >
+                                        Download MT4 Bridge
+                                    </button>
+                                </div>
+                                <div className="rounded-xl bg-white p-5">
+                                    <div className="font-semibold text-slate-900">2. Install</div>
+                                    <div className="mt-2 text-sm leading-6 text-slate-600">Open MT4 → File → Open Data Folder → MQL4 → Experts, then place the file there and compile it.</div>
+                                </div>
+                                <div className="rounded-xl bg-white p-5">
+                                    <div className="font-semibold text-slate-900">3. Attach</div>
+                                    <div className="mt-2 text-sm leading-6 text-slate-600">Attach TTLBridge to the target MT4 chart. TTL will pair and discover the account automatically.</div>
+                                </div>
+                            </div>
+                        </section>
+                    ) : null}
+
+                    {isMotiveWave && (createdConnectionId || bridgePairingToken) ? (
+                        <section className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-8">
+                            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                                <div>
+                                    <div className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">
+                                        MOTIVEWAVE PAIRING SETUP
+                                    </div>
+                                    <h2 className="mt-2 text-2xl font-semibold text-slate-900">
+                                        Connect the existing TTL MotiveWave Bridge
+                                    </h2>
+                                    <p className="mt-2 max-w-3xl leading-7 text-slate-600">
+                                        MotiveWave uses the validated TTL pairing-agent transport. No replacement bridge artifact is generated by the connection service. Use the existing TTL MotiveWave Bridge on the target terminal and provide the pairing credential below.
+                                    </p>
+                                </div>
+                                <div className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-amber-700">
+                                    {workflowState === "test_success" ? "VERIFIED" : "WAITING FOR BRIDGE"}
+                                </div>
+                            </div>
+
+                            <div className="mt-6 grid gap-4 lg:grid-cols-3">
+                                <div className="rounded-xl bg-white p-5">
+                                    <div className="font-semibold text-slate-900">1. Pair</div>
+                                    <div className="mt-2 text-sm leading-6 text-slate-600">
+                                        Configure the existing TTL MotiveWave Bridge with the connection-scoped pairing credential for this Provider Connection.
+                                    </div>
+                                    {bridgePairingToken ? (
+                                        <div className="mt-4">
+                                            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                                Pairing Credential
+                                            </div>
+                                            <div className="flex items-start gap-2">
+                                                <code className="min-w-0 flex-1 break-all rounded-lg border bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900">
+                                                    {bridgePairingToken}
+                                                </code>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        void navigator.clipboard?.writeText(bridgePairingToken);
+                                                        showActionFeedback("success", "MotiveWave pairing credential copied.");
+                                                    }}
+                                                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                                                >
+                                                    Copy
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : null}
+                                </div>
+
+                                <div className="rounded-xl bg-white p-5">
+                                    <div className="font-semibold text-slate-900">2. Transport Endpoint</div>
+                                    <div className="mt-2 text-sm leading-6 text-slate-600">
+                                        Demo/development connections use the local MotiveWave bridge endpoint. Live connections use the production TTL MotiveWave rendezvous endpoint configured by the backend.
+                                    </div>
+                                    <div className="mt-4 rounded-lg border bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">
+                                        {configuration.environment === "live"
+                                            ? "Production rendezvous endpoint"
+                                            : "127.0.0.1:17841"}
+                                    </div>
+                                </div>
+
+                                <div className="rounded-xl bg-white p-5">
+                                    <div className="font-semibold text-slate-900">3. Verify</div>
+                                    <div className="mt-2 text-sm leading-6 text-slate-600">
+                                        After the bridge establishes its authenticated session, run Test Connection. The existing account, environment and provider verification gates remain authoritative.
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    ) : null}
+
                     <div className="mt-10 rounded-2xl border bg-slate-50 p-8">
 
                         <div className="flex items-center justify-between">
@@ -1420,11 +1535,10 @@ export default function DesktopProviderConnectionPage() {
 
                                 <p className="mt-2 text-slate-600 leading-7">
 
-                                    During Test Connection the Desktop Trading Engine will
-                                    automatically discover terminal metadata, broker
-                                    metadata and account information. These values become
-                                    the canonical provider identity stored by Trading Truth
-                                    Layer.
+                                    {provider.trim().toLowerCase() === "metatrader 4" ||
+                                    provider.trim().toLowerCase() === "mt4"
+                                        ? "After the MT4 Bridge pairs successfully, the Desktop Trading Engine will discover the terminal, broker, server and trading-account context from the authenticated MetaTrader 4 terminal. These provider-native facts become the canonical provider identity."
+                                        : "During Test Connection the Desktop Trading Engine will automatically discover terminal metadata, broker metadata and account information. These values become the canonical provider identity stored by Trading Truth Layer."}
 
                                 </p>
 
@@ -2488,6 +2602,54 @@ export default function DesktopProviderConnectionPage() {
 
                     </div>
 
+                    {createdConnectionId && provider.toLowerCase() === "metatrader 4" && (
+                        <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50 p-6">
+                            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                                <div>
+                                    <div className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-700">
+                                        MT4 BRIDGE SETUP
+                                    </div>
+                                    <div className="mt-1 text-lg font-semibold text-blue-950">
+                                        Personalized bridge artifact generated
+                                    </div>
+                                    <div className="mt-2 text-sm leading-6 text-blue-900">
+                                        The downloaded <strong>TTLBridge.mq4</strong> file already contains the connection-scoped pairing credential and the required bridge configuration. Do not copy, paste, or manually edit a pairing token.
+                                    </div>
+                                </div>
+                                <div className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-blue-700">
+                                    {workflowState === "test_success" ? "VERIFIED" : "WAITING FOR BRIDGE"}
+                                </div>
+                            </div>
+
+                            <div className="mt-5 grid gap-3 md:grid-cols-4">
+                                <div className="rounded-lg bg-white p-4">
+                                    <div className="font-semibold text-slate-900">1. Download</div>
+                                    <div className="mt-1 text-sm leading-6 text-slate-600">
+                                        Download the personalized bridge generated for this Provider Connection.
+                                    </div>
+                                </div>
+                                <div className="rounded-lg bg-white p-4">
+                                    <div className="font-semibold text-slate-900">2. Install</div>
+                                    <div className="mt-1 text-sm leading-6 text-slate-600">
+                                        Place the file in the MT4 MQL4 Experts folder and compile it in MetaEditor.
+                                    </div>
+                                </div>
+                                <div className="rounded-lg bg-white p-4">
+                                    <div className="font-semibold text-slate-900">3. Attach</div>
+                                    <div className="mt-1 text-sm leading-6 text-slate-600">
+                                        Attach the personalized TTLBridge to a chart on the intended MT4 account.
+                                    </div>
+                                </div>
+                                <div className="rounded-lg bg-white p-4">
+                                    <div className="font-semibold text-slate-900">4. Verify</div>
+                                    <div className="mt-1 text-sm leading-6 text-slate-600">
+                                        Return to TTL and use <strong>Test Paired Connection</strong>. Existing account and server verification gates remain authoritative.
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* ====================================================== */}
                     {/* Actions */}
                     {/* ====================================================== */}
@@ -2534,17 +2696,12 @@ export default function DesktopProviderConnectionPage() {
                         </button>
 
                         <button
-
+                            type="button"
                             onClick={handleTestConnection}
-
                             className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
-
-                            disabled={submitting}
-
+                            disabled={submitting || (isMT4 && !createdConnectionId)}
                         >
-
-                            Test Connection
-
+                            {isMT4 ? "Test Paired Connection" : "Test Connection"}
                         </button>
 
                         <button
@@ -2557,7 +2714,7 @@ export default function DesktopProviderConnectionPage() {
 
                         >
 
-                            Create Provider Connection
+                            {isMT4 ? "Generate Bridge" : "Create Provider Connection"}
 
                         </button>
 
@@ -2593,11 +2750,22 @@ export default function DesktopProviderConnectionPage() {
 
                         <div className="mt-5 space-y-2 text-sm text-slate-600">
 
-                            <div>• Authenticating provider...</div>
-
-                            <div>• Validating supplied credentials...</div>
-
-                            <div>• Discovering installed trading terminal...</div>
+                            {provider.trim().toLowerCase() === "metatrader 4" ||
+                            provider.trim().toLowerCase() === "mt4" ? (
+                                <>
+                                    <div>• Creating the MT4 Provider Connection...</div>
+                                    <div>• Generating the personalized MT4 Bridge artifact...</div>
+                                    <div>• Waiting for the personalized MT4 Bridge session...</div>
+                                    <div>• Discovering the paired terminal, broker, server and account...</div>
+                                    <div>• Running the existing account and server verification gates...</div>
+                                </>
+                            ) : (
+                                <>
+                                    <div>• Authenticating provider...</div>
+                                    <div>• Validating supplied credentials...</div>
+                                    <div>• Discovering installed trading terminal...</div>
+                                </>
+                            )}
 
                             <div>• Reading terminal executable...</div>
 

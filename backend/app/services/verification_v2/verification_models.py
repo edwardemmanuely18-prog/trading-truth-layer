@@ -58,6 +58,9 @@ class EvidenceProfile:
 
     providers: tuple[str, ...] = ()
     evidence_types: tuple[str, ...] = ()
+    evidence_type_counts: Mapping[str, int] = field(default_factory=dict)
+    observed_field_counts: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    semantic_catalog_version: str | None = None
 
     coverage_state: str = "unknown"
     freshness_state: str = "unknown"
@@ -224,7 +227,12 @@ class VerificationResult:
 
     components: VerificationComponentSet
 
+    verification_maximum: float | None = None
+
     tps_performance: Any | None = None
+    das_result: Any | None = None
+    normalized_calculation_context: Any | None = None
+    evidence_reasoning_context: Any | None = None
 
     warnings: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
@@ -258,6 +266,8 @@ class VerificationCertificate:
     verification_band: str | None
 
     result: VerificationResult
+
+    verification_maximum: float | None = None
 
     issued_at: datetime = field(
         default_factory=datetime.utcnow

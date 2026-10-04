@@ -171,6 +171,7 @@ class MemoryEvidenceRegistryPersistence(
         evidence_type: str | None = None,
         evidence_types: list[str] | tuple[str, ...] | None = None,
         include_payload: bool = False,
+        preserve_order: bool = True,
     ) -> list[EvidenceRegistryRecord]:
 
         records = [

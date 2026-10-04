@@ -535,6 +535,42 @@ export default function WorkspaceMembersPage() {
 
           </div>
 
+          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-[0_14px_40px_rgba(15,23,42,0.05)]">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <div className="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Administration domains</div>
+                <h2 className="mt-2 text-lg font-semibold tracking-[-0.01em]">Workspace authority and external participation</h2>
+                <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">
+                  Internal identity governance and governed external evidence participation remain separate control surfaces.
+                </p>
+              </div>
+              <Link
+                href={`/workspace/${workspaceId}/administration`}
+                className="inline-flex items-center rounded-xl border border-slate-300 px-3.5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-700 transition hover:border-slate-400 hover:bg-slate-50"
+              >
+                Open administration
+              </Link>
+            </div>
+
+            <div className="mt-5 grid gap-3 md:grid-cols-3">
+              <Link href={`/workspace/${workspaceId}/administration`} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 transition hover:border-slate-300 hover:bg-white">
+                <div className="text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">IEAN</div>
+                <div className="mt-1 text-sm font-semibold text-slate-900">Control Center</div>
+                <div className="mt-1 text-[10px] leading-5 text-slate-500">Govern participants, evidence requests and scoped invitations.</div>
+              </Link>
+              <Link href={`/workspace/${workspaceId}/administration/participants`} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 transition hover:border-slate-300 hover:bg-white">
+                <div className="text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">IEAN</div>
+                <div className="mt-1 text-sm font-semibold text-slate-900">External Participants</div>
+                <div className="mt-1 text-[10px] leading-5 text-slate-500">Maintain external identities without making them workspace members.</div>
+              </Link>
+              <Link href={`/workspace/${workspaceId}/administration/evidence-requests`} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 transition hover:border-slate-300 hover:bg-white">
+                <div className="text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">IEAN</div>
+                <div className="mt-1 text-sm font-semibold text-slate-900">Evidence Requests</div>
+                <div className="mt-1 text-[10px] leading-5 text-slate-500">Issue and monitor claim-scoped external evidence requests.</div>
+              </Link>
+            </div>
+          </section>
+
             <GovernanceHero
                 summary={governanceSummary}
                 snapshot={governanceSnapshot}

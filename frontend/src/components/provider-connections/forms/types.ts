@@ -1,4 +1,5 @@
-﻿import type { ReactNode } from "react";
+﻿
+import type { ReactNode } from "react";
 
 export type ProviderEngine =
     | "desktop_engine"
@@ -28,6 +29,7 @@ export type ProviderFieldDefinition = {
     required?: boolean;
     defaultValue?: string;
     options?: ProviderFieldOption[];
+    sensitive?: boolean;
 };
 
 export type ProviderFormDefinition = {

@@ -3,6 +3,7 @@
 import {
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from "react";
 
@@ -89,6 +90,14 @@ const TABS: Array<{
         key: "CONNECTIONS",
         label: "Connections",
     },
+];
+
+const SYSTEM_EVIDENCE_TYPES = [
+    "GATEWAY",
+    "SESSION",
+    "AUTHENTICATION",
+    "ENDPOINT",
+    "CONNECTION",
 ];
 
 function displayValue(
@@ -367,199 +376,162 @@ export default function SystemRecordsPage() {
 
     const router = useRouter();
 
-    const [
-        records,
-        setRecords,
-    ] = useState<
-        V2EvidenceRegistryRecord[]
-    >([]);
+    const [records, setRecords] = useState<V2EvidenceRegistryRecord[]>([]);
 
-    const [
-        summary,
-        setSummary,
-    ] = useState<
-        V2EvidenceRegistrySummary | null
-    >(null);
+    const [summary, setSummary] =
+        useState<V2EvidenceRegistrySummary | null>(null);
 
-    const [
-        activeTab,
-        setActiveTab,
-    ] = useState<SystemTab>(
-        "TERMINAL"
-    );
+    const [activeTab, setActiveTab] =
+        useState<SystemTab>("TERMINAL");
 
-    const [
-        loading,
-        setLoading,
-    ] = useState(true);
+    const [page, setPage] = useState(1);
 
-    const [
-        error,
-        setError,
-    ] = useState<string | null>(
-        null
-    );
+    const pageSize = 50;
 
-    async function loadSystemRecords() {
+    const [pagination, setPagination] = useState<{
+        page: number;
+        page_size: number;
+        total_records: number;
+        total_pages: number;
+        has_previous: boolean;
+        has_next: boolean;
+    } | null>(null);
+
+    const [loading, setLoading] = useState(true);
+
+    const [error, setError] =
+        useState<string | null>(null);
+
+    const requestSequenceRef = useRef(0);
+
+    async function loadSystemRecords(
+        requestedPage: number = page,
+    ) {
+        const requestId = ++requestSequenceRef.current;
+
         try {
             setLoading(true);
             setError(null);
+            setRecords([]);
+            setPagination(null);
 
-            const systemEvidenceTypes = [
-                "GATEWAY",
-                "SESSION",
-                "AUTHENTICATION",
-                "ENDPOINT",
-                "CONNECTION",
-            ];
-
-            const [
-                registryResponse,
-                systemFirstPage,
-                summaryResponse,
-            ] = await Promise.all([
-                api.getV2EvidenceRegistry(
-                    workspaceId
-                ),
-                api.getV2EvidenceRegistryPage(
+            const pageResponse =
+                await api.getV2EvidenceRegistryPage(
                     workspaceId,
-                    1,
-                    100,
+                    requestedPage,
+                    pageSize,
                     undefined,
-                    systemEvidenceTypes,
-                ),
-                api.getV2EvidenceRegistrySummary(
-                    workspaceId
-                ),
-            ]);
-
-            const systemRecords: V2EvidenceRegistryRecord[] = [
-                ...systemFirstPage.records,
-            ];
-
-            // The generic /v2 browsing projection may already contain these
-            // records, but the type-filtered endpoint is authoritative for
-            // infrastructure categories. Follow every remaining page so the
-            // System Records surface never silently truncates a category.
-            for (
-                let page = 2;
-                page <= systemFirstPage.pagination.total_pages;
-                page += 1
-            ) {
-                const pageResponse =
-                    await api.getV2EvidenceRegistryPage(
-                        workspaceId,
-                        page,
-                        100,
-                        undefined,
-                        systemEvidenceTypes,
-                    );
-
-                systemRecords.push(
-                    ...pageResponse.records
+                    SYSTEM_EVIDENCE_TYPES,
                 );
+
+            if (requestId !== requestSequenceRef.current) {
+                return;
             }
 
-            const merged = new Map<
-                string,
-                V2EvidenceRegistryRecord
-            >();
-
-            for (
-                const record
-                of registryResponse.records
-            ) {
-                merged.set(
-                    record.canonical_evidence_id,
-                    record,
-                );
-            }
-
-            for (
-                const record
-                of systemRecords
-            ) {
-                merged.set(
-                    record.canonical_evidence_id,
-                    record,
-                );
-            }
-
-            setRecords(
-                Array.from(
-                    merged.values()
-                ).sort(
-                    (
-                        left,
-                        right,
-                    ) =>
-                        new Date(
-                            right.registered_at ?? 0
-                        ).getTime()
-                        -
-                        new Date(
-                            left.registered_at ?? 0
-                        ).getTime()
-                )
-            );
-
-            setSummary(
-                summaryResponse
-            );
+            setRecords(pageResponse.records);
+            setPagination(pageResponse.pagination);
         } catch (err) {
+            if (requestId !== requestSequenceRef.current) {
+                return;
+            }
+
             console.error(err);
 
             setError(
                 err instanceof Error
                     ? err.message
-                    : "Unable to load system records."
+                    : "Unable to load system records.",
             );
         } finally {
-            setLoading(false);
+            if (requestId === requestSequenceRef.current) {
+                setLoading(false);
+            }
+        }
+    }
+
+    async function loadSystemSummary() {
+        try {
+            const summaryResponse =
+                await api.getV2EvidenceRegistrySummary(
+                    workspaceId,
+                );
+
+            setSummary(summaryResponse);
+        } catch (err) {
+            console.error(err);
         }
     }
 
     useEffect(() => {
         if (!Number.isFinite(workspaceId)) {
             setError(
-                "Invalid workspace ID."
+                "Invalid workspace ID.",
             );
 
             setLoading(false);
             return;
         }
 
-        void loadSystemRecords();
+        void Promise.all([
+            loadSystemRecords(1),
+            loadSystemSummary(),
+        ]);
     }, [workspaceId]);
 
     const filteredRecords = useMemo(
         () =>
             records.filter(
-                (
-                    record
-                ) =>
+                (record) =>
                     matchesSystemTab(
                         record,
-                        activeTab
+                        activeTab,
                     )
             ),
-        [
-            records,
-            activeTab,
-        ]
+        [records, activeTab],
     );
 
     const activeTabLabel =
         TABS.find(
-            (
-                tab
-            ) =>
-                tab.key ===
-                activeTab
+            (tab) => tab.key === activeTab
         )?.label ?? "System Records";
 
     const systemTypeCounts =
         summary?.evidence_type_counts ?? {};
+
+    function getSystemTabCount(tab: SystemTab) {
+        if (
+            tab === "GATEWAYS" ||
+            tab === "SESSIONS" ||
+            tab === "AUTHENTICATIONS" ||
+            tab === "ENDPOINTS" ||
+            tab === "CONNECTIONS"
+        ) {
+            const typeMap: Record<SystemTab, string | null> = {
+                TERMINAL: null,
+                EXPERT_ADVISORS: null,
+                INDICATORS: null,
+                SCRIPTS: null,
+                LOGS: null,
+                CONFIGURATION: null,
+                CHARTS: null,
+                GATEWAYS: "GATEWAY",
+                SESSIONS: "SESSION",
+                AUTHENTICATIONS: "AUTHENTICATION",
+                ENDPOINTS: "ENDPOINT",
+                CONNECTIONS: "CONNECTION",
+            };
+
+            const evidenceType = typeMap[tab];
+            return evidenceType
+                ? systemTypeCounts[evidenceType] ?? 0
+                : 0;
+        }
+
+        return records.filter(
+            (record) =>
+                matchesSystemTab(record, tab),
+        ).length;
+    }
 
     return (
         <div className="min-h-screen bg-slate-50">
@@ -596,7 +568,10 @@ export default function SystemRecordsPage() {
                         <button
                             type="button"
                             onClick={() =>
-                                void loadSystemRecords()
+                                void Promise.all([
+                                    loadSystemRecords(page),
+                                    loadSystemSummary(),
+                                ])
                             }
                             disabled={loading}
                             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -639,15 +614,7 @@ export default function SystemRecordsPage() {
                                         tab.key;
 
                                     const count =
-                                        records.filter(
-                                            (
-                                                record
-                                            ) =>
-                                                matchesSystemTab(
-                                                    record,
-                                                    tab.key
-                                                )
-                                        ).length;
+                                        getSystemTabCount(tab.key);
 
                                     return (
                                         <button
@@ -655,11 +622,11 @@ export default function SystemRecordsPage() {
                                                 tab.key
                                             }
                                             type="button"
-                                            onClick={() =>
-                                                setActiveTab(
-                                                    tab.key
-                                                )
-                                            }
+                                            onClick={() => {
+                                                setActiveTab(tab.key);
+                                                setPage(1);
+                                                void loadSystemRecords(1);
+                                            }}
                                             className={[
                                                 "rounded-lg px-4 py-2 text-sm font-semibold transition",
                                                 active
@@ -932,6 +899,44 @@ export default function SystemRecordsPage() {
                             )}
                     </div>
                 </section>
+
+                {pagination && pagination.total_pages > 0 && (
+                    <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4">
+                        <div className="text-xs text-slate-500">
+                            Page <span className="font-semibold text-slate-700">{pagination.page.toLocaleString()}</span> of <span className="font-semibold text-slate-700">{pagination.total_pages.toLocaleString()}</span>
+                            {" · "}
+                            {pagination.total_records.toLocaleString()} system records
+                        </div>
+
+                        <div className="flex gap-2">
+                            <button
+                                type="button"
+                                disabled={!pagination.has_previous || loading}
+                                onClick={() => {
+                                    const previousPage = pagination.page - 1;
+                                    setPage(previousPage);
+                                    void loadSystemRecords(previousPage);
+                                }}
+                                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                Previous
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={!pagination.has_next || loading}
+                                onClick={() => {
+                                    const nextPage = pagination.page + 1;
+                                    setPage(nextPage);
+                                    void loadSystemRecords(nextPage);
+                                }}
+                                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                Next
+                            </button>
+                        </div>
+                    </div>
+                )}
 
             </main>
         </div>

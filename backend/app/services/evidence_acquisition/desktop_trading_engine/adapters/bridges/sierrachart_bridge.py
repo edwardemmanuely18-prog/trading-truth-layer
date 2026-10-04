@@ -1635,6 +1635,34 @@ class SierraChartBridge:
             "Quantity",
         )
 
+        # Sierra DTC POSITION_UPDATE supplies signed Quantity. Preserve the
+        # native signed value and derive only deterministic position semantics.
+        side = (
+            "Buy"
+            if isinstance(quantity, (int, float)) and quantity > 0
+            else "Sell"
+            if isinstance(quantity, (int, float)) and quantity < 0
+            else "Flat"
+            if isinstance(quantity, (int, float))
+            else None
+        )
+        direction = (
+            "Long"
+            if isinstance(quantity, (int, float)) and quantity > 0
+            else "Short"
+            if isinstance(quantity, (int, float)) and quantity < 0
+            else "Flat"
+            if isinstance(quantity, (int, float))
+            else None
+        )
+        position_status = (
+            "Open"
+            if isinstance(quantity, (int, float)) and quantity != 0
+            else "Flat"
+            if isinstance(quantity, (int, float))
+            else None
+        )
+
         normalized = {
             **item,
 
@@ -1660,9 +1688,25 @@ class SierraChartBridge:
             # Canonical position quantity
             # ----------------------------------------------------------
 
-            "quantity": quantity,
+            "quantity": (
+                abs(quantity)
+                if isinstance(quantity, (int, float))
+                else quantity
+            ),
 
-            "volume": quantity,
+            "volume": (
+                abs(quantity)
+                if isinstance(quantity, (int, float))
+                else quantity
+            ),
+
+            "position_quantity_signed": quantity,
+            "market_position": quantity,
+            "side": side,
+            "buy_sell": side,
+            "direction": direction,
+            "position_status": position_status,
+            "status": position_status,
 
             # ----------------------------------------------------------
             # Canonical entry / average price

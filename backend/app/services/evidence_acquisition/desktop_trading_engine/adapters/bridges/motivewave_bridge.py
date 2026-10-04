@@ -90,6 +90,9 @@ class _MotiveWaveSession:
     account: str | None = None
     account_name: str | None = None
     environment: str = "development"
+    pairing_token: str | None = None
+    connection_id: str | None = None
+    workspace_id: str | None = None
 
     pending: dict[
         str,
@@ -107,6 +110,56 @@ _MOTIVEWAVE_SESSIONS: dict[
 _MOTIVEWAVE_SESSIONS_LOCK = (
     threading.RLock()
 )
+
+_MOTIVEWAVE_PAIRINGS: dict[str, dict[str, str]] = {}
+
+def register_motivewave_pairing(
+    *,
+    pairing_token: str,
+    connection_id: str,
+    workspace_id: int,
+    environment: str,
+) -> None:
+    token = str(pairing_token or "").strip()
+    if not token:
+        raise ValueError("MotiveWave pairing token must not be empty.")
+    normalized_environment = str(environment or "development").strip().lower()
+    if normalized_environment in {"demo", "sandbox", "development", "dev", "paper"}:
+        normalized_environment = "development"
+    elif normalized_environment in {"live", "production", "prod"}:
+        normalized_environment = "production"
+
+    with _MOTIVEWAVE_SESSIONS_LOCK:
+        _MOTIVEWAVE_PAIRINGS[token] = {
+            "connection_id": str(connection_id),
+            "workspace_id": str(workspace_id),
+            "environment": normalized_environment,
+        }
+
+def unregister_motivewave_pairing(
+    *,
+    pairing_token: str | None = None,
+    connection_id: str | None = None,
+) -> None:
+    with _MOTIVEWAVE_SESSIONS_LOCK:
+        if pairing_token:
+            _MOTIVEWAVE_PAIRINGS.pop(str(pairing_token).strip(), None)
+        if connection_id:
+            target = str(connection_id)
+            for token, context in list(_MOTIVEWAVE_PAIRINGS.items()):
+                if context.get("connection_id") == target:
+                    _MOTIVEWAVE_PAIRINGS.pop(token, None)
+
+def _motivewave_pairing_context(authorization: str | None) -> dict[str, str] | None:
+    prefix = "Bearer "
+    if not authorization or not authorization.startswith(prefix):
+        return None
+    token = authorization[len(prefix):].strip()
+    if not token:
+        return None
+    with _MOTIVEWAVE_SESSIONS_LOCK:
+        context = _MOTIVEWAVE_PAIRINGS.get(token)
+        return dict(context) if context is not None else None
 
 def _motivewave_success(
     *,
@@ -153,6 +206,7 @@ def _find_motivewave_session(
     session_id: str | None = None,
     account: str | None = None,
     environment: str | None = None,
+    pairing_token: str | None = None,
 ) -> _MotiveWaveSession | None:
 
     with _MOTIVEWAVE_SESSIONS_LOCK:
@@ -173,6 +227,9 @@ def _find_motivewave_session(
             _MOTIVEWAVE_SESSIONS.values()
         ):
             if not session.connected:
+                continue
+
+            if pairing_token is not None and session.pairing_token != str(pairing_token):
                 continue
 
             if account is not None:
@@ -196,6 +253,7 @@ def _register_motivewave_terminal(
     request_id: str,
     session_id: str | None,
     payload: dict[str, Any],
+    pairing_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
 
     resolved_session_id = (
@@ -234,6 +292,19 @@ def _register_motivewave_terminal(
             _MOTIVEWAVE_SESSIONS[
                 resolved_session_id
             ] = session
+
+        if pairing_context is not None:
+            expected_environment = pairing_context.get("environment")
+            if expected_environment and environment != expected_environment:
+                return _motivewave_error(
+                    request_id=request_id,
+                    operation="heartbeat",
+                    code="MOTIVEWAVE_ENVIRONMENT_MISMATCH",
+                    message="The MotiveWave terminal environment does not match the Provider Connection pairing environment.",
+                )
+            session.pairing_token = pairing_context.get("pairing_token")
+            session.connection_id = pairing_context.get("connection_id")
+            session.workspace_id = pairing_context.get("workspace_id")
 
         session.connected = True
         session.last_seen = time.time()
@@ -411,12 +482,14 @@ def _dispatch_motivewave_request(
     session_id: str | None,
     account: str | None,
     environment: str,
+    pairing_token: str | None = None,
 ) -> dict[str, Any]:
 
     session = _find_motivewave_session(
         session_id=session_id,
         account=account,
         environment=environment,
+        pairing_token=pairing_token,
     )
 
     if session is None:
@@ -576,35 +649,21 @@ def handle_motivewave_bridge_message(
         "MOTIVEWAVE_BRIDGE_TOKEN",
         "",
     ).strip()
+    pairing_context = _motivewave_pairing_context(authorization)
+    authorized_by_global_token = bool(
+        configured_token and authorization == f"Bearer {configured_token}"
+    )
 
-    if configured_token:
-
-        expected = (
-            f"Bearer {configured_token}"
+    if configured_token and not authorized_by_global_token and pairing_context is None:
+        return _motivewave_error(
+            request_id=str(message.get("request_id", "")),
+            operation=str(message.get("operation", "unknown")),
+            code="MOTIVEWAVE_BRIDGE_UNAUTHORIZED",
+            message="Invalid MotiveWave bridge authorization.",
         )
 
-        if authorization != expected:
-            return _motivewave_error(
-                request_id=str(
-                    message.get(
-                        "request_id",
-                        "",
-                    )
-                ),
-                operation=str(
-                    message.get(
-                        "operation",
-                        "unknown",
-                    )
-                ),
-                code=(
-                    "MOTIVEWAVE_BRIDGE_UNAUTHORIZED"
-                ),
-                message=(
-                    "Invalid MotiveWave bridge "
-                    "authorization."
-                ),
-            )
+    if pairing_context is not None and authorization:
+        pairing_context["pairing_token"] = authorization[len("Bearer "):].strip()
 
     protocol_version = message.get(
         "protocol_version"
@@ -722,6 +781,7 @@ def handle_motivewave_bridge_message(
                     else None
                 ),
                 payload=payload,
+                pairing_context=pairing_context,
             )
 
         if operation == "poll":
@@ -816,6 +876,11 @@ def handle_motivewave_bridge_message(
             else None
         ),
         environment=environment,
+        pairing_token=(
+            authorization[len("Bearer "):].strip()
+            if pairing_context is not None and authorization
+            else None
+        ),
     )
 
 

@@ -146,9 +146,10 @@ export default function DocumentRecordsPage() {
                             </h1>
 
                             <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
-                                Canonical document evidence including
-                                statements, reports, confirmations,
-                                contracts, images, and OCR artifacts.
+                                Provider report and document artifact classification
+                                surface. Provider artifacts are preserved at acquisition
+                                time and mapped into canonical evidence types in the
+                                Evidence Registry.
                             </p>
                         </div>
 
@@ -259,17 +260,19 @@ export default function DocumentRecordsPage() {
                         <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
 
                             <div className="text-sm font-semibold text-slate-900">
-                                Document evidence is not yet
-                                represented in the registry taxonomy.
+                                Document categories are artifact classifications,
+                                not canonical evidence types.
                             </div>
 
                             <p className="mx-auto mt-3 max-w-2xl text-sm leading-6 text-slate-500">
-                                The current canonical evidence contract
-                                exposes trading, account, financial,
-                                market, history, and custom evidence.
-                                Dedicated document classifications such
-                                as statements, confirmations, contracts,
-                                images, and OCR are not yet defined.
+                                The Reporting Engine preserves provider report artifacts
+                                and then maps their contents into canonical evidence such
+                                as ACCOUNT, ORDER, DEAL, BALANCE, CASH/FUNDING,
+                                FEE/COMMISSION, DIVIDEND/INCOME, CORPORATE ACTION,
+                                and PROVIDER_SOURCE_RECORD. Artifact labels such as
+                                statements, trade reports, confirmations, contracts,
+                                images, and OCR remain outside the canonical semantic
+                                evidence vocabulary.
                             </p>
 
                             <div className="mx-auto mt-5 max-w-xl rounded-lg border border-slate-200 bg-white px-5 py-4 text-left">
@@ -310,16 +313,15 @@ export default function DocumentRecordsPage() {
 
                 <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                     <div className="text-sm font-semibold text-slate-900">
-                        Document Evidence Pipeline
+                        Provider Report / Document Artifact Pipeline
                     </div>
 
                     <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
-                        This surface is reserved for the future
-                        document-ingestion and document-evidence layer.
-                        Once that layer emits canonical document evidence,
-                        these categories can be connected to the same
-                        server-side pagination and Evidence Detail
-                        contract used by Trading Records and Account Records.
+                        Provider Reporting first preserves the raw report artifact,
+                        hashes it, records source authority and acquisition method,
+                        and then maps the report into canonical evidence. The same
+                        Evidence Detail contract is used to inspect the resulting
+                        semantic records.
                     </p>
                 </section>
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import hmac
 import threading
 import time
 import urllib.error
@@ -74,6 +75,7 @@ class _MT4BridgeSession:
     account: str | None
     server: str | None
     environment: str
+    connection_id: str | None = None
     terminal: dict[str, Any] = field(
         default_factory=dict,
     )
@@ -87,6 +89,9 @@ class _MT4BridgeSession:
     ] = field(
         default_factory=dict,
     )
+    poll_event: threading.Event = field(
+        default_factory=threading.Event,
+    )
 
 
 _MT4_SESSIONS: dict[
@@ -96,7 +101,51 @@ _MT4_SESSIONS: dict[
 
 _MT4_SESSIONS_LOCK = threading.RLock()
 
+_MT4_PAIRINGS: dict[str, dict[str, str]] = {}
+
 _MT4_BRIDGE_WAIT_SECONDS = 12.0
+# Terminal-side poll is long-polled so idle MT4 terminals do not hammer the API.
+# Must remain below the MT4 WebRequest timeout (10s in TTLBridge.mq4).
+_MT4_TERMINAL_POLL_WAIT_SECONDS = 8.0
+
+
+def register_mt4_pairing(*, pairing_token: str, connection_id: str, workspace_id: int, environment: str) -> None:
+    token = str(pairing_token or "").strip()
+    if not token:
+        return
+    normalized = str(environment or "development").strip().lower()
+    normalized = {"demo": "development", "sandbox": "development", "paper": "development", "live": "production", "prod": "production"}.get(normalized, normalized)
+    with _MT4_SESSIONS_LOCK:
+        _MT4_PAIRINGS[token] = {"connection_id": str(connection_id), "workspace_id": str(workspace_id), "environment": normalized}
+
+
+def unregister_mt4_pairing(*, pairing_token: str | None = None, connection_id: str | None = None) -> None:
+    with _MT4_SESSIONS_LOCK:
+        if pairing_token:
+            _MT4_PAIRINGS.pop(str(pairing_token).strip(), None)
+        if connection_id:
+            target = str(connection_id)
+            for token, ctx in list(_MT4_PAIRINGS.items()):
+                if ctx.get("connection_id") == target:
+                    _MT4_PAIRINGS.pop(token, None)
+
+
+def _pairing_context(authorization: str | None) -> dict[str, str] | None:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    token = authorization[7:].strip()
+    if not token:
+        return None
+    with _MT4_SESSIONS_LOCK:
+        ctx = _MT4_PAIRINGS.get(token)
+        return dict(ctx) if ctx else None
+
+
+def _global_bridge_authorized(authorization: str | None) -> bool:
+    configured = os.getenv("MT4_BRIDGE_TOKEN", "").strip()
+    if not configured or not authorization:
+        return False
+    return hmac.compare_digest(authorization, f"Bearer {configured}")
 
 
 def _bridge_error(
@@ -141,6 +190,7 @@ def _find_mt4_session(
     account: str | None = None,
     server: str | None = None,
     environment: str | None = None,
+    connection_id: str | None = None,
 ) -> _MT4BridgeSession | None:
 
     now = time.time()
@@ -156,6 +206,11 @@ def _find_mt4_session(
                 if (
                     now - session.last_seen
                     <= 30.0
+                    and (
+                        not connection_id
+                        or not session.connection_id
+                        or session.connection_id == str(connection_id)
+                    )
                 ):
                     return session
 
@@ -198,6 +253,9 @@ def _find_mt4_session(
             ):
                 continue
 
+            if connection_id and session.connection_id and session.connection_id != str(connection_id):
+                continue
+
             candidates.append(session)
 
         if not candidates:
@@ -232,6 +290,24 @@ def _register_mt4_terminal(
         or "development"
     ).strip().lower()
 
+    pairing = _pairing_context(payload.get("_authorization"))
+
+    if pairing is not None and pairing.get("environment") != (
+        environment if environment in {"development", "production"} else {
+            "demo": "development",
+            "sandbox": "development",
+            "paper": "development",
+            "live": "production",
+            "prod": "production",
+        }.get(environment, environment)
+    ):
+        return _bridge_error(
+            request_id=request_id,
+            operation="heartbeat",
+            code="MT4_BRIDGE_ENVIRONMENT_MISMATCH",
+            message="MT4 bridge environment does not match the paired provider connection.",
+        )
+
     with _MT4_SESSIONS_LOCK:
 
         resolved_session_id = (
@@ -257,6 +333,7 @@ def _register_mt4_terminal(
                     else None
                 ),
                 environment=environment,
+                connection_id=(pairing.get("connection_id") if pairing else None),
             )
 
             _MT4_SESSIONS[
@@ -273,6 +350,9 @@ def _register_mt4_terminal(
             session.server = str(server)
 
         session.environment = environment
+
+        if pairing is not None:
+            session.connection_id = pairing.get("connection_id")
 
         session.terminal = {
             "terminal": payload.get(
@@ -320,9 +400,39 @@ def _poll_mt4_terminal(
             ),
         )
 
+    # Long-poll the session instead of returning immediately when there is no
+    # command.  This preserves the existing pull transport while removing the
+    # 3-second idle HTTP request flood. The MT4 EA holds this request open for
+    # up to _MT4_TERMINAL_POLL_WAIT_SECONDS and immediately receives a command
+    # when Provider Connection verification/synchronization queues one.
     with _MT4_SESSIONS_LOCK:
         session.last_seen = time.time()
 
+        pending = next(
+            iter(
+                session.pending.values()
+            ),
+            None,
+        )
+
+        if pending is not None:
+            return _bridge_success(
+                request_id=request_id,
+                operation="poll",
+                data=pending.request,
+            )
+
+        # Clear while holding the lock so a concurrent command enqueue cannot
+        # race with the transition into the wait state.
+        session.poll_event.clear()
+        poll_event = session.poll_event
+
+    poll_event.wait(
+        timeout=_MT4_TERMINAL_POLL_WAIT_SECONDS
+    )
+
+    with _MT4_SESSIONS_LOCK:
+        session.last_seen = time.time()
         pending = next(
             iter(
                 session.pending.values()
@@ -418,35 +528,16 @@ def handle_mt4_bridge_message(
     synchronize evidence.
     """
 
-    configured_token = os.getenv(
-        "MT4_BRIDGE_TOKEN",
-        "",
-    ).strip()
+    pairing = _pairing_context(authorization)
+    globally_authorized = _global_bridge_authorized(authorization)
 
-    if configured_token:
-        expected = (
-            f"Bearer {configured_token}"
+    if not globally_authorized and pairing is None:
+        return _bridge_error(
+            request_id=str(message.get("request_id", "")),
+            operation=str(message.get("operation", "unknown")),
+            code="MT4_BRIDGE_UNAUTHORIZED",
+            message="Invalid MT4 bridge authorization or pairing token.",
         )
-
-        if authorization != expected:
-            return _bridge_error(
-                request_id=str(
-                    message.get(
-                        "request_id",
-                        "",
-                    )
-                ),
-                operation=str(
-                    message.get(
-                        "operation",
-                        "unknown",
-                    )
-                ),
-                code="MT4_BRIDGE_UNAUTHORIZED",
-                message=(
-                    "Invalid MT4 bridge authorization."
-                ),
-            )
 
     protocol_version = message.get(
         "protocol_version"
@@ -495,6 +586,8 @@ def handle_mt4_bridge_message(
     if role == "terminal":
 
         if operation == "heartbeat":
+            registration_payload = dict(payload)
+            registration_payload["_authorization"] = authorization
             return _register_mt4_terminal(
                 request_id=request_id,
                 session_id=(
@@ -502,7 +595,7 @@ def handle_mt4_bridge_message(
                     if session_id
                     else None
                 ),
-                payload=payload,
+                payload=registration_payload,
             )
 
         if operation == "poll":
@@ -576,6 +669,7 @@ def handle_mt4_bridge_message(
         ),
         server=server,
         environment=environment,
+        connection_id=(pairing.get("connection_id") if pairing else None),
     )
 
     if session is None:
@@ -598,6 +692,7 @@ def handle_mt4_bridge_message(
             request_id
         ] = pending
         session.last_seen = time.time()
+        session.poll_event.set()
 
     completed = pending.event.wait(
         timeout=_MT4_BRIDGE_WAIT_SECONDS
@@ -1269,3 +1364,5 @@ class MT4Bridge:
 
     def activity(self) -> Any:
         return self.request("activity")
+
+__all__ = ["MT4Bridge", "MT4BridgeError", "MT4BridgeConnectionError", "MT4BridgeProtocolError", "handle_mt4_bridge_message", "register_mt4_pairing", "unregister_mt4_pairing"]

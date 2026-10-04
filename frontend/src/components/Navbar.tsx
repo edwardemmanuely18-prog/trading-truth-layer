@@ -1,14 +1,14 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   api,
   getWorkspaceEntitlements,
 } from "../lib/api";
 import { useAuth } from "./AuthProvider";
-import WorkspaceSwitcher from "./WorkspaceSwitcher";
 
 import { Lock } from "lucide-react";
 
@@ -226,6 +226,13 @@ export default function Navbar({ workspaceId }: Props) {
       ? `${base}/evidence`
       : "/";
   const membersHref = resolvedWorkspaceId ? `${base}/members` : "/";
+  const administrationHref = resolvedWorkspaceId ? `${base}/administration` : "/";
+  const administrationParticipantsHref = resolvedWorkspaceId
+    ? `${base}/administration/participants`
+    : "/";
+  const administrationEvidenceRequestsHref = resolvedWorkspaceId
+    ? `${base}/administration/evidence-requests`
+    : "/";
   const settingsHref = resolvedWorkspaceId ? `${base}/settings` : "/";
 
   const homeActive = currentPath === "/";
@@ -267,8 +274,21 @@ export default function Navbar({ workspaceId }: Props) {
     ? startsWithPath(currentPath, `${base}/evidence`) ||
       (startsWithPath(currentPath, `${base}/claim`) && currentPath.endsWith("/evidence"))
     : false;
-  const membersActive = resolvedWorkspaceId ? startsWithPath(currentPath, membersHref) : false;
-  const settingsActive = resolvedWorkspaceId ? startsWithPath(currentPath, settingsHref) : false;
+  const administrationHomeActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, administrationHref)
+    : false;
+  const administrationParticipantsActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, administrationParticipantsHref)
+    : false;
+  const administrationEvidenceRequestsActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, administrationEvidenceRequestsHref)
+    : false;
+  const membersActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, membersHref)
+    : false;
+  const settingsActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, settingsHref)
+    : false;
   const intakeActive =
     startsWithPath(currentPath, `${base}/evidence-acquisition`) ||
     startsWithPath(currentPath, `${base}/sources`) ||
@@ -410,6 +430,7 @@ export default function Navbar({ workspaceId }: Props) {
     );
 
   const administrationActive =
+    startsWithPath(currentPath, `${base}/administration`) ||
     startsWithPath(currentPath, `${base}/members`) ||
     startsWithPath(currentPath, `${base}/roles`) ||
     startsWithPath(currentPath, `${base}/billing`) ||
@@ -508,32 +529,45 @@ export default function Navbar({ workspaceId }: Props) {
 
   function navClass(active: boolean) {
     return active
-      ? "rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm"
-      : "rounded-xl px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100";
+      ? "group relative flex min-h-[74px] w-full items-center rounded-full border border-slate-950 bg-slate-950 px-3 py-2.5 text-left text-white shadow-[0_8px_24px_rgba(15,23,42,0.16)] transition"
+      : "group relative flex min-h-[74px] w-full items-center rounded-full border border-slate-300 bg-white px-3 py-2.5 text-left text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950";
   }
 
   function disabledNavClass() {
-
-      return `
-          rounded-xl
-          border
-          border-slate-200
-          bg-slate-100
-          px-4
-          py-2
-          text-sm
-          font-medium
-          text-slate-400
-          cursor-not-allowed
-          opacity-70
-      `;
-
+    return "group relative flex min-h-[74px] w-full cursor-not-allowed items-center rounded-full border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-slate-400";
   }
 
   function utilityNavClass(active: boolean) {
     return active
-      ? "rounded-lg border border-slate-300 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
-      : "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50";
+      ? "inline-flex min-w-max items-center rounded-full border border-slate-300 bg-slate-950 px-3 py-1.5 text-[11px] font-semibold text-white"
+      : "inline-flex min-w-max items-center rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950";
+  }
+
+  const domainMeta: Record<string, { code: string; descriptor: string }> = {
+    Dashboard: { code: "OV", descriptor: "Dashboard & Insights" },
+    "Evidence Acquisition": { code: "EA", descriptor: "External & Internal Data" },
+    "Evidence Registry": { code: "ER", descriptor: "Canonical Records" },
+    "Claim Operations": { code: "CO", descriptor: "Build, Verify & Govern" },
+    "Trust Intelligence": { code: "TI", descriptor: "Continuous Trust Observation" },
+    "Investigation Center": { code: "II", descriptor: "Material Findings & Decision Impact" },
+    "Public Trust Layer": { code: "PT", descriptor: "External Verification & Institutional Reliance" },
+    Administration: { code: "AD", descriptor: "Workspace & Settings" },
+  };
+
+  function domainCode(label: string) {
+    return domainMeta[label]?.code ?? label.slice(0, 2).toUpperCase();
+  }
+
+  function domainDescriptor(label: string) {
+    return domainMeta[label]?.descriptor ?? "Institutional system";
+  }
+
+  const workspaceOptions = Array.isArray(workspaces) ? workspaces : [];
+  const router = useRouter();
+
+  function handleWorkspaceChange(nextWorkspaceId: number) {
+    if (!Number.isInteger(nextWorkspaceId) || nextWorkspaceId < 1) return;
+    router.push(`/workspace/${nextWorkspaceId}/dashboard`);
   }
 
   const dashboardLinks = resolvedWorkspaceId
@@ -970,9 +1004,14 @@ export default function Navbar({ workspaceId }: Props) {
   const adminLinks = resolvedWorkspaceId
     ? [
         {
-          href: `${base}/members`,
+          href: administrationHref,
+          label: "Administration Overview",
+          active: administrationHomeActive,
+        },
+        {
+          href: membersHref,
           label: "Members",
-          active: startsWithPath(currentPath, `${base}/members`),
+          active: membersActive,
           feature: "members",
         },
         {
@@ -982,15 +1021,25 @@ export default function Navbar({ workspaceId }: Props) {
           feature: "roles",
         },
         {
+          href: administrationParticipantsHref,
+          label: "External Participants",
+          active: administrationParticipantsActive,
+        },
+        {
+          href: administrationEvidenceRequestsHref,
+          label: "Evidence Requests",
+          active: administrationEvidenceRequestsActive,
+        },
+        {
           href: `${base}/billing`,
           label: "Billing",
           active: startsWithPath(currentPath, `${base}/billing`),
           feature: "billing",
         },
         {
-          href: `${base}/settings`,
+          href: settingsHref,
           label: "Settings",
-          active: startsWithPath(currentPath, `${base}/settings`),
+          active: settingsActive,
           feature: "settings",
         },
       ]
@@ -1014,296 +1063,305 @@ export default function Navbar({ workspaceId }: Props) {
                                 : adminLinks;
 
   function renderTopButton(
-
-      pages: string[],
-
-      href: string,
-
-      label: string,
-
-      active: boolean,
-
+    pages: string[],
+    href: string,
+    label: string,
+    active: boolean,
   ) {
+    const enabled = domainEnabled(...pages);
+    const code = domainCode(label);
+    const descriptor = domainDescriptor(label);
 
-      const enabled =
-          domainEnabled(
-              ...pages,
-          );
-
-      const activeClass =
-          active
-              ? "rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
-              : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium";
-
-      if (enabled) {
-
-          return (
-
-              <Link
-                  href={href}
-                  className={activeClass}
-              >
-                  {label}
-              </Link>
-
-          );
-
-      }
-
+    if (enabled) {
       return (
-
-          <button
-              type="button"
-              onClick={() =>
-                  setUpgradeFeature(
-                      label,
-                  )
+        <Link
+          key={`system-${label}`}
+          href={href}
+          className={navClass(active)}
+          aria-current={active ? "page" : undefined}
+        >
+          <div className="flex min-w-0 w-full items-center gap-2.5">
+            <span
+              className={
+                active
+                  ? "grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/15 bg-blue-500/20 text-[9px] font-bold tracking-[0.08em] text-white"
+                  : "grid h-8 w-8 shrink-0 place-items-center rounded-full border border-slate-200 bg-slate-100 text-[9px] font-bold tracking-[0.08em] text-slate-600"
               }
-              className={disabledNavClass()}
-          >
-
-              <span className="flex items-center gap-2">
-
-                  <Lock className="h-4 w-4" />
-
-                  {label}
-
+            >
+              {code}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className={`block max-w-full text-[12px] font-semibold leading-[1.1rem] ${active ? "text-white" : "text-slate-900"}`}>
+                {label}
               </span>
-
-          </button>
-
-      );
-
-  }
-
-  return (
-    <header className="border-b border-slate-200 bg-white">
-      <div className="mx-auto max-w-7xl px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-col gap-3">
-
-              {/* ROW 1 */}
-
-              <div className="flex flex-wrap items-center gap-4">
-
-                  <Link
-                      href={homeHref}
-                      className="text-lg font-bold text-slate-900"
-                  >
-                      Trading Truth Layer
-                  </Link>
-
-                  <div className="flex flex-wrap items-center gap-2">
-
-                      <Link
-                          href={homeHref}
-                          className={utilityNavClass(
-                              homeActive,
-                          )}
-                      >
-                          Home
-                      </Link>
-
-                      <Link
-                          href={howItWorksHref}
-                          className={utilityNavClass(
-                              howItWorksActive,
-                          )}
-                      >
-                          How It Works
-                      </Link>
-
-                      <Link
-                          href={guidebooksHref}
-                          className={utilityNavClass(
-                              guidebooksActive,
-                          )}
-                      >
-                          Guidebooks
-                      </Link>
-
-                  </div>
-
-              </div>
-
-
-              {/* ROW 2 */}
-
-              <div className="flex flex-wrap items-center gap-4">
-
-                  <WorkspaceSwitcher />
-
-                  <div
-                      className="
-                      hidden
-                      rounded-lg
-                      border
-                      border-slate-200
-                      bg-slate-50
-                      px-3
-                      py-1
-                      text-xs
-                      text-slate-600
-                      md:block
-                      "
-                  >
-                      {publicTrustActive
-                          ? "Public Trust Layer"
-                          : resolvedWorkspaceId
-                          ? `Workspace #${resolvedWorkspaceId}`
-                          : "Workspace"}
-                  </div>
-
-              </div>
-
+              <span className={`mt-0.5 block max-w-full text-[8px] font-medium leading-[0.85rem] ${active ? "text-slate-300" : "text-slate-400"}`}>
+                {descriptor}
+              </span>
+            </span>
+            {active ? (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" aria-hidden="true" />
+            ) : null}
           </div>
+        </Link>
+      );
+    }
 
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-sm">
-              <div className="flex items-center gap-2">
-                <div className="font-medium text-slate-900">{user?.name || "User"}</div>
-
-                {!loading && workspaceRole ? (
-                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                    {workspaceRole}
-                  </span>
-                ) : null}
-
-                {resolvedWorkspaceId ? (
-                  <span className="text-[10px] text-slate-400">
-                    workspace:{resolvedWorkspaceId}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-
-                <span>
-                  {user?.email || "—"}
+    return (
+      <button
+        key={`system-locked-${label}`}
+        type="button"
+        onClick={() => setUpgradeFeature(label)}
+        className={disabledNavClass()}
+        aria-label={`${label} requires access`}
+      >
+        <div className="flex min-w-0 w-full items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-[9px] font-bold tracking-[0.08em] text-slate-400">
+            {code}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block max-w-full text-[12px] font-semibold leading-[1.1rem] text-slate-500">
+              {label}
+            </span>
+            <span className="mt-0.5 block max-w-full text-[8px] font-medium leading-[0.85rem] text-slate-400">
+              {descriptor}
+            </span>
+          </span>
+          <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        </div>
+      </button>
+    );
+  }
+  return (
+    <>
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto w-full max-w-[1500px] px-4 py-4 sm:px-6 lg:px-8">
+          <div className="grid gap-4 xl:grid-cols-[minmax(320px,1.15fr)_minmax(360px,auto)_minmax(340px,auto)] xl:items-center">
+            {/* Brand and utility navigation */}
+            <div className="flex min-w-0 items-center gap-3">
+              <Link
+                href={homeHref}
+                className="flex min-w-0 items-center gap-3"
+                aria-label="Trading Truth Layer home"
+              >
+                <span className="grid h-11 w-[74px] shrink-0 place-items-center">
+                  <Image
+                    src="/ttl-brand-mark.png"
+                    alt="TTL"
+                    width={74}
+                    height={42}
+                    className="h-auto w-[74px] object-contain"
+                    priority
+                  />
                 </span>
 
-                {user?.email_verified ? (
-                  <span
-                    className="
-                    rounded-full
-                    bg-green-100
-                    px-2
-                    py-0.5
-                    text-[10px]
-                    font-semibold
-                    text-green-700
-                    "
-                  >
-                    VERIFIED
+                <span className="min-w-0">
+                  <span className="block truncate text-[15px] font-bold tracking-tight text-slate-950">
+                    Trading Truth Layer
                   </span>
-                ) : (
-                  <span
-                    className="
-                    rounded-full
-                    bg-amber-100
-                    px-2
-                    py-0.5
-                    text-[10px]
-                    font-semibold
-                    text-amber-700
-                    "
-                  >
-                    UNVERIFIED
+                  <span className="mt-0.5 block truncate text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+                    Institutional Trading Trust Infrastructure
                   </span>
-                )}
+                </span>
+              </Link>
 
+            </div>
+
+            {/* Workspace context — role is displayed independently in the operator block */}
+            <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-center">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                Workspace
+              </div>
+
+              <label className="relative min-w-0">
+                <span className="sr-only">Select workspace</span>
+                <select
+                  value={resolvedWorkspaceId ?? ""}
+                  onChange={(event) => handleWorkspaceChange(Number(event.target.value))}
+                  disabled={!workspaceOptions.length}
+                  className="min-w-[190px] max-w-[250px] appearance-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-9 text-[13px] font-semibold text-slate-800 shadow-sm outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {workspaceOptions.length ? (
+                    workspaceOptions.map((workspace) => (
+                      <option key={workspace.workspace_id} value={workspace.workspace_id}>
+                        {workspace.workspace_name || `Workspace #${workspace.workspace_id}`}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Workspace unavailable</option>
+                  )}
+                </select>
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[10px] text-slate-500">
+                  ▾
+                </span>
+              </label>
+
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+                  Context
+                </span>
+                <span className="text-[12px] font-semibold text-slate-800">
+                  {resolvedWorkspaceId ? `Workspace #${resolvedWorkspaceId}` : "Workspace"}
+                </span>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => logout()}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 transition hover:bg-slate-50"
+            {/* Operator identity */}
+            <div className="flex items-center justify-start gap-3 xl:justify-end">
+              <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
+                <div className="flex items-center gap-2">
+                  <div className="truncate text-[13px] font-semibold text-slate-950">
+                    {user?.name || "User"}
+                  </div>
+
+                  {!loading && workspaceRole ? (
+                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                      {workspaceRole}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+                  <span className="max-w-[180px] truncate">{user?.email || "—"}</span>
+                  <span
+                    className={
+                      user?.email_verified
+                        ? "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.1em] text-emerald-700"
+                        : "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.1em] text-amber-700"
+                    }
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        user?.email_verified ? "bg-emerald-500" : "bg-amber-500"
+                      }`}
+                    />
+                    {user?.email_verified ? "Verified" : "Unverified"}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="shrink-0 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[13px] font-semibold text-slate-900 transition hover:border-slate-400 hover:bg-slate-50"
+              >
+                Logout
+              </button>
+            </div>
+          </div>
+
+          {/* Current system context — intentionally non-sticky */}
+          <div className="mt-4 border-t border-slate-200 pt-4">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-[10px] font-bold tracking-[0.12em] text-slate-500">
+                  {domainCode(
+                    activeDomain === "dashboard"
+                      ? "Dashboard"
+                      : activeDomain === "intake"
+                        ? "Evidence Acquisition"
+                        : activeDomain === "registry"
+                          ? "Evidence Registry"
+                          : activeDomain === "claims"
+                            ? "Claim Operations"
+                            : activeDomain === "trust"
+                              ? "Trust Intelligence"
+                              : activeDomain === "investigation"
+                                ? "Investigation Center"
+                                : activeDomain === "public"
+                                  ? "Public Trust Layer"
+                                  : "Administration",
+                  )}
+                </span>
+
+                <div className="min-w-0">
+                  <div className="truncate text-[9px] font-semibold uppercase tracking-[0.2em] text-slate-400">
+                    {publicTrustActive ? "Public Trust Surface" : "Internal Control Plane"}
+                  </div>
+                  <div className="truncate text-[14px] font-semibold text-slate-950">
+                    {activeDomain === "dashboard"
+                      ? "Workspace overview and operating state"
+                      : activeDomain === "intake"
+                        ? "Evidence Acquisition"
+                        : activeDomain === "registry"
+                          ? "Canonical evidence inventory and integrity"
+                          : activeDomain === "claims"
+                            ? "Define, materialize, verify and govern claims"
+                            : activeDomain === "trust"
+                              ? "Verification, trust intelligence and institutional outputs"
+                              : activeDomain === "investigation"
+                                ? "Institutional investigation and findings"
+                                : activeDomain === "public"
+                                  ? "External verification and public trust"
+                                  : "Workspace governance and administration"}
+                  </div>
+                </div>
+              </div>
+
+              <nav
+                aria-label="TTL public and reference navigation"
+                className="hidden min-w-0 items-center gap-1.5 lg:flex"
+              >
+                <Link href={homeHref} className={utilityNavClass(homeActive)}>
+                  Home
+                </Link>
+                <Link href={howItWorksHref} className={utilityNavClass(howItWorksActive)}>
+                  How It Works
+                </Link>
+                <Link href={guidebooksHref} className={utilityNavClass(guidebooksActive)}>
+                  Guidebooks
+                </Link>
+              </nav>
+
+              <div className="hidden items-center gap-2 sm:flex">
+                <span className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  {publicTrustActive ? "Public Surface" : "Internal Control Plane"}
+                </span>
+
+                <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                  {resolvedWorkspaceId ? `WS #${resolvedWorkspaceId}` : "Workspace"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Primary institutional navigation */}
+          <div className="mt-3 border-y border-slate-200 py-2">
+            <nav
+              aria-label="Primary systems"
+              className="grid min-w-0 grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8"
             >
-              Logout
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-3 text-[10px] text-slate-400">
-          {publicTrustActive
-            ? "Mode: Public Trust Surface"
-            : "Mode: Internal Governance Surface"}
-        </div>
-
-        <div className="mt-2 flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            <span>Public Trust Layer</span>
-            <div className="h-px w-6 bg-slate-200" />
-            <span>Workspace Operations</span>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-
-            {
-            renderTopButton(
+              {[
+                [["dashboard"], dashboardHref, "Dashboard", activeDomain === "dashboard"],
                 [
-                    "dashboard",
+                  ["broker_connections", "provider_connections", "import_center", "sync_jobs", "adapter_registry"],
+                  importHref,
+                  "Evidence Acquisition",
+                  activeDomain === "intake",
                 ],
-                dashboardHref,
-                "Dashboard",
-                activeDomain==="dashboard",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "broker_connections",
-                    "provider_connections",
-                    "import_center",
-                    "sync_jobs",
-                    "adapter_registry",
+                  [
+                    "evidence_explorer",
+                    "trading_records",
+                    "account_records",
+                    "document_records",
+                    "system_records",
+                    "evidence_packages",
+                    "audit_integrity",
+                    "ledger",
+                  ],
+                  evidenceExplorerHref,
+                  "Evidence Registry",
+                  activeDomain === "registry",
                 ],
-                importHref,
-                "Evidence Acquisition",
-                activeDomain==="intake",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                  "evidence_explorer",
-                  "trading_records",
-                  "account_records",
-                  "document_records",
-                  "system_records",
-                  "evidence_packages",
-                  "audit_integrity",
-
-                  // V1 compatibility
-                  "ledger",
+                  ["claims", "claim_builder", "claim_review", "schema_registry", "templates"],
+                  claimOperationsHref,
+                  "Claim Operations",
+                  activeDomain === "claims",
                 ],
-                evidenceExplorerHref,
-                "Evidence Registry",
-                activeDomain==="registry",
-            )
-            }
-
-            {
-            renderTopButton(
-              [
-                "claims",
-                "claim_builder",
-                "claim_review",
-                "schema_registry",
-                "templates",
-              ],
-              claimOperationsHref,
-              "Claim Operations",
-              activeDomain === "claims",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
+                  [
                     "trust_scores",
                     "leaderboard",
                     "verification_analytics",
@@ -1312,27 +1370,19 @@ export default function Navbar({ workspaceId }: Props) {
                     "risk_analytics",
                     "allocator_reports",
                     "report_center",
+                  ],
+                  leaderboardHref,
+                  "Trust Intelligence",
+                  activeDomain === "trust",
                 ],
-                leaderboardHref,
-                "Trust Intelligence",
-                activeDomain==="trust",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "investigations",
+                  ["investigations"],
+                  `${base}/investigation-overview`,
+                  "Investigation Center",
+                  activeDomain === "investigation",
                 ],
-                `${base}/investigation-overview`,
-                "Investigation Center",
-                activeDomain === "investigation",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
+                  [
                     "public_records",
                     "verification_routes",
                     "trust_directory",
@@ -1340,125 +1390,96 @@ export default function Navbar({ workspaceId }: Props) {
                     "external_reviews",
                     "evidence_graph",
                     "public_profiles",
+                  ],
+                  publicClaimsHref,
+                  "Public Trust Layer",
+                  activeDomain === "public",
                 ],
-                publicClaimsHref,
-                "Public Trust Layer",
-                activeDomain==="public",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
+                  [
                     "members",
                     "roles",
                     "billing",
                     "settings",
+                    "iean",
+                    "iean_participants",
+                    "iean_evidence_requests",
+                  ],
+                  administrationHref,
+                  "Administration",
+                  activeDomain === "admin",
                 ],
-                membersHref,
-                "Administration",
-                activeDomain==="admin",
-            )
-            }
-
+              ].map(([pages, href, label, active]) =>
+                renderTopButton(
+                  pages as string[],
+                  href as string,
+                  label as string,
+                  Boolean(active),
+                ),
+              )}
+            </nav>
           </div>
 
-          <div className="mt-3 border-t border-slate-200 pt-3"></div>
+          {/* Secondary module navigation */}
+          <div className="border-b border-slate-200 bg-slate-50/60 px-1 py-1.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="hidden shrink-0 items-center gap-2 pl-1 lg:flex">
+                <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                  Current Module
+                </span>
+                <span className="h-4 w-px bg-slate-200" />
+              </div>
 
-          <nav className="flex flex-wrap gap-2">
+              <nav
+                aria-label="Current system modules"
+                className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {contextualLinks.map((item: any, index: number) => {
+                  const enabled = !item.feature || pageEnabled(item.feature);
 
-              {contextualLinks.map(
-                  (
-                      item: any,
-                      index: number,
-                  ) => {
-
-                      const enabled =
-                          !item.feature ||
-                          pageEnabled(
-                              item.feature
-                          );
-
-                      if (enabled) {
-
-                          return (
-
-                              <Link
-                                  key={index}
-                                  href={item.href}
-                                  className={navClass(
-                                      item.active
-                                  )}
-                              >
-                                  {item.label}
-                              </Link>
-
-                          );
-
-                      }
-
-                      return (
-
-                          <button
-                              key={index}
-                              type="button"
-                              onClick={() =>
-                                  setUpgradeFeature(
-                                      item.label
-                                  )
-                              }
-                              className={disabledNavClass()}
-                          >
-
-                              <span className="flex items-center gap-2">
-
-                                  <Lock
-                                      className="h-4 w-4"
-                                  />
-
-                                  {item.label}
-
-                              </span>
-
-                          </button>
-
-                      );
-
+                  if (enabled) {
+                    return (
+                      <Link
+                        key={`${item.href}-${index}`}
+                        href={item.href}
+                        aria-current={item.active ? "page" : undefined}
+                        className={
+                          item.active
+                            ? "min-w-max rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-950 shadow-sm ring-1 ring-slate-200"
+                            : "min-w-max rounded-lg px-3 py-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-slate-950"
+                        }
+                      >
+                        {item.label}
+                      </Link>
+                    );
                   }
-              )}
 
-          </nav>
-        </div>
-
-        {publicTrustActive ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-            <span>
-              Public trust-layer surface for verification, distribution, and external review.
-            </span>
-
-            <div className="flex items-center gap-2">
-              <Link
-                href={howItWorksHref}
-                className="rounded-md border border-blue-300 px-2 py-1 hover:bg-blue-100"
-              >
-                How It Works
-              </Link>
-              <Link
-                href={leaderboardHref}
-                className="rounded-md border border-blue-300 px-2 py-1 hover:bg-blue-100"
-              >
-                Leaderboard
-              </Link>
-              <Link
-                href={publicClaimsHref}
-                className="rounded-md border border-blue-300 px-2 py-1 hover:bg-blue-100"
-              >
-                Public Records
-              </Link>
+                  return (
+                    <button
+                      key={`${item.label}-${index}`}
+                      type="button"
+                      onClick={() => setUpgradeFeature(item.label)}
+                      className="min-w-max rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-400"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Lock className="h-3 w-3" />
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
           </div>
-        ) : null}
-      </div>
-    </header>
+
+        </div>
+      </header>
+
+      <UpgradeRequired
+        open={Boolean(upgradeFeature)}
+        feature={upgradeFeature || "Feature"}
+        onClose={() => setUpgradeFeature(null)}
+      />
+    </>
   );
 }

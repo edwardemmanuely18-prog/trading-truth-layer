@@ -1,0 +1,1173 @@
+{
+  "evidence_types": {
+    "TRADE": [
+      {
+        "title": "Identity",
+        "fields": [
+          "trade_id",
+          "broker_trade_id",
+          "trade_reference",
+          "parent_trade_id"
+        ]
+      },
+      {
+        "title": "Lifecycle",
+        "fields": [
+          "trade_status",
+          "side",
+          "executed_at",
+          "opened_at",
+          "closed_at",
+          "duration"
+        ]
+      },
+      {
+        "title": "Instrument",
+        "fields": [
+          "symbol",
+          "asset_class",
+          "exchange",
+          "market",
+          "contract_size",
+          "point_size"
+        ]
+      },
+      {
+        "title": "Execution",
+        "fields": [
+          "entry_price",
+          "exit_price",
+          "average_entry_price",
+          "average_exit_price",
+          "volume",
+          "quote_quantity",
+          "entry_execution",
+          "exit_execution",
+          "order_id",
+          "position_id",
+          "deal_id"
+        ]
+      },
+      {
+        "title": "Financial",
+        "fields": [
+          "realized_pnl",
+          "gross_pnl",
+          "net_pnl",
+          "commission",
+          "commission_asset",
+          "fees",
+          "role",
+          "swap",
+          "slippage"
+        ]
+      },
+      {
+        "title": "Strategy",
+        "fields": [
+          "strategy_id",
+          "strategy_name"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "provider",
+          "platform",
+          "account_id",
+          "account_name",
+          "environment",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "ORDER": [
+      {
+        "title": "Identity",
+        "fields": [
+          "order_id",
+          "client_order_id",
+          "parent_order_id"
+        ]
+      },
+      {
+        "title": "Instruction",
+        "fields": [
+          "symbol",
+          "side",
+          "order_type",
+          "quantity",
+          "filled_quantity",
+          "remaining_quantity",
+          "average_fill_price",
+          "limit_price",
+          "stop_price",
+          "time_in_force"
+        ]
+      },
+      {
+        "title": "Lifecycle",
+        "fields": [
+          "status",
+          "created_at",
+          "updated_at",
+          "closed_at"
+        ]
+      },
+      {
+        "title": "Account & Strategy",
+        "fields": [
+          "account_id",
+          "account_name",
+          "provider",
+          "strategy_id",
+          "strategy_name"
+        ]
+      },
+      {
+        "title": "Relationships",
+        "fields": [
+          "execution_id",
+          "position_id",
+          "deal_id"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "EXECUTION": [
+      {
+        "title": "Identity",
+        "fields": [
+          "execution_id",
+          "order_id",
+          "deal_id"
+        ]
+      },
+      {
+        "title": "Execution",
+        "fields": [
+          "symbol",
+          "side",
+          "quantity",
+          "execution_price",
+          "execution_time",
+          "entry_exit_classification",
+          "market_position"
+        ]
+      },
+      {
+        "title": "Execution Quality",
+        "fields": [
+          "slippage",
+          "commission",
+          "fees",
+          "exchange",
+          "server_name"
+        ]
+      },
+      {
+        "title": "Account",
+        "fields": [
+          "account_id",
+          "account_name",
+          "provider",
+          "platform",
+          "currency"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "POSITION": [
+      {
+        "title": "Identity",
+        "fields": [
+          "position_id",
+          "symbol"
+        ]
+      },
+      {
+        "title": "Exposure",
+        "fields": [
+          "side",
+          "quantity",
+          "average_price",
+          "open_price",
+          "current_price",
+          "market_value",
+          "exposure"
+        ]
+      },
+      {
+        "title": "Lifecycle",
+        "fields": [
+          "position_status",
+          "opened_at",
+          "updated_at",
+          "closed_at"
+        ]
+      },
+      {
+        "title": "Financial & Risk",
+        "fields": [
+          "unrealized_pnl",
+          "realized_pnl",
+          "margin_used",
+          "leverage"
+        ]
+      },
+      {
+        "title": "Relationships",
+        "fields": [
+          "trade_id",
+          "order_id",
+          "execution_id"
+        ]
+      },
+      {
+        "title": "Account & Provenance",
+        "fields": [
+          "account_id",
+          "account_name",
+          "provider",
+          "platform",
+          "environment",
+          "currency",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "DEAL": [
+      {
+        "title": "Identity",
+        "fields": [
+          "deal_id",
+          "execution_id",
+          "order_id",
+          "position_id"
+        ]
+      },
+      {
+        "title": "Execution",
+        "fields": [
+          "deal_type",
+          "side",
+          "symbol",
+          "quantity",
+          "price",
+          "deal_time"
+        ]
+      },
+      {
+        "title": "Financial",
+        "fields": [
+          "realized_pnl",
+          "commission",
+          "fees",
+          "swap"
+        ]
+      },
+      {
+        "title": "Account & Provenance",
+        "fields": [
+          "account_id",
+          "account_name",
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "DEPOSIT": [
+      {
+        "title": "Funding Activity",
+        "fields": [
+          "amount",
+          "activity_kind",
+          "source_deal_id",
+          "timestamp"
+        ]
+      },
+      {
+        "title": "Account",
+        "fields": [
+          "account_id",
+          "account_name",
+          "currency",
+          "provider_reference"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "WITHDRAWAL": [
+      {
+        "title": "Funding Activity",
+        "fields": [
+          "amount",
+          "activity_kind",
+          "source_deal_id",
+          "timestamp"
+        ]
+      },
+      {
+        "title": "Account",
+        "fields": [
+          "account_id",
+          "account_name",
+          "currency",
+          "provider_reference"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "ACCOUNT": [
+      {
+        "title": "Identity",
+        "fields": [
+          "account_id",
+          "account_number",
+          "provider_account_id",
+          "provider_account_key",
+          "user_id",
+          "account_name",
+          "account_type",
+          "date_opened",
+          "date_funded"
+        ]
+      },
+      {
+        "title": "Environment & State",
+        "fields": [
+          "provider",
+          "platform",
+          "environment",
+          "account_state",
+          "trading_enabled",
+          "read_only",
+          "can_trade",
+          "can_withdraw",
+          "can_deposit",
+          "permissions",
+          "access_rights",
+          "investor_mode"
+        ]
+      },
+      {
+        "title": "Financial Configuration",
+        "fields": [
+          "currency",
+          "leverage",
+          "margin_mode",
+          "hedging_enabled",
+          "netting_enabled",
+          "maker_commission",
+          "taker_commission",
+          "buyer_commission",
+          "seller_commission",
+          "commission_rates"
+        ]
+      },
+      {
+        "title": "Provider Controls",
+        "fields": [
+          "brokered",
+          "require_self_trade_prevention",
+          "prevent_sor"
+        ]
+      },
+      {
+        "title": "Infrastructure",
+        "fields": [
+          "broker",
+          "server_name",
+          "broker_id",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "BALANCE": [
+      {
+        "title": "Snapshot",
+        "fields": [
+          "timestamp",
+          "account_id",
+          "provider_account_id",
+          "currency",
+          "balance_asset",
+          "transaction_id",
+          "activity_kind"
+        ]
+      },
+      {
+        "title": "Financial",
+        "fields": [
+          "balance",
+          "free",
+          "locked",
+          "funds_in_order",
+          "cash",
+          "available_cash",
+          "balance_delta",
+          "closed_trade_profit_loss",
+          "trade_fee",
+          "deposits",
+          "withdrawals"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "EQUITY": [
+      {
+        "title": "Snapshot",
+        "fields": [
+          "timestamp",
+          "account_id",
+          "currency"
+        ]
+      },
+      {
+        "title": "Equity",
+        "fields": [
+          "equity",
+          "balance",
+          "unrealized_pnl",
+          "realized_pnl"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "MARGIN": [
+      {
+        "title": "Snapshot",
+        "fields": [
+          "timestamp",
+          "account_id",
+          "currency"
+        ]
+      },
+      {
+        "title": "Margin Utilization",
+        "fields": [
+          "used_margin",
+          "position_margin",
+          "initial_margin",
+          "intraday_margin",
+          "maintenance_margin"
+        ]
+      },
+      {
+        "title": "Margin Capacity",
+        "fields": [
+          "buying_power",
+          "excess_initial_margin",
+          "excess_maintenance_margin",
+          "free_margin",
+          "margin_level"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "BUYING_POWER": [
+      {
+        "title": "Snapshot",
+        "fields": [
+          "timestamp",
+          "account_id",
+          "currency"
+        ]
+      },
+      {
+        "title": "Capacity",
+        "fields": [
+          "buying_power",
+          "available_margin",
+          "available_equity",
+          "maximum_position_value"
+        ]
+      },
+      {
+        "title": "Risk",
+        "fields": [
+          "leverage",
+          "available_risk"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "SYMBOL": [
+      {
+        "title": "Identity",
+        "fields": [
+          "symbol",
+          "symbol_id",
+          "display_name",
+          "canonical_instrument"
+        ]
+      },
+      {
+        "title": "Classification",
+        "fields": [
+          "asset_class",
+          "exchange",
+          "market",
+          "currency"
+        ]
+      },
+      {
+        "title": "Contract",
+        "fields": [
+          "contract_size",
+          "tick_size",
+          "tick_value",
+          "point_size",
+          "price_precision"
+        ]
+      },
+      {
+        "title": "Trading State",
+        "fields": [
+          "trading_status",
+          "trading_enabled",
+          "expiration_date"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "provider",
+          "provider_identifier",
+          "source",
+          "provenance_level",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "PRICE": [
+      {
+        "title": "Snapshot",
+        "fields": [
+          "symbol",
+          "timestamp",
+          "price",
+          "price_type",
+          "source"
+        ]
+      },
+      {
+        "title": "Quote",
+        "fields": [
+          "bid",
+          "ask",
+          "spread",
+          "bid_size",
+          "ask_size"
+        ]
+      },
+      {
+        "title": "Market",
+        "fields": [
+          "open",
+          "high",
+          "low",
+          "close",
+          "last",
+          "volume"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "provider",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "GATEWAY": [
+      {
+        "title": "Gateway Identity",
+        "fields": [
+          "gateway_id",
+          "gateway_name",
+          "gateway_type",
+          "gateway_version",
+          "provider",
+          "vendor"
+        ]
+      },
+      {
+        "title": "Endpoint & Transport",
+        "fields": [
+          "host",
+          "port",
+          "protocol",
+          "transport",
+          "endpoint_url",
+          "secure_connection",
+          "implementation"
+        ]
+      },
+      {
+        "title": "Connection State",
+        "fields": [
+          "connection_status",
+          "active",
+          "connected_at",
+          "disconnected_at",
+          "last_heartbeat"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "SESSION": [
+      {
+        "title": "Session Identity",
+        "fields": [
+          "session_id",
+          "provider",
+          "gateway_type",
+          "gateway_version"
+        ]
+      },
+      {
+        "title": "Session State",
+        "fields": [
+          "session_status",
+          "authenticated",
+          "login_time",
+          "logout_time",
+          "expiration_time",
+          "reconnect_count"
+        ]
+      },
+      {
+        "title": "Network",
+        "fields": [
+          "remote_address",
+          "local_address",
+          "last_heartbeat",
+          "heartbeat_interval_seconds"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "AUTHENTICATION": [
+      {
+        "title": "Authentication",
+        "fields": [
+          "authentication_id",
+          "authentication_method",
+          "authenticated",
+          "provider",
+          "account_id",
+          "organization"
+        ]
+      },
+      {
+        "title": "Credentials & Permissions",
+        "fields": [
+          "api_key_present",
+          "certificate_present",
+          "token_present",
+          "token_expiration",
+          "permissions"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "ENDPOINT": [
+      {
+        "title": "Endpoint Identity",
+        "fields": [
+          "endpoint_id",
+          "endpoint_name",
+          "endpoint_url",
+          "provider"
+        ]
+      },
+      {
+        "title": "Transport",
+        "fields": [
+          "host",
+          "port",
+          "protocol",
+          "transport",
+          "secure"
+        ]
+      },
+      {
+        "title": "Availability",
+        "fields": [
+          "available",
+          "latency_ms",
+          "timeout_seconds",
+          "rate_limit"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "CONNECTION": [
+      {
+        "title": "Connection Identity",
+        "fields": [
+          "connection_id",
+          "provider_connection_id",
+          "provider"
+        ]
+      },
+      {
+        "title": "Connection State",
+        "fields": [
+          "connection_status",
+          "established_at",
+          "closed_at",
+          "reconnect_attempts"
+        ]
+      },
+      {
+        "title": "Network",
+        "fields": [
+          "remote_ip",
+          "remote_port",
+          "local_ip",
+          "local_port",
+          "encrypted",
+          "compression_enabled"
+        ]
+      },
+      {
+        "title": "Traffic",
+        "fields": [
+          "bytes_sent",
+          "bytes_received"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "INSTRUMENT": [
+      {
+        "title": "Identity",
+        "fields": [
+          "instrument_id",
+          "security_id",
+          "symbol",
+          "symbol_description"
+        ]
+      },
+      {
+        "title": "Classification",
+        "fields": [
+          "security_type",
+          "asset_class",
+          "exchange",
+          "market",
+          "currency",
+          "base_currency",
+          "quote_currency"
+        ]
+      },
+      {
+        "title": "Contract",
+        "fields": [
+          "contract_size",
+          "tick_size",
+          "tick_value",
+          "minimum_quantity",
+          "maximum_quantity",
+          "quantity_increment"
+        ]
+      },
+      {
+        "title": "Trading State",
+        "fields": [
+          "trading_enabled"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "MARKET_DATA": [
+      {
+        "title": "Market Identity",
+        "fields": [
+          "market_data_id",
+          "symbol",
+          "asset_class",
+          "exchange",
+          "market"
+        ]
+      },
+      {
+        "title": "Market Snapshot",
+        "fields": [
+          "bid",
+          "ask",
+          "last",
+          "open_price",
+          "high_price",
+          "low_price",
+          "close_price",
+          "volume",
+          "open_interest",
+          "market_timestamp"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "QUOTE": [
+      {
+        "title": "Quote Identity",
+        "fields": [
+          "quote_id",
+          "symbol",
+          "asset_class",
+          "exchange",
+          "market"
+        ]
+      },
+      {
+        "title": "Executable Quote",
+        "fields": [
+          "bid_price",
+          "ask_price",
+          "bid_size",
+          "ask_size",
+          "spread",
+          "quote_timestamp",
+          "executable"
+        ]
+      },
+      {
+        "title": "Provenance",
+        "fields": [
+          "provider",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "HISTORY": [
+      {
+        "title": "Coverage",
+        "fields": [
+          "period",
+          "from_time",
+          "to_time",
+          "history_status"
+        ]
+      },
+      {
+        "title": "Coverage Counts",
+        "fields": [
+          "total_orders",
+          "total_executions",
+          "total_trades",
+          "total_deals",
+          "total_positions"
+        ]
+      },
+      {
+        "title": "Provider",
+        "fields": [
+          "provider",
+          "account_id",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "ACTIVITY": [
+      {
+        "title": "Identity",
+        "fields": [
+          "activity_id",
+          "activity_type",
+          "category"
+        ]
+      },
+      {
+        "title": "Event",
+        "fields": [
+          "severity",
+          "message",
+          "source",
+          "occurred_at"
+        ]
+      },
+      {
+        "title": "Relationships",
+        "fields": [
+          "reference_id",
+          "user_id",
+          "terminal_id",
+          "broker_id",
+          "server_id"
+        ]
+      },
+      {
+        "title": "Details",
+        "fields": [
+          "details",
+          "provider",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "DIVIDEND_INCOME": [
+      {
+        "title": "Dividend / Income Activity",
+        "fields": [
+          "transaction_id",
+          "description",
+          "amount",
+          "timestamp",
+          "account_id",
+          "currency",
+          "asset_class",
+          "symbol",
+          "conid",
+          "security_id",
+          "security_id_type",
+          "provider_reference"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "platform",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "FEE_COMMISSION": [
+      {
+        "title": "Fee / Commission",
+        "fields": [
+          "transaction_id",
+          "activity_kind",
+          "amount",
+          "fee_amount",
+          "commission",
+          "currency",
+          "account_id",
+          "symbol",
+          "order_id",
+          "execution_id",
+          "provider_reference"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "platform",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ],
+    "ADJUSTMENT": [
+      {
+        "title": "Balance Adjustment",
+        "fields": [
+          "transaction_id",
+          "activity_kind",
+          "amount",
+          "adjustment_amount",
+          "balance_delta",
+          "currency",
+          "account_id",
+          "provider_reference"
+        ]
+      },
+      {
+        "title": "Source",
+        "fields": [
+          "provider",
+          "platform",
+          "source",
+          "provenance_level",
+          "native_identifiers",
+          "evidence_hash",
+          "synchronization"
+        ]
+      }
+    ]
+  }
+}

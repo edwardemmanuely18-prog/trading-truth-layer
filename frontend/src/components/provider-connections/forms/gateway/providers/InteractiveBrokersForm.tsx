@@ -1,3 +1,4 @@
+
 import type { ProviderFormDefinition } from "../../types";
 
 const definition: ProviderFormDefinition = {
@@ -31,6 +32,25 @@ const definition: ProviderFormDefinition = {
             defaultValue: "1",
             placeholder: "1",
             required: true,
+        },
+        {
+            name: "flex_query_id",
+            label: "IBKR Flex Query ID",
+            type: "text",
+            placeholder: "Saved IBKR Flex Query ID",
+            required: true,
+            description:
+                "The saved IBKR Flex Query ID used by Provider Reporting for direct API synchronization.",
+        },
+        {
+            name: "flex_token",
+            label: "IBKR Flex Web Service Token",
+            type: "password",
+            placeholder: "IBKR Flex Web Service token",
+            required: true,
+            sensitive: true,
+            description:
+                "Server-side IBKR Flex Web Service token. It is used only for Provider Reporting acquisition and is excluded from browser draft storage.",
         },
     ],
 };

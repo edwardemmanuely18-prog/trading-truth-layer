@@ -14,39 +14,19 @@ import {
 
 const GATEWAY_PROVIDERS = [
     {
-        provider: "fix",
-        title: "FIX",
-        adapter: "FIXAdapter",
-    },
-    {
         provider: "interactive_brokers",
         title: "Interactive Brokers Gateway",
         adapter: "IBKRGatewayAdapter",
     },
     {
-        provider: "tws",
-        title: "Trader Workstation (TWS)",
-        adapter: "TWS",
+        provider: "binance",
+        title: "Binance Spot",
+        adapter: "BinanceAdapter",
     },
     {
-        provider: "rest",
-        title: "REST API",
-        adapter: "RESTAdapter",
-    },
-    {
-        provider: "websocket",
-        title: "WebSocket API",
-        adapter: "WebSocketAdapter",
-    },
-    {
-        provider: "grpc",
-        title: "gRPC Services",
-        adapter: "GRPCAdapter",
-    },
-    {
-        provider: "openapi",
-        title: "OpenAPI Services",
-        adapter: "OpenAPIAdapter",
+        provider: "kraken",
+        title: "Kraken Spot",
+        adapter: "KrakenAdapter",
     },
 ] as const;
 
@@ -213,7 +193,7 @@ function GatewayProviderCard({
                 </div>
 
                 <div className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-                    SUPPORTED
+                    OPERATIONAL
                 </div>
             </div>
 
@@ -669,7 +649,7 @@ export default function GatewayEnginePage() {
                                     ? "CHECK"
                                     : "READY"
                             }
-                            description="Gateway provider ownership is explicitly limited to FIX, Interactive Brokers Gateway, TWS, REST, WebSocket, gRPC and OpenAPI."
+                            description="Only fully validated Gateway providers are available for connection creation. The current operational catalogue is limited to Interactive Brokers Gateway, Binance Spot and Kraken Spot."
                         />
 
                         <HealthCard
@@ -736,7 +716,7 @@ export default function GatewayEnginePage() {
                 </section>
 
                 {/* ====================================================== */}
-                {/* Supported Gateway Providers */}
+                {/* Operational Gateway Providers */}
                 {/* ====================================================== */}
 
                 <section className="mb-10 rounded-2xl border bg-white p-8">
@@ -1139,11 +1119,8 @@ export default function GatewayEnginePage() {
                                         : "NOT CONFIRMED",
                                 ],
                                 [
-                                    "Supported Providers",
-                                    String(
-                                        gateway?.supported_providers ??
-                                            GATEWAY_PROVIDERS.length,
-                                    ),
+                                    "Operational Providers",
+                                    String(GATEWAY_PROVIDERS.length),
                                 ],
                                 [
                                     "Configured Connections",
@@ -1166,7 +1143,7 @@ export default function GatewayEnginePage() {
                             title="Provider Registry"
                             rows={[
                                 [
-                                    "Gateway Catalogue",
+                                    "Operational Gateway Catalogue",
                                     String(
                                         GATEWAY_PROVIDERS.length,
                                     ),

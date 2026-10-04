@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.services.evidence_contract_v2.registry import build_evidence_inventory, claim_analytical_contract
+
 from .verification_models import (
     EvidenceProfile,
     VerificationDataState,
@@ -51,6 +53,7 @@ class VerificationContext:
         "claim",
         "workspace",
         "evidence",
+        "eligible_evidence_records",
         "evidence_profile",
         "evidence_assessment_context",
         "reconciliation_context",
@@ -59,8 +62,12 @@ class VerificationContext:
         "authority_context",
         "independence_context",
         "dependency_context",
+        "representation_context",
         "sufficiency_context",
         "tps_performance",
+        "das_result",
+        "normalized_calculation_context",
+        "evidence_reasoning_context",
         "governance_context",
         "integrity_context",
         "review_context",
@@ -76,14 +83,19 @@ class VerificationContext:
         workspace: Any = None,
         evidence: Mapping[str, Sequence[Any]] | None = None,
         evidence_profile: EvidenceProfile | None = None,
+        eligible_evidence_records: Sequence[Any] | None = None,
         reconciliation_context: Mapping[str, Any] | None = None,
         coverage_context: Mapping[str, Any] | None = None,
         freshness_context: Mapping[str, Any] | None = None,
         authority_context: Mapping[str, Any] | None = None,
         independence_context: Mapping[str, Any] | None = None,
         dependency_context: Mapping[str, Any] | None = None,
+        representation_context: Mapping[str, Any] | None = None,
         sufficiency_context: Mapping[str, Any] | None = None,
         tps_performance: Any = None,
+        das_result: Any = None,
+        normalized_calculation_context: Any = None,
+        evidence_reasoning_context: Any = None,
         governance_context: Mapping[str, Any] | None = None,
         integrity_context: Mapping[str, Any] | None = None,
         review_context: Mapping[str, Any] | None = None,
@@ -98,6 +110,16 @@ class VerificationContext:
             key: tuple(value or ())
             for key, value in (evidence or {}).items()
         }
+
+        self.eligible_evidence_records = tuple(
+            eligible_evidence_records or ()
+        )
+
+        if not self.eligible_evidence_records:
+            flattened: list[Any] = []
+            for collection in self.evidence.values():
+                flattened.extend(collection)
+            self.eligible_evidence_records = tuple(flattened)
 
         self.evidence_profile = (
             evidence_profile or EvidenceProfile()
@@ -130,6 +152,9 @@ class VerificationContext:
         )
 
         self.tps_performance = tps_performance
+        self.das_result = das_result
+        self.normalized_calculation_context = normalized_calculation_context
+        self.evidence_reasoning_context = evidence_reasoning_context
 
         self.governance_context = dict(
             governance_context or {}
@@ -176,6 +201,9 @@ def build_verification_context(
     claim: Any = None,
     workspace: Any = None,
     tps_performance: Any = None,
+    das_result: Any = None,
+    normalized_calculation_context: Any = None,
+    evidence_reasoning_context: Any = None,
 ) -> VerificationContext:
     """
     Build a claim-scoped TVS context from canonical Registry output.
@@ -185,12 +213,34 @@ def build_verification_context(
     """
 
     envelope = _normalize_registry_context(registry_context)
+    inventory = build_evidence_inventory(envelope)
+    existing_profile = _coerce_profile(envelope.get("evidence_profile"))
+    raw_claim_type = scope.metadata.get("claim_type") if isinstance(scope.metadata, Mapping) else None
+    claim_contract = claim_analytical_contract(raw_claim_type)
+    existing_profile = EvidenceProfile(
+        state=existing_profile.state, total_objects=existing_profile.total_objects or inventory["evidence_object_count"],
+        identity_objects=existing_profile.identity_objects, infrastructure_objects=existing_profile.infrastructure_objects,
+        trading_objects=existing_profile.trading_objects, financial_objects=existing_profile.financial_objects,
+        risk_objects=existing_profile.risk_objects, governance_objects=existing_profile.governance_objects,
+        providers=existing_profile.providers or inventory["observed_providers"],
+        evidence_types=existing_profile.evidence_types or inventory["observed_types"],
+        evidence_type_counts=inventory["evidence_type_counts"], observed_field_counts=inventory["field_presence"],
+        semantic_catalog_version=inventory["catalog_version"], coverage_state=existing_profile.coverage_state,
+        freshness_state=existing_profile.freshness_state, reconciliation_state=existing_profile.reconciliation_state,
+        limitations=existing_profile.limitations, registry_snapshot_id=existing_profile.registry_snapshot_id,
+        metadata={**dict(existing_profile.metadata), "v2_evidence_inventory": inventory, "v2_claim_analytical_contract": claim_contract},
+    )
+    envelope["evidence_profile"] = existing_profile
 
     context = VerificationContext(
         scope=scope,
         claim=claim,
         workspace=workspace,
         evidence=envelope["evidence"],
+        eligible_evidence_records=envelope.get(
+            "eligible_evidence_records",
+            (),
+        ),
         evidence_profile=_coerce_profile(
             envelope.get("evidence_profile")
         ),
@@ -207,15 +257,21 @@ def build_verification_context(
             "authority_context"
         ),
         independence_context=envelope.get(
-            "independence_context"
+            "independence_context",
         ),
         dependency_context=envelope.get(
             "dependency_context"
+        ),
+        representation_context=envelope.get(
+            "representation_context"
         ),
         sufficiency_context=envelope.get(
             "sufficiency_context"
         ),
         tps_performance=tps_performance,
+        das_result=das_result,
+        normalized_calculation_context=normalized_calculation_context,
+        evidence_reasoning_context=evidence_reasoning_context,
         governance_context=envelope.get(
             "governance_context"
         ),
@@ -285,6 +341,11 @@ def _normalize_registry_context(
                 registry_context,
                 "evidence",
                 {},
+            ),
+            "eligible_evidence_records": getattr(
+                registry_context,
+                "eligible_evidence_records",
+                (),
             ),
             "evidence_profile": getattr(
                 registry_context,

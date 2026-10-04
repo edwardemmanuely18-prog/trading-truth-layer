@@ -14,12 +14,14 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.services.provider_connections.service import (
     ProviderConnectionsService,
     provider_connections_service,
 )
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
 
 from app.services.provider_connections.models import (
     DesktopConnectionCreateResponse,
@@ -49,6 +51,22 @@ class DesktopConnectionRequest(BaseModel):
     environment: str
     synchronization_profile: str
     evidence_categories: list[str]
+    credentials: dict[str, Any]
+
+
+class FinancialConnectionRequest(BaseModel):
+    """
+    Provider-neutral Financial connection request.
+
+    Provider-specific credentials are interpreted by the Financial Engine.
+    The API never returns credential material.
+    """
+
+    provider: str
+    connection_name: str
+    environment: str
+    synchronization_profile: str = "institutional"
+    evidence_categories: list[str] = []
     credentials: dict[str, Any]
 
 
@@ -222,11 +240,6 @@ def create_desktop_connection(
         get_provider_connections_service,
     ),
 ):
-    print("=" * 80)
-    print("API REQUEST CREDENTIALS")
-    print("=" * 80)
-    print(request.credentials)
-    print("=" * 80)
 
     return service.create_desktop_connection(
         workspace_id=workspace_id,
@@ -237,6 +250,141 @@ def create_desktop_connection(
         evidence_categories=request.evidence_categories,
         credentials=request.credentials,
     )
+
+
+# ============================================================================
+# Desktop Bridge Artifact
+# ============================================================================
+
+
+@router.get(
+    "/{connection_id}/bridge/download",
+    summary="Download Provider Desktop Bridge Artifact",
+)
+def download_desktop_bridge(
+    workspace_id: int,
+    connection_id: str,
+    service: ProviderConnectionsService = Depends(
+        get_provider_connections_service,
+    ),
+):
+    """Return a connection-scoped downloadable bridge artifact.
+
+    LOCAL_BRIDGE providers such as NinjaTrader intentionally reuse their
+    installed native bridge and do not use this artifact route.
+    """
+
+    try:
+        filename, content, media_type = service.download_desktop_bridge(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+        )
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ============================================================================
+# Financial Engine
+# ============================================================================
+
+
+@router.post(
+    "/financial/test",
+    summary="Test Financial Provider Connection",
+)
+def test_financial_connection(
+    workspace_id: int,
+    request: FinancialConnectionRequest,
+    service: ProviderConnectionsService = Depends(
+        get_provider_connections_service,
+    ),
+):
+    """
+    Execute a real Financial provider test.
+
+    The provider must authenticate and produce valid Financial Engine
+    evidence. Test results are not published to the durable UEA registry.
+    """
+
+    try:
+        return service.test_financial_connection(
+            workspace_id=workspace_id,
+            provider=request.provider,
+            connection_name=request.connection_name,
+            environment=request.environment,
+            synchronization_profile=request.synchronization_profile,
+            evidence_categories=request.evidence_categories,
+            credentials=request.credentials,
+        )
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        ) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(
+            status_code=501,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/financial/create",
+    summary="Create Financial Provider Connection",
+)
+def create_financial_connection(
+    workspace_id: int,
+    request: FinancialConnectionRequest,
+    service: ProviderConnectionsService = Depends(
+        get_provider_connections_service,
+    ),
+):
+    """
+    Create a Financial Provider Connection after successful provider testing.
+    """
+
+    try:
+        return service.create_financial_connection(
+            workspace_id=workspace_id,
+            provider=request.provider,
+            connection_name=request.connection_name,
+            environment=request.environment,
+            synchronization_profile=request.synchronization_profile,
+            evidence_categories=request.evidence_categories,
+            credentials=request.credentials,
+        )
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        ) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(
+            status_code=501,
+            detail=str(exc),
+        ) from exc
 
 
 # ============================================================================
@@ -348,10 +496,13 @@ def synchronize_connection(
     authenticated provider connection.
     """
 
-    return service.synchronize_connection(
-        workspace_id=workspace_id,
-        connection_id=connection_id,
-    )
+    try:
+        return service.synchronize_connection(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+        )
+    except MT4BridgeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 # ============================================================================
@@ -406,6 +557,15 @@ def verify_provider_connection(
                 connection_id=connection_id,
             )
 
+        if engine in {
+            "financial",
+            "financial_engine",
+        }:
+            return service.verify_financial_connection(
+                workspace_id=workspace_id,
+                connection_id=connection_id,
+            )
+
         raise HTTPException(
             status_code=400,
             detail=(
@@ -418,6 +578,12 @@ def verify_provider_connection(
         raise HTTPException(
             status_code=404,
             detail="Provider connection not found",
+        ) from exc
+
+    except MT4BridgeError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
         ) from exc
 
     except NotImplementedError as exc:

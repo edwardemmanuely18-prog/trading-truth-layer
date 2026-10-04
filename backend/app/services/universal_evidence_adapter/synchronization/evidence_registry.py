@@ -318,6 +318,7 @@ class EvidenceRegistry:
         provider_reference = (
             metadata.get("provider_reference")
             or metadata.get("native_identifier")
+            or metadata.get("provider_id")
         )
 
         # Authentication evidence can carry its provider-native identity in
@@ -449,43 +450,106 @@ class EvidenceRegistry:
 
     @staticmethod
     def _normalize_source_engine(value: Any) -> str | None:
-        """Normalize the source-engine classification from transport metadata."""
+        """
+        Normalize the TTL acquisition/source-engine classification.
+
+        Provider Reporting Engine is a first-class acquisition engine alongside
+        Desktop Trading, Gateway and Financial. Source-engine metadata is
+        intentionally distinct from ``provider_platform`` (for example ``mt5``).
+        Unknown values remain unresolved instead of being guessed.
+        """
         if value is None:
             return None
+
         normalized = str(getattr(value, "value", value)).strip().lower()
         if not normalized:
             return None
+
+        # Reporting synchronization methods are intentionally allowed to carry
+        # the acquisition method as a suffix, e.g.
+        # ``provider_reporting:AUTHENTICATED_ACCOUNT_RUNTIME``. The engine
+        # identity remains the canonical prefix.
+        prefix = normalized.split(":", 1)[0].strip()
+
         aliases = {
             "desktop": "DESKTOP_TRADING_ENGINE",
+            "desktop_sync": "DESKTOP_TRADING_ENGINE",
             "desktop_trading": "DESKTOP_TRADING_ENGINE",
             "desktop_trading_engine": "DESKTOP_TRADING_ENGINE",
             "desktop-engine": "DESKTOP_TRADING_ENGINE",
             "gateway": "GATEWAY_ENGINE",
+            "gateway_sync": "GATEWAY_ENGINE",
             "gateway_engine": "GATEWAY_ENGINE",
             "financial": "FINANCIAL_ENGINE",
+            "financial_sync": "FINANCIAL_ENGINE",
             "financial_engine": "FINANCIAL_ENGINE",
+            "provider_reporting": "PROVIDER_REPORTING_ENGINE",
+            "provider_reporting_engine": "PROVIDER_REPORTING_ENGINE",
+            "provider-reporting": "PROVIDER_REPORTING_ENGINE",
+            "provider-reporting-engine": "PROVIDER_REPORTING_ENGINE",
+            "provider reporting": "PROVIDER_REPORTING_ENGINE",
+            "provider reporting engine": "PROVIDER_REPORTING_ENGINE",
+            "reporting": "PROVIDER_REPORTING_ENGINE",
         }
-        canonical = aliases.get(normalized)
+
+        canonical = aliases.get(normalized) or aliases.get(prefix)
         if canonical is not None:
             return canonical
+
         upper = normalized.upper()
         if upper in {
             "DESKTOP_TRADING_ENGINE",
             "GATEWAY_ENGINE",
             "FINANCIAL_ENGINE",
+            "PROVIDER_REPORTING_ENGINE",
+            "IEAN_EXTERNAL_ACQUISITION",
         }:
             return upper
+
         return None
 
     @staticmethod
     def _build_registration_metadata(evidence: RawEvidence) -> dict[str, Any]:
-        """Preserve canonical provenance and source timing available on RawEvidence."""
+        """
+        Preserve canonical provenance and source timing available on RawEvidence.
+
+        Explicit acquisition-engine metadata wins over the synchronization-method
+        fallback. This is important for Provider Reporting, where the
+        synchronization method also carries the specific acquisition method.
+        """
         metadata: dict[str, Any] = {}
         transport_metadata = getattr(evidence, "metadata", None)
         synchronization = getattr(transport_metadata, "synchronization", None)
         synchronization_method = getattr(synchronization, "synchronization_method", None)
 
-        source_engine = EvidenceRegistry._normalize_source_engine(synchronization_method)
+        additional_metadata = getattr(transport_metadata, "additional_metadata", None)
+        additional_metadata = additional_metadata if isinstance(additional_metadata, dict) else {}
+        custom_fields = getattr(evidence, "custom_fields", None)
+        custom_fields = custom_fields if isinstance(custom_fields, dict) else {}
+        raw_payload = getattr(evidence, "raw_payload", None)
+        raw_payload = raw_payload if isinstance(raw_payload, dict) else {}
+
+        source_engine = (
+            EvidenceRegistry._normalize_source_engine(
+                additional_metadata.get("source_engine")
+                or additional_metadata.get("acquisition_engine")
+                or additional_metadata.get("engine")
+            )
+            or EvidenceRegistry._normalize_source_engine(
+                custom_fields.get("source_engine")
+                or custom_fields.get("acquisition_engine")
+                or custom_fields.get("engine")
+            )
+            or EvidenceRegistry._normalize_source_engine(
+                raw_payload.get("source_engine")
+                or raw_payload.get("acquisition_engine")
+                or raw_payload.get("engine")
+            )
+            or EvidenceRegistry._normalize_source_engine(
+                synchronization_method
+            )
+        )
+
         if source_engine is not None:
             metadata["source_engine"] = source_engine
 
@@ -528,8 +592,69 @@ class EvidenceRegistry:
         if account_currency is not None and str(account_currency).strip():
             metadata["account_currency"] = str(account_currency).strip()
 
-        metadata["origin"] = "ACQUISITION"
-        metadata["evidence_origin"] = "ACQUISITION"
+        # Preserve governed IEAN acquisition context at the canonical Registry
+        # boundary. These fields describe provenance/scope and do not become
+        # a second IEAN evidence store.
+        iean_keys = (
+            "acquisition_type",
+            "iean_submission_id",
+            "iean_request_id",
+            "iean_invitation_id",
+            "iean_session_id",
+            "participant_id",
+            "participant_type",
+            "participant_display_name",
+            "participant_organization",
+            "participant_identity_assurance_level",
+            "claim_id",
+            "claim_version",
+            "semantic_evidence_class",
+            "iean_scope",
+            "iean_purpose",
+            "iean_instructions",
+            "iean_period_start",
+            "iean_period_end",
+            "iean_submitted_at",
+        )
+        for key in iean_keys:
+            value = additional_metadata.get(key)
+            if value is None:
+                value = custom_fields.get(key)
+            if value is not None:
+                metadata[key] = value
+
+        # Evidence origin is a semantic contract, not an implicit synonym for
+        # acquisition. Producers may explicitly declare the origin they are
+        # asking the Registry to preserve. This is required for IEAN Reputation
+        # evidence because its canonical downstream claim contract classifies
+        # REVIEW / REFERENCE / COUNTERPARTY_RECORD / EXTERNAL_VALIDATION as
+        # REGISTRY_DERIVED.
+        valid_origins = {
+            "ACQUISITION",
+            "REGISTRY_DERIVED",
+            "SUBSYSTEM_DERIVED",
+            "CROSS_PILLAR",
+        }
+        explicit_origin = (
+            additional_metadata.get("origin")
+            or additional_metadata.get("evidence_origin")
+            or custom_fields.get("origin")
+            or custom_fields.get("evidence_origin")
+            or raw_payload.get("origin")
+            or raw_payload.get("evidence_origin")
+        )
+        if explicit_origin is not None:
+            normalized_origin = str(
+                getattr(explicit_origin, "value", explicit_origin)
+            ).strip().upper()
+        else:
+            normalized_origin = "ACQUISITION"
+
+        if normalized_origin not in valid_origins:
+            normalized_origin = "ACQUISITION"
+
+        metadata["origin"] = normalized_origin
+        metadata["evidence_origin"] = normalized_origin
 
         if synchronization_method is not None:
             metadata["synchronization_method"] = str(
@@ -647,3 +772,4 @@ class EvidenceRegistry:
         """
 
         return self.register_evidence(evidence)
+        

@@ -12,6 +12,7 @@ DAS_SCHEMA_VERSION = "1.0"
 class AnalyticsOutputState(str, Enum):
     COMPUTED = "COMPUTED"
     UNAVAILABLE = "UNAVAILABLE"
+    INSUFFICIENT = "INSUFFICIENT"
     NOT_APPLICABLE = "NOT_APPLICABLE"
 
 
@@ -62,6 +63,7 @@ class DomainAnalyticsMetadata:
         default_factory=lambda: datetime.now(timezone.utc)
     )
     evidence_object_count: int = 0
+    analytical_coverage_ratio: float | None = None
     domains_executed: tuple[str, ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
@@ -90,6 +92,14 @@ class DomainAnalyticsResult:
             key: value
             for key, value in self.outputs.items()
             if value.state == AnalyticsOutputState.UNAVAILABLE
+        }
+
+    @property
+    def insufficient_outputs(self) -> Mapping[str, AnalyticsOutput]:
+        return {
+            key: value
+            for key, value in self.outputs.items()
+            if value.state == AnalyticsOutputState.INSUFFICIENT
         }
 
     @property

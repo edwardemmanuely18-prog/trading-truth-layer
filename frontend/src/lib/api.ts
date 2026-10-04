@@ -1028,6 +1028,274 @@ export type WorkspaceInvite = {
   accepted_at?: string | null;
 };
 
+/* ===========================================================
+   Administration V2 — IEAN
+   =========================================================== */
+
+export type IEANParticipantType =
+  | "REVIEWER"
+  | "REFERENCE_PROVIDER"
+  | "COUNTERPARTY_REPRESENTATIVE"
+  | "EXTERNAL_VALIDATOR";
+
+export type IEANParticipantStatus =
+  | "ACTIVE"
+  | "SUSPENDED"
+  | "DISABLED";
+
+export type IEANIdentityAssuranceState =
+  | "DECLARED"
+  | "LINK_POSSESSION_CONFIRMED"
+  | "ORGANIZATION_DECLARED"
+  | "ORGANIZATION_ASSURED";
+
+export type IEANEvidenceClass =
+  | "REVIEW"
+  | "REFERENCE"
+  | "COUNTERPARTY_RECORD"
+  | "EXTERNAL_VALIDATION";
+
+export type IEANRequestStatus =
+  | "DRAFT"
+  | "AUTHORIZED"
+  | "ISSUED"
+  | "ACCEPTED"
+  | "SUBMITTED"
+  | "PRESERVED"
+  | "ASSURED"
+  | "CANONICALIZATION_PENDING"
+  | "REGISTERED"
+  | "DECLINED"
+  | "EXPIRED"
+  | "REVOKED"
+  | "FAILED"
+  | "CANCELLED";
+
+export type IEANInvitationStatus =
+  | "ISSUED"
+  | "ACCEPTED"
+  | "DECLINED"
+  | "EXPIRED"
+  | "REVOKED";
+
+export type IEANSubmissionStatus =
+  | "STARTED"
+  | "SUBMITTED"
+  | "PRESERVED"
+  | "ASSURED"
+  | "CANONICALIZATION_PENDING"
+  | "REGISTERED"
+  | "WITHDRAWN"
+  | "FAILED"
+  | "DUPLICATE"
+  | "OUT_OF_SCOPE";
+
+export type IEANParticipant = {
+  participant_id: string;
+  workspace_id: number;
+  participant_type: IEANParticipantType;
+  name: string;
+  email: string;
+  organization?: string | null;
+  status: IEANParticipantStatus;
+  identity_assurance_state: IEANIdentityAssuranceState;
+};
+
+export type IEANRequestScope = {
+  claim_id: number;
+  claim_version: number;
+  evidence_class: IEANEvidenceClass;
+  subject_reference?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  metadata: Record<string, unknown>;
+};
+
+export type IEANEvidenceRequest = {
+  request_id: string;
+  participant_id: string;
+  scope: IEANRequestScope;
+  purpose: string;
+  instructions?: string | null;
+  status: IEANRequestStatus | string;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  submissions?: IEANSubmission[];
+};
+
+export type IEANRequestDetail = {
+  request: IEANEvidenceRequest;
+  submissions: IEANSubmission[];
+};
+
+export type IEANInvitation = {
+  invitation_id: string;
+  request_id: string;
+  status: IEANInvitationStatus | string;
+  expires_at: string;
+  invitation_url?: string | null;
+  delivery_state?: string | null;
+  delivery?: Record<string, unknown> | null;
+};
+
+export type IEANSubmission = {
+  submission_id: string;
+  request_id: string;
+  participant_id: string;
+  evidence_class?: IEANEvidenceClass | string | null;
+  status: IEANSubmissionStatus | string;
+
+  /**
+   * IEAN-owned processing state before/around UEA canonicalization.
+   * This is descriptive state only; it is not Registry verification authority.
+   */
+  canonicalization_state?: string | null;
+
+  /**
+   * Canonical IEAN submission integrity hash returned by the backend.
+   */
+  content_hash?: string | null;
+
+  /**
+   * Backward compatibility with older API payloads.
+   * New code should consume content_hash.
+   */
+  raw_payload_hash?: string | null;
+
+  /**
+   * Explicit IEAN assurance state returned by the backend.
+   */
+  assurance_state?: string | null;
+
+  canonical_evidence_id?: string | null;
+
+  assurance?: Record<string, unknown> | null;
+  provenance?: Record<string, unknown> | null;
+
+  submitted_at?: string | null;
+  registered_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type IEANParticipantCreatePayload = {
+  participant_type: IEANParticipantType;
+  display_name: string;
+  organization_name?: string | null;
+  email?: string | null;
+  notes?: string | null;
+};
+
+export type IEANParticipantStatusPayload = {
+  status: IEANParticipantStatus;
+};
+
+export type IEANParticipantAssurancePayload = {
+  level: IEANIdentityAssuranceState;
+};
+
+export type IEANRequestCreatePayload = {
+  participant_id: string;
+  claim_id: number;
+  claim_version: number;
+  evidence_class: IEANEvidenceClass;
+  scope?: Record<string, unknown>;
+  purpose: string;
+  instructions?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  expires_in_days?: number;
+};
+
+export type IEANInvitationCreatePayload = {
+  send_email?: boolean;
+};
+
+export type IEANRequestRevocationResponse = {
+  request_id: string;
+  status: IEANRequestStatus | string;
+};
+
+export type IEANSubmissionReviewPayload = {
+  decision: string;
+  note?: string | null;
+};
+
+export type IEANExternalParticipantContext = {
+  participant_id: string;
+  name: string;
+  organization?: string | null;
+  participant_type: IEANParticipantType;
+  identity_assurance_level?: IEANIdentityAssuranceState | null;
+};
+
+export type IEANExternalInvitationContext = {
+  workspace_id?: number;
+  request_id: string;
+  claim_id: number;
+  claim_version: number;
+  evidence_class: IEANEvidenceClass;
+
+  subject_reference?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+
+  scope_metadata?: Record<string, unknown>;
+  scope?: Record<string, unknown>;
+
+  reason?: string | null;
+  instructions?: string | null;
+  purpose?: string | null;
+
+  status: IEANInvitationStatus | string;
+  request_status?: IEANRequestStatus | string;
+
+  expires_at: string;
+
+  participant: IEANExternalParticipantContext;
+};
+
+export type IEANExternalAcceptResponse = {
+  session_token: string;
+  session_expires_at: string;
+  context: IEANExternalInvitationContext;
+};
+
+export type IEANExternalSubmissionStartResponse = {
+  submission_id: string;
+  request_id: string;
+  status: IEANSubmissionStatus | string;
+};
+
+export type IEANExternalSubmissionFinalizeResponse = {
+  submission_id: string;
+  request_id: string;
+  status: IEANSubmissionStatus | string;
+
+  /**
+   * Deterministic hash of the submitted payload.
+   */
+  content_hash?: string | null;
+
+  /**
+   * Explicit IEAN assurance result.
+   */
+  assurance_state?: string | null;
+
+  /**
+   * IEAN-owned canonicalization processing state.
+   */
+  canonicalization_state?: string | null;
+
+  canonical_evidence_id?: string | null;
+
+  /**
+   * Optional backend processing message.
+   */
+  message?: string | null;
+};
+
 export type ClaimSchema = {
   id: number;
   workspace_id: number;
@@ -1126,6 +1394,40 @@ export type ClaimSchemaPreview = {
   };
 };
 
+export type ClaimTemplateBlueprint = {
+  version?: number;
+  claim_type?: string;
+  name?: string;
+  institutional_question?: string;
+  decision_supported?: string;
+  business_context?: string;
+  intended_consumers?: string[];
+  reliance_limitations?: string[];
+
+  temporal_scope?: {
+    mode?: string;
+    period_start?: string | null;
+    period_end?: string | null;
+    as_of_date?: string | null;
+    lookback_value?: number | null;
+    lookback_unit?: string | null;
+  };
+
+  scope_notes?: string;
+
+  account_scope_mode?: "ALL" | "SELECTED";
+  account_ids?: string[];
+
+  scope?: {
+    included_member_ids?: number[];
+    included_symbols?: string[];
+    excluded_trade_ids?: number[];
+    [key: string]: unknown;
+  };
+
+  [key: string]: unknown;
+};
+
 export type ClaimTemplate = {
   id: number;
 
@@ -1133,7 +1435,7 @@ export type ClaimTemplate = {
 
   name: string;
 
-  description: string;
+  description: string | null;
 
   template_type: string;
 
@@ -1148,23 +1450,77 @@ export type ClaimTemplate = {
   visibility: string;
 
   active: boolean;
+
+  /**
+   * Canonical UCS V2 authored builder payload.
+   * The backend materializes this from the template's
+   * persisted blueprint envelope.
+   */
+  blueprint?: ClaimTemplateBlueprint | null;
+
+  preset_type?: string;
+
+  default_visibility?: string;
+
+  is_active?: boolean;
+
+  is_system?: boolean;
+
+  created_at?: string | null;
+
+  updated_at?: string | null;
 };
 
 export type ClaimTemplateCreatePayload = {
   workspace_id: number;
+
   name: string;
+
   description: string;
+
   template_type: string;
+
   included_member_ids_json: number[];
+
   included_symbols_json: string[];
+
   excluded_trade_ids_json: number[];
+
   methodology_notes: string;
+
   visibility: string;
+
   active: boolean;
+
+  /**
+   * Complete UCS V2 builder state to persist with the template.
+   */
+  blueprint: ClaimTemplateBlueprint;
 };
 
-export type ClaimTemplateUpdatePayload =
-  ClaimTemplateCreatePayload;
+export type ClaimTemplateUpdatePayload = {
+  workspace_id?: number;
+
+  name?: string;
+
+  description?: string;
+
+  template_type?: string;
+
+  included_member_ids_json?: number[];
+
+  included_symbols_json?: string[];
+
+  excluded_trade_ids_json?: number[];
+
+  methodology_notes?: string;
+
+  visibility?: string;
+
+  active?: boolean;
+
+  blueprint?: ClaimTemplateBlueprint;
+};
 
 export type UCSClaimType =
   | "IDENTITY"
@@ -1188,6 +1544,7 @@ export type UCSClaimType =
 export type UCSClaimDefinition = {
   identity: {
     claim_id: number | null;
+    claim_number: number | null;
     workspace_id: number;
     root_claim_id?: number | null;
     parent_claim_id?: number | null;
@@ -1244,6 +1601,7 @@ export type UCSClaimDefinition = {
       min_independent_sources: number;
       coverage_required: boolean;
       freshness_required: boolean;
+      conditional_required?: boolean;
       reconciliation_required: boolean;
       notes?: string | null;
     }>;
@@ -1334,7 +1692,12 @@ export type UCSClaimDefinition = {
     revalidation_scope: string[];
     adaptive_monitoring: boolean;
     stale_outcome: string;
+    policy_mode?: string | null;
+    policy_basis?: string | null;
+    notes?: string | null;
   };
+
+  authoring_contract?: Record<string, unknown>;
 
   verification_method?: {
     engine: string;
@@ -1397,6 +1760,48 @@ export type UCSClaimDefinition = {
    UCS V2 — MATERIALIZED PLANE B STATE
    =========================================================== */
 
+/**
+ * Canonical TPS measurement metadata.
+ *
+ * These descriptors are supplied by TPS after Currency V2 normalization.
+ * The frontend formats them but never performs currency conversion or
+ * changes the analytical value.
+ */
+export type TPSOutputState =
+  | "COMPUTED"
+  | "INSUFFICIENT"
+  | "UNAVAILABLE"
+  | "NOT_APPLICABLE"
+  | "UNKNOWN";
+
+export type TPSOutputMeasurementMetadata = {
+  key?: string;
+  state?: TPSOutputState;
+  reason?: string | null;
+  unit: string;
+  display_unit?: string | null;
+  currency_source?: string | null;
+  currency?: string | null;
+  evidence_basis?: string[];
+};
+
+/**
+ * Materialized TPS output map.
+ *
+ * Values remain backend-derived canonical outputs. Structured outputs
+ * may therefore be objects/arrays rather than scalar numbers.
+ */
+export type TPSDerivedOutputs = Record<string, unknown>;
+
+/**
+ * Per-output measurement semantics keyed by canonical TPS output name.
+ */
+export type TPSDerivedOutputMetadata = Record<
+  string,
+  TPSOutputMeasurementMetadata
+>;
+
+
 export type UCSEvidenceCapability = {
   evidence_type: string;
   state: string;
@@ -1440,9 +1845,53 @@ export type UCSFindingsState = {
   weaknesses: string[];
   observed_risks: string[];
   observed_controls: string[];
-  confidence: number;
+  confidence: number | string | null;
   recommendations: string[];
+  claim_type?: string | null;
+  profile_version?: string | null;
+  finding_records?: Array<Record<string, unknown>>;
+  material_finding_count?: number;
+  affected_metrics?: string[];
+  verification_impact?: string[];
+  trust_impact?: string[];
+  revalidation_impact?: string[];
+  limitations?: string[];
+  analytical_interpretations?: Array<Record<string, unknown>>;
+  claim_intelligence_status?: string | null;
+  institutional_question?: string | null;
+  purpose?: string | null;
+  decision_context?: string | null;
+  scope_summary?: string | null;
+  evidence_posture?: Record<string, unknown>;
+  analytical_posture?: Record<string, unknown>;
+  verification_posture?: Record<string, unknown>;
+  reasoning_posture?: Record<string, unknown>;
+  intelligence_summary?: string | null;
 };
+
+export type DASOutputMeasurementMetadata = {
+  key?: string | null;
+  label?: string | null;
+  source?: string | null;
+  state?: string | null;
+  reason?: string | null;
+  unit?: string | null;
+  display_unit?: string | null;
+  currency?: string | null;
+  currency_source?: string | null;
+  evidence_basis?: string[];
+  methodology?: string | null;
+
+  // Institutional analytical context
+  required_inputs?: string[];
+  source_evidence?: string[];
+  limitations?: string[];
+};
+
+export type DASDerivedOutputMetadata = Record<
+  string,
+  DASOutputMeasurementMetadata
+>;
 
 export type UCSAnalyticsState = {
   available: boolean;
@@ -1466,14 +1915,27 @@ export type UCSAnalyticsState = {
    * domain calculations.
    */
   domain_outputs?: Record<string, unknown>;
+  domain_output_metadata?: DASDerivedOutputMetadata;
   domain_output_states?: Record<string, string>;
   domain_output_count?: number;
   domain_unavailable_count?: number;
+  domain_insufficient_count?: number;
+  domain_not_applicable_count?: number;
+  domain_unknown_count?: number;
+  analytical_coverage_ratio?: number | null;
   domains_executed?: string[];
   analytics_version?: string | null;
   registry_snapshot_id?: string | null;
   warnings?: string[];
   limitations?: string[];
+  claim_type?: string | null;
+  claim_profile_version?: string | null;
+  analytics_families?: string[];
+  elite_relationships?: string[];
+  applicable_output_count?: number;
+  applicable_output_coverage_ratio?: number | null;
+  interpretation?: string | null;
+  population_context?: Record<string, unknown>;
 };
 
 export type UCSGovernanceState = {
@@ -1494,6 +1956,11 @@ export type UCSRelationshipsState = {
   related_claims: unknown[];
   verification_certificate?: unknown;
   capital_assessment?: unknown;
+  source_nodes?: Array<Record<string, unknown>>;
+  processing_nodes?: Array<Record<string, unknown>>;
+  institutional_consumers?: string[];
+  relationship_edges?: Array<Record<string, unknown>>;
+  relationship_summary?: string | null;
 };
 
 export type UCSPublicTrustState = {
@@ -1504,6 +1971,26 @@ export type UCSPublicTrustState = {
   redactions: string[];
   public_summary?: string | null;
   institutional_summary?: string | null;
+  materialization_status?: string | null;
+  claim_type?: string | null;
+  profile_version?: string | null;
+  visibility?: string | null;
+  lifecycle?: string | null;
+  disclosure_class?: string | null;
+  reliance_class?: string | null;
+  portability?: string | null;
+  permitted_fields?: string[];
+  disclosure_eligible?: boolean;
+  disclosure_reasons?: string[];
+  currentness?: string | null;
+  limitations?: string[];
+  posture_summary?: string | null;
+  publication_basis?: string[];
+  blocked_fields?: string[];
+  revalidation_triggers?: string[];
+  blocking_conditions?: string[];
+  verification_limitations?: string[];
+  lifecycle_dependency?: string | null;
 };
 
 export type UCSGovernanceHistoryState = {
@@ -1512,6 +1999,161 @@ export type UCSGovernanceHistoryState = {
   reviews: unknown[];
   challenges: unknown[];
   approvals: unknown[];
+};
+
+export type UCSRequirementStatus = {
+  availability_state?: string | null;
+  mapped_count?: number | null;
+  eligible_count?: number | null;
+  excluded_count?: number | null;
+  required_missing?: boolean;
+  coverage_ratio?: number | null;
+  notes?: string | null;
+
+  [key: string]: unknown;
+};
+
+export type UCSCalculationContextState = {
+  calculation_run_id?: string | null;
+  normalization_id?: string | null;
+  status?: string | null;
+  reporting_currency?: string | null;
+  source_currency_count?: number | null;
+  fx_context?: Record<string, unknown> | null;
+  provenance?: Record<string, unknown> | null;
+  registry_snapshot_id?: string | null;
+  engine_versions?: Record<string, string> | null;
+  frozen?: boolean;
+  limitations?: string[];
+  [key: string]: unknown;
+};
+
+export type UCSEvidenceReasoningState = {
+  available?: boolean;
+  authority_context?: Record<string, unknown>;
+  coverage_context?: Record<string, unknown>;
+  independence_context?: Record<string, unknown>;
+  dependency_context?: Record<string, unknown>;
+  representation_context?: Record<string, unknown>;
+  reconciliation_context?: Record<string, unknown>;
+  conflict_count?: number | null;
+  unresolved_conflict_count?: number | null;
+  adjudication_count?: number | null;
+  evidence_graph?: Record<string, unknown> | null;
+  calculation_run_id?: string | null;
+  [key: string]: unknown;
+};
+
+export type UCSTemporalTrustState = {
+  current_state?: string | null;
+  historical_state?: string | null;
+  revalidation_required?: boolean;
+  applicable?: boolean;
+  freshness_mode?: string | null;
+  freshness_basis?: string | null;
+  stale_policy?: string | null;
+  policy_mode?: string | null;
+  policy_basis?: string | null;
+  revalidation_status?: string | null;
+  affected_dependency_count?: number | null;
+  affected_claim_count?: number | null;
+  trigger_state?: string | null;
+  last_evaluated_at?: string | null;
+  stale_since?: string | null;
+  last_event_id?: string | null;
+  reasons?: string[];
+  open_requests?: Array<Record<string, unknown>>;
+  material_changes?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+};
+
+export type UCSInvestigationState = {
+  available?: boolean;
+  status?: string | null;
+  case_count?: number | null;
+  open_case_count?: number | null;
+  material_variance_count?: number | null;
+  unresolved_count?: number | null;
+  findings?: string[];
+  investigation_ids?: number[];
+  [key: string]: unknown;
+};
+
+export type UCSClaimIntelligenceState = {
+  engine?: string | null;
+  version?: string | null;
+  contract_version?: string | null;
+  profile_version?: string | null;
+
+  claim_type?: string | null;
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  status?: string | null;
+  claim_intelligence_status?: string | null;
+
+  institutional_verdict?: string | null;
+  intelligence_summary?: string | null;
+  summary?: string | null;
+
+  institutional_question?: string | null;
+  purpose?: string | null;
+  decision_supported?: string | null;
+  decision_context?: string | null;
+  business_context?: string | null;
+  scope_summary?: string | null;
+
+  intended_consumers?: string[];
+  reliance_class?: string | null;
+  reliance_limitations?: string[];
+
+  intent?: Record<string, unknown>;
+  institutional_intent?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+
+  evidence_posture?: Record<string, unknown>;
+  analytical_posture?: Record<string, unknown>;
+  reasoning_posture?: Record<string, unknown>;
+  verification_posture?: Record<string, unknown>;
+  temporal_posture?: Record<string, unknown>;
+  materiality_posture?: Record<string, unknown>;
+  reliance_posture?: Record<string, unknown>;
+
+  trust_contribution?: Record<string, unknown>;
+  public_trust_posture?: Record<string, unknown>;
+
+  decision_dimensions?: Array<Record<string, unknown>>;
+  dimensions?: Array<Record<string, unknown>>;
+
+  analytical_interpretations?: Array<Record<string, unknown>>;
+  findings?: Array<Record<string, unknown>>;
+  finding_records?: Array<Record<string, unknown>>;
+  relationships?: Array<Record<string, unknown>>;
+
+  revalidation_implications?: string[];
+  limitations?: string[];
+  observed_risks?: string[];
+  observed_controls?: string[];
+  recommendations?: string[];
+
+  iis_handoff_signals?: Array<Record<string, unknown>>;
+  intelligence_rule_ids?: string[];
+
+  population_context?: Record<string, unknown>;
+
+  decision_model?: {
+    dimensions?: Array<Record<string, unknown>>;
+    dimension_count?: number;
+    supported_count?: number;
+    limited_count?: number;
+    unsupported_count?: number;
+  };
+
+  /*
+   * Allows the frontend claim-intelligence components to pass this
+   * canonical state into generic Record<string, unknown> readers.
+   */
+  [key: string]: unknown;
 };
 
 export type UCSPlaneBState = {
@@ -1528,6 +2170,8 @@ export type UCSPlaneBState = {
 
   snapshot_id?: string | null;
 
+  claim_intelligence?: UCSClaimIntelligenceState;
+
   stale?: boolean;
   revalidation_required?: boolean;
 
@@ -1539,7 +2183,43 @@ export type UCSPlaneBState = {
     evidence_count?: number;
     evidence_type_count?: number;
     evidence_type_counts?: Record<string, number>;
+
+    /*
+     * Legacy compatibility field.
+     */
     coverage_ratio?: number | null;
+
+    /*
+     * Canonical UCS V2 required-evidence coverage:
+     * matched required requirements / required requirements.
+     */
+    required_evidence_coverage_ratio?: number | null;
+
+    /*
+     * Legacy object coverage.
+     */
+    object_coverage_ratio?: number | null;
+
+    /*
+     * Canonical eligible-object coverage:
+     * eligible objects / registered Registry objects.
+     */
+    eligible_object_coverage_ratio?: number | null;
+
+    evidence_class_coverage_ratio?: number | null;
+    coverage_basis?: string | null;
+    source_count_state?: string | null;
+
+    mapped_count?: number | null;
+    eligible_count?: number | null;
+    excluded_count?: number | null;
+    unmapped_count?: number | null;
+    non_eligible_or_unmapped_count?: number | null;
+
+    required_requirement_count?: number | null;
+    matched_required_requirement_count?: number | null;
+    missing_required_requirement_count?: number | null;
+    requirement_status?: Record<string, UCSRequirementStatus>;
 
     evidence_quality?: string | null;
     quality?: string | null;
@@ -1565,6 +2245,9 @@ export type UCSPlaneBState = {
     available: boolean;
     version?: string | null;
 
+    /*
+     * Existing headline TPS compatibility fields.
+     */
     trade_count?: number | null;
 
     net_profit?: number | null;
@@ -1593,6 +2276,33 @@ export type UCSPlaneBState = {
 
     performance_band?: string | null;
     generated_at?: string | null;
+
+    /*
+     * Expanded TPS analytical contract.
+     *
+     * These outputs are already calculated by TPS. The frontend must
+     * only render them and must not recompute them.
+     */
+    derived_outputs?: TPSDerivedOutputs;
+
+    /*
+     * Measurement semantics for every canonical derived output.
+     *
+     * Example:
+     *   net_profit -> CURRENCY / USD
+     *   win_rate   -> RATE / %
+     *   trade_duration -> SECONDS
+     */
+    derived_output_metadata?: TPSDerivedOutputMetadata;
+
+    derived_output_states?: Record<string, TPSOutputState>;
+
+    /*
+     * Optional downstream metadata preserved for forward compatibility.
+     * Currency V2 normalization details may remain nested here when the
+     * canonical serializer exposes them through TPS metadata.
+     */
+    metadata?: Record<string, unknown>;
   };
 
   verification?: {
@@ -1624,6 +2334,44 @@ export type UCSPlaneBState = {
     network_score?: number | null;
     review_score?: number | null;
     dispute_score?: number | null;
+    component_states?: Record<string, string>;
+    verification_maximum?: number | null;
+    limitations?: string[];
+    notes?: string[];
+      /*
+     * TVS canonical component maximums.
+     *
+     * These values are supplied by TVS itself.
+     * The frontend must never hard-code denominators such as /10.
+     */
+    evidence_maximum?: number | null;
+    integrity_maximum?: number | null;
+    governance_maximum?: number | null;
+    transparency_maximum?: number | null;
+    stability_maximum?: number | null;
+    network_maximum?: number | null;
+    review_maximum?: number | null;
+    dispute_maximum?: number | null;
+
+    /*
+     * Aggregate TVS maximum, when supplied by the verification result.
+     */
+    maximum_points?: number | null;
+    assessed_verification_score?: number | null;
+    assessed_verification_maximum?: number | null;
+    score_basis?: string | null;
+    component_details?: Record<string, {
+      assessment_state?: string | null;
+      reason?: string | null;
+      scoring_included?: boolean;
+      canonical_score?: number | null;
+      canonical_maximum?: number | null;
+    }>;
+
+    metadata?: Record<string, unknown>;
+    reasoning_available?: boolean;
+    calculation_run_id?: string | null;
+    cns_normalization_id?: string | null;
   };
 
   observed_scope?: UCSObservedScopeState;
@@ -1644,6 +2392,12 @@ export type UCSPlaneBState = {
 
   trust_intelligence?: Record<string, unknown>;
 
+  calculation_context?: UCSCalculationContextState;
+  evidence_reasoning?: UCSEvidenceReasoningState;
+  temporal_trust?: UCSTemporalTrustState;
+  investigation?: UCSInvestigationState;
+  claim_output_lineage?: Record<string, unknown>;
+
   plane_b?: {
     observed_scope_available?: boolean;
     findings_available?: boolean;
@@ -1658,6 +2412,91 @@ export type UCSPlaneBState = {
   metadata?: Record<string, unknown>;
 
   [key: string]: unknown;
+};
+
+export type UCSClaimLibraryRecord = {
+  id: number | null;
+  workspace_id: number;
+  name: string;
+  claim_type: UCSClaimType;
+  layer: string;
+  pillar_number: number;
+  purpose?: string | null;
+  institutional_question?: string | null;
+  version_number: number;
+  root_claim_id?: number | null;
+  parent_claim_id?: number | null;
+  version_relationship?: string | null;
+  lifecycle: string;
+  visibility: string;
+  mutable: boolean;
+  terminal: boolean;
+  claim_hash?: string | null;
+  primary_outputs?: string[];
+
+  state_available?: boolean;
+  snapshot_id?: string | null;
+
+  performance?: {
+    available?: boolean;
+    computed_count?: number | null;
+    pending_count?: number | null;
+    metrics?: Array<{
+      key: string;
+      label: string;
+      value: unknown;
+    }>;
+    [key: string]: unknown;
+  };
+
+  analytics?: {
+    available?: boolean;
+    domain_outputs?: Record<string, unknown>;
+    domain_output_metadata?: DASDerivedOutputMetadata;
+    domain_output_states?: Record<string, string>;
+    domain_output_count?: number | null;
+    domain_unavailable_count?: number | null;
+    domain_insufficient_count?: number | null;
+    domain_not_applicable_count?: number | null;
+    domain_unknown_count?: number | null;
+    [key: string]: unknown;
+  };
+
+  verification?: {
+    available?: boolean;
+    state?: string | null;
+    band?: string | null;
+    certificate_id?: string | null;
+    score?: number | null;
+    maximum_points?: number | null;
+    [key: string]: unknown;
+  };
+
+  [key: string]: unknown;
+};
+
+export type UCSClaimLibraryResponse = {
+  workspace_id: number;
+  total: number;
+  filtered_total: number;
+  page_size: number;
+  sort: "NEWEST" | "OLDEST";
+  has_next: boolean;
+  next_cursor?: string | null;
+  claims: UCSClaimLibraryRecord[];
+  metadata?: Record<string, unknown>;
+};
+
+export type UCSClaimLibraryFilters = {
+  search?: string;
+  lifecycle?: string;
+  claimType?: UCSClaimType | string;
+  visibility?: string;
+  pillar?: string | number;
+  materialization?: string;
+  sort?: "NEWEST" | "OLDEST";
+  pageSize?: number;
+  cursor?: string | null;
 };
 
 
@@ -1699,6 +2538,7 @@ export interface UCSClaimInventoryResponse {
 export interface UCSClaimResponse {
   claim: {
     id: number | null;
+    claim_number: number | null;
     workspace_id: number;
     name: string;
     claim_type: UCSClaimType;
@@ -1775,6 +2615,7 @@ export type UCSClaimLifecycleAction = "verify" | "publish" | "lock";
 export type UCSClaimLifecycleResponse = {
   workspace_id: number;
   claim_id: number;
+  claim_number?: number | null;
   version_number: number;
   claim_type: UCSClaimType;
   lifecycle: string;
@@ -1792,11 +2633,45 @@ export type UCSClaimLifecycleResponse = {
   metadata?: Record<string, unknown>;
 };
 
+export type UCSClaimLifecycleProgressResponse = {
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  claim_type: UCSClaimType;
+  action: "verify" | "publish" | "lock" | string;
+  status?: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | string;
+  operation_id: string;
+  progress_percent?: number | null;
+  stage?: string | null;
+  stage_index?: number | null;
+  stage_count?: number | null;
+  message?: string | null;
+  error?: string | null;
+  snapshot_id?: string | null;
+  lifecycle?: string | null;
+  visibility?: string | null;
+  mutable?: boolean | null;
+  terminal?: boolean | null;
+  navigation?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+};
+
 export type UCSClaimMaterializationResponse = {
   workspace_id: number;
   claim_id: number;
   version_number: number;
   claim_type: UCSClaimType;
+
+  // Materialization operation state
+  status?: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | string;
+  operation_id?: string | null;
+  progress_percent?: number | null;
+  stage?: string | null;
+  stage_index?: number | null;
+  stage_count?: number | null;
+  message?: string | null;
+  error?: string | null;
+  snapshot_id?: string | null;
 
   composite_snapshot_id?: string | null;
   generated_at?: string | null;
@@ -1872,13 +2747,39 @@ export type UCSClaimMaterializationResponse = {
     gross_loss?: number | null;
     profit_factor?: number | null;
     expectancy?: number | null;
+    average_win?: number | null;
+    average_loss?: number | null;
+    payoff_ratio?: number | null;
+    winning_trades?: number | null;
+    losing_trades?: number | null;
     win_rate?: number | null;
+    loss_rate?: number | null;
     max_drawdown?: number | null;
     recovery_factor?: number | null;
     volatility?: number | null;
     sharpe?: number | null;
     sortino?: number | null;
 
+    performance_band?: string | null;
+    generated_at?: string | null;
+
+    /*
+     * Expanded canonical TPS analytical outputs.
+     */
+    derived_outputs?: TPSDerivedOutputs;
+
+    /*
+     * Unit / currency / evidence-basis metadata supplied by TPS.
+     */
+    derived_output_metadata?: TPSDerivedOutputMetadata;
+
+    derived_output_states?: Record<string, TPSOutputState>;
+
+    metadata?: Record<string, unknown>;
+
+    /*
+     * Preserve forward-compatible backend additions.
+     */
     [key: string]: unknown;
   };
 
@@ -1897,6 +2798,19 @@ export type UCSClaimMaterializationResponse = {
     network_score?: number | null;
     review_score?: number | null;
     dispute_score?: number | null;
+
+    /*
+     * TVS canonical component maximums.
+     */
+    evidence_maximum?: number | null;
+    integrity_maximum?: number | null;
+    governance_maximum?: number | null;
+    transparency_maximum?: number | null;
+    stability_maximum?: number | null;
+    network_maximum?: number | null;
+    review_maximum?: number | null;
+    dispute_maximum?: number | null;
+    maximum_points?: number | null;
 
     [key: string]: unknown;
   };
@@ -1927,6 +2841,19 @@ export type UCSClaimMaterializationResponse = {
   [key: string]: unknown;
 };
 
+export type UCSFreshnessPolicyPayload = {
+  freshness_mode?: string | null;
+  freshness_basis?: string | null;
+  expected_freshness_seconds?: number | null;
+  evidence_age_limit_seconds?: number | null;
+  change_sensitivity?: boolean | null;
+  stale_policy?: string | null;
+  event_triggers?: string[];
+  review_conditions?: string[];
+  revalidation_scope?: string[];
+  adaptive_monitoring?: boolean | null;
+};
+
 export type UCSCreateDraftTemporalScope = {
   mode: "PERIOD" | "AS_OF" | "LOOKBACK" | "ONGOING";
 
@@ -1938,6 +2865,7 @@ export type UCSCreateDraftTemporalScope = {
   lookback_unit?: string | null;
 
   freshness_requirement?: string | null;
+  freshness_policy?: UCSFreshnessPolicyPayload | null;
   temporal_notes?: string | null;
 };
 
@@ -1968,7 +2896,62 @@ export type UCSCreateDraftClaimPayload = {
   materiality_context?: string | null;
   freshness_revalidation?: string | null;
 
+  intended_consumers?: string[];
+  disclosure_class?: string | null;
+  reliance_class?: string | null;
+  portability?: string | null;
+  reliance_limitations?: string[];
+
+  required_authority_classes?: string[];
+  preferred_authority_classes?: string[];
+  required_authority_types?: string[];
+  preferred_authority_types?: string[];
+  authority_bases?: Array<Record<string, unknown>>;
+
+  materiality_basis?: string[];
+  decision_impact_dimensions?: string[];
+  material_findings?: string[];
+  materiality_level?: string;
+  materiality_threshold_policy?: string;
+
+  entity_ids?: string[];
+  account_ids?: string[];
+  member_ids?: string[];
+  asset_classes?: string[];
+  symbols?: string[];
+  strategies?: string[];
+  currencies?: string[];
+  jurisdictions?: string[];
+  source_ids?: string[];
+  aggregation_level?: string | null;
+
+  boundaries?: Array<{
+    boundary_type: string;
+    values: string[];
+    mode?: string;
+    source?: string | null;
+    required?: boolean;
+    notes?: string | null;
+  }>;
+
   methodology_notes?: string | null;
+};
+
+export type UCSUpdateDraftClaimPayload = {
+  name: string;
+  institutional_question: string;
+  business_context?: string | null;
+  decision_supported?: string | null;
+
+  intended_consumers?: string[];
+  disclosure_class?: string | null;
+  reliance_class?: string | null;
+  portability?: string | null;
+  reliance_limitations?: string[];
+
+  temporal_scope: UCSCreateDraftTemporalScope;
+
+  evidence_scope?: string | null;
 };
 
 export type UCSCreateDraftClaimResponse = {
@@ -2120,6 +3103,49 @@ export type AuditEvent = {
   old_state?: string | null;
   new_state?: string | null;
   metadata_json?: string | null;
+  created_at?: string | null;
+};
+
+export type V2AuditEvent = {
+  id: number;
+
+  event_category: string;
+  event_type: string;
+
+  workspace_id: number;
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  root_claim_id?: number | null;
+  parent_claim_id?: number | null;
+
+  entity_type?: string | null;
+  entity_id?: string | null;
+
+  actor_id?: string | null;
+  actor_type?: string | null;
+
+  old_state?: string | null;
+  new_state?: string | null;
+
+  old_visibility?: string | null;
+  new_visibility?: string | null;
+
+  claim_hash?: string | null;
+  previous_claim_hash?: string | null;
+
+  reason?: string | null;
+  summary?: string | null;
+
+  correlation_id?: string | null;
+  causation_id?: string | null;
+
+  source_system?: string | null;
+  source_event_id?: string | null;
+
+  metadata?: Record<string, unknown> | null;
+
+  occurred_at: string;
   created_at?: string | null;
 };
 
@@ -3515,6 +4541,38 @@ export async function createDesktopConnection(
     );
 }
 
+export async function testPairedDesktopConnection(
+    workspaceId: number,
+    connectionId: string,
+): Promise<TestPairedDesktopConnectionResponse> {
+    return apiFetch<TestPairedDesktopConnectionResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
+            connectionId,
+        )}/verify`,
+        {
+            method: "POST",
+            body: JSON.stringify({}),
+        },
+    );
+}
+
+export async function downloadDesktopBridge(
+    workspaceId: number,
+    connectionId: string,
+    bridgeDownloadUrl?: string,
+): Promise<void> {
+    const path =
+        bridgeDownloadUrl ||
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
+            connectionId,
+        )}/bridge/download`;
+
+    await apiDownload(
+        path,
+        "TTLBridge.mq4",
+    );
+}
+
 export async function testGatewayConnection(
     workspaceId: number,
     payload: GatewayConnectionTestRequest,
@@ -3534,6 +4592,32 @@ export async function createGatewayConnection(
 ): Promise<GatewayConnectionCreateResponse> {
     return apiFetch<GatewayConnectionCreateResponse>(
         `/api/workspaces/${workspaceId}/provider-connections/gateway/create`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function testFinancialConnection(
+    workspaceId: number,
+    payload: FinancialConnectionTestRequest,
+): Promise<FinancialConnectionTestResponse> {
+    return apiFetch<FinancialConnectionTestResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/financial/test`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function createFinancialConnection(
+    workspaceId: number,
+    payload: FinancialConnectionCreateRequest,
+): Promise<FinancialConnectionCreateResponse> {
+    return apiFetch<FinancialConnectionCreateResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/financial/create`,
         {
             method: "POST",
             body: JSON.stringify(payload),
@@ -3777,6 +4861,209 @@ export async function verifyProviderConnection(
 }
 
 /* ===========================================================
+   PROVIDER REPORTING ENGINE
+=========================================================== */
+
+export type ProviderReportingReport = {
+    report_id: string;
+    display_name: string;
+    status?: string;
+    source_authority: string;
+    formats: string[];
+    acquisition_methods: string[];
+    evidence_types: string[];
+    evidence_classes: string[];
+    historical: boolean;
+    machine_readable: boolean;
+    description?: string | null;
+    acquisition_support?: {
+        method: string;
+        status: string;
+        source_kind: string;
+        source_authority: string;
+        provider_generated_artifact: boolean;
+        required_connection_fields: string[];
+        description?: string | null;
+    }[];
+};
+
+export type ProviderReportingCapability = {
+    provider_id: string;
+    provider_name: string;
+    provider_aliases?: string[];
+    platform_kind: string;
+    read_only: boolean;
+    requires_existing_provider_connection: boolean;
+    acquisition_methods: string[];
+    authentication_methods: string[];
+    reports: ProviderReportingReport[];
+    description?: string | null;
+};
+
+
+export type ProviderReportingCapabilitiesResponse = {
+    workspace_id: number;
+    providers: ProviderReportingCapability[];
+};
+
+export type ProviderReportingConnection = {
+    connection_id: string;
+    provider_connection_id: string;
+    workspace_id: number;
+    provider_id: string;
+    provider_account_id?: string | null;
+    acquisition_method: string;
+    authentication_method: string;
+    authorized_scopes: string[];
+    status: string;
+    health: string;
+    capability_snapshot: Record<string, any>;
+    created_at: string;
+    updated_at: string;
+    last_successful_sync?: string | null;
+    last_sync?: {
+        status?: string;
+        report_id?: string;
+        artifact_id?: string | null;
+        package_id?: string | null;
+        evidence_count?: number;
+    } | null;
+};
+
+export type ProviderReportingConnectionsResponse = {
+    workspace_id: number;
+    connections: ProviderReportingConnection[];
+};
+
+export type CreateProviderReportingConnectionRequest = {
+    provider_connection_id: string;
+    acquisition_method: string;
+    authentication_method: string;
+    provider_account_id?: string | null;
+    credential_reference?: string | null;
+    authorized_scopes?: string[];
+};
+
+export type ProviderReportingReportsResponse = {
+    workspace_id: number;
+    connection_id: string;
+    reports: ProviderReportingReport[];
+};
+
+export type SynchronizeProviderReportRequest = {
+    report_id: string;
+    period_start?: string | null;
+    period_end?: string | null;
+    parameters?: Record<string, any>;
+};
+
+export type SynchronizeProviderReportResponse = {
+    success: boolean;
+    connection_id: string;
+    provider_connection_id: string;
+    provider: string;
+    report_id: string;
+    status: string;
+    session_id?: string | null;
+    artifact_id?: string | null;
+    package_id?: string | null;
+    evidence_count: number;
+    source_artifact_hashes: string[];
+    synchronization_result?: any;
+};
+
+export async function getProviderReportingCapabilities(
+    workspaceId: number,
+): Promise<ProviderReportingCapabilitiesResponse> {
+    return apiFetch<ProviderReportingCapabilitiesResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/capabilities`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function getProviderReportingConnections(
+    workspaceId: number,
+): Promise<ProviderReportingConnectionsResponse> {
+    return apiFetch<ProviderReportingConnectionsResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function createProviderReportingConnection(
+    workspaceId: number,
+    payload: CreateProviderReportingConnectionRequest,
+): Promise<ProviderReportingConnection> {
+    return apiFetch<ProviderReportingConnection>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function getProviderReportingConnection(
+    workspaceId: number,
+    reportingConnectionId: string,
+): Promise<ProviderReportingConnection> {
+    return apiFetch<ProviderReportingConnection>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function getProviderReportingReports(
+    workspaceId: number,
+    reportingConnectionId: string,
+): Promise<ProviderReportingReportsResponse> {
+    return apiFetch<ProviderReportingReportsResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}/reports`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function synchronizeProviderReport(
+    workspaceId: number,
+    reportingConnectionId: string,
+    payload: SynchronizeProviderReportRequest,
+): Promise<SynchronizeProviderReportResponse> {
+    return apiFetch<SynchronizeProviderReportResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}/synchronize`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function downloadProviderReportingBridge(
+    workspaceId: number,
+    reportingConnectionId: string,
+): Promise<void> {
+    await apiDownload(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}/bridge/download`,
+        "TTLProviderReportingBridge.mq4",
+    );
+}
+
+/* ===========================================================
    DESKTOP TRADING ENGINE
 =========================================================== */
 
@@ -3886,6 +5173,31 @@ export interface DesktopConnectionCreateResponse {
     status: string;
     synchronization_profile: string;
     created_at: string;
+
+    bridge_required?: boolean;
+
+    bridge_pairing_state?:
+        | "not_applicable"
+        | "pending"
+        | "paired"
+        | "expired"
+        | "revoked";
+
+    bridge_name?: string | null;
+    bridge_version?: string | null;
+    bridge_download_url?: string | null;
+    bridge_pairing_token?: string | null;
+}
+
+export interface TestPairedDesktopConnectionResponse {
+    provider: string;
+    verified: boolean;
+    checks: Array<Record<string, unknown>>;
+    error?: string | null;
+    snapshot?: Record<string, unknown> | null;
+
+    connection_id: string;
+    bridge_pairing_state: string;
 }
 
 export const GATEWAY_EVIDENCE_TYPES = [
@@ -3992,6 +5304,110 @@ export interface GatewayConnectionCreateResponse {
     connection_name: string;
     status: string;
     synchronization_profile: string;
+    created_at: string;
+}
+
+// ============================================================
+// FINANCIAL INFRASTRUCTURE ENGINE
+// ============================================================
+
+export type FinancialEvidenceType =
+    | "cash_balance"
+    | "cash_transfer"
+    | "settlement_instruction"
+    | "settlement_confirmation"
+    | "custody_holding"
+    | "funding_event"
+    | "corporate_action"
+    | "bank_statement"
+    | "letter_of_credit"
+    | "bank_guarantee"
+    | "collateral"
+    | "margin"
+    | "payment";
+
+export interface FinancialConnectionTestRequest {
+    provider: string;
+    connection_name: string;
+    environment: "live" | "demo";
+    synchronization_profile: string;
+    evidence_categories: string[];
+    credentials: Record<string, any>;
+}
+
+export interface FinancialConnectionResponse {
+    success: boolean;
+    message: string;
+
+    connection?: {
+        workspace_id?: number;
+        provider: string;
+        connection_name: string;
+        environment: string;
+        synchronization_profile: string;
+        connection_status: string;
+    };
+
+    discovery?: {
+        provider?: string;
+        provider_registered?: boolean;
+        provider_version?: string | null;
+
+        connected?: boolean;
+        authenticated?: boolean;
+        healthy?: boolean;
+
+        account_ids?: string[];
+        account_count?: number;
+
+        evidence_categories?: string[];
+        evidence_counts?: Record<string, number>;
+
+        synchronization_id?: string | null;
+
+        metadata?: Record<string, any>;
+    };
+
+    synchronization?: {
+        successful?: boolean;
+        synchronization_id?: string | null;
+        evidence_count?: number;
+        evidence_counts?: Record<string, number>;
+        validation_errors?: string[];
+        translation_errors?: string[];
+        warnings?: string[];
+    };
+
+    runtime?: {
+        state?: string;
+        health?: string;
+        adapter?: string;
+        connector?: string;
+    };
+}
+
+export type FinancialConnectionTestResponse =
+    FinancialConnectionResponse;
+
+export interface FinancialConnectionCreateRequest {
+    provider: string;
+    connection_name: string;
+    environment: "live" | "demo";
+    synchronization_profile: string;
+    evidence_categories: string[];
+    credentials: Record<string, any>;
+}
+
+export interface FinancialConnectionCreateResponse {
+    id: string;
+    provider: string;
+    connection_name: string;
+    engine?: string;
+    environment?: string;
+    status: string;
+    health?: string;
+    verified?: boolean;
+    synchronization_profile?: string;
     created_at: string;
 }
 
@@ -5388,9 +6804,23 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
 
   const requestPromise = (async () => {
+    const requestMethod = options?.method ?? "GET";
+
+    if (process.env.NODE_ENV === "development") {
+      console.log(
+        "API REQUEST:",
+        {
+          method: requestMethod,
+          url: `${baseUrl}${finalPath}`,
+          path,
+          finalPath,
+        },
+      );
+    }
 
     const res = await fetch(`${baseUrl}${finalPath}`, {
       ...options,
+      method: requestMethod,
       headers,
     });
 
@@ -6651,6 +8081,59 @@ function normalizeVerifyPayload(
   return row as VerifyClaimResult;
 }
 
+export interface InstitutionalAccountSource {
+  binding_id: string;
+  workspace_account_id: string;
+  source_type: string;
+  source_id: string;
+  provider_connection_id?: string | null;
+  psc_id?: string | null;
+  state: string;
+  first_observed_at: string;
+  last_observed_at: string;
+}
+
+export interface InstitutionalAccount {
+  workspace_account_id: string;
+  workspace_id: number;
+  account_key: string;
+  provider_id: string;
+  provider_name: string;
+  platform?: string | null;
+  environment: string;
+  provider_account_id: string;
+  account_name?: string | null;
+  account_type?: string | null;
+  currency?: string | null;
+  identity_state: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  source_count?: number;
+}
+
+export interface InstitutionalAccountsResponse {
+  workspace_id: number;
+  accounts: InstitutionalAccount[];
+  count: number;
+  source_of_truth: string;
+}
+
+export interface InstitutionalAccountReconciliationResponse
+  extends InstitutionalAccountsResponse {
+  reconciliation: {
+    connections_scanned: number;
+    accounts_observed_now: number;
+    accounts_registered: number;
+    existing_accounts_retained: number;
+    source_of_truth: string;
+    evidence_registry_role: string;
+  };
+}
+
+
 export const api = {
     register: async (payload: RegisterPayload): Promise<AuthResponse> => {
     clearStoredAccessToken();
@@ -6769,6 +8252,35 @@ export const api = {
   },
 
     /* ===========================================================
+     INSTITUTIONAL ACCOUNT TOPOLOGY
+     =========================================================== */
+
+  getInstitutionalAccounts: async (
+    workspaceId: number
+  ): Promise<InstitutionalAccountsResponse> => {
+    return apiFetch<InstitutionalAccountsResponse>(
+      `/workspaces/${workspaceId}/institutional-accounts`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
+  },
+
+  reconcileInstitutionalAccounts: async (
+    workspaceId: number
+  ): Promise<InstitutionalAccountReconciliationResponse> => {
+    return apiFetch<InstitutionalAccountReconciliationResponse>(
+      `/workspaces/${workspaceId}/institutional-accounts/reconcile`,
+      {
+        method: "POST",
+        cache: "no-store",
+      }
+    );
+  },
+
+
+    /* ===========================================================
      V2 EVIDENCE REGISTRY
      =========================================================== */
 
@@ -6792,8 +8304,13 @@ export const api = {
   ): Promise<V2EvidenceRegistryPage> => {
     const params = new URLSearchParams();
 
+    const boundedPageSize = Math.min(
+      Math.max(pageSize, 1),
+      50,
+    );
+
     params.set("page", String(page));
-    params.set("page_size", String(pageSize));
+    params.set("page_size", String(boundedPageSize));
 
     if (evidenceType) {
       params.set(
@@ -6811,6 +8328,9 @@ export const api = {
 
     return apiFetch<V2EvidenceRegistryPage>(
       `/workspaces/${workspaceId}/evidence-registry/v2?${params.toString()}`,
+      {
+        cache: "no-store",
+      },
     );
   },
 
@@ -6890,11 +8410,85 @@ export const api = {
     );
   },
 
+  getUcsV2ClaimLibrary: async (
+    workspaceId: number,
+    filters: UCSClaimLibraryFilters = {},
+  ): Promise<UCSClaimLibraryResponse> => {
+    const params = new URLSearchParams();
+
+    if (filters.search?.trim()) {
+      params.set("q", filters.search.trim());
+    }
+
+    if (filters.lifecycle && filters.lifecycle !== "ALL") {
+      params.set("lifecycle", filters.lifecycle);
+    }
+
+    if (filters.claimType && filters.claimType !== "ALL") {
+      params.set("claim_type", filters.claimType);
+    }
+
+    if (filters.visibility && filters.visibility !== "ALL") {
+      params.set("visibility", filters.visibility);
+    }
+
+    if (
+      filters.pillar !== undefined &&
+      filters.pillar !== "ALL"
+    ) {
+      params.set(
+        "pillar_number",
+        String(filters.pillar),
+      );
+    }
+
+    if (
+      filters.materialization &&
+      filters.materialization !== "ALL"
+    ) {
+      params.set(
+        "materialization",
+        filters.materialization,
+      );
+    }
+
+    params.set(
+      "sort",
+      filters.sort ?? "NEWEST",
+    );
+
+    params.set(
+      "page_size",
+      String(filters.pageSize ?? 50),
+    );
+
+    if (filters.cursor) {
+      params.set(
+        "cursor",
+        filters.cursor,
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimLibraryResponse>(
+      `/workspaces/${workspaceId}/claims/ucs/library${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+
   getUcsV2Claim: async (
     workspaceId: number,
     claimId: number,
     claimType?: UCSClaimType,
-    versionNumber?: number
+    versionNumber?: number,
+    includeState?: boolean,
   ): Promise<UCSClaimResponse> => {
     const params = new URLSearchParams();
 
@@ -6905,8 +8499,12 @@ export const api = {
     if (versionNumber !== undefined) {
       params.set(
         "version_number",
-        String(versionNumber)
+        String(versionNumber),
       );
+    }
+
+    if (includeState !== undefined) {
+      params.set("include_state", String(includeState));
     }
 
     const query = params.toString();
@@ -6918,7 +8516,7 @@ export const api = {
       {
         method: "GET",
         cache: "no-store",
-      }
+      },
     );
   },
 
@@ -6936,11 +8534,27 @@ export const api = {
     );
   },
 
+  updateUcsV2DraftClaim: async (
+    workspaceId: number,
+    claimId: number,
+    payload: UCSUpdateDraftClaimPayload
+  ): Promise<UCSCreateDraftClaimResponse> => {
+    return apiFetch<UCSCreateDraftClaimResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+        cache: "no-store",
+      }
+    );
+  },
+
   materializeUcsV2Claim: async (
     workspaceId: number,
     claimId: number,
     claimType: UCSClaimType,
-    versionNumber?: number
+    versionNumber?: number,
+    asynchronous = false
   ): Promise<UCSClaimMaterializationResponse> => {
     const params = new URLSearchParams({
       claim_type: claimType,
@@ -6953,12 +8567,81 @@ export const api = {
       );
     }
 
+    if (asynchronous) {
+      params.set(
+        "async_materialization",
+        "true"
+      );
+    }
+
     return apiFetch<UCSClaimMaterializationResponse>(
       `/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize?${params.toString()}`,
       {
         method: "POST",
         cache: "no-store",
       }
+    );
+  },
+
+  getUcsV2MaterializationStatus: async (
+    workspaceId: number,
+    claimId: number,
+    operationId: string,
+    versionNumber?: number
+  ): Promise<UCSClaimMaterializationResponse> => {
+    const params = new URLSearchParams();
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber)
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimMaterializationResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize/status/${encodeURIComponent(operationId)}${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
+  },
+
+  startUcsV2Lifecycle: async (
+    workspaceId: number,
+    claimId: number,
+    action: "verify" | "publish" | "lock",
+    claimType?: UCSClaimType,
+    versionNumber?: number,
+    reason?: string,
+  ): Promise<UCSClaimLifecycleProgressResponse> => {
+    const params = new URLSearchParams();
+    if (claimType) params.set("claim_type", claimType);
+    if (versionNumber !== undefined) params.set("version_number", String(versionNumber));
+    if (reason) params.set("reason", reason);
+    const query = params.toString();
+    return apiFetch<UCSClaimLifecycleProgressResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/lifecycle/start/${action}${query ? `?${query}` : ""}`,
+      { method: "POST", cache: "no-store" },
+    );
+  },
+
+  getUcsV2LifecycleStatus: async (
+    workspaceId: number,
+    claimId: number,
+    operationId: string,
+    versionNumber?: number,
+  ): Promise<UCSClaimLifecycleProgressResponse> => {
+    const params = new URLSearchParams();
+    if (versionNumber !== undefined) params.set("version_number", String(versionNumber));
+    const query = params.toString();
+    return apiFetch<UCSClaimLifecycleProgressResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/lifecycle/status/${encodeURIComponent(operationId)}${query ? `?${query}` : ""}`,
+      { method: "GET", cache: "no-store" },
     );
   },
 
@@ -7120,45 +8803,118 @@ export const api = {
   },
 
   async getClaimTemplate(
-    templateId: number
+    templateId: number,
+    workspaceId: number
   ): Promise<ClaimTemplate> {
-    return apiFetch(
-      `/claim-templates/${templateId}`
+    const normalizedWorkspaceId = Number(workspaceId);
+
+    if (
+      !Number.isInteger(templateId) ||
+      templateId < 1 ||
+      !Number.isInteger(normalizedWorkspaceId) ||
+      normalizedWorkspaceId < 1
+    ) {
+      throw new Error(
+        "Valid template_id and workspace_id are required to load a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(normalizedWorkspaceId),
+    });
+
+    return apiFetch<ClaimTemplate>(
+      `/claim-templates/${templateId}?${params.toString()}`,
+      {
+        cache: "no-store",
+      }
     );
   },
 
   async createClaimTemplate(
-    payload: any
+    payload: ClaimTemplateCreatePayload
   ): Promise<ClaimTemplate> {
-    return apiFetch(
-      `/claim-templates`,
+    const workspaceId = Number(payload.workspace_id);
+
+    if (!Number.isInteger(workspaceId) || workspaceId < 1) {
+      throw new Error(
+        "A valid workspace_id is required to create a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(workspaceId),
+    });
+
+    return apiFetch<ClaimTemplate>(
+      `/claim-templates?${params.toString()}`,
       {
         method: "POST",
+        cache: "no-store",
         body: JSON.stringify(payload),
       }
     );
   },
 
+
   async updateClaimTemplate(
     templateId: number,
-    payload: any
+    payload: ClaimTemplateUpdatePayload,
+    workspaceId: number
   ): Promise<ClaimTemplate> {
-    return apiFetch(
-      `/claim-templates/${templateId}`,
+    const normalizedWorkspaceId = Number(workspaceId);
+
+    if (
+      !Number.isInteger(templateId) ||
+      templateId < 1 ||
+      !Number.isInteger(normalizedWorkspaceId) ||
+      normalizedWorkspaceId < 1
+    ) {
+      throw new Error(
+        "Valid template_id and workspace_id are required to update a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(normalizedWorkspaceId),
+    });
+
+    return apiFetch<ClaimTemplate>(
+      `/claim-templates/${templateId}?${params.toString()}`,
       {
         method: "PUT",
+        cache: "no-store",
         body: JSON.stringify(payload),
       }
     );
   },
 
   async deleteClaimTemplate(
-    templateId: number
+    templateId: number,
+    workspaceId: number
   ): Promise<void> {
-    return apiFetch(
-      `/claim-templates/${templateId}`,
+    const normalizedWorkspaceId = Number(workspaceId);
+
+    if (
+      !Number.isInteger(templateId) ||
+      templateId < 1 ||
+      !Number.isInteger(normalizedWorkspaceId) ||
+      normalizedWorkspaceId < 1
+    ) {
+      throw new Error(
+        "Valid template_id and workspace_id are required to delete a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(normalizedWorkspaceId),
+    });
+
+    return apiFetch<void>(
+      `/claim-templates/${templateId}?${params.toString()}`,
       {
         method: "DELETE",
+        cache: "no-store",
       }
     );
   },
@@ -7442,6 +9198,469 @@ export const api = {
       }
     );
     return ensureWorkspaceInvite(row);
+  },
+
+  // =========================================================
+  // Administration V2 — IEAN
+  // =========================================================
+
+  listIEANParticipants: async (
+    workspaceId: number,
+    includeDisabled = false
+  ): Promise<IEANParticipant[]> => {
+    const query = includeDisabled
+      ? "?include_disabled=true"
+      : "";
+
+    const row = await apiFetch<{
+      participants?: IEANParticipant[];
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants${query}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    return Array.isArray(row?.participants)
+      ? row.participants
+      : [];
+  },
+
+  createIEANParticipant: async (
+    workspaceId: number,
+    payload: IEANParticipantCreatePayload
+  ): Promise<IEANParticipant> => {
+    const row = await apiFetch<IEANParticipant>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants`
+      ),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return row;
+  },
+
+  updateIEANParticipantStatus: async (
+    workspaceId: number,
+    participantId: string,
+    payload: IEANParticipantStatusPayload
+  ): Promise<IEANParticipant> => {
+    const row = await apiFetch<IEANParticipant>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants/${encodeURIComponent(
+          participantId
+        )}/status`
+      ),
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return row;
+  },
+
+  updateIEANParticipantAssurance: async (
+    workspaceId: number,
+    participantId: string,
+    payload: IEANParticipantAssurancePayload
+  ): Promise<IEANParticipant> => {
+    const row = await apiFetch<IEANParticipant>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants/${encodeURIComponent(
+          participantId
+        )}/assurance`
+      ),
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return row;
+  },
+
+  getIEANParticipant: async (
+    workspaceId: number,
+    participantId: string
+  ): Promise<IEANParticipant> => {
+    const participants = await api.listIEANParticipants(workspaceId);
+
+    const participant = participants.find(
+      (item) => item.participant_id === participantId
+    );
+
+    if (!participant) {
+      throw new Error(
+        `IEAN participant ${participantId} was not found in workspace ${workspaceId}.`
+      );
+    }
+
+    return participant;
+  },
+
+  listIEANRequests: async (
+    workspaceId: number,
+    params?: {
+      status?: IEANRequestStatus | string;
+    }
+  ): Promise<IEANEvidenceRequest[]> => {
+    const query = new URLSearchParams();
+
+    if (params?.status) {
+      query.set("status", params.status);
+    }
+
+    const suffix = query.toString()
+      ? `?${query.toString()}`
+      : "";
+
+    const row = await apiFetch<{
+      requests?: IEANEvidenceRequest[];
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests${suffix}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    return Array.isArray(row?.requests)
+      ? row.requests
+      : [];
+  },
+
+  createIEANRequest: async (
+    workspaceId: number,
+    payload: IEANRequestCreatePayload
+  ): Promise<IEANEvidenceRequest> => {
+    return apiFetch<IEANEvidenceRequest>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests`
+      ),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  getIEANRequest: async (
+    workspaceId: number,
+    requestId: string
+  ): Promise<IEANRequestDetail> => {
+    const row = await apiFetch<IEANRequestDetail>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests/${encodeURIComponent(
+          requestId
+        )}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    if (!row || !row.request) {
+      throw new Error(
+        "IEAN request detail response is missing the request envelope."
+      );
+    }
+
+    return {
+      request: row.request,
+      submissions: Array.isArray(row.submissions)
+        ? row.submissions
+        : [],
+    };
+  },
+
+  issueIEANInvitation: async (
+    workspaceId: number,
+    requestId: string,
+    payload: IEANInvitationCreatePayload = {}
+  ): Promise<IEANInvitation> => {
+    const result = await apiFetch<IEANInvitation>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests/${encodeURIComponent(
+          requestId
+        )}/invite`
+      ),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          send_email: payload.send_email ?? true,
+        }),
+      }
+    );
+
+    /*
+    * IEAN invitation URLs are token-scoped portal URLs.
+    *
+    * During local development the backend may still return the
+    * production canonical origin. When the current frontend is running
+    * on localhost, rewrite only the origin while preserving the exact
+    * server-issued path/token.
+    *
+    * Production URLs remain unchanged.
+    */
+    if (result.invitation_url && typeof window !== "undefined") {
+      try {
+        const issuedUrl = new URL(result.invitation_url);
+        const currentOrigin = window.location.origin.replace(/\/$/, "");
+
+        const approvedOrigins = new Set([
+          "http://localhost:3001",
+          "http://127.0.0.1:3001",
+          "https://tradingtruthlayer.com",
+          "https://www.tradingtruthlayer.com",
+        ]);
+
+        if (
+          approvedOrigins.has(currentOrigin) &&
+          issuedUrl.pathname.startsWith("/external/iean/")
+        ) {
+          result.invitation_url =
+            `${currentOrigin}${issuedUrl.pathname}` +
+            `${issuedUrl.search}${issuedUrl.hash}`;
+        }
+      } catch {
+        /*
+        * Preserve the server-issued URL when it cannot be parsed.
+        */
+      }
+    }
+
+    return result;
+  },
+
+  revokeIEANRequest: async (
+    workspaceId: number,
+    requestId: string
+  ): Promise<IEANRequestRevocationResponse> => {
+    return apiFetch<IEANRequestRevocationResponse>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests/${encodeURIComponent(
+          requestId
+        )}/revoke`
+      ),
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  listIEANSubmissions: async (
+    workspaceId: number,
+    requestId?: string
+  ): Promise<IEANSubmission[]> => {
+    const query = requestId
+      ? `?request_id=${encodeURIComponent(requestId)}`
+      : "";
+
+    const row = await apiFetch<{
+      submissions?: IEANSubmission[];
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/submissions${query}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    return Array.isArray(row?.submissions)
+      ? row.submissions.map((submission) => ({
+          ...submission,
+
+          // Canonical field.
+          content_hash:
+            submission.content_hash ??
+            submission.raw_payload_hash ??
+            null,
+
+          // Explicit IEAN assurance state.
+          assurance_state:
+            submission.assurance_state ??
+            null,
+
+          // Preserve compatibility with older payloads.
+          raw_payload_hash:
+            submission.raw_payload_hash ??
+            submission.content_hash ??
+            null,
+        }))
+      : [];
+  },
+
+  getIEANSubmission: async (
+    workspaceId: number,
+    submissionId: string,
+  ): Promise<IEANSubmission> => {
+    const normalizedSubmissionId = String(submissionId).trim();
+
+    if (!normalizedSubmissionId) {
+      throw new Error("IEAN submission ID is required.");
+    }
+
+    const submissions = await api.listIEANSubmissions(workspaceId);
+
+    const submission = submissions.find(
+      (item) => item.submission_id === normalizedSubmissionId,
+    );
+
+    if (!submission) {
+      throw new Error(
+        `IEAN submission ${normalizedSubmissionId} was not found in workspace ${workspaceId}.`,
+      );
+    }
+
+    return submission;
+  },
+
+  reviewIEANSubmission: async (
+    workspaceId: number,
+    submissionId: string,
+    payload: IEANSubmissionReviewPayload
+  ): Promise<{
+    submission_id: string;
+    review_recorded: boolean;
+    decision: string;
+  }> => {
+    return apiFetch<{
+      submission_id: string;
+      review_recorded: boolean;
+      decision: string;
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/submissions/${encodeURIComponent(
+          submissionId
+        )}/review`
+      ),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  // =========================================================
+  // External IEAN participant portal
+  // =========================================================
+
+  getExternalIEANInvitation: async (
+    token: string
+  ): Promise<IEANExternalInvitationContext> => {
+    const normalizedToken = String(token).trim();
+
+    if (!normalizedToken) {
+      throw new Error("IEAN invitation token is required.");
+    }
+
+    const row = await apiFetch<
+      IEANExternalInvitationContext & {
+        scope?: Record<string, unknown>;
+        request_status?: IEANRequestStatus | string;
+      }
+    >(
+      `/external/iean/${encodeURIComponent(normalizedToken)}`,
+      {
+        cache: "no-store",
+      }
+    );
+
+    return {
+      ...row,
+      scope_metadata:
+        row.scope_metadata ??
+        row.scope ??
+        {},
+      request_status:
+        row.request_status ??
+        undefined,
+    };
+  },
+
+  acceptExternalIEANInvitation: async (
+    token: string
+  ): Promise<IEANExternalAcceptResponse> => {
+    const normalizedToken = String(token).trim();
+
+    if (!normalizedToken) {
+      throw new Error("IEAN invitation token is required.");
+    }
+
+    return apiFetch<IEANExternalAcceptResponse>(
+      `/external/iean/${encodeURIComponent(normalizedToken)}/accept`,
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  startExternalIEANSubmission: async (
+    requestId: string,
+    sessionToken: string
+  ): Promise<IEANExternalSubmissionStartResponse> => {
+    if (!requestId.trim()) {
+      throw new Error("IEAN request ID is required.");
+    }
+
+    if (!sessionToken.trim()) {
+      throw new Error("IEAN session token is required.");
+    }
+
+    return apiFetch<IEANExternalSubmissionStartResponse>(
+      `/external/iean/sessions/${encodeURIComponent(
+        requestId
+      )}/submissions`,
+      {
+        method: "POST",
+        headers: {
+          "X-IEAN-Session-Token": sessionToken,
+        },
+      }
+    );
+  },
+
+  finalizeExternalIEANSubmission: async (
+    requestId: string,
+    submissionId: string,
+    sessionToken: string,
+    payload: Record<string, unknown>
+  ): Promise<IEANExternalSubmissionFinalizeResponse> => {
+    if (!requestId.trim()) {
+      throw new Error("IEAN request ID is required.");
+    }
+
+    if (!submissionId.trim()) {
+      throw new Error("IEAN submission ID is required.");
+    }
+
+    if (!sessionToken.trim()) {
+      throw new Error("IEAN session token is required.");
+    }
+
+    return apiFetch<IEANExternalSubmissionFinalizeResponse>(
+      `/external/iean/sessions/${encodeURIComponent(
+        requestId
+      )}/submissions/${encodeURIComponent(submissionId)}/finalize`,
+      {
+        method: "POST",
+        headers: {
+          "X-IEAN-Session-Token": sessionToken,
+        },
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   acceptWorkspaceInvite: async (
@@ -8068,6 +10287,57 @@ export const api = {
     return apiFetch<AuditEvent[]>(
       withDevUser(`/workspaces/${workspaceId}/audit-events?limit=${limit}`),
       { cache: "no-store" }
+    );
+  },
+
+  getUcsV2AuditEventsForWorkspace: async (
+    workspaceId: number,
+    options?: {
+      claimId?: number;
+      versionNumber?: number;
+      eventCategory?: string;
+      eventType?: string;
+      limit?: number;
+      beforeId?: number;
+    }
+  ): Promise<V2AuditEvent[]> => {
+    const params = new URLSearchParams();
+
+    if (options?.claimId !== undefined) {
+      params.set("claim_id", String(options.claimId));
+    }
+
+    if (options?.versionNumber !== undefined) {
+      params.set("version_number", String(options.versionNumber));
+    }
+
+    if (options?.eventCategory) {
+      params.set("event_category", options.eventCategory);
+    }
+
+    if (options?.eventType) {
+      params.set("event_type", options.eventType);
+    }
+
+    if (options?.limit !== undefined) {
+      params.set("limit", String(options.limit));
+    }
+
+    if (options?.beforeId !== undefined) {
+      params.set("before_id", String(options.beforeId));
+    }
+
+    const query = params.toString();
+
+    return apiFetch<V2AuditEvent[]>(
+      withDevUser(
+        `/workspaces/${workspaceId}/ucs/audit-events${
+          query ? `?${query}` : ""
+        }`
+      ),
+      {
+        cache: "no-store",
+      }
     );
   },
 

@@ -8,6 +8,7 @@ export type ClaimOutputSource =
   | "TVS"
   | "TRUST_INTELLIGENCE"
   | "INVESTIGATION"
+  | "CLAIM_OPERATIONS"
   | "UNAVAILABLE";
 
 export type ResolvedClaimOutput = {
@@ -134,7 +135,7 @@ function readFindingsValueInternal(
     if (value !== undefined && value !== null) {
       return {
         value,
-        source: "INVESTIGATION",
+        source: "CLAIM_OPERATIONS",
       };
     }
   }

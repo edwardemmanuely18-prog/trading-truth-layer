@@ -23,7 +23,9 @@ The synchronizer performs orchestration only.
 Business logic remains inside the synchronization stages.
 """
 
+import logging
 import time
+import traceback
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -55,6 +57,9 @@ from app.services.universal_evidence_adapter.synchronization.publisher import (
     EvidencePublisher,
     PublishResult,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -93,6 +98,8 @@ class SynchronizationError:
     stage: str
 
     error: str
+
+    traceback: str | None = None
 
     timestamp: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -194,6 +201,7 @@ class SynchronizationResult:
         evidence: RawEvidence | None,
         stage: str,
         error: Exception,
+        traceback_text: str | None = None,
     ) -> None:
 
         self.errors.append(
@@ -212,6 +220,7 @@ class SynchronizationResult:
                 ),
                 stage=stage,
                 error=str(error),
+                traceback=traceback_text,
             )
         )
 
@@ -742,21 +751,11 @@ class EvidenceSynchronizer:
         Synchronize a single RawEvidence object through the
         complete Universal Evidence Adapter pipeline.
 
-        The pipeline consists of:
-
-            Validate
-                ↓
-            Buffer
-                ↓
-            Deduplicate
-                ↓
-            Registry
-                ↓
-            Provenance
-                ↓
-            Canonicalization
-                ↓
-            Publication
+        Debug behavior:
+        - records the exact failing stage;
+        - emits the full Python traceback to the backend logger;
+        - preserves the traceback on SynchronizationError;
+        - treats durable persistence as an explicit pipeline stage.
         """
 
         dependency_issues = self.validate_dependencies()
@@ -782,21 +781,13 @@ class EvidenceSynchronizer:
         )
 
         context = self._new_context(evidence)
+        current_stage = "Initialization"
 
         try:
+            current_stage = "Validate transport"
+            self._validate_raw_evidence(context.raw)
 
-            # ----------------------------------------------------------
-            # Validate transport
-            # ----------------------------------------------------------
-
-            self._validate_raw_evidence(
-                context.raw
-            )
-
-            # ----------------------------------------------------------
-            # Buffer
-            # ----------------------------------------------------------
-
+            current_stage = "Buffer"
             self._buffer_evidence(
                 context,
                 metrics,
@@ -806,15 +797,11 @@ class EvidenceSynchronizer:
                 context.buffer_entry
             )
 
-            # ----------------------------------------------------------
-            # Duplicate Detection
-            # ----------------------------------------------------------
-
+            current_stage = "Duplicate Detection"
             if self._is_duplicate(
                 context,
                 metrics,
             ):
-
                 metrics.processed += 1
 
                 self._finish_metrics(
@@ -823,17 +810,12 @@ class EvidenceSynchronizer:
                 )
 
                 result.status = (
-                    self._determine_status(
-                        metrics
-                    )
+                    self._determine_status(metrics)
                 )
 
                 return result
 
-            # ----------------------------------------------------------
-            # Registry
-            # ----------------------------------------------------------
-
+            current_stage = "Registry"
             self._register(
                 context,
                 metrics,
@@ -843,39 +825,23 @@ class EvidenceSynchronizer:
                 context.registry_record
             )
 
-            # ----------------------------------------------------------
-            # Provenance
-            # ----------------------------------------------------------
-
-            self._build_provenance(
-                context
-            )
+            current_stage = "Provenance"
+            self._build_provenance(context)
 
             result.provenance_records.append(
                 context.provenance
             )
 
-            # ----------------------------------------------------------
-            # Canonicalization
-            # ----------------------------------------------------------
-
+            current_stage = "Canonicalization"
             self._canonicalize(
                 context,
                 metrics,
             )
 
-            # ----------------------------------------------------------
-            # Canonical semantic validation
-            # ----------------------------------------------------------
+            current_stage = "Canonical Semantic Validation"
+            self._validate_canonical(context)
 
-            self._validate_canonical(
-                context,
-            )
-
-            # ----------------------------------------------------------
-            # Publication
-            # ----------------------------------------------------------
-
+            current_stage = "Publication"
             self._publish(
                 context,
                 result,
@@ -885,33 +851,70 @@ class EvidenceSynchronizer:
             metrics.processed += 1
 
         except Exception as exc:
+            traceback_text = traceback.format_exc()
+
+            logger.exception(
+                "UEA synchronization failed | stage=%s | "
+                "sync_id=%s | evidence_type=%s | evidence_hash=%s | "
+                "provider=%s | account=%s",
+                current_stage,
+                result.synchronization_id,
+                getattr(evidence.evidence_type, "value", evidence.evidence_type),
+                evidence.evidence_hash,
+                evidence.provider_name,
+                evidence.broker_account_id,
+            )
 
             result.add_error(
                 evidence=evidence,
-                stage="Synchronization",
+                stage=current_stage,
                 error=exc,
+                traceback_text=traceback_text,
             )
 
         finally:
-
             self._finish_metrics(
                 metrics,
                 started=started,
             )
 
             result.status = (
-                self._determine_status(
-                    metrics
-                )
+                self._determine_status(metrics)
             )
 
-        if persist:
-            if not result.has_errors and result.registry_records:
+        if persist and not result.has_errors and result.registry_records:
+            current_stage = "Persistence"
+
+            try:
                 self._persist_result(
                     evidence=evidence,
                     result=result,
                 )
+
                 self._mark_synchronized(evidence)
+
+            except Exception as exc:
+                traceback_text = traceback.format_exc()
+
+                logger.exception(
+                    "UEA synchronization persistence failed | stage=Persistence | "
+                    "sync_id=%s | evidence_type=%s | evidence_hash=%s | "
+                    "provider=%s | account=%s",
+                    result.synchronization_id,
+                    getattr(evidence.evidence_type, "value", evidence.evidence_type),
+                    evidence.evidence_hash,
+                    evidence.provider_name,
+                    evidence.broker_account_id,
+                )
+
+                result.add_error(
+                    evidence=evidence,
+                    stage="Persistence",
+                    error=exc,
+                    traceback_text=traceback_text,
+                )
+
+                result.status = SynchronizationStatus.FAILED
 
         return result
 
@@ -1022,9 +1025,16 @@ class EvidenceSynchronizer:
                 item_result.errors
             )
 
-        self._persist_batch_results(
-            item_results
-        )
+        try:
+            self._persist_batch_results(
+                item_results
+            )
+        except Exception:
+            logger.exception(
+                "UEA batch persistence failed | sync_id=%s",
+                synchronization_id,
+            )
+            raise
 
         # Mark fingerprints only after the durable batch transaction has
         # completed successfully. Duplicate items have no registry records

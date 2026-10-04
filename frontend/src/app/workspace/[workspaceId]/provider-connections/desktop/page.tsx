@@ -7,10 +7,17 @@ import Navbar from "../../../../../components/Navbar";
 
 import {
     getEvidenceAcquisitionOverview,
+    getProviderConnections,
+    synchronizeProviderConnection,
+    verifyProviderConnection,
+    downloadDesktopBridge,
     type EvidenceAcquisitionOverview,
+    type ProviderConnectionRecord,
 } from "../../../../../lib/api";
 
 export default function DesktopTradingEnginePage() {
+
+    const router = useRouter();
 
     const workspaceId = 1;
 
@@ -23,6 +30,18 @@ export default function DesktopTradingEnginePage() {
     const [error, setError] =
         useState<string | null>(null);
 
+    const [connections, setConnections] =
+        useState<ProviderConnectionRecord[]>([]);
+
+    const [downloadingBridgeConnectionId, setDownloadingBridgeConnectionId] =
+        useState<string | null>(null);
+
+    const [verifyingConnectionId, setVerifyingConnectionId] =
+        useState<string | null>(null);
+
+    const [synchronizingConnectionId, setSynchronizingConnectionId] =
+        useState<string | null>(null);
+
     useEffect(() => {
 
         let mounted = true;
@@ -33,14 +52,28 @@ export default function DesktopTradingEnginePage() {
 
                 setLoading(true);
 
-                const data =
-                    await getEvidenceAcquisitionOverview(
-                        workspaceId,
-                    );
+                const [data, providerConnections] =
+                    await Promise.all([
+                        getEvidenceAcquisitionOverview(
+                            workspaceId,
+                        ),
+                        getProviderConnections(
+                            workspaceId,
+                        ),
+                    ]);
 
                 if (mounted) {
 
                     setOverview(data);
+
+                    setConnections(
+                        providerConnections.filter(
+                            (connection) =>
+                                connection.engine ===
+                                    "desktop_trading_engine" ||
+                                connection.engine === "desktop",
+                        ),
+                    );
 
                     setError(null);
 
@@ -183,9 +216,9 @@ export default function DesktopTradingEnginePage() {
                 <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-6 mb-10">
 
                     <EngineMetricCard
-                        title="Supported Providers"
-                        value={String(overview?.providers.total ?? 0)}
-                        subtitle="Registered providers"
+                        title="Operational Providers"
+                        value="6"
+                        subtitle="Validated connection adapters"
                     />
 
                     <EngineMetricCard
@@ -370,7 +403,7 @@ export default function DesktopTradingEnginePage() {
                 </div>
 
                 {/* ====================================================== */}
-                {/* Supported Desktop Providers */}
+                {/* Operational Desktop Providers */}
                 {/* ====================================================== */}
 
                 <div className="rounded-2xl border bg-white p-8 mb-10">
@@ -387,10 +420,10 @@ export default function DesktopTradingEnginePage() {
 
                             <p className="mt-2 max-w-4xl text-slate-500">
 
-                                Select a supported desktop trading platform to create an
-                                authenticated provider connection. Each provider is
-                                translated into the canonical Desktop Evidence Model before
-                                entering the Evidence Acquisition Runtime.
+                                Only fully validated desktop providers are available for connection
+                                creation. Each operational provider has completed the
+                                connection, acquisition and canonical evidence validation
+                                required for the current TTL release.
 
                             </p>
 
@@ -398,76 +431,48 @@ export default function DesktopTradingEnginePage() {
 
                     </div>
 
-                    <div className="mt-8 grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
+                    <div className="mt-8 grid gap-8 md:grid-cols-2 2xl:grid-cols-3">
 
                         <DesktopProviderCard
                             workspaceId={workspaceId}
                             provider="MetaTrader 5"
                             adapter="MT5 Adapter"
-                            status="SUPPORTED"
+                            status="OPERATIONAL"
                         />
 
                         <DesktopProviderCard
                             workspaceId={workspaceId}
                             provider="MetaTrader 4"
                             adapter="MT4 Adapter"
-                            status="SUPPORTED"
+                            status="OPERATIONAL"
                         />
 
                         <DesktopProviderCard
                             workspaceId={workspaceId}
                             provider="cTrader"
                             adapter="cTrader Adapter"
-                            status="SUPPORTED"
+                            status="OPERATIONAL"
                         />
 
                         <DesktopProviderCard
                             workspaceId={workspaceId}
                             provider="NinjaTrader"
                             adapter="NinjaTrader Adapter"
-                            status="SUPPORTED"
-                        />
-
-                        <DesktopProviderCard
-                            workspaceId={workspaceId}
-                            provider="TradeStation"
-                            adapter="TradeStation Adapter"
-                            status="SUPPORTED"
+                            status="OPERATIONAL"
                         />
 
                         <DesktopProviderCard
                             workspaceId={workspaceId}
                             provider="MotiveWave"
                             adapter="MotiveWave Adapter"
-                            status="SUPPORTED"
-                        />
-
-                        <DesktopProviderCard
-                            workspaceId={workspaceId}
-                            provider="MultiCharts"
-                            adapter="MultiCharts Adapter"
-                            status="SUPPORTED"
-                        />
-
-                        <DesktopProviderCard
-                            workspaceId={workspaceId}
-                            provider="Quantower"
-                            adapter="Quantower Adapter"
-                            status="SUPPORTED"
+                            status="OPERATIONAL"
                         />
 
                         <DesktopProviderCard
                             workspaceId={workspaceId}
                             provider="Sierra Chart"
                             adapter="Sierra Chart Adapter"
-                            status="SUPPORTED"
-                        />
-
-                        <DesktopProviderCard
-                            workspaceId={workspaceId}
-                            provider="Trading Technologies"
-                            adapter="Trading Technologies Adapter"
-                            status="SUPPORTED"
+                            status="OPERATIONAL"
                         />
 
                     </div>
@@ -560,7 +565,7 @@ export default function DesktopTradingEnginePage() {
 
                     <div className="mt-8 overflow-x-auto">
 
-                        <table className="min-w-full">
+                        <table className="min-w-[1250px] w-full">
 
                             <thead>
 
@@ -600,7 +605,180 @@ export default function DesktopTradingEnginePage() {
 
                             <tbody>
 
-                                <EmptyDesktopConnectionRow />
+                                {connections.length === 0 ? (
+                                    <EmptyDesktopConnectionRow />
+                                ) : (
+                                    connections.map((connection) => (
+                                        <DesktopConnectionRow
+                                            key={connection.id}
+                                            workspaceId={workspaceId}
+                                            connection={connection}
+                                            downloadingBridgeConnectionId={
+                                                downloadingBridgeConnectionId
+                                            }
+                                            verifyingConnectionId={
+                                                verifyingConnectionId
+                                            }
+                                            synchronizingConnectionId={
+                                                synchronizingConnectionId
+                                            }
+                                            onDownloadBridge={async (target) => {
+                                                try {
+                                                    setDownloadingBridgeConnectionId(
+                                                        target.id,
+                                                    );
+
+                                                    await downloadDesktopBridge(
+                                                        workspaceId,
+                                                        target.id,
+                                                    );
+                                                } catch (err) {
+                                                    console.error(err);
+
+                                                    window.alert(
+                                                        err instanceof Error
+                                                            ? err.message
+                                                            : "Unable to download the MT4 Bridge.",
+                                                    );
+                                                } finally {
+                                                    setDownloadingBridgeConnectionId(
+                                                        null,
+                                                    );
+                                                }
+                                            }}
+                                            onVerify={async (target) => {
+                                                try {
+                                                    setVerifyingConnectionId(
+                                                        target.id,
+                                                    );
+
+                                                    const result =
+                                                        await verifyProviderConnection(
+                                                            workspaceId,
+                                                            target.id,
+                                                        );
+
+                                                    const updatedConnections =
+                                                        await getProviderConnections(
+                                                            workspaceId,
+                                                        );
+
+                                                    setConnections(
+                                                        updatedConnections.filter(
+                                                            (item) =>
+                                                                item.engine ===
+                                                                    "desktop_trading_engine" ||
+                                                                item.engine ===
+                                                                    "desktop",
+                                                        ),
+                                                    );
+
+                                                    window.alert(
+                                                        result.verified
+                                                            ? `Verification successful for ${target.connection_name}.`
+                                                            : `Verification failed for ${target.connection_name}.`,
+                                                    );
+                                                } catch (err) {
+                                                    console.error(err);
+
+                                                    window.alert(
+                                                        err instanceof Error
+                                                            ? err.message
+                                                            : `Unable to verify ${target.connection_name}.`,
+                                                    );
+                                                } finally {
+                                                    setVerifyingConnectionId(
+                                                        null,
+                                                    );
+                                                }
+                                            }}
+                                            onSynchronize={async (target) => {
+                                                try {
+                                                    setSynchronizingConnectionId(
+                                                        target.id,
+                                                    );
+
+                                                    await synchronizeProviderConnection(
+                                                        workspaceId,
+                                                        target.id,
+                                                    );
+
+                                                    const updatedConnections =
+                                                        await getProviderConnections(
+                                                            workspaceId,
+                                                        );
+
+                                                    setConnections(
+                                                        updatedConnections.filter(
+                                                            (item) =>
+                                                                item.engine ===
+                                                                    "desktop_trading_engine" ||
+                                                                item.engine ===
+                                                                    "desktop",
+                                                        ),
+                                                    );
+
+                                                    const openTradingRecords =
+                                                        window.confirm(
+                                                            `Synchronization started for ${target.connection_name}.\n\nOpen Trading Records to monitor the synchronized evidence?`,
+                                                        );
+
+                                                    if (
+                                                        openTradingRecords
+                                                    ) {
+                                                        router.push(
+                                                            `/workspace/${workspaceId}/trading-records`,
+                                                        );
+                                                    }
+                                                } catch (err) {
+                                                    console.error(err);
+
+                                                    window.alert(
+                                                        err instanceof Error
+                                                            ? err.message
+                                                            : `Unable to start synchronization for ${target.connection_name}.`,
+                                                    );
+                                                } finally {
+                                                    setSynchronizingConnectionId(
+                                                        null,
+                                                    );
+                                                }
+                                            }}
+                                            onRefresh={async () => {
+                                                try {
+                                                    const [
+                                                        updatedOverview,
+                                                        updatedConnections,
+                                                    ] =
+                                                        await Promise.all([
+                                                            getEvidenceAcquisitionOverview(
+                                                                workspaceId,
+                                                            ),
+                                                            getProviderConnections(
+                                                                workspaceId,
+                                                            ),
+                                                        ]);
+
+                                                    setOverview(
+                                                        updatedOverview,
+                                                    );
+
+                                                    setConnections(
+                                                        updatedConnections.filter(
+                                                            (item) =>
+                                                                item.engine ===
+                                                                    "desktop_trading_engine" ||
+                                                                item.engine ===
+                                                                    "desktop",
+                                                        ),
+                                                    );
+                                                } catch (err) {
+                                                    console.error(err);
+                                                }
+                                            }}
+                                        />
+                                    ))
+                                )}
 
                             </tbody>
 
@@ -1046,6 +1224,251 @@ function DesktopProviderCard({
 
     );
 
+}
+
+function DesktopConnectionRow({
+    workspaceId,
+    connection,
+    downloadingBridgeConnectionId,
+    verifyingConnectionId,
+    synchronizingConnectionId,
+    onDownloadBridge,
+    onVerify,
+    onSynchronize,
+    onRefresh,
+}: {
+    workspaceId: number;
+    connection: ProviderConnectionRecord;
+    downloadingBridgeConnectionId: string | null;
+    verifyingConnectionId: string | null;
+    synchronizingConnectionId: string | null;
+    onDownloadBridge: (
+        connection: ProviderConnectionRecord,
+    ) => Promise<void>;
+    onVerify: (
+        connection: ProviderConnectionRecord,
+    ) => Promise<void>;
+    onSynchronize: (
+        connection: ProviderConnectionRecord,
+    ) => Promise<void>;
+    onRefresh: () => Promise<void>;
+}) {
+    const router = useRouter();
+
+    const providerKey = connection.provider
+        .trim()
+        .toLowerCase();
+
+    const isMT4 =
+        providerKey === "metatrader 4" ||
+        providerKey === "mt4";
+
+    const isLocalBridgeProvider =
+        providerKey === "ninjatrader" ||
+        providerKey === "sierra chart" ||
+        providerKey === "sierrachart" ||
+        providerKey === "multicharts";
+
+    const bridgeRequired =
+        Boolean(
+            (connection as ProviderConnectionRecord & { bridge_required?: boolean }).bridge_required,
+        ) || isMT4 || isLocalBridgeProvider;
+
+    const isDownloading =
+        downloadingBridgeConnectionId === connection.id;
+
+    const isVerifying =
+        verifyingConnectionId === connection.id;
+
+    const isSynchronizing =
+        synchronizingConnectionId === connection.id ||
+        connection.status === "synchronizing";
+
+    const statusLabel =
+        connection.status === "waiting_for_bridge"
+            ? "Waiting for Bridge"
+            : connection.status === "synchronizing"
+              ? "Synchronizing"
+              : connection.status === "failed"
+                ? "Failed"
+                : connection.verified
+                  ? "Verified"
+                  : connection.connected
+                    ? "Connected"
+                    : "Disconnected";
+
+    const statusClass =
+        connection.status === "waiting_for_bridge"
+            ? "bg-amber-100 text-amber-800"
+            : connection.status === "failed"
+              ? "bg-red-100 text-red-700"
+              : connection.verified
+                ? "bg-green-100 text-green-700"
+                : connection.connected
+                  ? "bg-slate-100 text-slate-700"
+                  : "bg-slate-100 text-slate-700";
+
+    return (
+        <tr className="border-b last:border-0 hover:bg-slate-50/70">
+            <td className="px-4 py-5 align-middle">
+                <div className="font-semibold text-slate-900">
+                    {connection.connection_name}
+                </div>
+
+                <div className="mt-1 text-xs text-slate-500">
+                    {connection.id}
+                </div>
+            </td>
+
+            <td className="px-4 py-5 align-middle">
+                <div className="font-medium text-slate-900">
+                    {connection.provider}
+                </div>
+            </td>
+
+            <td className="px-4 py-5 align-middle">
+                <span className="text-sm text-slate-500">
+                    Not captured
+                </span>
+            </td>
+
+            <td className="px-4 py-5 align-middle">
+                <span className="capitalize text-sm text-slate-700">
+                    {connection.environment || "Not captured"}
+                </span>
+            </td>
+
+            <td className="px-4 py-5 align-middle">
+                <span
+                    className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${statusClass}`}
+                >
+                    {statusLabel}
+                </span>
+            </td>
+
+            <td className="px-4 py-5 align-middle">
+                <span className="text-sm text-slate-500">
+                    Managed by Desktop Engine
+                </span>
+            </td>
+
+            <td className="px-4 py-5 align-middle">
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        onClick={() =>
+                            router.push(
+                                `/workspace/${workspaceId}/provider-connections/${encodeURIComponent(
+                                    connection.id,
+                                )}`,
+                            )
+                        }
+                    >
+                        View
+                    </button>
+
+                    {isMT4 ? (
+                        <button
+                            type="button"
+                            className="rounded-lg border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => onDownloadBridge(connection)}
+                            disabled={
+                                isDownloading ||
+                                isVerifying ||
+                                isSynchronizing
+                            }
+                        >
+                            {isDownloading
+                                ? "Downloading..."
+                                : "Download Bridge"}
+                        </button>
+                    ) : null}
+
+                    {isLocalBridgeProvider ? (
+                        <span
+                            className={`inline-flex items-center rounded-lg border px-3 py-2 text-xs font-semibold ${
+                                connection.verified
+                                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                    : connection.status === "waiting_for_bridge"
+                                      ? "border-amber-300 bg-amber-50 text-amber-800"
+                                      : "border-slate-300 bg-slate-50 text-slate-700"
+                            }`}
+                            title={
+                                connection.verified
+                                    ? "The existing local provider bridge was verified successfully."
+                                    : "Uses the provider's existing local TTL bridge. No bridge download is required."
+                            }
+                        >
+                            {connection.verified
+                                ? "Local Bridge Connected"
+                                : connection.status === "waiting_for_bridge"
+                                  ? "Waiting for Local Bridge"
+                                  : "Local Bridge"}
+                        </span>
+                    ) : null}
+
+                    <button
+                        type="button"
+                        className="rounded-lg border border-blue-600 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => onVerify(connection)}
+                        disabled={
+                            isVerifying ||
+                            isDownloading ||
+                            isSynchronizing
+                        }
+                        title={
+                            bridgeRequired
+                                ? "Check the existing provider local bridge and run the canonical connection verification gates."
+                                : undefined
+                        }
+                    >
+                        {isVerifying
+                            ? "Verifying..."
+                            : connection.verified
+                              ? "Re-verify"
+                              : bridgeRequired
+                              ? "Verify Bridge"
+                              : "Verify"}
+                    </button>
+
+                    <button
+                        type="button"
+                        className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => onSynchronize(connection)}
+                        disabled={
+                            isSynchronizing ||
+                            isDownloading ||
+                            isVerifying ||
+                            !connection.verified
+                        }
+                        title={
+                            !connection.verified
+                                ? "Verification is required before synchronization."
+                                : undefined
+                        }
+                    >
+                        {isSynchronizing
+                            ? "Synchronizing..."
+                            : "Synchronize"}
+                    </button>
+
+                    <button
+                        type="button"
+                        className="rounded-lg border px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={onRefresh}
+                        disabled={
+                            isDownloading ||
+                            isVerifying ||
+                            isSynchronizing
+                        }
+                    >
+                        Refresh
+                    </button>
+                </div>
+            </td>
+        </tr>
+    );
 }
 
 function EmptyDesktopConnectionRow() {

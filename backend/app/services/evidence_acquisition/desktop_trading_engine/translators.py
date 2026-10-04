@@ -1073,35 +1073,95 @@ class DesktopTranslator(BaseTranslator):
         self,
         user: dict | None,
     ) -> UserEvidence | None:
+        """
+        Translate an explicitly acquired normalized USER object.
+
+        USER is a first-class identity evidence type. This method never
+        derives a user from ACCOUNT, authentication metadata, or any other
+        evidence type. Missing source fields remain unavailable rather than
+        being fabricated.
+        """
 
         if not user:
             return None
 
-        return UserEvidence(
+        permissions = TranslationAccessor.get(
+            user,
+            "permissions",
+            [],
+        )
+        if permissions is None:
+            permissions = []
+        elif isinstance(permissions, str):
+            permissions = [permissions]
+        else:
+            try:
+                permissions = list(permissions)
+            except TypeError:
+                permissions = [str(permissions)]
 
+        authenticated = TranslationAccessor.as_bool(
+            user,
+            "authenticated",
+            None,
+        )
+
+        return UserEvidence(
             user_id=TranslationAccessor.as_string(
                 user,
                 "user_id",
             ),
-
-            login=TranslationAccessor.as_string(
-                user,
-                "user_name",
+            login=(
+                TranslationAccessor.as_string(
+                    user,
+                    "user_name",
+                )
+                or TranslationAccessor.as_string(user, "login")
             ),
-
-            display_name=TranslationAccessor.as_string(
-                user,
-                "full_name",
+            display_name=(
+                TranslationAccessor.as_string(
+                    user,
+                    "full_name",
+                )
+                or TranslationAccessor.as_string(user, "display_name")
             ),
-
+            first_name=TranslationAccessor.as_string(
+                user,
+                "first_name",
+            ),
+            last_name=TranslationAccessor.as_string(
+                user,
+                "last_name",
+            ),
             email=TranslationAccessor.as_string(
                 user,
                 "email",
             ),
-
-            locale=TranslationAccessor.as_string(
+            company=TranslationAccessor.as_string(
                 user,
-                "timezone",
+                "company",
+            ),
+            permissions=[str(item) for item in permissions if item is not None],
+            authentication_method=TranslationAccessor.as_string(
+                user,
+                "authentication_method",
+            ),
+            authenticated=(
+                authenticated
+                if authenticated is not None
+                else False
+            ),
+            login_time=TranslationAccessor.get(
+                user,
+                "login_time",
+            ),
+            last_activity=TranslationAccessor.get(
+                user,
+                "last_activity",
+            ),
+            locale=(
+                TranslationAccessor.as_string(user, "locale")
+                or TranslationAccessor.as_string(user, "timezone")
             ),
         )
 

@@ -23,10 +23,24 @@ class DASRegistryAdapter:
         *,
         scope: AnalyticsScope,
         registry_context: Any,
+        normalized_calculation_context: Any | None = None,
     ) -> AnalyticsContext:
         envelope = self._normalize_envelope(registry_context)
 
         metadata = dict(envelope.get("metadata") or {})
+        # Preserve explicit upstream quality/control contexts without deriving
+        # any new state. DAS domain processors may consume these canonical
+        # declarations for consistency/reconciliation outputs.
+        for context_key in (
+            "reconciliation_context",
+            "coverage_context",
+            "freshness_context",
+            "authority_context",
+            "independence_context",
+        ):
+            value = envelope.get(context_key)
+            if isinstance(value, Mapping):
+                metadata.setdefault(context_key, dict(value))
         snapshot_id = (
             metadata.get("registry_snapshot_id")
             or metadata.get("evidence_snapshot_id")
@@ -42,6 +56,7 @@ class DASRegistryAdapter:
             warnings=tuple(envelope.get("warnings") or ()),
             limitations=tuple(envelope.get("limitations") or ()),
             metadata=metadata,
+            normalized_calculation_context=normalized_calculation_context,
         )
 
     @staticmethod

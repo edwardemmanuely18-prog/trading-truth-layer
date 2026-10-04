@@ -265,6 +265,23 @@ class DictionaryNormalizer(
         return None
 
     @classmethod
+    def _provider_reference(
+        cls,
+        obj: Any,
+        *identifiers: str,
+    ) -> str | None:
+        """Resolve an explicit provider-native reference without synthesis."""
+        candidates = [
+            cls.as_string_from(obj, "provider_reference"),
+            cls.as_string_from(obj, "native_identifier"),
+            *[cls.as_string_from(obj, name) for name in identifiers],
+        ]
+        for candidate in candidates:
+            if candidate:
+                return candidate
+        return None
+
+    @classmethod
     def _account_currency(
         cls,
         obj: Any,
@@ -1174,6 +1191,173 @@ class AccountNormalizer(
 
 
 # ============================================================================
+# Financial
+# ============================================================================
+
+
+class BalanceNormalizer(
+    DictionaryNormalizer,
+):
+
+    @property
+    def evidence_type(
+        self,
+    ) -> str:
+        return "balances"
+
+    def build_dictionary(
+        self,
+        obj: Any,
+    ) -> Dict[str, Any]:
+        financial = self.value(obj, "financial") or {}
+        account_id = self.as_string_from(
+            obj,
+            "account_id",
+            "gateway_account_id",
+            "account",
+            "acctNumber",
+            "account_number",
+        ) or self.as_string_from(
+            financial,
+            "account_id",
+            "gateway_account_id",
+            "account",
+        )
+        currency = self._account_currency(obj) or self._account_currency(financial)
+        return {
+            "balance_id": self.as_string_from(obj, "balance_id"),
+            "account_id": account_id,
+            "currency": currency,
+            "balance": self.as_float(obj, "balance") if self.value(obj, "balance") is not None else self.as_float(financial, "balance"),
+            "equity": self.as_float(obj, "equity") if self.value(obj, "equity") is not None else self.as_float(financial, "equity"),
+            "credit": self.as_float(obj, "credit"),
+            "floating_profit": self.as_float(obj, "floating_profit"),
+            "realized_profit": self.as_float(obj, "realized_profit"),
+            "unrealized_profit": self.as_float(obj, "unrealized_profit"),
+            "cash": self.as_float(obj, "cash"),
+            "available_funds": self.as_float(obj, "available_funds"),
+            "withdrawable_funds": self.as_float(obj, "withdrawable_funds"),
+            "buying_power": self.as_float(obj, "buying_power"),
+            "reserved_funds": self.as_float(obj, "reserved_funds"),
+            "bonus": self.as_float(obj, "bonus"),
+            "account_value": self.as_float(obj, "account_value"),
+            "snapshot_time": self.value_alias(obj, "snapshot_time", "observed_at", "timestamp"),
+            "environment": self._environment(obj),
+            "provider_reference": self.as_string_from(
+                obj, "provider_reference", "native_identifier", "balance_id"
+            ) or account_id,
+            "provider_reference_type": (
+                self.as_string_from(obj, "provider_reference_type")
+                or ("balance_id" if self.as_string_from(obj, "balance_id") else "account_id" if account_id else None)
+            ),
+        }
+
+
+class MarginNormalizer(
+    DictionaryNormalizer,
+):
+
+    @property
+    def evidence_type(
+        self,
+    ) -> str:
+        return "margins"
+
+    def build_dictionary(
+        self,
+        obj: Any,
+    ) -> Dict[str, Any]:
+        financial = self.value(obj, "financial") or {}
+        account_id = self.as_string_from(
+            obj,
+            "account_id",
+            "gateway_account_id",
+            "account",
+            "acctNumber",
+            "account_number",
+        ) or self.as_string_from(financial, "account_id", "gateway_account_id", "account")
+        currency = self._account_currency(obj) or self._account_currency(financial)
+        return {
+            "margin_id": self.as_string_from(obj, "margin_id"),
+            "account_id": account_id,
+            "currency": currency,
+            "margin_used": self.as_float(obj, "margin_used") if self.value(obj, "margin_used") is not None else self.as_float(financial, "margin_used"),
+            "free_margin": self.as_float(obj, "free_margin") if self.value(obj, "free_margin") is not None else self.as_float(financial, "free_margin"),
+            "margin_level": self.as_float(obj, "margin_level") if self.value(obj, "margin_level") is not None else self.as_float(financial, "margin_level"),
+            "initial_margin": self.as_float(obj, "initial_margin"),
+            "maintenance_margin": self.as_float(obj, "maintenance_margin"),
+            "required_margin": self.as_float(obj, "required_margin"),
+            "available_margin": self.as_float(obj, "available_margin"),
+            "stop_out_level": self.as_float(obj, "stop_out_level"),
+            "margin_call_level": self.as_float(obj, "margin_call_level"),
+            "leverage": self.as_float(obj, "leverage"),
+            "risk_exposure": self.as_float(obj, "risk_exposure"),
+            "margin_utilization": self.as_float(obj, "margin_utilization"),
+            "snapshot_time": self.value_alias(obj, "snapshot_time", "observed_at", "timestamp"),
+            "environment": self._environment(obj),
+            "provider_reference": self.as_string_from(
+                obj, "provider_reference", "native_identifier", "margin_id"
+            ) or account_id,
+            "provider_reference_type": (
+                self.as_string_from(obj, "provider_reference_type")
+                or ("margin_id" if self.as_string_from(obj, "margin_id") else "account_id" if account_id else None)
+            ),
+        }
+
+
+class EquityNormalizer(
+    DictionaryNormalizer,
+):
+
+    @property
+    def evidence_type(
+        self,
+    ) -> str:
+        return "equities"
+
+    def build_dictionary(
+        self,
+        obj: Any,
+    ) -> Dict[str, Any]:
+        financial = self.value(obj, "financial") or {}
+        account_id = self.as_string_from(
+            obj,
+            "account_id",
+            "gateway_account_id",
+            "account",
+            "acctNumber",
+            "account_number",
+        ) or self.as_string_from(financial, "account_id", "gateway_account_id", "account")
+        currency = self._account_currency(obj) or self._account_currency(financial)
+        return {
+            "equity_id": self.as_string_from(obj, "equity_id"),
+            "account_id": account_id,
+            "currency": currency,
+            "opening_balance": self.as_float(obj, "opening_balance"),
+            "current_balance": self.as_float(obj, "current_balance") if self.value(obj, "current_balance") is not None else self.as_float(financial, "balance"),
+            "current_equity": self.as_float(obj, "current_equity") if self.value(obj, "current_equity") is not None else self.as_float(financial, "equity"),
+            "peak_equity": self.as_float(obj, "peak_equity"),
+            "minimum_equity": self.as_float(obj, "minimum_equity"),
+            "floating_profit": self.as_float(obj, "floating_profit"),
+            "realized_profit": self.as_float(obj, "realized_profit"),
+            "unrealized_profit": self.as_float(obj, "unrealized_profit"),
+            "daily_profit": self.as_float(obj, "daily_profit"),
+            "weekly_profit": self.as_float(obj, "weekly_profit"),
+            "monthly_profit": self.as_float(obj, "monthly_profit"),
+            "account_return_pct": self.as_float(obj, "account_return_pct"),
+            "snapshot_time": self.value_alias(obj, "snapshot_time", "observed_at", "timestamp"),
+            "environment": self._environment(obj),
+            "provider_reference": self.as_string_from(
+                obj, "provider_reference", "native_identifier", "equity_id"
+            ) or account_id,
+            "provider_reference_type": (
+                self.as_string_from(obj, "provider_reference_type")
+                or ("equity_id" if self.as_string_from(obj, "equity_id") else "account_id" if account_id else None)
+            ),
+        }
+
+
+# ============================================================================
 # Market
 # ============================================================================
 
@@ -1263,10 +1447,11 @@ class InstrumentNormalizer(
                 "trading_enabled",
                 "tradable",
             ),
-            "provider_reference": (
-                instrument_id
-                or security_id
-                or symbol
+            "provider_reference": self._provider_reference(
+                obj,
+                "instrument_id",
+                "security_id",
+                "symbol",
             ),
             "provider_reference_type": (
                 "instrument_id"
@@ -1380,10 +1565,11 @@ class MarketDataNormalizer(
                 "observed_at",
                 "timestamp",
             ),
-            "provider_reference": (
-                market_data_id
-                or instrument_id
-                or symbol
+            "provider_reference": self._provider_reference(
+                obj,
+                "market_data_id",
+                "instrument_id",
+                "symbol",
             ),
             "provider_reference_type": (
                 "market_data_id"
@@ -1499,10 +1685,11 @@ class QuoteNormalizer(
                 obj,
                 "executable",
             ),
-            "provider_reference": (
-                quote_id
-                or instrument_id
-                or symbol
+            "provider_reference": self._provider_reference(
+                obj,
+                "quote_id",
+                "instrument_id",
+                "symbol",
             ),
             "provider_reference_type": (
                 "quote_id"
@@ -1781,6 +1968,11 @@ class PositionNormalizer(
                 self.as_string_from(obj, "direction")
                 or self.as_string_from(obj, "side")
             ),
+            "position_status": self.as_string_from(
+                obj,
+                "position_status",
+                "status",
+            ),
             "quantity": self.as_float(
                 obj,
                 "quantity",
@@ -1806,6 +1998,10 @@ class PositionNormalizer(
             "market_value": self.as_float(
                 obj,
                 "market_value",
+            ),
+            "exposure": self.as_float(
+                obj,
+                "exposure",
             ),
             "unrealized_pnl": self.as_float(
                 obj,
@@ -1899,6 +2095,11 @@ class TradeNormalizer(
                 obj,
                 "side",
             ),
+            "trade_status": self.as_string_from(
+                obj,
+                "trade_status",
+                "status",
+            ),
             "quantity": (
                 self.as_float(obj, "quantity")
                 if self.value(obj, "quantity") is not None
@@ -1908,6 +2109,22 @@ class TradeNormalizer(
                 obj,
                 "price",
             ),
+            "entry_price": self.as_float(
+                obj,
+                "entry_price",
+            ),
+            "exit_price": self.as_float(
+                obj,
+                "exit_price",
+            ),
+            "average_entry_price": self.as_float(
+                obj,
+                "average_entry_price",
+            ),
+            "average_exit_price": self.as_float(
+                obj,
+                "average_exit_price",
+            ),
             "commission": self.as_float(
                 obj,
                 "commission",
@@ -1915,6 +2132,10 @@ class TradeNormalizer(
             "fees": self.as_float(
                 obj,
                 "fees",
+            ),
+            "gross_pnl": self.as_float(
+                obj,
+                "gross_pnl",
             ),
             "realized_pnl": self.as_float(
                 obj,
@@ -1990,6 +2211,18 @@ def register_default_normalizers(
     )
 
     registry.register(
+        BalanceNormalizer()
+    )
+
+    registry.register(
+        EquityNormalizer()
+    )
+
+    registry.register(
+        MarginNormalizer()
+    )
+
+    registry.register(
         InstrumentNormalizer()
     )
 
@@ -2048,6 +2281,9 @@ __all__ = [
     "EndpointNormalizer",
     "ConnectionNormalizer",
     "AccountNormalizer",
+    "BalanceNormalizer",
+    "EquityNormalizer",
+    "MarginNormalizer",
     "InstrumentNormalizer",
     "MarketDataNormalizer",
     "QuoteNormalizer",

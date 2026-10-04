@@ -21,6 +21,10 @@ class VerificationSnapshot:
     registry_context: Mapping[str, Any]
     created_at: float
     source_snapshot_id: str | None = None
+    normalized_calculation_context: Any | None = None
+    tps_performance: Any | None = None
+    das_result: Any | None = None
+    evidence_reasoning_context: Any | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
 

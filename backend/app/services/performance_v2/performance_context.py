@@ -5,6 +5,8 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from app.services.evidence_contract_v2.registry import build_evidence_inventory
+
 from .models import (
     PerformanceContext,
     PerformanceCoverageState,
@@ -82,7 +84,15 @@ def _build_profile(
     account = context.account_financial_objects()
     financial = context.financial_infrastructure_objects()
 
-    all_objects = (*trading, *market, *account, *financial)
+    all_objects = (*trading, *market, *account, *financial, *context.supplementary_evidence_objects())
+    semantic_inventory = build_evidence_inventory({"evidence": {
+        "trades": context.trades, "orders": context.orders, "executions": context.executions, "deals": context.deals, "positions": context.positions,
+        "symbols": context.symbols, "prices": context.prices, "quotes": context.quotes, "market_data": context.market_data,
+        "balances": context.balances, "equities": context.equities, "margins": context.margins, "buying_power": context.buying_power,
+        "cash_balances": context.cash_balances, "cash_transfers": context.cash_transfers, "funding_events": context.funding_events,
+        "settlement_instructions": context.settlement_instructions, "settlement_confirmations": context.settlement_confirmations, "custody_holdings": context.custody_holdings, "corporate_actions": context.corporate_actions, "bank_statements": context.bank_statements, "letters_of_credit": context.letters_of_credit, "bank_guarantees": context.bank_guarantees, "collateral": context.collateral, "payments": context.payments,
+        "deposits": context.deposits, "withdrawals": context.withdrawals, "activities": context.activities, "history": context.history, "dividend_income": context.dividend_income, "fee_commissions": context.fee_commissions, "adjustments": context.adjustments, "accounts": context.accounts, "instruments": context.instruments, "gateway": context.gateway, "sessions": context.sessions, "authentications": context.authentications, "endpoints": context.endpoints, "connections": context.connections,
+    }})
 
     providers = _unique(
         _field(obj, "provider_name")
@@ -155,6 +165,9 @@ def _build_profile(
         financial_infrastructure_objects=len(financial),
         providers=providers,
         evidence_types=evidence_types,
+        evidence_type_counts=semantic_inventory.get("evidence_type_counts", {}),
+        observed_field_counts=semantic_inventory.get("field_presence", {}),
+        semantic_catalog_version=semantic_inventory.get("catalog_version"),
         coverage_state=coverage_state,
         coverage_start=coverage_start,
         coverage_end=coverage_end,
@@ -177,6 +190,7 @@ def build_performance_context(
     warnings=(),
     limitations: Sequence[PerformanceLimitation] = (),
     metadata: Mapping[str, Any] | None = None,
+    normalized_calculation_context: Any | None = None,
 ) -> PerformanceContext:
     """
     Construct the semantic TPS context from already-resolved canonical evidence.
@@ -193,6 +207,7 @@ def build_performance_context(
         executions=_sequence(evidence.get("executions")),
         deals=_sequence(evidence.get("deals")),
         positions=_sequence(evidence.get("positions")),
+        deposits=_sequence(evidence.get("deposits")), withdrawals=_sequence(evidence.get("withdrawals")), activities=_sequence(evidence.get("activities")), history=_sequence(evidence.get("history")), dividend_income=_sequence(evidence.get("dividend_income")), fee_commissions=_sequence(evidence.get("fee_commissions")), adjustments=_sequence(evidence.get("adjustments")), accounts=_sequence(evidence.get("accounts")), instruments=_sequence(evidence.get("instruments")), gateway=_sequence(evidence.get("gateway")), sessions=_sequence(evidence.get("sessions")), authentications=_sequence(evidence.get("authentications")), endpoints=_sequence(evidence.get("endpoints")), connections=_sequence(evidence.get("connections")),
 
         symbols=_sequence(evidence.get("symbols")),
         prices=_sequence(evidence.get("prices")),
@@ -232,6 +247,7 @@ def build_performance_context(
         limitations=tuple(limitations),
 
         metadata=dict(metadata or {}),
+        normalized_calculation_context=normalized_calculation_context,
     )
 
     context.evidence_profile = _build_profile(context)

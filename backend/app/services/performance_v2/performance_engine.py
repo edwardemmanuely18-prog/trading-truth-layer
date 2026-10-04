@@ -17,6 +17,7 @@ from .models import (
     PerformanceEvidenceProfile,
     PerformanceLimitation,
     PerformanceMetadata,
+    PerformanceOutputState,
     PerformanceResult,
     PerformanceWarning,
     ProfitabilityMetrics,
@@ -31,7 +32,15 @@ from .models import WinLossMetrics, DERIVED_OUTPUT_KEYS
 
 
 def _read_path(obj: Any, path: str) -> Any:
-    """Read a flat/dotted field, including canonical nested evidence sections."""
+    """
+    Read a flat/dotted field from the bounded canonical evidence envelope.
+
+    TPS receives already-canonical Evidence Registry projections, but durable
+    records can legitimately expose the same explicit field in one of several
+    typed containers (for example ``trading``, ``trade``, ``custom_fields`` or
+    ``canonical_payload``).  This helper follows those known containers only;
+    it deliberately does not perform an unrestricted recursive search.
+    """
     if obj is None:
         return None
 
@@ -42,25 +51,49 @@ def _read_path(obj: Any, path: str) -> Any:
             return current.get(part)
         return getattr(current, part, None)
 
-    # First honour the exact requested path.
-    current = obj
-    for part in path.split("."):
-        current = step(current, part)
-        if current is None:
-            break
-    if current is not None:
+    def exact(container: Any, requested_path: str) -> Any:
+        current = container
+        for part in requested_path.split("."):
+            current = step(current, part)
+            if current is None:
+                return None
         return current
 
-    # Canonical evidence is commonly partitioned into these sections.
-    # Try the requested field against each section without changing its meaning.
-    if "." not in path:
-        for section in (
-            "financial", "execution", "trading", "position", "timing",
-            "instrument", "market", "pricing", "quote", "identity",
-            "provenance", "metadata", "provider",
-        ):
-            nested = step(obj, section)
-            value = step(nested, path)
+    # First honour the exact requested path.
+    value = exact(obj, path)
+    if value is not None:
+        return value
+
+    if "." in path:
+        return None
+
+    # Known top-level canonical sections.  Keep this list bounded so TPS never
+    # starts searching arbitrary provider payloads.
+    sections = (
+        "financial", "execution", "trade", "trading", "position",
+        "timing", "instrument", "market", "pricing", "quote",
+        "identity", "provenance", "metadata", "provider",
+        "custom_fields", "source_record",
+    )
+
+    for section in sections:
+        value = step(step(obj, section), path)
+        if value is not None:
+            return value
+
+    # Some Registry projections retain the canonical payload as an envelope.
+    # Search its bounded semantic sections, plus direct payload fields.
+    for envelope_name in ("canonical_payload", "raw_payload"):
+        envelope = step(obj, envelope_name)
+        if envelope is None:
+            continue
+
+        value = step(envelope, path)
+        if value is not None:
+            return value
+
+        for section in sections:
+            value = step(step(envelope, section), path)
             if value is not None:
                 return value
 
@@ -95,6 +128,136 @@ def _text(obj: Any, names: Sequence[str]) -> str | None:
     return None
 
 
+
+_OUTPUT_UNIT_SPECS: dict[str, dict[str, Any]] = {
+    # Counts / frequencies
+    "trade_count": {"unit": "COUNT", "evidence_basis": ("TRADE",)},
+    "order_count": {"unit": "COUNT", "evidence_basis": ("ORDER",)},
+    "execution_count": {"unit": "COUNT", "evidence_basis": ("EXECUTION",)},
+    "deal_count": {"unit": "COUNT", "evidence_basis": ("DEAL",)},
+    "open_position_count": {"unit": "COUNT", "evidence_basis": ("POSITION",)},
+    "symbol_count": {"unit": "COUNT", "evidence_basis": ("TRADE", "ORDER", "EXECUTION", "POSITION")},
+    "winning_trades": {"unit": "COUNT", "evidence_basis": ("TRADE",)},
+    "losing_trades": {"unit": "COUNT", "evidence_basis": ("TRADE",)},
+    "trade_frequency": {"unit": "COUNT_PER_DAY", "evidence_basis": ("TRADE",)},
+    # Monetary amounts
+    "net_profit": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "gross_profit": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "gross_loss": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "expectancy": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "average_win": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "average_loss": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "max_drawdown": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE", "EQUITY")},
+    "drawdown": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE", "EQUITY")},
+    "gross_exposure": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("POSITION",)},
+    "net_exposure": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("POSITION",)},
+    "unrealized_pnl": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("POSITION",)},
+    "latest_balance": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("BALANCE",)},
+    "latest_equity": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("EQUITY",)},
+    "latest_buying_power": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("BALANCE", "EQUITY")},
+    "latest_margin": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("MARGIN",)},
+    "latest_cash_balance": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("BALANCE",)},
+    "execution_cost": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("EXECUTION", "DEAL")},
+    "total_commission": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("EXECUTION", "DEAL")},
+    "total_fees": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("EXECUTION", "DEAL")},
+    "mark_to_market": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("POSITION", "PRICE")},
+    # Ratios / rates
+    "profit_factor": {"unit": "RATIO", "evidence_basis": ("TRADE",)},
+    "payoff_ratio": {"unit": "RATIO", "evidence_basis": ("TRADE",)},
+    "win_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("TRADE",)},
+    "loss_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("TRADE",)},
+    "fill_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER", "EXECUTION")},
+    "unfilled_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER", "EXECUTION")},
+    "partial_fill_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER", "EXECUTION")},
+    "cancellation_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER",)},
+    "rejection_rate": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER",)},
+    "order_to_trade_conversion": {"unit": "RATIO", "evidence_basis": ("ORDER", "TRADE")},
+    # Context/quality outputs with deterministic calculations defined below.
+    "execution_context": {
+        "unit": "PRICE_DELTA",
+        "currency_source": "mixed_or_instrument_quote",
+        "evidence_basis": ("EXECUTION", "QUOTE"),
+    },
+    "fill_distribution": {
+        "unit": "FILL_DISTRIBUTION",
+        "evidence_basis": ("ORDER", "EXECUTION"),
+    },
+    "fill_quality": {
+        "unit": "RATE",
+        "display_unit": "%",
+        "evidence_basis": ("ORDER", "EXECUTION"),
+    },
+    "market_volatility": {
+        "unit": "RETURN_STDDEV",
+        "evidence_basis": ("PRICE", "MARKET_DATA"),
+    },
+    "market_regime": {
+        "unit": "STATE",
+        "evidence_basis": ("PRICE", "MARKET_DATA"),
+    },
+    "market_timing_context": {
+        "unit": "SCORE",
+        "evidence_basis": ("TRADE",),
+    },
+    "position_turnover": {
+        "unit": "RATIO",
+        "evidence_basis": ("TRADE", "POSITION"),
+    },
+    "price_validation": {
+        "unit": "RATE",
+        "display_unit": "%",
+        "evidence_basis": ("PRICE",),
+    },
+    "benchmark_context": {
+        "unit": "BENCHMARK_CONTEXT",
+        "evidence_basis": ("PRICE", "MARKET_DATA"),
+    },
+    "order_execution_conversion": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER", "EXECUTION")},
+    "execution_trade_conversion": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("EXECUTION", "TRADE")},
+    "deal_trade_conversion": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("DEAL", "TRADE")},
+    "lifecycle_completeness": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("ORDER", "EXECUTION", "TRADE", "DEAL")},
+    "trade_lifecycle_completeness": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("TRADE",)},
+    "position_concentration": {"unit": "RATIO", "evidence_basis": ("POSITION",)},
+    "exposure_utilization": {"unit": "RATIO", "evidence_basis": ("POSITION", "BALANCE", "EQUITY")},
+    "capital_return": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("BALANCE", "EQUITY")},
+    "relative_performance": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("MARKET_DATA", "PRICE")},
+    "bid_ask_quality": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("QUOTE",)},
+    "execution_consistency": {"unit": "RATIO", "evidence_basis": ("EXECUTION", "DEAL")},
+    # Durations / timing
+    "trade_duration": {"unit": "SECONDS", "evidence_basis": ("TRADE",)},
+    "holding_duration": {"unit": "SECONDS", "evidence_basis": ("POSITION",)},
+    "order_lifecycle_duration": {"unit": "SECONDS", "evidence_basis": ("ORDER",)},
+    "execution_latency": {"unit": "MILLISECONDS", "evidence_basis": ("ORDER", "EXECUTION", "DEAL")},
+    "quote_freshness": {"unit": "SECONDS", "evidence_basis": ("QUOTE",)},
+    # Price / instrument units (not forcibly converted into reporting currency)
+    "average_execution_price": {"unit": "PRICE_QUOTE", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("EXECUTION", "DEAL")},
+    "slippage": {"unit": "PRICE_DELTA", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("EXECUTION", "ORDER")},
+    "execution_price_context": {"unit": "PRICE_DELTA", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("EXECUTION", "QUOTE")},
+    "execution_price_comparison": {"unit": "PRICE_DELTA", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("EXECUTION", "PRICE")},
+    "spread": {"unit": "PRICE_DELTA", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("QUOTE",)},
+    "spread_at_execution": {"unit": "PRICE_DELTA", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("QUOTE", "EXECUTION")},
+    "valuation_reference": {"unit": "PRICE_QUOTE", "currency_source": "mixed_or_instrument_quote", "evidence_basis": ("PRICE",)},
+    # Risk-return
+    "volatility": {"unit": "RETURN_STDDEV", "evidence_basis": ("TRADE", "EQUITY")},
+    "sharpe": {"unit": "RATIO", "evidence_basis": ("TRADE", "EQUITY")},
+    "sortino": {"unit": "RATIO", "evidence_basis": ("TRADE", "EQUITY")},
+    "recovery_factor": {"unit": "RATIO", "evidence_basis": ("TRADE", "EQUITY")},
+    # Structured analytical outputs
+    "pnl_distribution": {"unit": "CURRENCY_SERIES_SUMMARY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "symbol_performance": {"unit": "CURRENCY_BY_SYMBOL", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "strategy_performance": {"unit": "CURRENCY_BY_STRATEGY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "equity_return_series": {"unit": "RETURN_SERIES_SUMMARY", "evidence_basis": ("EQUITY",)},
+    "equity_curve": {"unit": "CURRENCY_SERIES", "currency_source": "reporting_currency", "evidence_basis": ("EQUITY",)},
+    "periodic_returns": {"unit": "RATE_SERIES", "evidence_basis": ("EQUITY",)},
+    "equity_growth": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("EQUITY",)},
+    "return_stability": {"unit": "RETURN_STDDEV", "evidence_basis": ("EQUITY",)},
+    "data_sufficiency": {"unit": "DIAGNOSTIC_STATE", "evidence_basis": ("ALL_SUPPLIED_EVIDENCE",)},
+    "analytical_sufficiency": {"unit": "DIAGNOSTIC_STATE", "evidence_basis": ("ALL_SUPPLIED_EVIDENCE",)},
+    "p_and_l_distribution": {"unit": "CURRENCY_SERIES_SUMMARY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "symbol_attribution": {"unit": "CURRENCY_BY_SYMBOL", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+    "strategy_attribution": {"unit": "CURRENCY_BY_STRATEGY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
+}
+
 class TradingPerformanceEngine:
     """
     Canonical V2 TPS engine.
@@ -106,7 +269,7 @@ class TradingPerformanceEngine:
     The engine consumes PerformanceContext only.
     """
 
-    VERSION = "2.5"
+    VERSION = "2.8"
 
     def compute(
         self,
@@ -151,7 +314,6 @@ class TradingPerformanceEngine:
 
         warnings, limitations = self._build_quality_messages(context)
 
-        metadata = self._metadata(context)
         derived_outputs = self._calculate_derived_outputs(
             context,
             profitability=profitability,
@@ -160,6 +322,36 @@ class TradingPerformanceEngine:
             capital=capital,
             execution=execution,
             exposure=exposure,
+        )
+        # Source-state observations remain DAS-owned. TPS may use them as
+        # calculation inputs but must not publish a competing raw-value owner.
+        derived_outputs = {
+            key: value
+            for key, value in derived_outputs.items()
+            if key not in {
+                "latest_balance",
+                "latest_equity",
+                "latest_buying_power",
+                "latest_margin",
+                "latest_cash_balance",
+                "exposure",
+                "gross_exposure",
+                "net_exposure",
+                "leverage",
+                "margin_utilization",
+            }
+        }
+        risk_integrity = self._build_claim_risk_integrity_diagnostics(
+            context,
+            risk=risk,
+        )
+
+        metadata = self._metadata(
+            context,
+            derived_outputs=derived_outputs,
+            metadata_overrides={
+                "risk_integrity": risk_integrity,
+            },
         )
 
         metrics = ClaimPerformanceMetrics(
@@ -228,14 +420,6 @@ class TradingPerformanceEngine:
                 ]
             )
 
-        metadata = self._metadata(
-            context,
-            evidence_object_count=sum(
-                len(item.all_evidence_objects())
-                for item in contexts
-            ),
-        )
-
         derived_outputs = self._calculate_derived_outputs_for_contexts(
             contexts,
             profitability=profitability,
@@ -245,6 +429,15 @@ class TradingPerformanceEngine:
             execution=execution,
             exposure=exposure,
         )
+        metadata = self._metadata(
+            context,
+            evidence_object_count=sum(
+                len(item.all_evidence_objects())
+                for item in contexts
+            ),
+            derived_outputs=derived_outputs,
+        )
+
 
         metrics = WorkspacePerformanceMetrics(
             workspace_id=context.workspace_id,
@@ -372,11 +565,63 @@ class TradingPerformanceEngine:
             ),
         )
 
+    @classmethod
+    def _chronological_records(
+        cls,
+        records: Iterable[Any],
+        timestamp_names: Sequence[str],
+    ) -> list[Any]:
+        """Order a record sequence chronologically when every record exposes a usable timestamp.
+
+        Risk and return statistics are sequence-sensitive. Registry projections may retain
+        source records inside ``source_record`` rather than at the top level, so timestamp
+        discovery must traverse that bounded envelope. If chronology cannot be established
+        for the complete sequence, the original evidence order is preserved rather than
+        fabricating missing timestamps.
+        """
+        items = list(records)
+        if len(items) < 2:
+            return items
+
+        stamped: list[tuple[int, Any, datetime | None]] = [
+            (index, item, cls._timestamp(item, timestamp_names))
+            for index, item in enumerate(items)
+        ]
+        if any(timestamp is None for _, _, timestamp in stamped):
+            return items
+
+        stamped.sort(key=lambda entry: (entry[2], entry[0]))
+        return [item for _, item, _ in stamped]
+
     def _calculate_risk(
         self,
         context: PerformanceContext,
     ) -> RiskMetrics:
-        pnl = self._pnl_values(context.trades)
+        # Risk statistics are path-dependent. Preserve source evidence order only
+        # when chronology cannot be established; otherwise use the canonical
+        # observation timestamps before calculating drawdown/return statistics.
+        #
+        # For claim-scoped performance, the trade population is the governed
+        # performance population. Workspace-level equity snapshots can contain
+        # broader account-state movements and must not contaminate a claim's
+        # trading risk statistics.
+        claim_trade_path = bool(getattr(context.scope, "is_claim_scope", False))
+
+        ordered_trades = self._chronological_records(
+            context.trades,
+            (
+                "closed_at",
+                "close_time",
+                "exit_time",
+                "timestamp",
+                "event_time",
+                "opened_at",
+                "open_time",
+                "entry_time",
+                "created_at",
+            ),
+        )
+        pnl = self._pnl_values(ordered_trades)
 
         running = 0.0
         peak = 0.0
@@ -390,20 +635,31 @@ class TradingPerformanceEngine:
                 peak - running,
             )
 
+        ordered_equities = self._chronological_records(
+            context.equities,
+            (
+                "timestamp",
+                "as_of",
+                "observed_at",
+                "event_time",
+                "created_at",
+                "updated_at",
+            ),
+        )
         equity_values = [
             value
-            for item in context.equities
+            for item in ordered_equities
             if (
                 value := _number(
                     item,
-                    ("equity", "value", "market_value", "financial.equity", "financial.value", "financial.market_value"),
+                    ("equity", "account_equity", "value", "market_value", "financial.equity", "financial.value", "financial.market_value"),
                 )
             ) is not None
         ]
 
         latest_equity = equity_values[-1] if equity_values else None
 
-        if equity_values:
+        if equity_values and not claim_trade_path:
             equity_peak = equity_values[0]
             equity_drawdown = 0.0
 
@@ -419,9 +675,20 @@ class TradingPerformanceEngine:
                 equity_drawdown,
             )
 
+        ordered_margins = self._chronological_records(
+            context.margins,
+            (
+                "timestamp",
+                "as_of",
+                "observed_at",
+                "event_time",
+                "created_at",
+                "updated_at",
+            ),
+        )
         margin_values = [
             value
-            for item in context.margins
+            for item in ordered_margins
             if (
                 value := _number(
                     item,
@@ -430,7 +697,12 @@ class TradingPerformanceEngine:
             ) is not None
         ]
 
-        exposure = self._latest_exposure(context.positions)
+        exposure = self._latest_exposure(
+            self._chronological_records(
+                context.positions,
+                ("timestamp", "as_of", "observed_at", "event_time", "created_at", "updated_at"),
+            )
+        )
 
         return_series = self._build_return_series(
             context,
@@ -462,8 +734,9 @@ class TradingPerformanceEngine:
         )
 
 
-    @staticmethod
+    @classmethod
     def _build_return_series(
+        cls,
         context: PerformanceContext,
         *,
         pnl: Sequence[float],
@@ -485,7 +758,22 @@ class TradingPerformanceEngine:
         """
 
         # --------------------------------------------------------------
-        # 1. Preferred: observed equity-to-equity returns
+        # 1. Claim-scoped preference: governed trade P&L returns
+        # --------------------------------------------------------------
+        if context.scope.is_claim_scope:
+            starting_capital = cls._starting_capital(context)
+            if (
+                starting_capital is not None
+                and starting_capital != 0
+                and len(pnl) >= 2
+            ):
+                return [
+                    value / abs(starting_capital)
+                    for value in pnl
+                ]
+
+        # --------------------------------------------------------------
+        # 2. Workspace preference: observed equity-to-equity returns
         # --------------------------------------------------------------
         if len(equity_values) >= 3:
             returns: list[float] = []
@@ -505,7 +793,7 @@ class TradingPerformanceEngine:
                 return returns
 
         # --------------------------------------------------------------
-        # 2. Fallback: trade P&L / observed starting capital
+        # 3. Fallback: trade P&L / observed starting capital
         # --------------------------------------------------------------
         starting_capital = TradingPerformanceEngine._starting_capital(
             context
@@ -522,14 +810,22 @@ class TradingPerformanceEngine:
             ]
 
         # --------------------------------------------------------------
-        # 3. Fallback: trade P&L / observed trade notional
+        # 4. Fallback: trade P&L / observed trade notional
         #
         # This does not invent a portfolio capital base. Each return is
         # supported by the trade's own observed economic scale.
         # --------------------------------------------------------------
         trade_returns: list[float] = []
 
-        for trade in context.trades:
+        ordered_trades = cls._chronological_records(
+            context.trades,
+            (
+                "closed_at", "close_time", "exit_time", "timestamp",
+                "event_time", "opened_at", "open_time", "entry_time", "created_at",
+            ),
+        )
+
+        for trade in ordered_trades:
             trade_pnl = _number(
                 trade,
                 (
@@ -557,41 +853,83 @@ class TradingPerformanceEngine:
 
         return []   
 
-    @staticmethod
+    @classmethod
     def _starting_capital(
+        cls,
         context: PerformanceContext,
     ) -> float | None:
-        """
-        Return the earliest valid capital anchor available to TPS.
+        """Return the claim/workspace opening capital anchor supported by scope.
 
-        Balance is preferred because it represents the ledger capital base.
-        Equity is the fallback when no balance evidence is available.
+        For a bounded claim period, use the latest capital observation at or
+        before the claim start when available; otherwise use the first usable
+        observation inside the period. This prevents a stale pre-scope or tiny
+        unrelated account state from becoming the denominator for claim returns.
         """
-        for item in context.balances:
-            value = _number(
-                item,
+
+        # Normalize the claim boundary through the same canonical timestamp
+        # parser used for Registry observations. PerformanceContext scope
+        # boundaries may arrive as ISO strings while observed evidence
+        # timestamps are already normalized datetimes; comparing the two
+        # directly raises a TypeError and stops TPS materialization.
+        scope_start = cls._timestamp(
+            context.scope,
+            ("period_start",),
+        )
+
+        def select_anchor(records: Sequence[Any], value_names: Sequence[str]) -> float | None:
+            ordered = cls._chronological_records(
+                records,
                 (
-                    "balance",
-                    "ledger_balance",
-                    "available_balance",
+                    "timestamp",
+                    "as_of",
+                    "observed_at",
+                    "event_time",
+                    "created_at",
+                    "updated_at",
                 ),
             )
-            if value is not None:
-                return value
+            candidates: list[tuple[datetime | None, float]] = []
+            for item in ordered:
+                value = _number(item, value_names)
+                if value is None or value == 0:
+                    continue
+                timestamp = cls._timestamp(
+                    item,
+                    (
+                        "timestamp",
+                        "as_of",
+                        "observed_at",
+                        "event_time",
+                        "created_at",
+                        "updated_at",
+                    ),
+                )
+                candidates.append((timestamp, value))
 
-        for item in context.equities:
-            value = _number(
-                item,
-                (
-                    "equity",
-                    "value",
-                    "market_value",
-                ),
-            )
-            if value is not None:
-                return value
+            if not candidates:
+                return None
 
-        return None
+            if scope_start is not None:
+                before = [item for item in candidates if item[0] is not None and item[0] <= scope_start]
+                if before:
+                    return before[-1][1]
+                after = [item for item in candidates if item[0] is not None and item[0] > scope_start]
+                if after:
+                    return after[0][1]
+
+            return candidates[0][1]
+
+        balance = select_anchor(
+            context.balances,
+            ("balance", "ledger_balance", "available_balance"),
+        )
+        if balance is not None:
+            return balance
+
+        return select_anchor(
+            context.equities,
+            ("equity", "account_equity", "value", "market_value"),
+        )
 
     @staticmethod
     def _calculate_risk_adjusted_metrics(
@@ -764,8 +1102,9 @@ class TradingPerformanceEngine:
             net_exposure=(sum(values) if values else None),
         )
 
+    @classmethod
     def _calculate_attribution(
-        self,
+        cls,
         context: PerformanceContext,
     ) -> PerformanceAttribution:
         by_symbol: dict[str, float] = defaultdict(float)
@@ -1130,7 +1469,20 @@ class TradingPerformanceEngine:
     def _ordered_quantity(obj: Any) -> float | None:
         return _number(
             obj,
-            ("quantity", "qty", "volume", "order_quantity", "volume_initial", "ordered_quantity", "trading.quantity"),
+            (
+                "quantity",
+                "qty",
+                "volume",
+                "order_quantity",
+                "volume_initial",
+                "ordered_quantity",
+                "quantity_ordered",
+                "requested_quantity",
+                "initial_quantity",
+                "instruction.quantity",
+                "order.quantity",
+                "trading.quantity",
+            ),
         )
 
     @staticmethod
@@ -1159,16 +1511,59 @@ class TradingPerformanceEngine:
                 "filled_quantity",
                 "filled_qty",
                 "filled_volume",
+                "quantity_filled",
+                "execution.quantity",
+                "fill.quantity",
+                "fill.qty",
             ),
         )
 
     @staticmethod
     def _filled_quantity(obj: Any) -> float | None:
-        return _number(obj, ("filled_quantity", "fill_quantity", "filled_qty", "executed_quantity", "executed_qty", "filled_volume", "volume_filled", "volume_executed", "trading.filled_quantity"))
+        return _number(
+            obj,
+            (
+                "filled_quantity",
+                "fill_quantity",
+                "filled_qty",
+                "executed_quantity",
+                "executed_qty",
+                "filled_volume",
+                "volume_filled",
+                "volume_executed",
+                "quantity_filled",
+                "fill.quantity",
+                "fill.qty",
+                "trading.filled_quantity",
+            ),
+        )
 
     @staticmethod
     def _price(obj: Any) -> float | None:
-        return _number(obj, ("price", "execution_price", "fill_price", "entry_price", "exit_price", "current_price", "market_price", "close", "trading.price", "pricing.price"))
+        return _number(
+            obj,
+            (
+                "price",
+                "point_in_time_price",
+                "price_value",
+                "last_price",
+                "mark_price",
+                "mid_price",
+                "execution_price",
+                "fill_price",
+                "entry_price",
+                "exit_price",
+                "current_price",
+                "market_price",
+                "close_price",
+                "close",
+                "value",
+                "trading.price",
+                "pricing.price",
+                "pricing.value",
+                "market.price",
+            ),
+        )
 
     @staticmethod
     def _notional(obj: Any) -> float | None:
@@ -1210,7 +1605,7 @@ class TradingPerformanceEngine:
         points: list[tuple[datetime, float]] = []
         for obj in objects:
             price = cls._price(obj)
-            ts = cls._timestamp(obj, ("timestamp", "time", "price_time", "observed_at", "created_at", "event_time", "timing.timestamp", "timing.observed_at"))
+            ts = cls._timestamp(obj, ("timestamp", "price_timestamp", "time", "price_time", "observed_at", "created_at", "event_time", "timing.timestamp", "timing.observed_at"))
             if price is not None and price > 0 and ts is not None:
                 points.append((ts, price))
         points.sort(key=lambda x: x[0])
@@ -1219,6 +1614,225 @@ class TradingPerformanceEngine:
             if previous > 0:
                 returns.append((current - previous) / previous)
         return returns
+
+
+    @staticmethod
+    def _identifier(obj: Any, names: Sequence[str]) -> str | None:
+        value = _text(obj, names)
+        return value if value else None
+
+    @classmethod
+    def _linked_ratio(
+        cls,
+        numerator_objects: Sequence[Any],
+        denominator_objects: Sequence[Any],
+        numerator_id_names: Sequence[str],
+        denominator_id_names: Sequence[str],
+    ) -> float | None:
+        if not numerator_objects or not denominator_objects:
+            return None
+
+        denominator_ids = {
+            identifier
+            for obj in denominator_objects
+            if (identifier := cls._identifier(obj, denominator_id_names)) is not None
+        }
+        if not denominator_ids:
+            return None
+
+        linked = 0
+        seen = 0
+        for obj in numerator_objects:
+            identifier = cls._identifier(obj, numerator_id_names)
+            if identifier is None:
+                continue
+            seen += 1
+            if identifier in denominator_ids:
+                linked += 1
+
+        return linked / seen if seen else None
+
+    @classmethod
+    def _pnl_distribution(
+        cls,
+        pnl: Sequence[float],
+    ) -> dict[str, Any] | None:
+        if not pnl:
+            return None
+
+        ordered = sorted(pnl)
+
+        def percentile(q: float) -> float:
+            if len(ordered) == 1:
+                return ordered[0]
+            index = (len(ordered) - 1) * q
+            lower = int(index)
+            upper = min(lower + 1, len(ordered) - 1)
+            fraction = index - lower
+            return ordered[lower] + (ordered[upper] - ordered[lower]) * fraction
+
+        return {
+            "observations": len(ordered),
+            "minimum": ordered[0],
+            "maximum": ordered[-1],
+            "mean": sum(ordered) / len(ordered),
+            "median": percentile(0.50),
+            "p25": percentile(0.25),
+            "p75": percentile(0.75),
+            "p95": percentile(0.95),
+            "positive_observations": sum(value > 0 for value in ordered),
+            "negative_observations": sum(value < 0 for value in ordered),
+            "zero_observations": sum(value == 0 for value in ordered),
+        }
+
+    @classmethod
+    def _equity_return_summary(
+        cls,
+        context: PerformanceContext,
+        pnl: Sequence[float],
+        equity_values: Sequence[float],
+    ) -> dict[str, Any] | None:
+        del pnl
+        if len(equity_values) < 3:
+            return None
+
+        returns: list[float] = []
+        for previous, current in zip(equity_values, equity_values[1:]):
+            if previous == 0:
+                continue
+            returns.append((current - previous) / abs(previous))
+
+        if len(returns) < 2:
+            return None
+
+        cumulative = 1.0
+        for value in returns:
+            cumulative *= 1.0 + value
+
+        return {
+            "observation_count": len(returns),
+            "minimum_return": min(returns),
+            "maximum_return": max(returns),
+            "mean_return": sum(returns) / len(returns),
+            "cumulative_return": cumulative - 1.0,
+            "method": (
+                "OBSERVED_EQUITY_RETURNS",
+            ),
+        }
+
+    @staticmethod
+    def _serialize_scope_datetime(value: Any) -> str | None:
+        if value is None:
+            return None
+
+        if isinstance(value, str):
+            return value
+
+        isoformat = getattr(value, "isoformat", None)
+        if callable(isoformat):
+            return isoformat()
+
+        return str(value)
+
+    @classmethod
+    def _data_sufficiency(
+        cls,
+        context: PerformanceContext,
+        *,
+        outputs: Mapping[str, Any],
+        equity_values: Sequence[float],
+    ) -> dict[str, Any]:
+        claim_type = str(
+            context.scope.metadata.get("claim_type", "")
+            if isinstance(context.scope.metadata, Mapping)
+            else ""
+        ).strip().upper()
+
+        # Trading is an operational-performance claim. Its sufficiency diagnostic
+        # should describe only evidence that belongs to the Trading analytical
+        # contract. Balance/equity/margin/buying-power are owned by Financial/Risk
+        # claim domains and must not appear as missing Trading inputs merely because
+        # they are available elsewhere in the Registry.
+        if claim_type == "TRADING":
+            observations = {
+                "trades": len(context.trades),
+                "orders": len(context.orders),
+                "executions": len(context.executions),
+                "deals": len(context.deals),
+                "positions": len(context.positions),
+                "prices": len(context.prices),
+                "quotes": len(context.quotes),
+                "market_data": len(context.market_data),
+            }
+        else:
+            observations = {
+                "trades": len(context.trades),
+                "orders": len(context.orders),
+                "executions": len(context.executions),
+                "deals": len(context.deals),
+                "positions": len(context.positions),
+                "symbols": len(context.symbols),
+                "prices": len(context.prices),
+                "quotes": len(context.quotes),
+                "market_data": len(context.market_data),
+                "balances": len(context.balances),
+                "equities": len(context.equities),
+                "margins": len(context.margins),
+                "buying_power": len(context.buying_power),
+            }
+
+        unavailable = sorted(
+            key
+            for key, value in outputs.items()
+            if value is None
+            and key != "data_sufficiency"
+        )
+
+        missing_inputs: list[str] = []
+        if not context.trades:
+            missing_inputs.append("TRADE")
+        if not context.orders:
+            missing_inputs.append("ORDER")
+        if not context.executions and not context.deals:
+            missing_inputs.append("EXECUTION_OR_DEAL")
+        if not context.positions:
+            missing_inputs.append("POSITION")
+        if not context.quotes:
+            missing_inputs.append("QUOTE")
+        if not context.prices and not context.market_data:
+            missing_inputs.append("PRICE_OR_MARKET_DATA")
+
+        # Only claim domains that actually use these capital observations should
+        # report them as analytical inputs. Trading deliberately does not.
+        if claim_type != "TRADING":
+            if not equity_values:
+                missing_inputs.append("EQUITY")
+            if not context.balances:
+                missing_inputs.append("BALANCE")
+
+        scope = context.scope
+        coverage_boundaries = {
+            "workspace_id": scope.workspace_id,
+            "claim_schema_id": scope.claim_schema_id,
+            "period_type": getattr(scope.period_type, "value", scope.period_type),
+            "period_start": cls._serialize_scope_datetime(scope.period_start),
+            "period_end": cls._serialize_scope_datetime(scope.period_end),
+        }
+
+        return {
+            "available_observations": observations,
+            "missing_analytical_inputs": sorted(set(missing_inputs)),
+            "unsupported_outputs": [],
+            "unavailable_outputs": unavailable,
+            "coverage_boundaries": coverage_boundaries,
+            "equity_return_observations": len(
+                cls._build_return_series(
+                    context,
+                    pnl=cls._pnl_values(context.trades),
+                    equity_values=equity_values,
+                )
+            ),
+        }
 
     @classmethod
     def _calculate_derived_outputs(
@@ -1233,30 +1847,44 @@ class TradingPerformanceEngine:
         exposure: ExposureMetrics,
     ) -> dict[str, Any]:
         """
-        Calculate claim-derived analytical outputs from evidence actually
-        supplied to TPS.
+        Calculate the institutional TPS output vocabulary from evidence actually
+        supplied to the claim.
 
-        Important semantic rule:
-            None = the required evidence or denominator is not available.
-            0   = the supplied evidence proves the measured quantity is zero.
-
-        The method performs analytics only. It does not query providers,
-        acquire evidence, reconcile evidence, or make trust determinations.
+        The method is deterministic and claim-scoped. It never acquires evidence,
+        queries providers, reconciles records, or makes verification/trust
+        determinations.
         """
         trades = tuple(context.trades)
         orders = tuple(context.orders)
         executions = tuple(context.executions)
         deals = tuple(context.deals)
         positions = tuple(context.positions)
+        symbols = tuple(context.symbols)
         prices = tuple(context.prices)
         quotes = tuple(context.quotes)
         market_data = tuple(context.market_data)
+        equity_values = [
+            value
+            for item in context.equities
+            if (value := _number(
+                item,
+                (
+                    "equity",
+                    "value",
+                    "market_value",
+                    "financial.equity",
+                    "financial.value",
+                    "financial.market_value",
+                ),
+            )) is not None
+        ]
 
         outputs: dict[str, Any] = {key: None for key in DERIVED_OUTPUT_KEYS}
 
         # ------------------------------------------------------------------
-        # Trade / performance outputs
+        # TRADE / PROFITABILITY
         # ------------------------------------------------------------------
+        pnl = cls._pnl_values(trades)
         outputs.update(
             {
                 "trade_count": win_loss.trade_count if trades else None,
@@ -1275,8 +1903,10 @@ class TradingPerformanceEngine:
                 "volatility": risk.volatility,
                 "sharpe": risk.sharpe,
                 "sortino": risk.sortino,
+                "pnl_distribution": cls._pnl_distribution(pnl),
                 "execution_count": execution.execution_count if executions else None,
-                "slippage": execution.average_slippage if executions or deals else None,
+                "deal_count": execution.deal_count if deals else None,
+                "slippage": execution.average_slippage if (executions or deals) else None,
                 "gross_exposure": exposure.gross_exposure if positions else None,
                 "net_exposure": exposure.net_exposure if positions else None,
                 "open_position_count": exposure.open_position_count if positions else None,
@@ -1284,21 +1914,64 @@ class TradingPerformanceEngine:
                     positions,
                     ("unrealized_pnl", "unrealized_profit", "floating_pnl"),
                 ),
+                "latest_balance": capital.latest_balance,
+                "latest_equity": capital.latest_equity,
+                "latest_buying_power": capital.latest_buying_power,
+                "latest_margin": capital.latest_margin,
+                "latest_cash_balance": capital.latest_cash_balance,
+                "capital_return": capital.capital_return,
+                "total_commission": execution.total_commission if (executions or deals) else None,
+                "total_fees": execution.total_fees if (executions or deals) else None,
             }
         )
 
         trade_starts = [
             cls._timestamp(
                 trade,
-                ("opened_at", "open_time", "entry_time", "timing.opened_at", "timing.entry_time", "created_at"),
+                (
+                    "opened_at",
+                    "open_time",
+                    "entry_time",
+                    "timing.opened_at",
+                    "timing.entry_time",
+                    "created_at",
+                ),
+            )
+            for trade in trades
+        ]
+        trade_ends = [
+            cls._timestamp(
+                trade,
+                (
+                    "closed_at",
+                    "close_time",
+                    "exit_time",
+                    "closed_time",
+                    "timing.closed_at",
+                    "timing.exit_time",
+                ),
             )
             for trade in trades
         ]
 
         outputs["trade_duration"] = cls._average_duration_seconds(
             trades,
-            ("opened_at", "open_time", "entry_time", "timing.opened_at", "timing.entry_time", "created_at"),
-            ("closed_at", "close_time", "exit_time", "closed_time", "timing.closed_at", "timing.exit_time"),
+            (
+                "opened_at",
+                "open_time",
+                "entry_time",
+                "timing.opened_at",
+                "timing.entry_time",
+                "created_at",
+            ),
+            (
+                "closed_at",
+                "close_time",
+                "exit_time",
+                "closed_time",
+                "timing.closed_at",
+                "timing.exit_time",
+            ),
         )
 
         observed_trade_starts = [value for value in trade_starts if value is not None]
@@ -1311,15 +1984,54 @@ class TradingPerformanceEngine:
                     span_seconds / 86400.0
                 )
 
+        # Trade lifecycle completeness requires explicit identity, opening,
+        # closing and P&L observations. No lifecycle state is inferred.
+        lifecycle_complete = 0
+        for trade, opened_at, closed_at in zip(trades, trade_starts, trade_ends):
+            trade_id = cls._identifier(
+                trade,
+                ("trade_id", "id", "ticket", "deal_id"),
+            )
+            trade_pnl = _number(
+                trade,
+                ("net_pnl", "net_profit", "realized_pnl", "profit"),
+            )
+            if trade_id and opened_at is not None and closed_at is not None and trade_pnl is not None:
+                lifecycle_complete += 1
+        if trades:
+            outputs["trade_lifecycle_completeness"] = lifecycle_complete / len(trades)
+
+        # Attribution maps are canonical nested analytical results.
+        attribution = cls._calculate_attribution(context)
+
+        symbol_map = dict(
+            sorted(
+                attribution.by_symbol.items(),
+                key=lambda item: item[0],
+            )
+        )
+
+        strategy_map = dict(
+            sorted(
+                attribution.by_strategy.items(),
+                key=lambda item: item[0],
+            )
+        )
+
+        if symbol_map:
+            outputs["symbol_performance"] = symbol_map
+
+        if strategy_map:
+            outputs["strategy_performance"] = strategy_map
+
         # ------------------------------------------------------------------
-        # Position / exposure outputs
+        # POSITION / CAPITAL
         # ------------------------------------------------------------------
         position_values = [
             value
             for position in positions
             if (value := cls._notional(position)) is not None
         ]
-
         if position_values:
             gross = sum(abs(value) for value in position_values)
             if gross > 0:
@@ -1341,22 +2053,40 @@ class TradingPerformanceEngine:
             if denominator is not None and denominator != 0:
                 outputs["exposure_utilization"] = gross / abs(denominator)
 
-        # Holding duration is a completed-position statistic. Open-position age
-        # is deliberately not inferred from updated_at without an explicit
-        # claim/as-of timestamp.
         closed_positions = [
             position
             for position in positions
             if cls._timestamp(
                 position,
-                ("closed_at", "close_time", "exit_time", "closed_time", "timing.closed_at", "timing.exit_time"),
+                (
+                    "closed_at",
+                    "close_time",
+                    "exit_time",
+                    "closed_time",
+                    "timing.closed_at",
+                    "timing.exit_time",
+                ),
             )
             is not None
         ]
         outputs["holding_duration"] = cls._average_duration_seconds(
             closed_positions,
-            ("opened_at", "open_time", "entry_time", "timing.opened_at", "timing.entry_time", "created_at"),
-            ("closed_at", "close_time", "exit_time", "closed_time", "timing.closed_at", "timing.exit_time"),
+            (
+                "opened_at",
+                "open_time",
+                "entry_time",
+                "timing.opened_at",
+                "timing.entry_time",
+                "created_at",
+            ),
+            (
+                "closed_at",
+                "close_time",
+                "exit_time",
+                "closed_time",
+                "timing.closed_at",
+                "timing.exit_time",
+            ),
         )
 
         traded_notional = sum(
@@ -1365,14 +2095,12 @@ class TradingPerformanceEngine:
             if (value := cls._notional(trade)) is not None
         )
         if traded_notional and position_values:
-            average_exposure = cls._mean(
-                [abs(value) for value in position_values]
-            )
+            average_exposure = cls._mean([abs(value) for value in position_values])
             if average_exposure is not None and average_exposure > 0:
                 outputs["position_turnover"] = traded_notional / average_exposure
 
         # ------------------------------------------------------------------
-        # Order analytics
+        # ORDER
         # ------------------------------------------------------------------
         order_quantities: list[float] = []
         filled_quantities: list[float] = []
@@ -1381,30 +2109,131 @@ class TradingPerformanceEngine:
         rejected = 0
         partial = 0
         lifecycle: list[float] = []
+        unresolved_fill_orders = 0
 
         order_id_keys = ("id", "order_id", "orderId")
+
         trade_order_ids = {
             str(order_id)
             for trade in trades
-            if (order_id := cls._read_any(trade, ("order_id", "orderId", "order")))
-            is not None
+            if (
+                order_id := cls._read_any(
+                    trade,
+                    ("order_id", "orderId", "order"),
+                )
+            ) is not None
         }
+
+        # Build a claim-scoped execution-fill index:
+        #
+        #     order_id -> sum(execution quantities)
+        #
+        # This is used only when the order itself does not expose an
+        # explicit filled quantity. Execution quantity is a legitimate
+        # observation of executed volume when the execution is explicitly
+        # linked to the order.
+        execution_filled_by_order: dict[str, float] = defaultdict(float)
+
+        for execution_item in executions:
+            execution_order_id = cls._read_any(
+                execution_item,
+                ("order_id", "orderId", "parent_order_id"),
+            )
+
+            execution_quantity = _number(
+                execution_item,
+                (
+                    "execution_quantity",
+                    "executed_quantity",
+                    "executed_qty",
+                    "fill_quantity",
+                    "filled_quantity",
+                    "filled_qty",
+                    "filled_volume",
+                    "quantity_filled",
+                    "quantity",
+                    "qty",
+                    "volume",
+                    "execution.quantity",
+                    "fill.quantity",
+                    "fill.qty",
+                ),
+            )
+
+            if (
+                execution_order_id is not None
+                and execution_quantity is not None
+                and execution_quantity > 0
+            ):
+                execution_filled_by_order[str(execution_order_id)] += (
+                    execution_quantity
+                )
 
         for order in orders:
             quantity = cls._ordered_quantity(order)
             filled = cls._filled_quantity(order)
+            status = cls._status(order)
+
+            order_id = cls._read_any(order, order_id_keys)
+
+            # First preference: explicit order-level filled quantity.
+            #
+            # Second preference: sum of explicitly linked execution
+            # quantities. This is a real observation, not an inference.
+            if (
+                filled is None
+                and quantity is not None
+                and quantity > 0
+                and order_id is not None
+            ):
+                linked_filled = execution_filled_by_order.get(str(order_id))
+                if linked_filled is not None:
+                    filled = linked_filled
+
+            # Last deterministic fallback: explicit terminal order state.
+            #
+            # We only interpret terminal states whose semantics establish
+            # the filled quantity. Arbitrary status strings are not used.
+            if (
+                filled is None
+                and quantity is not None
+                and quantity > 0
+                and status is not None
+            ):
+                if status in {
+                    "FILLED",
+                    "EXECUTED",
+                    "COMPLETED",
+                    "COMPLETE",
+                    "CLOSED",
+                }:
+                    filled = quantity
+                elif status in {
+                    "CANCELLED",
+                    "CANCELED",
+                    "REJECTED",
+                    "REJECT",
+                }:
+                    filled = 0.0
 
             if quantity is not None and quantity > 0:
                 order_quantities.append(quantity)
-                if filled is not None:
-                    filled_value = min(max(filled, 0.0), quantity)
+
+                if filled is None:
+                    unresolved_fill_orders += 1
+                else:
+                    filled_value = min(
+                        max(filled, 0.0),
+                        quantity,
+                    )
                     filled_quantities.append(filled_value)
+
                     if 0 < filled_value < quantity:
                         partial += 1
 
-            status = cls._status(order)
             if status is not None:
                 status_known += 1
+
                 if status in {"CANCELLED", "CANCELED"}:
                     cancelled += 1
                 elif status in {"REJECTED", "REJECT"}:
@@ -1412,8 +2241,17 @@ class TradingPerformanceEngine:
 
             start_time = cls._timestamp(
                 order,
-                ("created_at", "submitted_at", "placed_at", "order_time", "requested_at", "time", "timestamp"),
+                (
+                    "created_at",
+                    "submitted_at",
+                    "placed_at",
+                    "order_time",
+                    "requested_at",
+                    "time",
+                    "timestamp",
+                ),
             )
+
             end_time = cls._timestamp(
                 order,
                 (
@@ -1427,42 +2265,58 @@ class TradingPerformanceEngine:
                     "updated_at",
                 ),
             )
-            if start_time is not None and end_time is not None and end_time >= start_time:
-                lifecycle.append((end_time - start_time).total_seconds())
+
+            if (
+                start_time is not None
+                and end_time is not None
+                and end_time >= start_time
+            ):
+                lifecycle.append(
+                    (end_time - start_time).total_seconds()
+                )
 
         outputs["order_count"] = len(orders) if orders else None
 
-        # Fill rates require filled quantities for every quantity-bearing order;
-        # otherwise a zero would incorrectly mean "nothing was filled".
-        if order_quantities and len(filled_quantities) == len(order_quantities):
+        # Fill-rate calculation is published only when every
+        # quantity-bearing order has a resolved filled quantity.
+        if (
+            order_quantities
+            and unresolved_fill_orders == 0
+            and len(filled_quantities) == len(order_quantities)
+        ):
             ordered_total = sum(order_quantities)
             filled_total = sum(filled_quantities)
+
             if ordered_total > 0:
                 outputs["fill_rate"] = filled_total / ordered_total
                 outputs["unfilled_rate"] = 1.0 - outputs["fill_rate"]
-            outputs["partial_fill_rate"] = partial / len(order_quantities)
 
-        # State-rate metrics require a known state for the complete order set.
+            outputs["partial_fill_rate"] = (
+                partial / len(order_quantities)
+            )
+
         if orders and status_known == len(orders):
             outputs["cancellation_rate"] = cancelled / len(orders)
             outputs["rejection_rate"] = rejected / len(orders)
 
         outputs["order_lifecycle_duration"] = cls._mean(lifecycle)
 
-        # Conversion is only published when actual order/trade linkage exists.
         if orders and trade_order_ids:
             matched = sum(
                 1
                 for order in orders
                 if (
-                    order_id := cls._read_any(order, order_id_keys)
+                    order_id := cls._read_any(
+                        order,
+                        order_id_keys,
+                    )
                 ) is not None
                 and str(order_id) in trade_order_ids
             )
             outputs["order_to_trade_conversion"] = matched / len(orders)
 
         # ------------------------------------------------------------------
-        # Execution analytics
+        # EXECUTION / DEAL
         # ------------------------------------------------------------------
         execution_objects = (*executions, *deals)
         exec_prices = [
@@ -1473,8 +2327,7 @@ class TradingPerformanceEngine:
         exec_quantities = [
             quantity
             for item in execution_objects
-            if (quantity := cls._filled_execution_quantity(item)) is not None
-            and quantity > 0
+            if (quantity := cls._filled_execution_quantity(item)) is not None and quantity > 0
         ]
 
         if exec_prices:
@@ -1486,130 +2339,105 @@ class TradingPerformanceEngine:
             else:
                 outputs["average_execution_price"] = cls._mean(exec_prices)
 
-        commission_values = [
-            value
-            for item in execution_objects
-            if (value := _number(item, ("commission",))) is not None
-        ]
-        fee_values = [
-            value
-            for item in execution_objects
-            if (value := _number(item, ("fees", "fee"))) is not None
-        ]
-        if commission_values or fee_values:
-            outputs["execution_cost"] = sum(commission_values) + sum(fee_values)
-
-        latency_values = [
-            value
-            for item in execution_objects
-            if (
-                value := cls._number_or_delta(
-                    item,
-                    ("execution_latency_ms", "latency_ms", "execution_latency"),
-                    ("submitted_at", "created_at", "order_time", "requested_at", "timing.submitted_at", "timing.requested_at"),
-                    ("executed_at", "fill_time", "execution_time", "timestamp", "filled_at", "timing.executed_at", "timing.filled_at"),
-                )
-            ) is not None
-            and value >= 0
-        ]
-        # When execution records do not carry a submitted timestamp, derive
-        # latency from their linked order. This remains evidence-backed: no
-        # synthetic timestamp is introduced.
-        if not latency_values and execution_objects and orders:
-            order_by_id = {
-                str(order_id): order
-                for order in orders
-                if (order_id := cls._read_any(order, order_id_keys)) is not None
-            }
-            linked_latency: list[float] = []
-            for item in execution_objects:
-                order_id = cls._read_any(
-                    item,
-                    ("order_id", "orderId", "parent_order_id"),
-                )
-                if order_id is None:
-                    continue
-                order = order_by_id.get(str(order_id))
-                if order is None:
-                    continue
-                start = cls._timestamp(
-                    order,
-                    ("created_at", "submitted_at", "placed_at", "order_time", "requested_at", "time", "timestamp"),
-                )
-                end = cls._timestamp(
-                    item,
-                    ("executed_at", "execution_time", "fill_time", "filled_at", "timestamp"),
-                )
-                if start is not None and end is not None and end >= start:
-                    linked_latency.append((end - start).total_seconds() * 1000.0)
-            latency_values = linked_latency
-
-        outputs["execution_latency"] = cls._mean(latency_values)
-
-        # Fill quality is only a true quality measure when executions can be
-        # linked to requested order quantity.
-        if executions and orders:
-            order_by_id = {
-                str(order_id): order
-                for order in orders
-                if (order_id := cls._read_any(order, order_id_keys)) is not None
-            }
-            quality_ratios: list[float] = []
-            for item in executions:
-                order_id = cls._read_any(
-                    item,
-                    ("order_id", "orderId", "parent_order_id"),
-                )
-                if order_id is None:
-                    continue
-                order = order_by_id.get(str(order_id))
-                if order is None:
-                    continue
-                requested = cls._ordered_quantity(order)
-                executed = cls._filled_execution_quantity(item)
-                if requested is not None and requested > 0 and executed is not None:
-                    quality_ratios.append(
-                        min(max(executed / requested, 0.0), 1.0)
+        outputs["execution_cost"] = (
+            execution.total_commission + execution.total_fees
+            if (executions or deals)
+            and (execution.total_commission or execution.total_fees)
+            else None
+        )
+        outputs["execution_latency"] = cls._mean(
+            [
+                value
+                for item in execution_objects
+                if (
+                    value := cls._number_or_delta(
+                        item,
+                        ("execution_latency_ms", "latency_ms", "execution_latency"),
+                        (
+                            "submitted_at",
+                            "created_at",
+                            "order_time",
+                            "requested_at",
+                            "timing.submitted_at",
+                            "timing.requested_at",
+                        ),
+                        (
+                            "executed_at",
+                            "fill_time",
+                            "execution_time",
+                            "timestamp",
+                            "filled_at",
+                            "timing.executed_at",
+                            "timing.filled_at",
+                        ),
                     )
-            outputs["fill_quality"] = cls._mean(quality_ratios)
+                ) is not None
+                and value >= 0
+            ]
+        )
 
-        # Evidence-backed slippage fallback: compare the observed execution
-        # price to the linked order's observed open/request price. Only publish
-        # it when every included execution has both sides of the comparison.
-        if outputs.get("slippage") is None and executions and orders:
+        outputs["fill_quality"] = cls._mean(
+            [
+                min(
+                    max(
+                        cls._filled_execution_quantity(execution_item) / cls._ordered_quantity(order),
+                        0.0,
+                    ),
+                    1.0,
+                )
+                for execution_item in executions
+                for order in orders
+                if (
+                    cls._read_any(
+                        execution_item,
+                        ("order_id", "orderId", "parent_order_id"),
+                    )
+                    is not None
+                    and str(
+                        cls._read_any(
+                            execution_item,
+                            ("order_id", "orderId", "parent_order_id"),
+                        )
+                    )
+                    == str(cls._read_any(order, order_id_keys))
+                    and cls._ordered_quantity(order) not in (None, 0)
+                    and cls._filled_execution_quantity(execution_item) is not None
+                )
+            ]
+        )
+
+        # Explicit slippage first; bounded order linkage is a legitimate fallback.
+        slippage_values = [
+            value
+            for item in execution_objects
+            if (value := _number(item, ("slippage",))) is not None
+        ]
+        if not slippage_values and executions and orders:
             order_by_id = {
                 str(order_id): order
                 for order in orders
                 if (order_id := cls._read_any(order, order_id_keys)) is not None
             }
-            linked_slippage: list[float] = []
             for item in executions:
-                explicit = _number(item, ("slippage",))
-                if explicit is not None:
-                    linked_slippage.append(explicit)
-                    continue
                 order_id = cls._read_any(item, ("order_id", "orderId", "parent_order_id"))
-                if order_id is None:
-                    continue
-                order = order_by_id.get(str(order_id))
+                order = order_by_id.get(str(order_id)) if order_id is not None else None
                 if order is None:
                     continue
                 execution_price = cls._price(item)
-                requested_price = _number(order, ("price_open", "price", "price_current", "expected_price"))
+                requested_price = _number(
+                    order,
+                    ("price_open", "price", "price_current", "expected_price"),
+                )
                 if execution_price is not None and requested_price is not None:
-                    linked_slippage.append(execution_price - requested_price)
-            if linked_slippage:
-                outputs["slippage"] = cls._mean(linked_slippage)
+                    slippage_values.append(execution_price - requested_price)
+        outputs["slippage"] = cls._mean(slippage_values)
 
-        # Execution consistency is calculated within symbol groups so EURUSD,
-        # GBPJPY, futures prices, etc. are never mixed into one price-scale CV.
         prices_by_symbol: dict[str, list[float]] = defaultdict(list)
         for item in execution_objects:
             price = cls._price(item)
             symbol = _text(item, ("symbol", "instrument", "asset", "instrument.symbol"))
             if price is not None and price > 0 and symbol:
                 prices_by_symbol[symbol].append(price)
-
         consistency_values: list[float] = []
         for symbol_prices in prices_by_symbol.values():
             if len(symbol_prices) < 2:
@@ -1620,9 +2448,6 @@ class TradingPerformanceEngine:
                 consistency_values.append(std_price / abs(mean_price))
         outputs["execution_consistency"] = cls._mean(consistency_values)
 
-        # Keep fill distribution structured. It is not a scalar quality score.
-        # Prefer order-linked execution quantities so execution records do not
-        # need to redundantly carry the requested order quantity.
         if execution_objects:
             order_by_id = {
                 str(order_id): order
@@ -1647,7 +2472,6 @@ class TradingPerformanceEngine:
                     requested = cls._ordered_quantity(item)
                 if requested is not None and requested > 0:
                     observable_pairs.append((requested, max(executed, 0.0)))
-
             if observable_pairs:
                 full = sum(
                     1
@@ -1660,19 +2484,54 @@ class TradingPerformanceEngine:
                     "full_fill_ratio": full / len(observable_pairs),
                 }
 
+        # Relationship/conformance ratios.
+        outputs["order_execution_conversion"] = cls._linked_ratio(
+            executions,
+            orders,
+            ("order_id", "orderId", "parent_order_id"),
+            order_id_keys,
+        )
+
+        outputs["execution_trade_conversion"] = cls._linked_ratio(
+            trades,
+            executions,
+            ("execution_id", "executionId", "parent_execution_id"),
+            ("id", "execution_id", "executionId"),
+        )
+
+        outputs["deal_trade_conversion"] = cls._linked_ratio(
+            trades,
+            deals,
+            ("deal_id", "dealId"),
+            ("id", "deal_id", "dealId"),
+        )
+
+        available_reconciliation = [
+            value
+            for value in (
+                outputs.get("order_execution_conversion"),
+                outputs.get("execution_trade_conversion"),
+                outputs.get("deal_trade_conversion"),
+            )
+            if value is not None
+        ]
+        if available_reconciliation:
+            outputs["lifecycle_completeness"] = sum(
+                available_reconciliation
+            ) / len(available_reconciliation)
+
         # ------------------------------------------------------------------
-        # Quote analytics
+        # QUOTE / PRICE / MARKET
         # ------------------------------------------------------------------
         spreads: list[float] = []
         valid_quote_count = 0
         quote_times: list[datetime] = []
-
         for quote in quotes:
             bid = _number(quote, ("bid", "bid_price"))
             ask = _number(quote, ("ask", "ask_price"))
             timestamp = cls._timestamp(
                 quote,
-                ("timestamp", "quote_time", "observed_at", "created_at"),
+                ("timestamp", "quote_timestamp", "quote_time", "observed_at", "created_at"),
             )
             if bid is not None and ask is not None and ask >= bid:
                 valid_quote_count += 1
@@ -1681,12 +2540,8 @@ class TradingPerformanceEngine:
                 quote_times.append(timestamp)
 
         outputs["spread"] = cls._mean(spreads)
-        outputs["bid_ask_quality"] = (
-            valid_quote_count / len(quotes) if quotes else None
-        )
+        outputs["bid_ask_quality"] = valid_quote_count / len(quotes) if quotes else None
 
-        # A freshness age needs an explicit as-of/capture time. Do not use the
-        # latest quote in the dataset as a fake "now" value.
         as_of_raw = (
             context.metadata.get("as_of")
             or context.metadata.get("captured_at")
@@ -1711,10 +2566,8 @@ class TradingPerformanceEngine:
                 )
             ) is not None
         ]
-        outputs["spread_at_execution"] = cls._mean(execution_spreads)
+        has_explicit_execution_spreads = bool(execution_spreads)
 
-        # Compare execution prices with the nearest quote for the same symbol
-        # and closest observation time.
         quote_points: dict[str, list[tuple[datetime, float, float]]] = defaultdict(list)
         for quote in quotes:
             symbol = _text(quote, ("symbol", "instrument", "asset", "instrument.symbol"))
@@ -1722,17 +2575,10 @@ class TradingPerformanceEngine:
             ask = _number(quote, ("ask", "ask_price"))
             timestamp = cls._timestamp(
                 quote,
-                ("timestamp", "quote_time", "observed_at", "created_at"),
+                ("timestamp", "quote_timestamp", "quote_time", "observed_at", "created_at"),
             )
-            if (
-                symbol
-                and bid is not None
-                and ask is not None
-                and timestamp is not None
-                and ask >= bid
-            ):
+            if symbol and bid is not None and ask is not None and timestamp is not None and ask >= bid:
                 quote_points[symbol].append((timestamp, bid, ask))
-
         for points in quote_points.values():
             points.sort(key=lambda item: item[0])
 
@@ -1743,23 +2589,20 @@ class TradingPerformanceEngine:
             execution_price = cls._price(execution_item)
             execution_time = cls._timestamp(
                 execution_item,
-                ("timestamp", "executed_at", "execution_time", "filled_at"),
+                ("timestamp", "execution_timestamp", "executed_at", "execution_time", "filled_at"),
             )
             if not symbol or execution_price is None or execution_time is None:
                 continue
-
             points = quote_points.get(symbol, [])
             if points:
-                quote_timestamp, bid, ask = min(
+                _, bid, ask = min(
                     points,
-                    key=lambda point: abs(
-                        (point[0] - execution_time).total_seconds()
-                    ),
+                    key=lambda point: abs((point[0] - execution_time).total_seconds()),
                 )
-                del quote_timestamp
                 midpoint = (bid + ask) / 2.0
                 execution_context_deltas.append(execution_price - midpoint)
-
+                if not has_explicit_execution_spreads:
+                    execution_spreads.append(ask - bid)
             reference_price = _number(
                 execution_item,
                 ("benchmark_price", "reference_price", "expected_price"),
@@ -1768,19 +2611,16 @@ class TradingPerformanceEngine:
                 benchmark_deltas.append(execution_price - reference_price)
 
         outputs["execution_price_context"] = cls._mean(execution_context_deltas)
-        outputs["execution_price_comparison"] = cls._mean(benchmark_deltas)
         outputs["execution_context"] = outputs["execution_price_context"]
+        outputs["execution_price_comparison"] = cls._mean(benchmark_deltas)
+        outputs["spread_at_execution"] = cls._mean(execution_spreads)
 
-        # ------------------------------------------------------------------
-        # Price / mark-to-market analytics
-        # ------------------------------------------------------------------
         valid_prices = [
             value
             for price_object in prices
             if (value := cls._price(price_object)) is not None and value > 0
         ]
         outputs["valuation_reference"] = valid_prices[-1] if valid_prices else None
-
         if prices:
             valid_reference_count = sum(
                 1
@@ -1788,7 +2628,7 @@ class TradingPerformanceEngine:
                 if cls._price(price_object) is not None
                 and cls._timestamp(
                     price_object,
-                    ("timestamp", "price_time", "observed_at", "created_at"),
+                    ("timestamp", "price_timestamp", "price_time", "observed_at", "created_at"),
                 ) is not None
             )
             outputs["price_validation"] = valid_reference_count / len(prices)
@@ -1798,9 +2638,6 @@ class TradingPerformanceEngine:
             ("market_value", "notional_value", "exposure"),
         )
 
-        # ------------------------------------------------------------------
-        # Market-data analytics
-        # ------------------------------------------------------------------
         market_points = (*market_data, *prices)
         market_returns = cls._build_price_returns(market_points)
         if len(market_returns) >= 2:
@@ -1860,22 +2697,47 @@ class TradingPerformanceEngine:
         ]
         outputs["market_timing_context"] = cls._mean(timing_values)
 
-        strategy_map: dict[str, float] = defaultdict(float)
-        for trade in trades:
-            pnl = _number(
-                trade,
-                ("net_pnl", "net_profit", "realized_pnl"),
+        # ------------------------------------------------------------------
+        # CAPITAL / RETURN SERIES
+        # ------------------------------------------------------------------
+        outputs["equity_return_series"] = (
+            cls._equity_return_summary(
+                context,
+                pnl,
+                equity_values,
             )
-            strategy = _text(
-                trade,
-                ("strategy_tag", "strategy", "strategy_id", "trading.strategy_tag"),
-            )
-            if pnl is not None and strategy:
-                strategy_map[strategy] += pnl
-        outputs["strategy_performance"] = dict(strategy_map) or None
+            if len(equity_values) >= 3
+            else None
+        )
 
-        # The audited TPS contract is exactly 58 derived outputs.
-        # Keep internal helper values out of the public result.
+        # Data sufficiency is itself an analytical diagnostic. It is not a score.
+        outputs["data_sufficiency"] = cls._data_sufficiency(
+            context,
+            outputs=outputs,
+            equity_values=equity_values,
+        )
+
+        # Canonical aliases aligned with Evidence Capability vocabulary.
+        outputs["drawdown"] = outputs.get("max_drawdown")
+        outputs["p_and_l_distribution"] = outputs.get("pnl_distribution")
+        outputs["symbol_attribution"] = outputs.get("symbol_performance")
+        outputs["strategy_attribution"] = outputs.get("strategy_performance")
+        outputs["analytical_sufficiency"] = outputs.get("data_sufficiency")
+
+        if len(equity_values) >= 2:
+            periodic_returns = []
+            for previous, current in zip(equity_values, equity_values[1:]):
+                if previous != 0:
+                    periodic_returns.append((current - previous) / abs(previous))
+            outputs["periodic_returns"] = periodic_returns or None
+            if periodic_returns:
+                cumulative = 1.0
+                for value in periodic_returns:
+                    cumulative *= 1.0 + value
+                outputs["equity_growth"] = cumulative - 1.0
+                outputs["return_stability"] = cls._sample_std(periodic_returns)
+            outputs["equity_curve"] = list(equity_values)
+
         return {key: outputs.get(key) for key in DERIVED_OUTPUT_KEYS}
 
     @classmethod
@@ -2044,12 +2906,223 @@ class TradingPerformanceEngine:
             tuple(unique_limitations),
         )
 
+    @staticmethod
+    def _reporting_currency(context: PerformanceContext) -> str | None:
+        candidates = (
+            context.metadata.get("reporting_currency"),
+            (
+                context.metadata.get("currency_normalization") or {}
+            ).get("reporting_currency")
+            if isinstance(context.metadata.get("currency_normalization"), Mapping)
+            else None,
+        )
+        for candidate in candidates:
+            if candidate:
+                return str(candidate).upper().strip()
+        return None
+
+    @classmethod
+    def _output_measurement_metadata(
+        cls,
+        context: PerformanceContext,
+        derived_outputs: Mapping[str, Any],
+    ) -> dict[str, dict[str, Any]]:
+        """
+        Build measurement semantics and an explicit canonical state for each
+        declared TPS output. State is derived only from the current TPS input
+        boundary and the calculated output; it is not a trust or verification
+        judgement.
+        """
+        reporting_currency = cls._reporting_currency(context)
+        present = {
+            "TRADE": bool(context.trades),
+            "ORDER": bool(context.orders),
+            "EXECUTION": bool(context.executions),
+            "DEAL": bool(context.deals),
+            "POSITION": bool(context.positions),
+            "SYMBOL": bool(context.symbols),
+            "PRICE": bool(context.prices),
+            "QUOTE": bool(context.quotes),
+            "MARKET_DATA": bool(context.market_data),
+            "BALANCE": bool(context.balances),
+            "EQUITY": bool(context.equities),
+            "MARGIN": bool(context.margins),
+            "BUYING_POWER": bool(context.buying_power),
+            "CASH_BALANCE": bool(context.cash_balances),
+        }
+        present.update(
+            {
+                str(item).strip().upper(): True
+                for item in context.evidence_profile.evidence_types
+                if str(item).strip()
+            }
+        )
+
+        metadata: dict[str, dict[str, Any]] = {}
+        for key in DERIVED_OUTPUT_KEYS:
+            spec = dict(
+                _OUTPUT_UNIT_SPECS.get(
+                    key,
+                    {"unit": "UNSPECIFIED", "evidence_basis": ()},
+                )
+            )
+            spec["key"] = key
+            basis = tuple(
+                str(item).strip().upper()
+                for item in spec.get("evidence_basis", ())
+                if str(item).strip()
+            )
+            spec["evidence_basis"] = basis
+            spec["currency"] = (
+                reporting_currency
+                if spec.get("currency_source") == "reporting_currency"
+                else None
+            )
+
+            value = derived_outputs.get(key)
+            if value is not None and value != "":
+                state = PerformanceOutputState.COMPUTED.value
+                reason = None
+            elif basis and any(
+                item == "ALL_SUPPLIED_EVIDENCE" or item in present
+                for item in basis
+            ):
+                state = PerformanceOutputState.INSUFFICIENT.value
+                if key in {
+                    "fill_rate",
+                    "unfilled_rate",
+                    "partial_fill_rate",
+                }:
+                    reason = (
+                        "Order evidence is present, but a complete filled-quantity "
+                        "observation is not available for the order population. "
+                        "Partial order/execution linkage is not treated as a complete "
+                        "fill-rate denominator."
+                    )
+                elif key == "fill_quality":
+                    reason = (
+                        "Execution evidence is present, but order/execution linkage "
+                        "and executed quantities are incomplete for a complete fill-quality "
+                        "calculation."
+                    )
+                else:
+                    reason = (
+                        "Relevant claim-scoped evidence is present, but the "
+                        "available observations do not satisfy the calculation "
+                        "requirements for this output."
+                    )
+            elif basis:
+                state = PerformanceOutputState.UNAVAILABLE.value
+                reason = (
+                    "The evidence classes required for this output are not "
+                    "present in the claim-scoped TPS context."
+                )
+            else:
+                state = PerformanceOutputState.UNKNOWN.value
+                reason = "No deterministic evidence basis is declared for this output."
+
+            spec["state"] = state
+            spec["reason"] = reason
+            metadata[key] = spec
+
+        return metadata
+
+    def _build_claim_risk_integrity_diagnostics(
+        self,
+        context: PerformanceContext,
+        *,
+        risk: RiskMetrics,
+    ) -> dict[str, Any]:
+        """Expose claim-risk population invariants without changing TPS math.
+
+        The diagnostic is deliberately descriptive. It reports the exact trade
+        population and P&L observations used by the claim-risk path, the
+        reported claim max drawdown, and the mathematical bound that follows
+        from that same P&L series. It never substitutes a corrected risk value.
+        """
+        claim_trade_path = bool(getattr(context.scope, "is_claim_scope", False))
+        trades = self._chronological_records(
+            context.trades,
+            (
+                "closed_at",
+                "close_time",
+                "exit_time",
+                "timestamp",
+                "event_time",
+                "opened_at",
+                "open_time",
+                "entry_time",
+                "created_at",
+            ),
+        )
+        pnl = self._pnl_values(trades)
+        gross_profit_from_pnl = sum(value for value in pnl if value > 0)
+        gross_loss_from_pnl = abs(sum(value for value in pnl if value < 0))
+        net_pnl_from_pnl = sum(pnl)
+
+        raw_run_id = (
+            context.metadata.get("calculation_run_id")
+            or context.metadata.get("tps_calculation_run_id")
+            or context.metadata.get("run_id")
+            if isinstance(context.metadata, Mapping)
+            else None
+        )
+        calculation_run_id = (
+            str(raw_run_id)
+            if raw_run_id is not None and str(raw_run_id).strip()
+            else None
+        )
+
+        max_drawdown = float(risk.max_drawdown or 0.0)
+        tolerance = max(abs(gross_loss_from_pnl) * 1e-9, 1e-9)
+
+        if not claim_trade_path:
+            integrity_state = "NOT_APPLICABLE"
+            bound_status = "NOT_APPLICABLE"
+        elif not pnl:
+            integrity_state = "INSUFFICIENT"
+            bound_status = "INSUFFICIENT"
+        elif max_drawdown <= gross_loss_from_pnl + tolerance:
+            integrity_state = "PASS"
+            bound_status = "WITHIN_PNL_BOUND"
+        else:
+            integrity_state = "FAIL"
+            bound_status = "EXCEEDS_PNL_BOUND"
+
+        return {
+            "state": integrity_state,
+            "risk_population_basis": (
+                "CLAIM_SCOPED_TRADE_PNL"
+                if claim_trade_path
+                else "WORKSPACE_RISK_PATH"
+            ),
+            "trade_count": len(trades),
+            "pnl_observation_count": len(pnl),
+            "pnl_population_complete": len(pnl) == len(trades),
+            "gross_profit_from_pnl": gross_profit_from_pnl,
+            "gross_loss_from_pnl": gross_loss_from_pnl,
+            "net_pnl_from_pnl": net_pnl_from_pnl,
+            "reported_max_drawdown": max_drawdown,
+            "claim_max_drawdown_bound": gross_loss_from_pnl if claim_trade_path else None,
+            "bound_status": bound_status,
+            "bound_excess": max(0.0, max_drawdown - gross_loss_from_pnl) if claim_trade_path else None,
+            "calculation_run_id": calculation_run_id,
+            "registry_snapshot_id": context.evidence_profile.registry_snapshot_id,
+            "equity_path_excluded": claim_trade_path,
+        }
+
     def _metadata(
         self,
         context: PerformanceContext,
         *,
         evidence_object_count: int | None = None,
+        derived_outputs: Mapping[str, Any] | None = None,
+        metadata_overrides: Mapping[str, Any] | None = None,
     ) -> PerformanceMetadata:
+        output_metadata = self._output_measurement_metadata(
+            context,
+            derived_outputs or {},
+        )
         return PerformanceMetadata(
             calculation_version=self.VERSION,
             evidence_object_count=(
@@ -2060,7 +3133,20 @@ class TradingPerformanceEngine:
             provider_names=context.evidence_profile.providers,
             evidence_types=context.evidence_profile.evidence_types,
             registry_snapshot_id=context.evidence_profile.registry_snapshot_id,
-            metadata=dict(context.metadata),
+            metadata={
+                **dict(context.metadata),
+                **dict(metadata_overrides or {}),
+            },
+            derived_output_metadata=output_metadata,
+            derived_output_states={
+                key: str(
+                    value.get(
+                        "state",
+                        PerformanceOutputState.UNKNOWN.value,
+                    )
+                )
+                for key, value in output_metadata.items()
+            },
         )
 
     @staticmethod
@@ -2075,12 +3161,26 @@ class TradingPerformanceEngine:
     def _pnl_values(
         trades: Iterable[Any],
     ) -> list[float]:
+        """
+        Extract explicit trade-level P&L observations from canonical evidence.
+
+        Precedence is deterministic and deliberately narrow:
+        ``net_pnl`` → ``net_profit`` → ``realized_pnl`` → explicit ``profit``.
+        The final alias is allowed because the canonical Trade normalizer stores
+        the observed realized/net result in the typed trading ``profit`` field.
+        No value is inferred from price × quantity or from unrelated fields.
+        """
         values: list[float] = []
 
         for trade in trades:
             value = _number(
                 trade,
-                ("net_pnl", "net_profit", "realized_pnl"),
+                (
+                    "net_pnl",
+                    "net_profit",
+                    "realized_pnl",
+                    "profit",
+                ),
             )
             if value is not None:
                 values.append(value)

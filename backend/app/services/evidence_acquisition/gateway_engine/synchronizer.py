@@ -26,6 +26,9 @@ from uuid import uuid4
 
 from .models import (
     AccountEvidence,
+    BalanceEvidence,
+    EquityEvidence,
+    MarginEvidence,
     AuthenticationEvidence,
     ConnectionEvidence,
     EndpointEvidence,
@@ -55,6 +58,9 @@ EVIDENCE_CLASS_MAP = {
     "endpoints": EndpointEvidence,
     "connections": ConnectionEvidence,
     "accounts": AccountEvidence,
+    "balances": BalanceEvidence,
+    "equities": EquityEvidence,
+    "margins": MarginEvidence,
     "instruments": InstrumentEvidence,
     "market_data": MarketDataEvidence,
     "quotes": QuoteEvidence,
@@ -94,6 +100,12 @@ ALIASES = {
     "connections": "connections",
     "account": "accounts",
     "accounts": "accounts",
+    "balance": "balances",
+    "balances": "balances",
+    "equity": "equities",
+    "equities": "equities",
+    "margin": "margins",
+    "margins": "margins",
     "instrument": "instruments",
     "instruments": "instruments",
     "market_data": "market_data",
@@ -182,6 +194,37 @@ def _collection(
         return list(value)
 
     return [value]
+
+
+def _dedupe_acquired_category_objects(
+    objects: list[Any],
+) -> list[Any]:
+    """
+    Remove exact duplicate objects from one acquired category only.
+
+    This is a structural guard against providers returning the same native
+    object more than once in one snapshot. It does not merge records, invent
+    identities, or deduplicate across synchronization cycles. The UEA remains
+    responsible for registry-level duplicate handling.
+    """
+    output: list[Any] = []
+    seen: set[str] = set()
+
+    for obj in objects:
+        if isinstance(obj, Mapping):
+            try:
+                key = repr(sorted(obj.items(), key=lambda item: str(item[0])))
+            except Exception:
+                key = repr(obj)
+        else:
+            key = repr(obj)
+
+        if key in seen:
+            continue
+        seen.add(key)
+        output.append(obj)
+
+    return output
 
 
 class SynchronizationContext:
@@ -375,8 +418,8 @@ class GatewaySynchronizer(
                     category[:-1],
                 )
 
-            result[category] = _collection(
-                value
+            result[category] = _dedupe_acquired_category_objects(
+                _collection(value)
             )
 
         return result
@@ -464,6 +507,20 @@ class GatewaySynchronizer(
                 "endpoints",
                 "connections",
                 "accounts",
+            )
+        )
+
+        context.statistics.financial_objects = sum(
+            len(
+                categories.get(
+                    name,
+                    (),
+                )
+            )
+            for name in (
+                "balances",
+                "equities",
+                "margins",
             )
         )
 
@@ -814,6 +871,27 @@ class GatewaySynchronizer(
             account=self._first(
                 translated.get(
                     "accounts"
+                )
+            ),
+
+            balances=list(
+                translated.get(
+                    "balances",
+                    [],
+                )
+            ),
+
+            equities=list(
+                translated.get(
+                    "equities",
+                    [],
+                )
+            ),
+
+            margins=list(
+                translated.get(
+                    "margins",
+                    [],
                 )
             ),
 

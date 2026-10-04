@@ -18,6 +18,8 @@ from sqlalchemy import Integer
 from sqlalchemy import JSON
 from sqlalchemy import String
 from sqlalchemy import Text
+from sqlalchemy import Index
+from sqlalchemy import text
 
 from app.core.db import Base
 
@@ -33,10 +35,19 @@ class EvidenceRegistryModel(Base):
     - backend restart
     - process restart
     - deployment restart
-    - runtime reconstruction
     """
 
     __tablename__ = "v2_evidence_registry"
+
+    __table_args__ = (
+        Index(
+            "ix_v2_evidence_registry_workspace_type_registered",
+            "workspace_id",
+            text("upper(evidence_type)"),
+            text("registered_at DESC"),
+            text("canonical_evidence_id DESC"),
+        ),
+    )
 
     # ========================================================
     # Canonical Identity

@@ -149,6 +149,9 @@ class MT4Adapter(BaseDesktopAdapter):
         password: str | None = None,
         server: str | None = None,
         path: str | None = None,
+        endpoint: str | None = None,
+        environment: str = "development",
+        pairing_token: str | None = None,
         bridge: Any = None,
     ) -> None:
         """
@@ -176,6 +179,23 @@ class MT4Adapter(BaseDesktopAdapter):
             password=self.password,
             server=self.server,
             path=self.path,
+            endpoint=endpoint,
+            environment=environment,
+            pairing_token=pairing_token,
+        )
+
+    @classmethod
+    def from_connection_config(cls, *, credentials: dict[str, Any], environment: str) -> "MT4Adapter":
+        values = dict(credentials or {})
+        account = values.get("account") or values.get("login") or values.get("account_number") or values.get("user")
+        return cls(
+            login=account,
+            password=values.get("password") or values.get("passwd"),
+            server=values.get("server") or values.get("broker_server"),
+            path=values.get("terminal_path") or values.get("path") or values.get("terminal"),
+            endpoint=values.get("bridge_endpoint"),
+            environment=environment,
+            pairing_token=values.get("pairing_token"),
         )
 
     # ------------------------------------------------------------------
@@ -1548,3 +1568,4 @@ class MT4Adapter(BaseDesktopAdapter):
         return desktop_evidence_normalizer.normalize(
             payload,
         )
+        

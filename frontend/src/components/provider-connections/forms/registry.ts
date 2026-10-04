@@ -230,28 +230,25 @@ export function validateProviderConfiguration(
         normalizeProviderKey(provider) ===
             normalizeProviderKey("MotiveWave")
     ) {
-
         const connectionMode =
-            (
-                values[
-                    "connection_mode"
-                ] ?? ""
-            )
+            (values["connection_mode"] ?? "")
                 .trim()
                 .toLowerCase();
 
         if (
-            connectionMode === "local" &&
-            !(
-                values[
-                    "bridge_endpoint"
-                ] ?? ""
-            ).trim()
+            connectionMode !== "local" &&
+            connectionMode !== "remote"
         ) {
-            return (
-                "Bridge Endpoint is required for Local Desktop Bridge mode."
-            );
+            return "MotiveWave connection mode must be Local or TTL Cloud Rendezvous.";
         }
+
+        // MotiveWave is a PAIRING_AGENT. The bridge endpoint is selected by
+        // the backend provisioning definition and is intentionally not a
+        // user-supplied frontend credential. Requiring bridge_endpoint here
+        // incorrectly classified MotiveWave as a Local Desktop Bridge.
+        //
+        // pairing_token is also optional at creation time because the backend
+        // generates the connection-scoped pairing credential after creation.
     }
 
     return null;

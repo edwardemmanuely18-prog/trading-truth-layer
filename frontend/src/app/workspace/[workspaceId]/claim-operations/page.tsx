@@ -77,7 +77,7 @@ export default function ClaimOperationsOverviewPage() {
         />
         <Metric
           label="Canonical Read Model"
-          value="UCS V2"
+          value="UCS"
           detail="Claim-specific state is served through the bounded route"
         />
       </div>
@@ -85,7 +85,7 @@ export default function ClaimOperationsOverviewPage() {
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.3fr_0.8fr]">
         <Panel
           title="Claim Operations workflow"
-          description="The workflow is the V2 lifecycle, not a collection of disconnected CRUD pages."
+          description="The workflow is the UCS lifecycle, not a collection of disconnected CRUD pages."
         >
           <div className="grid gap-3 md:grid-cols-2">
             {SUBDOMAIN_CARDS.map((card, index) => (
@@ -190,7 +190,7 @@ export default function ClaimOperationsOverviewPage() {
 
       <div className="mt-6 rounded-3xl border border-blue-200 bg-blue-50 p-6">
         <div className="text-sm font-semibold text-blue-950">
-          V2 boundary
+          UCS boundary
         </div>
         <p className="mt-2 max-w-5xl text-sm leading-7 text-blue-900/80">
           Claim Operations does not replace Evidence Acquisition, Evidence

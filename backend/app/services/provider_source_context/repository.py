@@ -1,0 +1,557 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.db import SessionLocal
+
+from .models.domain import (
+    AuthorityPosture,
+    HealthSnapshot,
+    ProviderCapability,
+    ProviderEvidenceProfile,
+    ProviderSourceConnectionBinding,
+    ProviderSourceContext,
+    RepresentationContext,
+    ScopeDefinition,
+    SourceIdentity,
+    SourceProvenance,
+)
+from .models.enums import (
+    AcquisitionEngine,
+    BindingRole,
+    BindingState,
+    CapabilityState,
+    PSCState,
+    ProvenanceStatus,
+    SourceAuthorityBasis,
+    SourceLifecycleActorType,
+    SourceRole,
+)
+from .models.persistence import (
+    ProviderCapabilityModel,
+    ProviderEvidenceProfileModel,
+    ProviderSourceConnectionBindingModel,
+    ProviderSourceContextEventModel,
+    ProviderSourceContextModel,
+    ProviderSourceContextVersionModel,
+)
+
+
+class ProviderSourceContextRepository:
+    """Tenant-scoped durable repository for PSC and its contextual subdomains."""
+
+    def __init__(self, session_factory=SessionLocal) -> None:
+        self.session_factory = session_factory
+
+    def _session(self) -> Session:
+        return self.session_factory()
+
+    @staticmethod
+    def _dt(value: datetime | None) -> datetime | None:
+        return value
+
+    @staticmethod
+    def _context_to_model(context: ProviderSourceContext) -> ProviderSourceContextModel:
+        return ProviderSourceContextModel(
+            psc_id=context.psc_id,
+            workspace_id=context.workspace_id,
+            source_key=context.source_key,
+            provider_id=context.source_identity.provider_id,
+            provider_name=context.source_identity.provider_name,
+            vendor=context.source_identity.vendor,
+            system_name=context.source_identity.system_name,
+            environment=context.source_identity.environment,
+            source_type=context.source_identity.source_type,
+            external_source_reference=context.source_identity.external_source_reference,
+            provider_version=context.source_identity.provider_version,
+            schema_identity=context.source_identity.schema_identity,
+            source_role=context.source_role.value,
+            state=context.state.value,
+            current_version=context.current_version,
+            scope_json=context.scope.as_dict(),
+            representation_json=context.representation.as_dict(),
+            authority_json=context.authority.as_dict(),
+            provenance_json=context.provenance.as_dict(),
+            health_json=context.health.as_dict(),
+            created_by=context.created_by,
+            created_at=context.created_at,
+            updated_at=context.updated_at,
+            revoked_at=context.revoked_at,
+            archived_at=context.archived_at,
+        )
+
+    @staticmethod
+    def _context_from_model(row: ProviderSourceContextModel) -> ProviderSourceContext:
+        scope = row.scope_json or {}
+        representation = row.representation_json or {}
+        authority = row.authority_json or {}
+        provenance = row.provenance_json or {}
+        health = row.health_json or {}
+        return ProviderSourceContext(
+            psc_id=row.psc_id,
+            workspace_id=row.workspace_id,
+            source_key=row.source_key,
+            source_identity=SourceIdentity(
+                provider_id=row.provider_id,
+                provider_name=row.provider_name,
+                vendor=row.vendor,
+                system_name=row.system_name,
+                environment=row.environment,
+                source_type=row.source_type,
+                external_source_reference=row.external_source_reference,
+                provider_version=row.provider_version,
+                schema_identity=row.schema_identity,
+            ),
+            source_role=SourceRole(row.source_role),
+            scope=ScopeDefinition(
+                entity_ids=tuple(scope.get("entity_ids", [])),
+                account_ids=tuple(scope.get("account_ids", [])),
+                portfolio_ids=tuple(scope.get("portfolio_ids", [])),
+                strategy_ids=tuple(scope.get("strategy_ids", [])),
+                vehicle_ids=tuple(scope.get("vehicle_ids", [])),
+                instrument_ids=tuple(scope.get("instrument_ids", [])),
+                symbols=tuple(scope.get("symbols", [])),
+                asset_classes=tuple(scope.get("asset_classes", [])),
+                currencies=tuple(scope.get("currencies", [])),
+                jurisdictions=tuple(scope.get("jurisdictions", [])),
+                period_start=datetime.fromisoformat(scope["period_start"]) if scope.get("period_start") else None,
+                period_end=datetime.fromisoformat(scope["period_end"]) if scope.get("period_end") else None,
+                population_description=scope.get("population_description"),
+                ongoing=bool(scope.get("ongoing", False)),
+            ),
+            representation=RepresentationContext(
+                subject_type=representation.get("subject_type"),
+                subject_ids=tuple(representation.get("subject_ids", [])),
+                account_ids=tuple(representation.get("account_ids", [])),
+                portfolio_ids=tuple(representation.get("portfolio_ids", [])),
+                strategy_ids=tuple(representation.get("strategy_ids", [])),
+                vehicle_ids=tuple(representation.get("vehicle_ids", [])),
+                representation_notes=representation.get("representation_notes"),
+            ),
+            authority=AuthorityPosture(
+                basis=SourceAuthorityBasis(authority.get("basis", SourceAuthorityBasis.UNKNOWN.value)),
+                authority_status=ProvenanceStatus(authority.get("authority_status", ProvenanceStatus.UNESTABLISHED.value)),
+                source_control=authority.get("source_control"),
+                independence=authority.get("independence"),
+                dependency=authority.get("dependency"),
+                declared_by=authority.get("declared_by"),
+                notes=authority.get("notes"),
+            ),
+            provenance=SourceProvenance(
+                status=ProvenanceStatus(provenance.get("status", ProvenanceStatus.UNESTABLISHED.value)),
+                acquisition_engines=tuple(AcquisitionEngine(x) for x in provenance.get("acquisition_engines", [])),
+                acquisition_methods=tuple(provenance.get("acquisition_methods", [])),
+                source_reference=provenance.get("source_reference"),
+                connection_reference=provenance.get("connection_reference"),
+                raw_source_reference=provenance.get("raw_source_reference"),
+                provider_controlled=bool(provenance.get("provider_controlled", False)),
+                observed_at=datetime.fromisoformat(provenance["observed_at"]) if provenance.get("observed_at") else None,
+                notes=provenance.get("notes"),
+            ),
+            state=PSCState(row.state),
+            current_version=row.current_version,
+            health=HealthSnapshot(
+                state=health.get("state", "UNKNOWN"),
+                observed_at=datetime.fromisoformat(health["observed_at"]) if health.get("observed_at") else datetime.now(timezone.utc),
+                last_successful_acquisition_at=(
+                    datetime.fromisoformat(health["last_successful_acquisition_at"])
+                    if health.get("last_successful_acquisition_at") else None
+                ),
+                degradation_reason=health.get("degradation_reason"),
+                details=dict(health.get("details") or {}),
+            ),
+            created_by=row.created_by,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            revoked_at=row.revoked_at,
+            archived_at=row.archived_at,
+        )
+
+    def create(self, context: ProviderSourceContext) -> ProviderSourceContext:
+        db = self._session()
+        try:
+            if db.get(ProviderSourceContextModel, context.psc_id) is not None:
+                raise ValueError(f"PSC already exists: {context.psc_id}")
+            db.add(self._context_to_model(context))
+            db.commit()
+            return context
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def get(self, workspace_id: int, psc_id: str) -> ProviderSourceContext | None:
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderSourceContextModel)
+                .filter(
+                    ProviderSourceContextModel.workspace_id == workspace_id,
+                    ProviderSourceContextModel.psc_id == psc_id,
+                )
+                .first()
+            )
+            return self._context_from_model(row) if row else None
+        finally:
+            db.close()
+
+    def list(self, workspace_id: int) -> list[ProviderSourceContext]:
+        db = self._session()
+        try:
+            rows = (
+                db.query(ProviderSourceContextModel)
+                .filter(ProviderSourceContextModel.workspace_id == workspace_id)
+                .order_by(ProviderSourceContextModel.created_at.asc())
+                .all()
+            )
+            return [self._context_from_model(row) for row in rows]
+        finally:
+            db.close()
+
+    def get_by_source_key(
+        self,
+        workspace_id: int,
+        source_key: str,
+    ) -> ProviderSourceContext | None:
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderSourceContextModel)
+                .filter(
+                    ProviderSourceContextModel.workspace_id == workspace_id,
+                    ProviderSourceContextModel.source_key == source_key,
+                )
+                .first()
+            )
+            return self._context_from_model(row) if row else None
+        finally:
+            db.close()
+
+    def get_by_provider_connection_id(
+        self,
+        workspace_id: int,
+        provider_connection_id: str,
+    ) -> ProviderSourceContext | None:
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderSourceContextModel)
+                .join(
+                    ProviderSourceConnectionBindingModel,
+                    ProviderSourceConnectionBindingModel.psc_id == ProviderSourceContextModel.psc_id,
+                )
+                .filter(
+                    ProviderSourceContextModel.workspace_id == workspace_id,
+                    ProviderSourceConnectionBindingModel.workspace_id == workspace_id,
+                    ProviderSourceConnectionBindingModel.provider_connection_id == provider_connection_id,
+                    ProviderSourceConnectionBindingModel.state == BindingState.ACTIVE.value,
+                )
+                .order_by(ProviderSourceConnectionBindingModel.effective_from.desc())
+                .first()
+            )
+            return self._context_from_model(row) if row else None
+        finally:
+            db.close()
+
+    def update(self, context: ProviderSourceContext) -> None:
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderSourceContextModel)
+                .filter(
+                    ProviderSourceContextModel.workspace_id == context.workspace_id,
+                    ProviderSourceContextModel.psc_id == context.psc_id,
+                )
+                .first()
+            )
+            if row is None:
+                raise KeyError(f"PSC not found: {context.psc_id}")
+            mapped = self._context_to_model(context)
+            for field_name in (
+                "source_key", "provider_id", "provider_name", "vendor", "system_name",
+                "environment", "source_type", "external_source_reference", "provider_version",
+                "schema_identity", "source_role", "state", "current_version",
+                "scope_json", "representation_json", "authority_json", "provenance_json",
+                "health_json", "created_by", "updated_at", "revoked_at", "archived_at",
+            ):
+                setattr(row, field_name, getattr(mapped, field_name))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def record_version(
+        self,
+        *,
+        context: ProviderSourceContext,
+        snapshot_hash: str,
+        snapshot_json: dict[str, Any],
+        change_type: str,
+        change_reason: str | None,
+        actor_type: SourceLifecycleActorType,
+        actor_id: str | None,
+        effective_at: datetime,
+    ) -> None:
+        db = self._session()
+        try:
+            db.add(
+                ProviderSourceContextVersionModel(
+                    psc_id=context.psc_id,
+                    workspace_id=context.workspace_id,
+                    version_number=context.current_version,
+                    snapshot_hash=snapshot_hash,
+                    snapshot_json=snapshot_json,
+                    change_type=change_type,
+                    change_reason=change_reason,
+                    effective_at=effective_at,
+                    actor_type=actor_type.value,
+                    actor_id=actor_id,
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def record_event(
+        self,
+        *,
+        event_id: str,
+        workspace_id: int,
+        psc_id: str,
+        event_type: str,
+        old_state: str | None,
+        new_state: str | None,
+        before_hash: str | None,
+        after_hash: str | None,
+        actor_type: SourceLifecycleActorType,
+        actor_id: str | None,
+        reason: str | None,
+        metadata: dict[str, Any],
+        occurred_at: datetime,
+    ) -> None:
+        db = self._session()
+        try:
+            db.add(
+                ProviderSourceContextEventModel(
+                    event_id=event_id,
+                    workspace_id=workspace_id,
+                    psc_id=psc_id,
+                    event_type=event_type,
+                    old_state=old_state,
+                    new_state=new_state,
+                    before_hash=before_hash,
+                    after_hash=after_hash,
+                    actor_type=actor_type.value,
+                    actor_id=actor_id,
+                    reason=reason,
+                    metadata_json=metadata,
+                    occurred_at=occurred_at,
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def bind_connection(self, binding: ProviderSourceConnectionBinding) -> None:
+        db = self._session()
+        try:
+            existing = (
+                db.query(ProviderSourceConnectionBindingModel)
+                .filter(
+                    ProviderSourceConnectionBindingModel.psc_id == binding.psc_id,
+                    ProviderSourceConnectionBindingModel.provider_connection_id == binding.provider_connection_id,
+                )
+                .first()
+            )
+            if existing:
+                existing.binding_role = binding.role.value
+                existing.state = binding.state.value
+                existing.credential_reference = binding.credential_reference
+                existing.effective_from = binding.effective_from
+                existing.effective_to = binding.effective_to
+                existing.authorization_json = binding.authorization
+                existing.notes = binding.notes
+            else:
+                db.add(
+                    ProviderSourceConnectionBindingModel(
+                        binding_id=binding.binding_id,
+                        workspace_id=binding.workspace_id,
+                        psc_id=binding.psc_id,
+                        provider_connection_id=binding.provider_connection_id,
+                        binding_role=binding.role.value,
+                        state=binding.state.value,
+                        credential_reference=binding.credential_reference,
+                        effective_from=binding.effective_from,
+                        effective_to=binding.effective_to,
+                        authorization_json=binding.authorization,
+                        notes=binding.notes,
+                    )
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def upsert_capability(self, capability: ProviderCapability) -> None:
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderCapabilityModel)
+                .filter(
+                    ProviderCapabilityModel.psc_id == capability.psc_id,
+                    ProviderCapabilityModel.capability_key == capability.capability_key,
+                )
+                .first()
+            )
+            values = dict(
+                workspace_id=capability.workspace_id,
+                psc_id=capability.psc_id,
+                capability_key=capability.capability_key,
+                evidence_domain=capability.evidence_domain,
+                record_types_json=list(capability.record_types),
+                fields_json=list(capability.fields),
+                acquisition_engines_json=[x.value for x in capability.acquisition_engines],
+                supported_operations_json=list(capability.supported_operations),
+                historical_coverage_json=dict(capability.historical_coverage),
+                state=capability.state.value,
+                discovered_at=capability.discovered_at,
+                effective_from=capability.effective_from,
+                effective_to=capability.effective_to,
+                evidence_basis=capability.evidence_basis,
+                notes=capability.notes,
+            )
+            if row is None:
+                db.add(ProviderCapabilityModel(**values))
+            else:
+                for key, value in values.items():
+                    setattr(row, key, value)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def upsert_evidence_profile(self, profile: ProviderEvidenceProfile) -> None:
+        db = self._session()
+        try:
+            row = db.get(ProviderEvidenceProfileModel, profile.profile_id)
+            values = dict(
+                profile_id=profile.profile_id,
+                workspace_id=profile.workspace_id,
+                psc_id=profile.psc_id,
+                report_family=profile.report_family,
+                version=profile.version,
+                source_format=profile.source_format,
+                expected_fields_json=list(profile.expected_fields),
+                native_identifiers_json=list(profile.native_identifiers),
+                schema_identity=profile.schema_identity,
+                fingerprints_json=dict(profile.fingerprints),
+                coverage_rules_json=dict(profile.coverage_rules),
+                acquisition_methods_json=list(profile.acquisition_methods),
+                active=profile.active,
+                effective_from=profile.effective_from,
+                effective_to=profile.effective_to,
+                created_at=profile.created_at,
+                updated_at=profile.updated_at,
+            )
+            if row is None:
+                db.add(ProviderEvidenceProfileModel(**values))
+            else:
+                for key, value in values.items():
+                    setattr(row, key, value)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def list_capabilities(self, workspace_id: int, psc_id: str) -> list[ProviderCapability]:
+        db = self._session()
+        try:
+            rows = (
+                db.query(ProviderCapabilityModel)
+                .filter(
+                    ProviderCapabilityModel.workspace_id == workspace_id,
+                    ProviderCapabilityModel.psc_id == psc_id,
+                )
+                .order_by(ProviderCapabilityModel.capability_key.asc())
+                .all()
+            )
+            return [
+                ProviderCapability(
+                    capability_key=row.capability_key,
+                    workspace_id=row.workspace_id,
+                    psc_id=row.psc_id,
+                    evidence_domain=row.evidence_domain,
+                    record_types=tuple(row.record_types_json or []),
+                    fields=tuple(row.fields_json or []),
+                    acquisition_engines=tuple(AcquisitionEngine(x) for x in (row.acquisition_engines_json or [])),
+                    supported_operations=tuple(row.supported_operations_json or []),
+                    historical_coverage=dict(row.historical_coverage_json or {}),
+                    state=CapabilityState(row.state),
+                    discovered_at=row.discovered_at,
+                    effective_from=row.effective_from,
+                    effective_to=row.effective_to,
+                    evidence_basis=row.evidence_basis,
+                    notes=row.notes,
+                )
+                for row in rows
+            ]
+        finally:
+            db.close()
+
+    def list_evidence_profiles(self, workspace_id: int, psc_id: str) -> list[ProviderEvidenceProfile]:
+        db = self._session()
+        try:
+            rows = (
+                db.query(ProviderEvidenceProfileModel)
+                .filter(
+                    ProviderEvidenceProfileModel.workspace_id == workspace_id,
+                    ProviderEvidenceProfileModel.psc_id == psc_id,
+                )
+                .order_by(ProviderEvidenceProfileModel.report_family.asc(), ProviderEvidenceProfileModel.version.desc())
+                .all()
+            )
+            return [
+                ProviderEvidenceProfile(
+                    profile_id=row.profile_id,
+                    workspace_id=row.workspace_id,
+                    psc_id=row.psc_id,
+                    report_family=row.report_family,
+                    version=row.version,
+                    source_format=row.source_format,
+                    expected_fields=tuple(row.expected_fields_json or []),
+                    native_identifiers=tuple(row.native_identifiers_json or []),
+                    schema_identity=row.schema_identity,
+                    fingerprints=dict(row.fingerprints_json or {}),
+                    coverage_rules=dict(row.coverage_rules_json or {}),
+                    acquisition_methods=tuple(row.acquisition_methods_json or []),
+                    active=bool(row.active),
+                    effective_from=row.effective_from,
+                    effective_to=row.effective_to,
+                    created_at=row.created_at,
+                    updated_at=row.updated_at,
+                )
+                for row in rows
+            ]
+        finally:
+            db.close()
+
+
+__all__ = ["ProviderSourceContextRepository"]

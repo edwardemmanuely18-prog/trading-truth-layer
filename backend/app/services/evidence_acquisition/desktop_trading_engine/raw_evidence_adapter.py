@@ -94,6 +94,7 @@ class DesktopPackageRawEvidenceAdapter:
         package: DesktopEvidencePackage,
         *,
         workspace_id: int | None = None,
+        provider_source_context_id: str | None = None,
     ) -> List[RawEvidence]:
         """
         Convert the complete desktop evidence package into
@@ -273,6 +274,8 @@ class DesktopPackageRawEvidenceAdapter:
             # not inferred from broker/platform names downstream.
             item.custom_fields["source_engine"] = self.SOURCE_ENGINE
             item.custom_fields["acquisition_engine"] = self.SOURCE_ENGINE
+            if provider_source_context_id:
+                item.custom_fields["provider_source_context_id"] = provider_source_context_id
 
             self._finalize_raw_evidence(item)
 
@@ -697,8 +700,60 @@ class DesktopPackageRawEvidenceAdapter:
         *,
         workspace_id: int | None = None,
     ) -> List[RawEvidence]:
+        """
+        Convert explicitly acquired USER evidence into RawEvidence.
 
-        return []
+        USER is emitted only when the Desktop Trading Engine supplied a
+        dedicated ``package.user`` object. Account or authentication context
+        is never promoted into USER here.
+        """
+
+        if package.user is None:
+            return []
+
+        metadata = self._build_metadata(
+            package,
+            workspace_id=workspace_id,
+        )
+
+        user = package.user
+
+        evidence = self._empty_raw_evidence(
+            metadata=metadata,
+            evidence_type=EvidenceType.USER,
+        )
+
+        # USER identity is a provider-supplied identity. Preserve it as the
+        # provider's external identifier when available, without inventing a
+        # new identifier or deriving one from ACCOUNT.
+        evidence.provider_ids = self._build_provider_ids(
+            external_id=user.user_id,
+        )
+
+        # Preserve the complete canonical Desktop UserEvidence payload. The
+        # UEA remains responsible for canonicalization after this transport
+        # boundary. No semantic fields are synthesized here.
+        evidence.raw_payload = asdict(user)
+
+        # Keep explicit authentication/authorization facts available at the
+        # transport boundary while retaining USER as its own evidence type.
+        evidence.custom_fields.update(
+            {
+                "user_id": user.user_id,
+                "login": user.login,
+                "display_name": user.display_name,
+                "authenticated": user.authenticated,
+                "authentication_method": user.authentication_method,
+                "permissions": list(user.permissions),
+            }
+        )
+
+        evidence.timing.observed_at = (
+            user.last_activity
+            or user.login_time
+        )
+
+        return [evidence]
 
     def _build_broker(
         self,
@@ -742,6 +797,18 @@ class DesktopPackageRawEvidenceAdapter:
 
         metadata.account.broker_account_id = (
             account.broker_account_id or ""
+        )
+
+        # The canonical UEA ACCOUNT reference contract consumes the
+        # provider-native reference through ProviderIdentifiers.external_id
+        # (or an explicit canonical metadata account_id). The desktop raw
+        # metadata already carries the native broker account ID, so promote
+        # that exact native identifier to the raw evidence provider IDs.
+        # No value is synthesized here.
+        evidence.provider_ids = self._build_provider_ids(
+            external_id=(
+                account.broker_account_id or None
+            )
         )
 
         metadata.account.broker_account_name = (
@@ -1368,7 +1435,16 @@ class DesktopPackageRawEvidenceAdapter:
 
             raw.custom_fields.update(
                 {
+                    # Canonical POSITION aliases. These mirror the typed
+                    # TradingInformation values so downstream canonicalization
+                    # does not depend on provider-specific field placement.
                     "position_status": position.position_status,
+                    "side": position.side,
+                    "quantity": position.quantity,
+                    "average_price": position.average_price,
+                    "open_price": position.open_price,
+                    "unrealized_pnl": position.unrealized_pnl,
+                    "margin_used": position.margin_used,
                     "realized_pnl": position.realized_pnl,
                     "gross_pnl": position.gross_pnl,
                     "net_pnl": position.net_pnl,
@@ -1404,6 +1480,17 @@ class DesktopPackageRawEvidenceAdapter:
             )
 
             raw.raw_payload = asdict(position)
+            raw.raw_payload.update(
+                {
+                    "quantity": position.quantity,
+                    "side": position.side,
+                    "average_price": position.average_price,
+                    "open_price": position.open_price,
+                    "unrealized_pnl": position.unrealized_pnl,
+                    "position_status": position.position_status,
+                    "margin_used": position.margin_used,
+                }
+            )
 
             evidence.append(raw)
 
@@ -1442,29 +1529,56 @@ class DesktopPackageRawEvidenceAdapter:
         *,
         workspace_id: int | None = None,
     ) -> List[RawEvidence]:
-        """Build non-trading platform/activity evidence safely.
+        """Build platform/activity evidence as ONE bounded CUSTOM envelope.
 
-        Activities remain CUSTOM because the transport contract does not expose
-        a dedicated ACTIVITY enum. They are marked explicitly as ACTIVITY so
-        downstream claim logic can distinguish them from trading evidence.
-        Native activity identity and semantic timestamps are preserved when
-        supplied by the provider. Synchronization time is never reused as
-        event time.
+        Activities are non-trading evidence. They remain CUSTOM because the
+        transport contract does not expose a dedicated ACTIVITY enum.
+
+        The complete provider activity stream is preserved in ``raw_payload``,
+        while lightweight indexing metadata is retained in ``custom_fields``.
+        This prevents one RawEvidence object from being created, hashed,
+        canonicalized and persisted for every provider activity event.
+
+        Native activity identifiers and semantic timestamps are preserved when
+        supplied by the provider. Synchronization time is never promoted to
+        activity event time.
         """
-        evidence: List[RawEvidence] = []
+        if not package.activities:
+            return []
+
+        metadata = self._build_metadata(
+            package,
+            workspace_id=workspace_id,
+        )
+
+        raw = self._empty_raw_evidence(
+            metadata=metadata,
+            evidence_type=EvidenceType.CUSTOM,
+        )
+
+        serialized_activities: list[dict[str, Any]] = []
+        native_ids: list[str] = []
+        activity_types: set[str] = set()
+        timestamps: list[datetime] = []
 
         for activity in package.activities:
-            metadata = self._build_metadata(
-                package,
-                workspace_id=workspace_id,
-            )
-
-            raw = self._empty_raw_evidence(
-                metadata=metadata,
-                evidence_type=EvidenceType.CUSTOM,
-            )
-
             payload = self._serialize(activity)
+
+            if not isinstance(payload, dict):
+                payload = {"value": payload}
+
+            serialized_activities.append(payload)
+
+            activity_type = self._first_attr(
+                activity,
+                "activity_type",
+                "activityType",
+                "type",
+                "event_type",
+                "eventType",
+            )
+            if activity_type is not None:
+                activity_types.add(str(activity_type))
 
             native_activity_id = self._first_attr(
                 activity,
@@ -1477,11 +1591,8 @@ class DesktopPackageRawEvidenceAdapter:
                 "id",
                 "identifier",
             )
-
             if native_activity_id is not None:
-                raw.provider_ids = self._build_provider_ids(
-                    external_id=str(native_activity_id),
-                )
+                native_ids.append(str(native_activity_id))
 
             activity_timestamp = self._coerce_datetime(
                 self._first_attr(
@@ -1502,22 +1613,37 @@ class DesktopPackageRawEvidenceAdapter:
                     "modifiedAt",
                 )
             )
-
             if activity_timestamp is not None:
-                # Generic activity time maps to created_at only. It is not
-                # interpreted as order/execution/open/close time.
-                raw.timing.created_at = activity_timestamp
+                timestamps.append(activity_timestamp)
 
-            raw.custom_fields.update(payload)
-            raw.custom_fields["evidence_role"] = "ACTIVITY"
-            raw.custom_fields["activity_id"] = (
-                str(native_activity_id)
-                if native_activity_id is not None
-                else None
-            )
-            raw.custom_fields["event_timestamp"] = activity_timestamp
+        first_timestamp = min(timestamps) if timestamps else None
+        last_timestamp = max(timestamps) if timestamps else None
 
-            raw.raw_payload = payload
-            evidence.append(raw)
+        # Keep only lightweight indexing metadata in custom_fields. The full
+        # activity collection remains authoritative in raw_payload.
+        raw.custom_fields.update(
+            {
+                "evidence_role": "ACTIVITY",
+                "claim_relevance": "NON_TRADING",
+                "activity_count": len(serialized_activities),
+                "activity_types": sorted(activity_types),
+                "activity_ids": native_ids,
+                "first_activity_timestamp": first_timestamp,
+                "last_activity_timestamp": last_timestamp,
+            }
+        )
 
-        return evidence
+        # There is no single semantic timestamp for an aggregate activity
+        # envelope. Do not invent one from synchronized_at.
+        raw.raw_payload = {
+            "evidence_role": "ACTIVITY",
+            "claim_relevance": "NON_TRADING",
+            "activity_count": len(serialized_activities),
+            "activity_types": sorted(activity_types),
+            "activity_ids": native_ids,
+            "first_activity_timestamp": first_timestamp,
+            "last_activity_timestamp": last_timestamp,
+            "activities": serialized_activities,
+        }
+
+        return [raw]

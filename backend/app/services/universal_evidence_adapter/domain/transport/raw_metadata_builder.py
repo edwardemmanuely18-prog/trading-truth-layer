@@ -129,7 +129,7 @@ class RawMetadataBuilder:
     def _build_account(
         self,
         *,
-        broker_account_id: str,
+        broker_account_id: str | None,
         broker_account_name: str | None,
         broker_account_type: str | None,
         account_state: str,
@@ -268,7 +268,7 @@ class RawMetadataBuilder:
         provider_version: str | None,
         broker_company: str |None,
         broker_server: str | None,
-        broker_account_id: str,
+        broker_account_id: str | None,
         broker_account_name: str | None,
         broker_account_type: str | None,
         account_state: str,
@@ -284,9 +284,10 @@ class RawMetadataBuilder:
         synchronization_sequence: int,
         synchronization_method: str,
         desktop_engine_version: str | None,
-        payload_hash: str | None,
-        evidence_hash: str | None,
-        payload_size: int | None,
+        acquisition_type: str = "TRADING",
+        payload_hash: str | None = None,
+        evidence_hash: str | None = None,
+        payload_size: int | None = None,
         additional_metadata: dict[str, Any] | None = None,
     ) -> RawMetadata:
         """
@@ -360,6 +361,8 @@ class RawMetadataBuilder:
 
             quality=self._build_quality(),
 
+            acquisition_type=acquisition_type,
+
             additional_metadata=additional_metadata or {},
         )
 
@@ -389,7 +392,7 @@ class RawMetadataBuilder:
         provider_version: str | None,
         broker_company: str | None,
         broker_server: str | None,
-        broker_account_id: str,
+        broker_account_id: str | None,
         broker_account_name: str | None,
         broker_account_type: str | None,
         account_state: str,
@@ -466,6 +469,58 @@ class RawMetadataBuilder:
             ),
 
             additional_metadata=additional_metadata,
+        )
+
+    # ------------------------------------------------------------------
+    # IEAN external acquisition
+    # ------------------------------------------------------------------
+
+    def build_external_participant(
+        self,
+        *,
+        workspace_id: int,
+        workspace_name: str | None,
+        organization_id: str | None,
+        content_hash: str,
+        payload_size: int,
+        synchronization_method: str,
+        synchronization_session: str,
+        synchronization_batch: str,
+        synchronization_sequence: int,
+        additional_metadata: dict[str, Any] | None = None,
+    ) -> RawMetadata:
+        """Build a broker-independent UEA envelope for IEAN evidence."""
+        metadata = dict(additional_metadata or {})
+        metadata.setdefault("acquisition_type", "IEAN_EXTERNAL")
+        metadata.setdefault("source_engine", "IEAN_EXTERNAL_ACQUISITION")
+
+        return self.build(
+            provider_name="IEAN",
+            provider_platform="IEAN_EXTERNAL",
+            provider_version=None,
+            broker_company=None,
+            broker_server=None,
+            broker_account_id=None,
+            broker_account_name=None,
+            broker_account_type=None,
+            account_state="NOT_APPLICABLE",
+            account_currency=None,
+            leverage=None,
+            workspace_id=workspace_id,
+            workspace_name=workspace_name,
+            organization_id=organization_id,
+            provider_id=None,
+            synchronization_id=self.generate_identifier(),
+            synchronization_session=synchronization_session,
+            synchronization_batch=synchronization_batch,
+            synchronization_sequence=synchronization_sequence,
+            synchronization_method=synchronization_method,
+            desktop_engine_version=None,
+            acquisition_type="IEAN_EXTERNAL",
+            payload_hash=content_hash,
+            evidence_hash=content_hash,
+            payload_size=payload_size,
+            additional_metadata=metadata,
         )
 
 

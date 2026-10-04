@@ -44,7 +44,11 @@ class EvidenceType(str, Enum):
     EXECUTION = "EXECUTION"
     DEAL = "DEAL"
 
-    # Universal account / financial evidence
+    # Universal identity / account / financial evidence
+    # USER is a first-class transport type and represents an explicitly
+    # acquired authenticated operator. It must never be synthesized from
+    # ACCOUNT or AUTHENTICATION evidence.
+    USER = "USER"
     ACCOUNT = "ACCOUNT"
     BALANCE = "BALANCE"
     EQUITY = "EQUITY"
@@ -63,6 +67,15 @@ class EvidenceType(str, Enum):
 
     # Universal history / operational evidence
     HISTORY = "HISTORY"
+    ACTIVITY = "ACTIVITY"
+
+    # Financial / transactional reporting evidence
+    CASH_FUNDING_TRANSACTION = "CASH_FUNDING_TRANSACTION"
+    FEE_COMMISSION = "FEE_COMMISSION"
+    DIVIDEND_INCOME = "DIVIDEND_INCOME"
+    CORPORATE_ACTION = "CORPORATE_ACTION"
+    ADJUSTMENT = "ADJUSTMENT"
+    PROVIDER_SOURCE_RECORD = "PROVIDER_SOURCE_RECORD"
 
     # Gateway infrastructure evidence
     GATEWAY = "GATEWAY"
@@ -70,6 +83,13 @@ class EvidenceType(str, Enum):
     AUTHENTICATION = "AUTHENTICATION"
     ENDPOINT = "ENDPOINT"
     CONNECTION = "CONNECTION"
+
+    # IEAN semantic evidence. These are first-class UEA semantic types rather
+    # than fabricated trading evidence or generic CUSTOM rows.
+    REVIEW = "REVIEW"
+    REFERENCE = "REFERENCE"
+    COUNTERPARTY_RECORD = "COUNTERPARTY_RECORD"
+    EXTERNAL_VALIDATION = "EXTERNAL_VALIDATION"
 
     # Extensible provider-specific fallback
     CUSTOM = "CUSTOM"
@@ -132,24 +152,73 @@ class InstrumentInformation:
 
 @dataclass(slots=True)
 class TradingInformation:
+    """
+    Broker-neutral trading/financial values carried with one RawEvidence
+    object.
 
+    The additional lifecycle and P&L fields are additive transport fields.
+    They do not redefine the canonical evidence model; they preserve
+    provider-derived values until the UEA/canonicalization boundary.
+    """
+
+    # Core trading values
     side: str | None = None
     volume: float | None = None
     entry_price: float | None = None
     exit_price: float | None = None
+
+    # Order pricing
+    limit_price: float | None = None
+    stop_price: float | None = None
     stop_loss: float | None = None
     take_profit: float | None = None
+
+    # Execution pricing
+    average_fill_price: float | None = None
+    average_entry_price: float | None = None
+    average_exit_price: float | None = None
+
+    # Lifecycle / state
+    status: str | None = None
+    position_status: str | None = None
+    trade_status: str | None = None
+
+    # Costs / P&L
     commission: float | None = None
     swap: float | None = None
     fees: float | None = None
+    gross_pnl: float | None = None
+    net_pnl: float | None = None
+    realized_pnl: float | None = None
+    unrealized_pnl: float | None = None
     profit: float | None = None
+
+    # Account / financial snapshot values
     balance: float | None = None
     equity: float | None = None
+    current_balance: float | None = None
+    current_equity: float | None = None
+    cash: float | None = None
+    available_cash: float | None = None
     margin: float | None = None
+    used_margin: float | None = None
     free_margin: float | None = None
+    available_margin: float | None = None
+    initial_margin: float | None = None
+    intraday_margin: float | None = None
+    maintenance_margin: float | None = None
+    position_margin: float | None = None
+    excess_initial_margin: float | None = None
+    excess_maintenance_margin: float | None = None
     margin_level: float | None = None
     buying_power: float | None = None
     collateral: float | None = None
+    available_equity: float | None = None
+    currency: str | None = None
+    current_price: float | None = None
+    market_value: float | None = None
+    exposure: float | None = None
+    leverage: float | None = None
 
 
 # ============================================================================
@@ -248,7 +317,7 @@ class RawEvidence:
         return self.metadata.provider.provider_platform
 
     @property
-    def broker_account_id(self) -> str:
+    def broker_account_id(self) -> str | None:
         return self.metadata.account.broker_account_id
 
     @property

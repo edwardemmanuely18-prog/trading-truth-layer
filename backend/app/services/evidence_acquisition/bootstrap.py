@@ -17,7 +17,7 @@ Responsibilities
 • Initialize subsystem lifecycle
 
 This module intentionally contains
-no business logic.
+no acquisition business logic.
 """
 
 from __future__ import annotations
@@ -25,17 +25,28 @@ from __future__ import annotations
 from enum import Enum
 from typing import Dict
 
-from .runtime import EvidenceAcquisitionRuntime
-
 from .acquisition_bridge import (
     AcquisitionBridge,
     AcquisitionEngineType,
 )
+
 from .base_engine import AcquisitionEngine
+
 from .desktop_trading_engine.engine import (
     desktop_trading_engine,
 )
-from .service import EvidenceAcquisitionService
+
+from .financial_engine.engine import (
+    financial_engine,
+)
+
+from .runtime import (
+    EvidenceAcquisitionRuntime,
+)
+
+from .service import (
+    EvidenceAcquisitionService,
+)
 
 
 # ============================================================================
@@ -53,9 +64,11 @@ class BootstrapState(str, Enum):
 
     STOPPED = "stopped"
 
+    FAILED = "failed"
+
 
 # ============================================================================
-# Bootstrap
+# Evidence Acquisition Bootstrap
 # ============================================================================
 
 
@@ -63,31 +76,36 @@ class EvidenceAcquisitionBootstrap:
     """
     Canonical composition root for the
     Evidence Acquisition subsystem.
+
+    The bootstrap owns composition only.
+
+    Engine business logic remains inside
+    the individual acquisition engines.
     """
 
     def __init__(self) -> None:
 
-        #
+        # ------------------------------------------------------------------
         # Bootstrap State
-        #
+        # ------------------------------------------------------------------
 
         self.state = BootstrapState.CREATED
 
-        #
+        # ------------------------------------------------------------------
         # Core Runtime
-        #
+        # ------------------------------------------------------------------
 
         self.runtime = EvidenceAcquisitionRuntime()
 
-        #
+        # ------------------------------------------------------------------
         # Acquisition Bridge
-        #
+        # ------------------------------------------------------------------
 
         self.bridge = AcquisitionBridge()
 
-        #
+        # ------------------------------------------------------------------
         # Application Service
-        #
+        # ------------------------------------------------------------------
 
         self.service = EvidenceAcquisitionService(
 
@@ -97,21 +115,21 @@ class EvidenceAcquisitionBootstrap:
 
         )
 
-        #
-        # Register every production-ready acquisition engine.
-        #
+        # ------------------------------------------------------------------
+        # Production Engine Registration
+        # ------------------------------------------------------------------
 
         self._register_default_engines()
 
-        #
-        # Complete subsystem bootstrap.
-        #
+        # ------------------------------------------------------------------
+        # Complete Subsystem Bootstrap
+        # ------------------------------------------------------------------
 
         self._bootstrap_subsystem()
 
-    # ------------------------------------------------------------------
+    # ======================================================================
     # Engine Registration
-    # ------------------------------------------------------------------
+    # ======================================================================
 
     def register_engine(
         self,
@@ -120,55 +138,71 @@ class EvidenceAcquisitionBootstrap:
         engine: AcquisitionEngine,
     ) -> None:
         """
-        Register an acquisition engine with both
-        the Runtime and the Acquisition Bridge.
+        Register one acquisition engine with both:
+
+        1. The canonical Evidence Acquisition Runtime
+        2. The canonical Acquisition Bridge
+
+        The same engine instance is registered in both locations.
         """
 
-        #
-        # Runtime
-        #
+        # ------------------------------------------------------------------
+        # Runtime Registration
+        # ------------------------------------------------------------------
 
         self.runtime.register_engine(
             name,
             engine,
         )
 
-        #
-        # Bridge
-        #
+        # ------------------------------------------------------------------
+        # Bridge Registration
+        # ------------------------------------------------------------------
 
         self.bridge.register_engine(
             engine_type,
             engine,
         )
 
+    # ======================================================================
+
     @property
     def engines(
         self,
     ) -> Dict[str, AcquisitionEngine]:
         """
-        Registered acquisition engines.
+        Return all acquisition engines registered
+        with the canonical runtime.
         """
 
         return self.runtime.engines
 
-    # ------------------------------------------------------------------
-    # Default Engine Registration
-    # ------------------------------------------------------------------
+    # ======================================================================
+    # Default Production Engines
+    # ======================================================================
 
     def _register_default_engines(
         self,
     ) -> None:
         """
-        Register every production-ready acquisition engine.
+        Register the acquisition engines that currently
+        participate in the canonical TTL Evidence Acquisition
+        workflow.
 
-        Only engines that actively participate in the current
-        Evidence Acquisition workflow are registered here.
+        Current engines
+        ---------------
 
-        Additional engines (Gateway, Financial, etc.) will be
-        registered once their integration into the runtime is
-        complete.
+        Desktop Trading Engine
+        Financial Infrastructure Engine
+
+        Gateway registration remains intentionally deferred
+        until its canonical runtime integration is enabled
+        here as well.
         """
+
+        # ------------------------------------------------------------------
+        # Desktop Trading Engine
+        # ------------------------------------------------------------------
 
         self.register_engine(
 
@@ -180,88 +214,251 @@ class EvidenceAcquisitionBootstrap:
 
         )
 
-        #
-        # Future registrations
-        #
-        # Gateway Engine
-        # Financial Engine
-        #
-        # These engines will be registered once their runtime
-        # integration is complete.
+        # ------------------------------------------------------------------
+        # Financial Infrastructure Engine
+        # ------------------------------------------------------------------
 
-    # ------------------------------------------------------------------
+        self.register_engine(
+
+            name=financial_engine.name,
+
+            engine_type=AcquisitionEngineType.FINANCIAL,
+
+            engine=financial_engine,
+
+        )
+
+    # ======================================================================
     # Bootstrap Lifecycle
-    # ------------------------------------------------------------------
+    # ======================================================================
 
     def _bootstrap_subsystem(
         self,
     ) -> None:
         """
-        Complete canonical subsystem bootstrap.
+        Complete the canonical startup sequence.
 
-        This method executes the complete institutional startup
-        sequence exactly once.
+        Sequence
+        --------
 
             Register Engines
                     ↓
             Initialize Runtime
                     ↓
+            Discover Providers
+                    ↓
             Start Runtime
+                    ↓
+            Start Engines
         """
-
-        #
-        # Runtime
-        #
 
         self.initialize()
 
         self.start()
 
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
+    # ======================================================================
+    # Initialize
+    # ======================================================================
 
-    def initialize(self) -> None:
+    def initialize(
+        self,
+    ) -> None:
         """
-        Initialize the subsystem runtime.
+        Initialize the Evidence Acquisition runtime.
+
+        Initialization is idempotent at the bootstrap level.
         """
 
         if self.state != BootstrapState.CREATED:
             return
 
-        self.runtime.initialize()
+        try:
 
-        self.state = BootstrapState.INITIALIZED
+            self.runtime.initialize()
 
-    def start(self) -> None:
+            self.state = BootstrapState.INITIALIZED
+
+        except Exception:
+
+            self.state = BootstrapState.FAILED
+
+            raise
+
+    # ======================================================================
+    # Start
+    # ======================================================================
+
+    def start(
+        self,
+    ) -> None:
         """
-        Start the subsystem runtime.
+        Start the Evidence Acquisition runtime
+        and all registered acquisition engines.
         """
 
         if self.state == BootstrapState.RUNNING:
             return
 
+        if self.state == BootstrapState.FAILED:
+            raise RuntimeError(
+                "Evidence Acquisition bootstrap "
+                "is in FAILED state."
+            )
+
         if self.state == BootstrapState.CREATED:
+
             self.initialize()
 
-        self.runtime.start()
+        try:
 
-        self.state = BootstrapState.RUNNING
+            self.runtime.start()
 
-    def restart(self) -> None:
+            self.state = BootstrapState.RUNNING
+
+        except Exception:
+
+            self.state = BootstrapState.FAILED
+
+            raise
+
+    # ======================================================================
+    # Stop
+    # ======================================================================
+
+    def stop(
+        self,
+    ) -> None:
         """
-        Restart the subsystem runtime.
+        Gracefully stop the Evidence Acquisition runtime.
+        """
+
+        if self.state != BootstrapState.RUNNING:
+            return
+
+        self.runtime.stop()
+
+        self.state = BootstrapState.STOPPED
+
+    # ======================================================================
+    # Restart
+    # ======================================================================
+
+    def restart(
+        self,
+    ) -> None:
+        """
+        Restart the complete Evidence Acquisition subsystem.
         """
 
         self.runtime.restart()
 
         self.state = BootstrapState.RUNNING
 
+    # ======================================================================
+    # Health
+    # ======================================================================
+
+    def health(self) -> dict:
+        """
+        Return aggregated runtime and bridge health.
+        """
+
+        return {
+            "bootstrap_state": self.state.value,
+
+            "runtime": {
+                "state": (
+                    self.runtime
+                    .information
+                    .state
+                    .value
+                ),
+            },
+
+            "bridge": {
+                "healthy": (
+                    self.bridge
+                    .health()
+                    .healthy
+                ),
+            },
+
+            "engines": {
+                name: engine.health()
+                for name, engine
+                in self.runtime.engines.items()
+            },
+        }
+
+    # ======================================================================
+    # Statistics
+    # ======================================================================
+
+    def statistics(self) -> dict:
+        """
+        Return aggregated runtime and bridge statistics.
+        """
+
+        runtime_statistics = self.runtime.statistics
+
+        bridge_statistics = (
+            self.bridge.statistics()
+        )
+
+        return {
+
+            "bootstrap_state":
+                self.state.value,
+
+            "runtime": {
+                "registered_engines":
+                    runtime_statistics.registered_engines,
+
+                "registered_providers":
+                    runtime_statistics.registered_providers,
+
+                "certified_providers":
+                    runtime_statistics.certified_providers,
+
+                "running_engines":
+                    runtime_statistics.running_engines,
+
+                "failed_engines":
+                    runtime_statistics.failed_engines,
+
+                "synchronization_jobs":
+                    runtime_statistics.synchronization_jobs,
+
+                "active_connections":
+                    runtime_statistics.active_connections,
+
+            },
+
+            "bridge": {
+
+                "registered_engines":
+                    bridge_statistics.registered_engines,
+
+                "desktop_registered":
+                    bridge_statistics.desktop_registered,
+
+                "financial_registered":
+                    bridge_statistics.financial_registered,
+
+                "gateway_registered":
+                    bridge_statistics.gateway_registered,
+
+                "reporting_registered":
+                    bridge_statistics.reporting_registered,
+
+            },
+
+        }
+
 
 # ============================================================================
-# Canonical Bootstrap
+# Canonical Bootstrap Instance
 # ============================================================================
-
 
 bootstrap = EvidenceAcquisitionBootstrap()
 
@@ -269,7 +466,6 @@ bootstrap = EvidenceAcquisitionBootstrap()
 # ============================================================================
 # Public Exports
 # ============================================================================
-
 
 __all__ = [
 

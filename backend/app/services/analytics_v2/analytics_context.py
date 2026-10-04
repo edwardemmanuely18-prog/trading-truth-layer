@@ -14,6 +14,9 @@ EVIDENCE_KEY_ALIASES = {
     "identity": "user",
     "authentication": "authentication",
     "auth": "authentication",
+    "configuration": "configurations",
+    "config": "configurations",
+    "configurations": "configurations",
     "account": "account",
     "accounts": "account",
     "broker": "broker",
@@ -26,6 +29,10 @@ EVIDENCE_KEY_ALIASES = {
     "gateways": "gateway",
     "session": "sessions",
     "sessions": "sessions",
+    "connection": "connections",
+    "connections": "connections",
+    "endpoint": "endpoints",
+    "endpoints": "endpoints",
     "synchronization": "synchronization",
     "synchronisations": "synchronization",
     "sync": "sync",
@@ -64,6 +71,10 @@ EVIDENCE_KEY_ALIASES = {
     "cash_transfers": "cash_transfers",
     "funding_event": "funding_events",
     "funding_events": "funding_events",
+    "deposit": "deposits",
+    "deposits": "deposits",
+    "withdrawal": "withdrawals",
+    "withdrawals": "withdrawals",
 
     # Settlement / custody / banking
     "settlement_instruction": "settlement_instructions",
@@ -101,20 +112,36 @@ EVIDENCE_KEY_ALIASES = {
     "policies": "policies",
     "approval": "approvals",
     "approvals": "approvals",
+    "approval_record": "approvals",
+    "approval_records": "approvals",
     "workflow": "workflows",
     "workflows": "workflows",
+    "workflow_record": "workflows",
+    "workflow_records": "workflows",
+    "decision": "decisions",
+    "decisions": "decisions",
+    "decision_record": "decisions",
+    "decision_records": "decisions",
     "control": "controls",
     "controls": "controls",
+    "control_record": "controls",
+    "control_records": "controls",
+    "policy_record": "policies",
+    "policy_records": "policies",
     "disclosure": "disclosures",
     "disclosures": "disclosures",
     "audit_event": "audit_events",
     "audit_events": "audit_events",
+    "review": "reviews",
+    "reviews": "reviews",
+    "challenge": "challenges",
+    "challenges": "challenges",
+    "dispute": "disputes",
+    "disputes": "disputes",
     "integrity_record": "integrity_records",
     "integrity_records": "integrity_records",
 
     # Reputation / compliance
-    "review": "reviews",
-    "reviews": "reviews",
     "reference": "references",
     "references": "references",
     "counterparty": "counterparties",
@@ -126,16 +153,28 @@ EVIDENCE_KEY_ALIASES = {
     "licensing": "licensing",
     "jurisdiction": "jurisdictions",
     "jurisdictions": "jurisdictions",
+    "dividend_income": "dividend_income",
+    "fee_commission": "fee_commissions",
+    "adjustment": "adjustments",
+    "adjustments": "adjustments",
+    "instrument": "instruments",
+    "instruments": "instruments",
+    "history": "history",
+    "activity": "activity",
+    "activities": "activity",
 }
 
 SEMANTIC_EVIDENCE_KEYS = (
     "user",
     "authentication",
     "account",
+    "configurations",
     "broker",
     "terminal",
     "gateway",
     "sessions",
+    "connections",
+    "endpoints",
     "synchronization",
     "sync",
     "trades",
@@ -154,6 +193,8 @@ SEMANTIC_EVIDENCE_KEYS = (
     "cash_balances",
     "cash_transfers",
     "funding_events",
+    "deposits",
+    "withdrawals",
     "settlement_instructions",
     "settlement_confirmations",
     "custody_holdings",
@@ -173,11 +214,14 @@ SEMANTIC_EVIDENCE_KEYS = (
     "policies",
     "approvals",
     "workflows",
+    "decisions",
     "controls",
+    "reviews",
+    "challenges",
+    "disputes",
     "disclosures",
     "audit_events",
     "integrity_records",
-    "reviews",
     "references",
     "counterparties",
     "external_validations",
@@ -222,6 +266,7 @@ class AnalyticsContext:
         "warnings",
         "limitations",
         "metadata",
+        "normalized_calculation_context",
     )
 
     def __init__(
@@ -233,6 +278,7 @@ class AnalyticsContext:
         warnings: Sequence[str] = (),
         limitations: Sequence[str] = (),
         metadata: Mapping[str, Any] | None = None,
+        normalized_calculation_context: Any | None = None,
     ) -> None:
         if scope.workspace_id <= 0:
             raise AnalyticsContextError("workspace_id must be positive.")
@@ -261,6 +307,7 @@ class AnalyticsContext:
         self.warnings = tuple(str(item) for item in warnings)
         self.limitations = tuple(str(item) for item in limitations)
         self.metadata = dict(metadata or {})
+        self.normalized_calculation_context = normalized_calculation_context
 
     def get(self, key: str) -> tuple[Any, ...]:
         return tuple(self.evidence.get(key, ()))

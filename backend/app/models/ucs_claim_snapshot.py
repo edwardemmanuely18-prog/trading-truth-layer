@@ -12,9 +12,10 @@ class UCSClaimSnapshot(Base):
     """
     Durable materialized state for one exact UCS V2 claim version.
 
-    The claim definition remains in ``ucs_claims``. This table stores the
-    already-computed Evidence Registry / TPS / TVS composite snapshot so the
-    Internal Claim View can reload Plane B without recalculating anything.
+    ``bundle_json`` remains the canonical Plane-B snapshot.  The dedicated
+    ``trust_projection_json`` column is a small read-optimized projection for
+    Trust Intelligence cross-pillar synthesis so TI never has to decompress and
+    parse the full canonical snapshot bundle for the 11 lower pillars.
     """
 
     __tablename__ = "ucs_claim_snapshots"
@@ -68,6 +69,11 @@ class UCSClaimSnapshot(Base):
         DateTime(timezone=True),
         nullable=True,
         index=True,
+    )
+
+    trust_projection_json = Column(
+        JSONB,
+        nullable=True,
     )
 
     bundle_json = Column(

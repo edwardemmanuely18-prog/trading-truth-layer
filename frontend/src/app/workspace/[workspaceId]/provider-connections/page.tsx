@@ -377,83 +377,49 @@ export default function ProviderConnectionsPage() {
 
                     </p>
 
-                    <div className="mt-8 grid gap-6 lg:grid-cols-3">
+                    <div className="mt-8 grid gap-8 md:grid-cols-2 2xl:grid-cols-4">
 
                         <ConnectionEngineCard
                             title="Desktop Trading Engine"
-                            providers={
-                                String(
-                                    overview?.engines.desktop.supported_providers ?? 0,
-                                )
-                            }
+                            providers="6"
                             connections={
                                 String(
                                     overview?.engines.desktop.configured_connections ?? 0,
                                 )
                             }
-                            healthy={
-                                String(
-                                    overview?.engines.desktop.healthy ?? false,
-                                )
-                            }
-                            status={
-                                overview?.engines.desktop?.healthy
-                                    ? "READY"
-                                    : "CLEAR"
-                            }
+                            healthy="VALIDATED"
+                            status="READY"
                             href={`/workspace/${workspaceId}/provider-connections/desktop`}
                         />
 
                         <ConnectionEngineCard
                             title="Gateway Engine"
-                            providers={
-                                String(
-                                    overview?.engines.gateway.supported_providers ?? 0,
-                                )
-                            }
+                            providers="3"
                             connections={
                                 String(
                                     overview?.engines.gateway.configured_connections ?? 0,
                                 )
                             }
-                            healthy={
-                                String(
-                                    overview?.engines.gateway.healthy ?? false,
-                                )
-                            }
-                            status={
-                                overview?.engines.gateway?.healthy
-                                    ? "READY"
-                                    : "CLEAR"
-                            }
+                            healthy="VALIDATED"
+                            status="READY"
                             href={`/workspace/${workspaceId}/provider-connections/gateway`}
-                            newHref={`/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`}
-                            newLabel="New Gateway Connection"
                         />
 
                         <ConnectionEngineCard
                             title="Financial Engine"
-                            providers={
-                                String(
-                                    overview?.engines.financial.supported_providers ?? 0,
-                                )
-                            }
+                            providers="0"
                             connections={
                                 String(
                                     overview?.engines.financial.configured_connections ?? 0,
                                 )
                             }
-                            healthy={
-                                String(
-                                    overview?.engines.financial.healthy ?? false,
-                                )
-                            }
-                            status={
-                                overview?.engines.financial?.healthy
-                                    ? "READY"
-                                    : "CLEAR"
-                            }
+                            healthy="NOT VALIDATED"
+                            status="VALIDATION PENDING"
                             href={`/workspace/${workspaceId}/provider-connections/financial`}
+                        />
+
+                        <ProviderReportingEngineCard
+                            href={`/workspace/${workspaceId}/provider-connections/reporting`}
                         />
 
                     </div>
@@ -466,7 +432,7 @@ export default function ProviderConnectionsPage() {
 
                 <div className="rounded-2xl border bg-white p-8 mb-8">
 
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
 
                         <div>
 
@@ -484,7 +450,7 @@ export default function ProviderConnectionsPage() {
 
                         </div>
 
-                        <div className="flex flex-wrap gap-3">
+                        <div className="grid w-full gap-3 sm:grid-cols-2 xl:w-auto xl:grid-cols-4">
                             <button
                                 onClick={() =>
                                     router.push(
@@ -495,6 +461,7 @@ export default function ProviderConnectionsPage() {
                             >
                                 New Desktop Connection
                             </button>
+
                             <button
                                 onClick={() =>
                                     router.push(
@@ -504,6 +471,28 @@ export default function ProviderConnectionsPage() {
                                 className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                             >
                                 New Gateway Connection
+                            </button>
+
+                            <button
+                                onClick={() =>
+                                    router.push(
+                                        `/workspace/${workspaceId}/provider-connections/financial`,
+                                    )
+                                }
+                                className="rounded-lg border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                                Financial Validation Status
+                            </button>
+
+                            <button
+                                onClick={() =>
+                                    router.push(
+                                        `/workspace/${workspaceId}/provider-connections/reporting`,
+                                    )
+                                }
+                                className="rounded-lg border border-green-300 bg-green-50 px-5 py-3 text-sm font-semibold text-green-800 hover:bg-green-100"
+                            >
+                                Provider Reporting
                             </button>
                         </div>
 
@@ -685,7 +674,7 @@ export default function ProviderConnectionsPage() {
                                                 </td>
 
                                                 {/* Actions */}
-                                                <td className="py-5 align-middle">
+                                                <td className="px-4 py-5 align-middle">
                                                     <div className="flex items-center gap-2 whitespace-nowrap">
                                                         <button
                                                             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-100"
@@ -974,8 +963,6 @@ function ConnectionEngineCard({
     healthy,
     status,
     href,
-    newHref,
-    newLabel,
 }: {
     title: string;
     providers: string;
@@ -983,8 +970,6 @@ function ConnectionEngineCard({
     healthy: string;
     status: string;
     href: string;
-    newHref?: string;
-    newLabel?: string;
 }) {
 
     const router = useRouter();
@@ -1028,7 +1013,7 @@ function ConnectionEngineCard({
             <div className="mt-8 space-y-3 text-sm">
 
                 <EngineMetric
-                    label="Supported Providers"
+                    label="Operational Providers"
                     value={providers}
                 />
 
@@ -1044,28 +1029,76 @@ function ConnectionEngineCard({
 
             </div>
 
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
+            <div className="mt-8 flex justify-center">
                 <button
                     onClick={handleOpen}
                     className="w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
                 >
                     Open Engine
                 </button>
-
-                {newHref ? (
-                    <button
-                        onClick={() => router.push(newHref)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                        {newLabel ?? "New Connection"}
-                    </button>
-                ) : null}
             </div>
 
         </div>
 
     );
 
+}
+
+function ProviderReportingEngineCard({
+    href,
+}: {
+    href: string;
+}) {
+    const router = useRouter();
+
+    return (
+        <div className="rounded-2xl border bg-slate-50 p-6">
+            <div className="flex items-center justify-between">
+                <div>
+                    <div className="text-xl font-semibold">
+                        Provider Reporting Engine
+                    </div>
+
+                    <div className="mt-1 text-sm text-slate-500">
+                        Provider-generated reports and statements
+                    </div>
+                </div>
+
+                <div className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
+                    VALIDATED
+                </div>
+            </div>
+
+            <div className="mt-8 space-y-3 text-sm">
+                <EngineMetric
+                    label="Operational Adapters"
+                    value="3"
+                />
+
+                <EngineMetric
+                    label="Acquisition"
+                    value="Direct provider reporting"
+                />
+
+                <EngineMetric
+                    label="Credential Boundary"
+                    value="Existing Provider Connection"
+                />
+
+                <EngineMetric
+                    label="Canonical Output"
+                    value="Evidence Registry"
+                />
+            </div>
+
+            <button
+                onClick={() => router.push(href)}
+                className="mt-8 w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+                Open Engine
+            </button>
+        </div>
+    );
 }
 
 function EngineMetric({

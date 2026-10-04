@@ -61,27 +61,53 @@ const GATEWAY_EVIDENCE_TYPES = [
   "AUTHENTICATION",
   "ENDPOINT",
   "CONNECTION",
+] as const;
+
+const MARKET_EVIDENCE_TYPES = [
   "INSTRUMENT",
   "MARKET_DATA",
   "QUOTE",
+  "PRICE",
+  "SYMBOL",
 ] as const;
 
 const COMMON_EVIDENCE_TYPES = [
   "ACCOUNT",
   "BALANCE",
   "BUYING_POWER",
+  "COLLATERAL",
+  "CASH_FUNDING_TRANSACTION",
+  "CORPORATE_ACTION",
   "CUSTOM",
   "DEAL",
+  "DEPOSIT",
+  "DIVIDEND_INCOME",
   "EQUITY",
   "EXECUTION",
+  "FEE_COMMISSION",
   "HISTORY",
   "MARGIN",
   "ORDER",
   "POSITION",
-  "PRICE",
-  "SYMBOL",
+  "PROVIDER_SOURCE_RECORD",
   "TRADE",
+  "WITHDRAWAL",
+  "ADJUSTMENT",
 ] as const;
+
+const EVIDENCE_CLASS_OPTIONS = [
+  "PROVIDER_SOURCE",
+  "PROVIDER_DERIVED",
+  "TTL_RECONCILED",
+  "UNCLASSIFIED",
+] as const;
+
+function evidenceClass(record: RegistryRecord): string {
+  const metadataClass = record.metadata?.evidence_class;
+  return metadataClass === null || metadataClass === undefined || metadataClass === ""
+    ? "UNCLASSIFIED"
+    : String(metadataClass).toUpperCase();
+}
 
 
 function formatUtcDate(value: string | null) {
@@ -180,6 +206,7 @@ export default function EvidenceExplorerPage() {
   const [selectedProvider, setSelectedProvider] = useState("ALL");
   const [selectedLifecycle, setSelectedLifecycle] = useState("ALL");
   const [selectedEvidenceType, setSelectedEvidenceType] = useState("ALL");
+  const [selectedEvidenceClass, setSelectedEvidenceClass] = useState("ALL");
 
   async function loadRegistry(
     requestedPage: number = page,
@@ -216,7 +243,7 @@ export default function EvidenceExplorerPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to load the V2 Evidence Registry."
+          : "Unable to load the Evidence Registry."
       );
     } finally {
       setLoading(false);
@@ -285,6 +312,7 @@ export default function EvidenceExplorerPage() {
     return Array.from(
       new Set([
         ...COMMON_EVIDENCE_TYPES,
+        ...MARKET_EVIDENCE_TYPES,
         ...GATEWAY_EVIDENCE_TYPES,
         ...discovered,
       ]),
@@ -321,6 +349,7 @@ export default function EvidenceExplorerPage() {
     selectedProvider,
     selectedLifecycle,
     selectedEvidenceType,
+    selectedEvidenceClass,
   ]);
 
   return (
@@ -562,6 +591,28 @@ export default function EvidenceExplorerPage() {
                 </optgroup>
               </select>
             </label>
+
+            <label className="block">
+              <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Evidence Class
+              </span>
+
+              <select
+                value={selectedEvidenceClass}
+                onChange={(event) => {
+                  setPage(1);
+                  setSelectedEvidenceClass(event.target.value);
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-slate-500"
+              >
+                <option value="ALL">All Evidence Classes</option>
+                {EVIDENCE_CLASS_OPTIONS.map((classification) => (
+                  <option key={classification} value={classification}>
+                    {classification.replace(/_/g, " ")}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </section>
 
@@ -596,7 +647,7 @@ export default function EvidenceExplorerPage() {
               <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-500">
                 Connected providers do not automatically create registry
                 records. Evidence appears here after it has passed through
-                the V2 synchronization and registry pipeline.
+                the synchronization and registry pipeline.
               </p>
             </div>
           ) : (
@@ -614,6 +665,10 @@ export default function EvidenceExplorerPage() {
 
                     <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                       Provider
+                    </th>
+
+                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Evidence Class
                     </th>
 
                     <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -666,6 +721,12 @@ export default function EvidenceExplorerPage() {
                         <div className="mt-1 text-xs text-slate-500">
                           {record.provider.provider_platform}
                         </div>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <span className="inline-flex rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                          {evidenceClass(record).replace(/_/g, " ")}
+                        </span>
                       </td>
 
                       <td className="px-5 py-4">

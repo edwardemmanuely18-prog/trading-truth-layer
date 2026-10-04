@@ -30,6 +30,11 @@ from app.models import (
     WorkspaceInvite,
     ClaimDispute,
     BrokerConnection,
+    ExternalParticipant,
+    IEANEvidenceRequest,
+    IEANInvitation,
+    IEANSubmission,
+    IEANSubmissionSession,
 )
 from app.models.import_job import ImportJob
 
@@ -101,9 +106,32 @@ from app.api.routes import evidence_registry_v2
 
 from app.api.routes import provider_connections
 
+from app.api.routes import provider_reporting
+
+from app.api.routes import administration_v2
+from app.api.routes import iean_external
+
+from app.api.routes import provider_source_context
+
+from app.api.routes import institutional_accounts
+
 from app.api.routes.claim_operations_v2 import (
     router as claim_operations_v2_router,
 )
+
+from app.api.routes.public_verification_v2 import (
+    router as public_verification_v2_router,
+)
+
+from app.api.routes.ucs_audit_v2 import (
+    router as ucs_audit_v2_router,
+)
+
+from app.api.routes import investigation_center_v2
+
+from app.api.routes import import_center_v2
+
+from app.api.routes import temporal_trust_v2
 
 from app.core.security import hash_password
 
@@ -458,6 +486,25 @@ app.include_router(
     prefix="/api",
 )
 
+app.include_router(
+    public_verification_v2_router,
+    prefix="/api",
+)
+
+app.include_router(
+    ucs_audit_v2_router,
+    prefix="/api",
+)
+
+app.include_router(investigation_center_v2.router, prefix="/api")
+
+app.include_router(import_center_v2.router, prefix="/api")
+
+app.include_router(
+    temporal_trust_v2.router,
+    prefix="/api",
+)
+
 app.include_router(imports_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
 app.include_router(invites_router, prefix="/api")
@@ -543,6 +590,15 @@ app.include_router(
     prefix="/api",
 )
 app.include_router(
+    administration_v2.router,
+    prefix="/api",
+)
+
+app.include_router(
+    iean_external.router,
+    prefix="/api",
+)
+app.include_router(
     investigations.router,
     prefix="/api",
 )
@@ -560,6 +616,18 @@ app.include_router(
 )
 app.include_router(
     provider_connections.router,
+    prefix="/api",
+)
+app.include_router(
+    provider_source_context.router,
+    prefix="/api",
+)
+app.include_router(
+    institutional_accounts.router,
+    prefix="/api",
+)
+app.include_router(
+    provider_reporting.router,
     prefix="/api",
 )
 

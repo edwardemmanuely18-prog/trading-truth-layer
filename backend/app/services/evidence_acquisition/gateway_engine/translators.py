@@ -26,6 +26,9 @@ from .exceptions import TranslationError
 
 from .models import (
     AccountEvidence,
+    BalanceEvidence,
+    EquityEvidence,
+    MarginEvidence,
     AuthenticationEvidence,
     ConnectionEvidence,
     EndpointEvidence,
@@ -367,6 +370,27 @@ class CanonicalEvidenceTranslator(
                     key,
                     value,
                 )
+
+        provider_reference = data.get(
+            "provider_reference"
+        ) or data.get(
+            "native_identifier"
+        )
+        provider_reference_type = data.get(
+            "provider_reference_type"
+        )
+
+        if provider_reference is not None:
+            evidence.metadata.metadata["provider_reference"] = str(
+                provider_reference
+            ).strip()
+            evidence.metadata.metadata["native_identifier"] = str(
+                provider_reference
+            ).strip()
+            if provider_reference_type is not None:
+                evidence.metadata.metadata["provider_reference_type"] = str(
+                    provider_reference_type
+                ).strip()
 
         provider_fields = data.get(
             "_provider_fields"
@@ -1026,6 +1050,108 @@ class AccountEvidenceTranslator(
 
 
 # ============================================================================
+# Financial Translators
+# ============================================================================
+
+
+class BalanceEvidenceTranslator(
+    CanonicalEvidenceTranslator,
+):
+    evidence_type = BalanceEvidence
+
+    def populate(self, evidence: Evidence, data: dict) -> None:
+        normalized = dict(data)
+        normalized.setdefault(
+            "balance",
+            normalized.get("current_balance")
+            or normalized.get("cash_balance"),
+        )
+        normalized.setdefault(
+            "equity",
+            normalized.get("current_equity")
+            or normalized.get("account_value"),
+        )
+        normalized.setdefault(
+            "floating_profit",
+            normalized.get("unrealized_profit")
+            or normalized.get("unrealized_pnl"),
+        )
+        normalized.setdefault(
+            "unrealized_profit",
+            normalized.get("unrealized_pnl"),
+        )
+        normalized.setdefault(
+            "realized_profit",
+            normalized.get("realized_pnl"),
+        )
+        super().populate(evidence, normalized)
+
+
+class EquityEvidenceTranslator(
+    CanonicalEvidenceTranslator,
+):
+    evidence_type = EquityEvidence
+
+    def populate(self, evidence: Evidence, data: dict) -> None:
+        normalized = dict(data)
+        normalized.setdefault(
+            "current_equity",
+            normalized.get("equity")
+            or normalized.get("account_value"),
+        )
+        normalized.setdefault(
+            "current_balance",
+            normalized.get("balance")
+            or normalized.get("cash_balance"),
+        )
+        normalized.setdefault(
+            "floating_profit",
+            normalized.get("unrealized_profit")
+            or normalized.get("unrealized_pnl"),
+        )
+        normalized.setdefault(
+            "unrealized_profit",
+            normalized.get("unrealized_pnl"),
+        )
+        normalized.setdefault(
+            "realized_profit",
+            normalized.get("realized_pnl"),
+        )
+        # Some canonical models inherit balance/equity fields from
+        # FinancialEvidence. Keep those synchronized with the provider's
+        # explicit current_* values.
+        normalized.setdefault(
+            "equity",
+            normalized.get("current_equity"),
+        )
+        normalized.setdefault(
+            "balance",
+            normalized.get("current_balance"),
+        )
+        super().populate(evidence, normalized)
+
+
+class MarginEvidenceTranslator(
+    CanonicalEvidenceTranslator,
+):
+    evidence_type = MarginEvidence
+
+    def populate(self, evidence: Evidence, data: dict) -> None:
+        normalized = dict(data)
+        normalized.setdefault(
+            "margin_used",
+            normalized.get("used_margin")
+            or normalized.get("margin"),
+        )
+        normalized.setdefault(
+            "free_margin",
+            normalized.get("available_margin")
+            or normalized.get("available_funds"),
+        )
+        super().populate(evidence, normalized)
+
+
+# ============================================================================
 # Market Translators
 # ============================================================================
 
@@ -1064,6 +1190,44 @@ class PositionEvidenceTranslator(
     CanonicalEvidenceTranslator,
 ):
     evidence_type = PositionEvidence
+
+    def populate(self, evidence: Evidence, data: dict) -> None:
+        normalized = dict(data)
+        normalized.setdefault(
+            "position_status",
+            normalized.get("status"),
+        )
+        normalized.setdefault(
+            "open_price",
+            normalized.get("average_price")
+            or normalized.get("price_open")
+            or normalized.get("entry_price"),
+        )
+        normalized.setdefault(
+            "current_price",
+            normalized.get("price_current")
+            or normalized.get("last_price"),
+        )
+        normalized.setdefault(
+            "unrealized_pnl",
+            normalized.get("unrealized_profit")
+            or normalized.get("floating_profit")
+            or normalized.get("profit"),
+        )
+        normalized.setdefault(
+            "realized_pnl",
+            normalized.get("realized_profit"),
+        )
+        normalized.setdefault(
+            "exposure",
+            normalized.get("market_value"),
+        )
+        normalized.setdefault(
+            "modified_at",
+            normalized.get("updated_at")
+            or normalized.get("observed_at"),
+        )
+        super().populate(evidence, normalized)
 
 
 class TradeEvidenceTranslator(
@@ -1108,6 +1272,18 @@ def register_default_translators(
 
     registry.register(
         AccountEvidenceTranslator()
+    )
+
+    registry.register(
+        BalanceEvidenceTranslator()
+    )
+
+    registry.register(
+        EquityEvidenceTranslator()
+    )
+
+    registry.register(
+        MarginEvidenceTranslator()
     )
 
     registry.register(
@@ -1165,6 +1341,9 @@ class GatewayEvidencePackageTranslator:
         endpoint=None,
         connection=None,
         account=None,
+        balances=None,
+        equities=None,
+        margins=None,
         instruments=None,
         market_data=None,
         quotes=None,
@@ -1189,6 +1368,9 @@ class GatewayEvidencePackageTranslator:
             endpoint=endpoint,
             connection=connection,
             account=account,
+            balances=balances or [],
+            equities=equities or [],
+            margins=margins or [],
             instruments=instruments or [],
             market_data=market_data or [],
             quotes=quotes or [],
@@ -1242,6 +1424,9 @@ __all__ = [
     "EndpointEvidenceTranslator",
     "ConnectionEvidenceTranslator",
     "AccountEvidenceTranslator",
+    "BalanceEvidenceTranslator",
+    "EquityEvidenceTranslator",
+    "MarginEvidenceTranslator",
     "InstrumentEvidenceTranslator",
     "MarketDataEvidenceTranslator",
     "QuoteEvidenceTranslator",

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 
 import { api, type UCSClaimResponse, type UCSClaimType } from "@/lib/api";
@@ -24,8 +24,21 @@ function isClaimType(value: string): value is UcsClaimType {
   return VALID_TYPES.has(value as UcsClaimType);
 }
 
+
+function displayPresentationValue(value: unknown): string {
+  if (value == null || String(value).trim() === "") return "Not available";
+  return String(value)
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function displayEvidenceState(value: unknown): string {
+  return displayPresentationValue(value);
+}
+
 function stateTone(value?: string | null) {
-  const normalized = String(value ?? "").toUpperCase();
+  const normalized = displayPresentationValue(value).toUpperCase();
 
   if (
     normalized.includes("VERIFIED") ||
@@ -94,7 +107,10 @@ export default function EvidenceReviewV2Page() {
   const [result, setResult] =
     useState<UCSClaimResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [hydrating, setHydrating] = useState(false);
   const [error, setError] = useState("");
+  const [snapshotError, setSnapshotError] = useState("");
+  const requestSequence = useRef(0);
 
   useEffect(() => {
     if (
@@ -123,66 +139,103 @@ export default function EvidenceReviewV2Page() {
     requestedType: UCSClaimType,
     requestedVersion: number
   ) {
+    const requestId = requestSequence.current + 1;
+    requestSequence.current = requestId;
+
     try {
       setLoading(true);
+      setHydrating(false);
       setError("");
+      setSnapshotError("");
 
-      const response =
-        await api.getUcsV2Claim(
+      // Stage 1: load only the canonical Plane A record. This is deliberately
+      // independent of expensive downstream snapshot hydration so the review
+      // surface can acknowledge the selected claim immediately.
+      const canonical = await api.getUcsV2Claim(
+        workspaceId,
+        requestedClaimId,
+        requestedType,
+        requestedVersion,
+        false
+      );
+
+      if (requestId !== requestSequence.current) return;
+
+      setResult(canonical);
+      setLoading(false);
+
+      // Stage 2: hydrate the materialized evidence/TVS state in the background.
+      // A slow or unavailable Plane B must not make the claim appear to be
+      // endlessly searching or cause a valid Plane A record to disappear.
+      setHydrating(true);
+      try {
+        const materialized = await api.getUcsV2Claim(
           workspaceId,
           requestedClaimId,
           requestedType,
-          requestedVersion
+          requestedVersion,
+          true
         );
 
-      setResult(response);
+        if (requestId !== requestSequence.current) return;
+
+        setResult(materialized);
+        setSnapshotError("");
+      } catch (cause) {
+        if (requestId !== requestSequence.current) return;
+
+        setSnapshotError(
+          cause instanceof Error
+            ? cause.message
+            : "The materialized evidence state could not be hydrated."
+        );
+      } finally {
+        if (requestId === requestSequence.current) {
+          setHydrating(false);
+        }
+      }
     } catch (cause) {
+      if (requestId !== requestSequence.current) return;
+
       setResult(null);
+      setLoading(false);
+      setHydrating(false);
+      setSnapshotError("");
       setError(
         cause instanceof Error
           ? cause.message
-          : "Unable to load the canonical UCS evidence review."
+          : "Unable to load the canonical claim for evidence review."
       );
-    } finally {
-      setLoading(false);
     }
   }
 
   const evidence = result?.state?.evidence ?? {};
-  const verification =
-    result?.state?.verification;
-  const blockers =
-    Array.isArray(result?.state?.blockers)
-      ? result?.state?.blockers
-      : [];
-  const limitations =
-    Array.isArray(result?.state?.limitations)
-      ? result?.state?.limitations
-      : [];
+  const verification = result?.state?.verification;
+  const blockers = Array.isArray(result?.state?.blockers)
+    ? result.state.blockers
+    : [];
+  const limitations = Array.isArray(result?.state?.limitations)
+    ? result.state.limitations
+    : [];
 
+  // Evidence Review intentionally does not display freshness as a metric.
+  // Freshness is not computed on this surface and must not be inferred.
   const evidenceState = String(
-  evidence?.reconciliation_status ??
-      evidence?.freshness_status ??
-      evidence?.evidence_quality ??
-      "NOT EXPOSED"
+    evidence?.evidence_quality ?? "NOT EXPOSED"
   );
 
   const coverage =
-  evidence?.coverage_ratio != null
+    evidence?.coverage_ratio != null
       ? `${(Number(evidence.coverage_ratio) * 100).toFixed(1)}%`
       : "—";
 
-  const freshness = String(
-  evidence?.freshness_status ?? "—"
-  );
-
   const sufficiency =
-  evidence?.missing_required?.length
+    evidence?.missing_required?.length
       ? "REQUIRED EVIDENCE MISSING"
       : evidence?.conflicts?.length
-      ? "CONFLICTS PRESENT"
-      : evidence?.coverage_ratio != null &&
-          Number(evidence.coverage_ratio) >= 1
+        ? "CONFLICTS PRESENT"
+        : evidence?.coverage_ratio != null &&
+            Number(evidence.coverage_ratio) >= 1
           ? "COVERAGE COMPLETE"
           : "NOT DETERMINED";
 
@@ -202,17 +255,26 @@ export default function EvidenceReviewV2Page() {
     [normalizedClaimType]
   );
 
+  const missingRequiredCount = Array.isArray(evidence?.missing_required)
+    ? evidence.missing_required.length
+    : null;
+
+  const planeBReady = Boolean(
+    result?.metadata?.snapshot_available &&
+      result?.state?.materialized !== false
+  );
+
   return (
     <ClaimOperationsPageShell
       workspaceId={workspaceId}
       current="evidence-review"
       eyebrow="Institutional Due Diligence"
       title="Evidence Review"
-      description="Review claim-specific evidence context through the canonical UCS read model. V2 distinguishes source evidence, canonical evidence, reconciliation, authority, independence, coverage, sufficiency and freshness rather than treating evidence existence as proof."
+      description="Institutional review of the canonical evidence context for a single claim version. Evidence Review presents the persisted claim contract and any materialized downstream state without recalculating verification or inventing unavailable evidence."
     >
       <Panel
         title="Open a canonical claim review"
-        description="This surface consumes the bounded UCS V2 route. It does not query TPS, TVS or Evidence Registry independently."
+        description="This surface consumes the bounded canonical claim route. It does not query TPS, TVS or Evidence Registry independently."
       >
         <div className="grid gap-4 lg:grid-cols-[1fr_1fr_1fr_auto]">
           <input
@@ -220,9 +282,9 @@ export default function EvidenceReviewV2Page() {
             onChange={(event) =>
               setClaimId(event.target.value)
             }
-            placeholder="Claim ID"
+            placeholder="Internal Claim ID"
             inputMode="numeric"
-            className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
+            className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
           />
 
           <select
@@ -232,7 +294,7 @@ export default function EvidenceReviewV2Page() {
                 event.target.value as UCSClaimType
               )
             }
-            className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm"
+            className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
           >
             {CLAIM_PROFILES.map((profile) => (
               <option
@@ -251,7 +313,7 @@ export default function EvidenceReviewV2Page() {
             }
             placeholder="Version"
             inputMode="numeric"
-            className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
+            className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
           />
 
           <button
@@ -267,7 +329,7 @@ export default function EvidenceReviewV2Page() {
                 parsedClaimId <= 0
               ) {
                 setError(
-                  "A positive claim ID is required."
+                  "A positive internal claim ID is required."
                 );
                 return;
               }
@@ -288,7 +350,7 @@ export default function EvidenceReviewV2Page() {
                 parsedVersion
               );
             }}
-            className="rounded-2xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white"
+            className="rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-950/10 transition hover:-translate-y-0.5 hover:shadow-xl"
           >
             Review
           </button>
@@ -296,16 +358,23 @@ export default function EvidenceReviewV2Page() {
       </Panel>
 
       {loading ? (
-        <div className="mt-6 grid gap-4 md:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div
-              key={index}
-              className="h-28 animate-pulse rounded-2xl bg-white"
-            />
-          ))}
+        <div className="mt-6 rounded-3xl border border-slate-300 bg-white p-7 shadow-sm">
+          <div className="flex items-start gap-4">
+            <div className="mt-1 h-3 w-3 animate-pulse rounded-full bg-slate-950" />
+            <div>
+              <div className="text-sm font-semibold text-slate-950">
+                Loading canonical claim record
+              </div>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                Reading the persisted claim definition first. Materialized
+                evidence state is intentionally loaded separately so a slow
+                downstream snapshot does not block the review surface.
+              </p>
+            </div>
+          </div>
         </div>
       ) : error ? (
-        <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 p-6">
+        <div className="mt-6 rounded-3xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-6 shadow-sm">
           <div className="text-sm font-semibold text-rose-900">
             Canonical evidence review unavailable
           </div>
@@ -321,22 +390,44 @@ export default function EvidenceReviewV2Page() {
       ) : result ? (
         <>
           <div className="mt-6 grid gap-4 md:grid-cols-4">
-            <Metric
-              label="Evidence State"
-              value={evidenceState}
-            />
-            <Metric
-              label="Coverage"
-              value={coverage}
-            />
-            <Metric
-              label="Freshness"
-              value={freshness}
-            />
-            <Metric
-              label="Sufficiency"
-              value={sufficiency}
-            />
+            <Metric label="Evidence State" value={displayPresentationValue(evidenceState)} />
+            <Metric label="Required Coverage" value={coverage} />
+            <Metric label="Sufficiency" value={sufficiency} />
+            <Metric label="TVS State" value={displayPresentationValue(verificationState)} />
+          </div>
+
+          <div className="mt-4 rounded-2xl border border-indigo-100 bg-gradient-to-r from-slate-50 via-white to-indigo-50 px-5 py-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                  Evidence Review Processing
+                </div>
+                <div className="mt-1 text-sm font-semibold text-slate-950">
+                  {planeBReady
+                    ? "Canonical evidence state materialized"
+                    : hydrating
+                      ? "Canonical claim loaded · downstream state hydrating"
+                      : "Canonical claim loaded"}
+                </div>
+              </div>
+              <Badge
+                value={
+                  planeBReady
+                    ? "STATE READY"
+                    : hydrating
+                      ? "HYDRATING"
+                      : "PLANE A READY"
+                }
+                tone={planeBReady ? "success" : hydrating ? "info" : "warning"}
+              />
+            </div>
+            {snapshotError ? (
+              <div className="mt-3 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-white p-3 text-xs leading-5 text-amber-900">
+                The canonical claim is available, but the materialized evidence
+                state could not be refreshed. No browser-side inference is used
+                to fill the missing state.
+              </div>
+            ) : null}
           </div>
 
           <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
@@ -349,8 +440,24 @@ export default function EvidenceReviewV2Page() {
                   label="Claim"
                   value={
                     result.claim?.name ??
-                    `Claim #${result.claim?.id ?? claimId}`
+                    `Claim #${result.claim?.claim_number ?? result.claim?.id ?? claimId}`
                   }
+                />
+                <ContextRow
+                  label="Claim Number"
+                  value={
+                    result.claim?.claim_number != null
+                      ? `#${result.claim.claim_number}`
+                      : "Not exposed"
+                  }
+                />
+                <ContextRow
+                  label="Internal Claim ID"
+                  value={displayPresentationValue(result.claim?.id ?? claimId)}
+                />
+                <ContextRow
+                  label="Version"
+                  value={displayPresentationValue(result.claim?.version_number ?? requestedVersionFromQuery(versionNumber))}
                 />
                 <ContextRow
                   label="Pillar / Layer"
@@ -394,7 +501,7 @@ export default function EvidenceReviewV2Page() {
               <div className="space-y-4">
                 <ContextRow
                   label="Verification State"
-                  value={verificationState}
+                  value={displayPresentationValue(verificationState)}
                 />
 
                 <ContextRow
@@ -436,8 +543,8 @@ export default function EvidenceReviewV2Page() {
 
           <div className="mt-6 grid gap-6 lg:grid-cols-2">
             <Panel
-              title="Evidence Readiness Components"
-              description="V2 evidence confidence is a synthesis of visible dimensions, not an arbitrary collection of percentages."
+              title="Canonical Evidence Readiness"
+              description="Only evidence dimensions actually exposed by the canonical claim state are presented here. Missing fields remain unavailable rather than being inferred."
             >
               <div className="grid gap-3 md:grid-cols-2">
                 {[
@@ -462,9 +569,7 @@ export default function EvidenceReviewV2Page() {
                   [
                     "Coverage Ratio",
                     evidence.coverage_ratio != null
-                      ? `${(
-                          Number(evidence.coverage_ratio) * 100
-                        ).toFixed(1)}%`
+                      ? `${(Number(evidence.coverage_ratio) * 100).toFixed(1)}%`
                       : "Not exposed",
                   ],
                   [
@@ -473,32 +578,22 @@ export default function EvidenceReviewV2Page() {
                       "Not exposed",
                   ],
                   [
-                    "Primary Tier",
-                    evidence.primary_tier ??
-                      "Not exposed",
+                    "Missing Required",
+                    missingRequiredCount != null
+                      ? String(missingRequiredCount)
+                      : "Not exposed",
                   ],
-                  [
-                    "Freshness",
-                    evidence.freshness_status ??
-                      "Not exposed",
-                  ],
-                  [
-                    "Reconciliation",
-                    evidence.reconciliation_status ??
-                      "Not exposed",
-                  ],
-
                 ].map(([label, value]) => (
                   <div
                     key={label}
-                    className="rounded-xl border border-slate-200 p-4"
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md"
                   >
                     <div className="text-xs uppercase tracking-wide text-slate-400">
                       {label}
                     </div>
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-slate-800">
-                        {String(value ?? "Not exposed")}
+                        {displayPresentationValue(value ?? "Not exposed")}
                       </span>
                       <Badge
                         value={
@@ -524,7 +619,7 @@ export default function EvidenceReviewV2Page() {
             >
               {blockers.length === 0 &&
               limitations.length === 0 ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-emerald-800">
+                <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-5 text-sm text-emerald-800 shadow-sm">
                   No blocker or limitation was exposed by the canonical UCS
                   state.
                 </div>
@@ -542,7 +637,7 @@ export default function EvidenceReviewV2Page() {
                   ].map((item, index) => (
                     <div
                       key={`${item.kind}-${index}`}
-                      className="rounded-xl border border-amber-200 bg-amber-50 p-4"
+                      className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-white p-4 shadow-sm"
                     >
                       <div className="text-xs font-semibold uppercase tracking-wide text-amber-700">
                         {item.kind}
@@ -557,7 +652,7 @@ export default function EvidenceReviewV2Page() {
             </Panel>
           </div>
 
-          <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mt-6 rounded-3xl border border-slate-200 bg-gradient-to-br from-white to-slate-50 p-6 shadow-sm">
             <div className="text-sm font-semibold text-slate-900">
               Canonical evidence-state vocabulary
             </div>
@@ -566,7 +661,7 @@ export default function EvidenceReviewV2Page() {
                 (state: (typeof EVIDENCE_STATES)[number]) => (
                 <Badge
                   key={state}
-                  value={state}
+                  value={displayEvidenceState(state)}
                   tone={
                     state.includes("VERIFIED")
                       ? "success"
@@ -592,13 +687,13 @@ export default function EvidenceReviewV2Page() {
                 }`}
                 className="inline-flex rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white"
               >
-                Open Canonical UCS V2 Claim →
+                Open Canonical Claim →
               </Link>
             </div>
           ) : null}
         </>
       ) : (
-        <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+        <div className="mt-6 rounded-3xl border border-slate-200 bg-gradient-to-br from-white via-slate-50 to-indigo-50 p-10 text-center shadow-sm">
           <div className="text-lg font-semibold text-slate-900">
             Select a claim to review canonical evidence state.
           </div>
@@ -610,6 +705,12 @@ export default function EvidenceReviewV2Page() {
       )}
     </ClaimOperationsPageShell>
   );
+}
+
+
+function requestedVersionFromQuery(value: string): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
 }
 
 function ContextRow({

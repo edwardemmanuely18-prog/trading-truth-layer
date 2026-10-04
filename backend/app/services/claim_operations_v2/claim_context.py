@@ -4,9 +4,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
+from app.services.evidence_contract_v2.registry import claim_analytical_contract
+
+from .evidence_taxonomy import (
+    EVIDENCE_TYPE_SEMANTIC_MAP,
+    primary_semantic_evidence_type,
+    semantic_types_for_evidence_type,
+)
+
 from .models import (
     AuthorityBasis,
     AuthorityModel,
+    AuthorityRequirement,
     AuthorityStatus,
     AuthorityType,
     CanonicalClaim,
@@ -36,8 +45,10 @@ from .models import (
     ScopeResolutionStatus,
     ClaimType,
     ClaimTypeProfile,
+    CANONICAL_EVIDENCE_CONTRACT_VERSION,
     DERIVED_EVIDENCE_TYPES,
     ENGINE_EVIDENCE_TYPES,
+    EVIDENCE_CAPABILITIES,
     EvidenceOrigin,
     EvidenceRequirementProfile,
     EvidenceState,
@@ -335,6 +346,407 @@ _CLAIM_OUTPUT_PROFILES = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Canonical Plane A authority contract
+# ---------------------------------------------------------------------------
+#
+# This is a definition-time policy, not an assertion that the corresponding
+# authority has already been observed. Actual authority bases must still be
+# supplied explicitly by an authoritative source and are therefore left empty
+# in the default contract. The default vector exists so every UCS V2 claim
+# carries an explicit authority contract in Plane A even before evidence is
+# materialized.
+#
+# The vocabulary below uses the canonical AuthorityType enum from models.py.
+# Classes are semantic authority obligations and are deliberately distinct
+# from observed authority bases.
+# ---------------------------------------------------------------------------
+
+_DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
+    ClaimType.IDENTITY: {
+        "required_authority_classes": (
+            "IDENTITY",
+            "OWNERSHIP",
+            "ACCOUNT_CONTROL",
+        ),
+        "preferred_authority_classes": (
+            "BROKER_ACCOUNT",
+        ),
+        "required_authority_types": (
+            AuthorityType.PERSON,
+            AuthorityType.ORGANIZATION,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.BROKER,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Identity claims require an authoritative identity and ownership "
+            "basis. Broker/account authority is preferred where applicable; "
+            "no observed authority basis is asserted by the default contract."
+        ),
+    },
+    ClaimType.INFRASTRUCTURE: {
+        # Infrastructure is an operational/evidentiary claim. The gateway,
+        # session, authentication and connection evidence establish the
+        # operational state that the claim is designed to report. They do not
+        # automatically establish institutional authority, so authority is not
+        # a lifecycle prerequisite for this claim type.
+        "required_authority_classes": (),
+        "preferred_authority_classes": (
+            "BROKER_ENDPOINT",
+            "SYSTEM_CONTROL",
+        ),
+        "required_authority_types": (),
+        "preferred_authority_types": (
+            AuthorityType.BROKER,
+            AuthorityType.SYSTEM,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Infrastructure claims are operational claims. Institutional "
+            "authority is not required for the operational lifecycle contract; "
+            "broker/system authority may be supplied as preferred context when "
+            "an authoritative source explicitly declares it."
+        ),
+    },
+    ClaimType.FINANCIAL: {
+        "required_authority_classes": (
+            "CAPITAL",
+            "FUNDING",
+            "SETTLEMENT",
+            "CUSTODY",
+        ),
+        "preferred_authority_classes": (
+            "BANKING",
+            "BROKER_CUSTODY",
+        ),
+        "required_authority_types": (
+            AuthorityType.BANK,
+            AuthorityType.CUSTODIAN,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.BROKER,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Financial claims require authoritative capital, funding, "
+            "settlement and custody bases. Bank and custodian authority are "
+            "canonical required types; no observed authority basis is "
+            "asserted by the default contract."
+        ),
+    },
+    ClaimType.TRADING: {
+        "required_authority_classes": (
+            "ORDER",
+            "EXECUTION",
+            "POSITION",
+            "TRADE",
+        ),
+        "preferred_authority_classes": (
+            "MARKET_DATA",
+            "EXECUTION_RECORD",
+        ),
+        "required_authority_types": (
+            AuthorityType.BROKER,
+            AuthorityType.MARKET_OPERATOR,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.SYSTEM,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Trading claims require authoritative order, execution, position "
+            "and trade records. Broker and market-operator authority are the "
+            "canonical required types; no observed authority basis is "
+            "asserted by the default contract."
+        ),
+    },
+    ClaimType.RISK: {
+        "required_authority_classes": (
+            "POSITION_RISK",
+            "MARGIN",
+            "EQUITY",
+            "EXPOSURE",
+        ),
+        "preferred_authority_classes": (
+            "CUSTODY",
+            "RISK_CONTROL",
+        ),
+        "required_authority_types": (
+            AuthorityType.BROKER,
+            AuthorityType.CUSTODIAN,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.INTERNAL_GOVERNANCE,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Risk claims require authoritative position, margin, equity and "
+            "exposure context. Broker and custodian authority are canonical "
+            "required types; internal governance is preferred for control "
+            "context."
+        ),
+    },
+    ClaimType.GOVERNANCE: {
+        # Governance is an operational/evidentiary claim in TTL V2.
+        # Its Plane-B state is established from the governed cross-domain
+        # evidence that the claim can actually acquire (controls, activity,
+        # account/connection context, audit history when available, etc.).
+        #
+        # Formal organizational/internal-governance authority is valuable
+        # corroborating context, but the base Governance claim must remain
+        # materially usable in workspaces that do not have a dedicated
+        # authority-record producer such as policy/approval/decision/workflow
+        # records. Therefore authority is OPTIONAL for the canonical
+        # Governance lifecycle contract and is represented as preferred
+        # context only when an authoritative source explicitly declares it.
+        "required_authority_classes": (),
+        "preferred_authority_classes": (
+            "POLICY",
+            "APPROVAL",
+            "CONTROL",
+            "DECISION",
+            "CONTRACTUAL_CONTROL",
+            "AUDIT_CONTROL",
+        ),
+        "required_authority_types": (),
+        "preferred_authority_types": (
+            AuthorityType.ORGANIZATION,
+            AuthorityType.INTERNAL_GOVERNANCE,
+            AuthorityType.CONTRACT,
+            AuthorityType.AUDITOR,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Governance claims measure operational governance from the "
+            "claim's governed evidence universe. Formal organizational or "
+            "internal-governance authority is optional corroborating context "
+            "when explicitly declared by an authoritative source; it is not "
+            "a lifecycle prerequisite for the base Governance claim."
+        ),
+    },
+    ClaimType.DUE_DILIGENCE: {
+        "required_authority_classes": (
+            "INDEPENDENT_REVIEW",
+            "AUDIT",
+            "INSTITUTIONAL_REVIEW",
+        ),
+        "preferred_authority_classes": (
+            "REGULATORY_REVIEW",
+            "ALLOCATOR_REVIEW",
+        ),
+        "required_authority_types": (
+            AuthorityType.AUDITOR,
+            AuthorityType.INDEPENDENT_REVIEWER,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.REGULATOR,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Due-diligence claims are designed for independent institutional "
+            "review. Auditor and independent-reviewer authority are required; "
+            "the default contract does not assert an observed basis."
+        ),
+    },
+    ClaimType.TRANSPARENCY: {
+        # Transparency measures whether the claim-scoped evidence universe is
+        # visible, disclosed, traceable and auditable. The evidence contract
+        # itself remains authoritative; a separate auditor/attestor is not a
+        # prerequisite for creating or verifying the Transparency claim.
+        #
+        # Keep independent attestation and audit authority as preferred
+        # corroborating context. If an authoritative source is later supplied,
+        # it can enrich the claim without changing the lifecycle semantics.
+        "required_authority_classes": (),
+        "preferred_authority_classes": (
+            "DISCLOSURE",
+            "TRACEABILITY",
+            "AUDIT_TRAIL",
+            "INDEPENDENT_ATTESTATION",
+        ),
+        "required_authority_types": (),
+        "preferred_authority_types": (
+            AuthorityType.AUDITOR,
+            AuthorityType.INDEPENDENT_REVIEWER,
+            AuthorityType.SYSTEM,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Transparency verification is grounded in the canonical evidence "
+            "universe, disclosure state, provenance, traceability and audit "
+            "visibility available to TTL. Auditor and independent-attestation "
+            "authority remain preferred corroborating context rather than a "
+            "lifecycle prerequisite when no authoritative producer is present."
+        ),
+    },
+    ClaimType.INTEGRITY: {
+        # Integrity is established from the claim-scoped canonical evidence,
+        # provenance, hash controls and Integrity Monitor observations. TTL V2
+        # does not currently have a dedicated auditor/attestation acquisition
+        # producer that could be a universal lifecycle prerequisite.
+        #
+        # Keep external/independent authority as preferred corroborating
+        # context. An explicitly supplied authority basis can enrich the claim,
+        # but its absence must not make every bounded Integrity claim impossible
+        # to verify. This follows the V2 distinction between source access,
+        # artifact assurance and verification authority.
+        "required_authority_classes": (),
+        "preferred_authority_classes": (
+            "PROVENANCE",
+            "HASH_INTEGRITY",
+            "MANIPULATION_CONTROL",
+            "INDEPENDENT_ATTESTATION",
+        ),
+        "required_authority_types": (),
+        "preferred_authority_types": (
+            AuthorityType.AUDITOR,
+            AuthorityType.INDEPENDENT_REVIEWER,
+            AuthorityType.SYSTEM,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Integrity verification is grounded in claim-scoped canonical "
+            "evidence, provenance, hash controls and the canonical Integrity "
+            "Monitor. Auditor, independent-review and attestation authority "
+            "remain preferred corroborating context rather than a lifecycle "
+            "prerequisite unless a future claim-specific contract explicitly "
+            "requires them."
+        ),
+    },
+    ClaimType.COMPLIANCE: {
+        # Current Compliance verification is grounded in evidence classes
+        # that TTL can acquire today. Regulatory authority remains preferred
+        # future context until TTL has a real regulator/compliance producer.
+        "required_authority_classes": (),
+        "preferred_authority_classes": (
+            "AUTHORIZATION",
+            "JURISDICTION",
+            "COMPLIANCE_STATUS",
+            "BROKER_COMPLIANCE",
+            "AUDIT",
+        ),
+        "required_authority_types": (),
+        "preferred_authority_types": (
+            AuthorityType.REGULATOR,
+            AuthorityType.AUDITOR,
+            AuthorityType.BROKER,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Current Compliance lifecycle verification is based on canonical "
+            "TTL acquisition evidence. Regulatory authority, authorization, "
+            "jurisdiction and formal compliance-status bases remain preferred "
+            "future authority context until corresponding authoritative "
+            "producers are available."
+        ),
+    },
+    ClaimType.REPUTATION: {
+        "required_authority_classes": (
+            "INDEPENDENT_REVIEW",
+            "REFERENCE",
+            "EXTERNAL_VALIDATION",
+        ),
+        "preferred_authority_classes": (
+            "COUNTERPARTY_VALIDATION",
+            "INSTITUTIONAL_REFERENCE",
+        ),
+        "required_authority_types": (
+            AuthorityType.INDEPENDENT_REVIEWER,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.AUDITOR,
+            AuthorityType.ORGANIZATION,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Reputation claims require independent review and external "
+            "validation. Independent-reviewer authority is canonical and the "
+            "default contract does not assert an observed basis."
+        ),
+    },
+    ClaimType.TRUST_INTELLIGENCE: {
+        "required_authority_classes": (
+            "CROSS_PILLAR_TRUST",
+            "INSTITUTIONAL_ATTESTATION",
+            "DEPENDENCY_REVIEW",
+        ),
+        "preferred_authority_classes": (
+            "AUDIT",
+            "INDEPENDENT_REVIEW",
+        ),
+        "required_authority_types": (
+            AuthorityType.AUDITOR,
+        ),
+        "preferred_authority_types": (
+            AuthorityType.INDEPENDENT_REVIEWER,
+            AuthorityType.INTERNAL_GOVERNANCE,
+        ),
+        "independent_authority_required": False,
+        "authority_notes": (
+            "Trust Intelligence synthesizes lower-pillar trust and therefore "
+            "requires an authoritative institutional attestation context. "
+            "The default contract does not assert an observed authority basis."
+        ),
+    },
+}
+
+
+def _default_authority(claim_type: ClaimType) -> AuthorityModel:
+    """Return the canonical Plane A authority contract for a claim type.
+
+    This method defines policy only. It never queries evidence, creates source
+    records, or marks an authority as established. Actual authority bases must
+    still be supplied through an explicit authoritative source.
+    """
+
+    policy = _DEFAULT_AUTHORITY_POLICY[claim_type]
+
+    required_authority_classes = tuple(
+        policy["required_authority_classes"]
+    )
+    required_authority_types = tuple(
+        policy["required_authority_types"]
+    )
+    authority_required = bool(
+        required_authority_classes or required_authority_types
+    )
+
+    return AuthorityModel(
+        required_authority_classes=required_authority_classes,
+        preferred_authority_classes=tuple(
+            policy["preferred_authority_classes"]
+        ),
+        required_authority_types=required_authority_types,
+        preferred_authority_types=tuple(
+            policy["preferred_authority_types"]
+        ),
+        authority_bases=(),
+        independent_authority_required=bool(
+            policy["independent_authority_required"]
+        ),
+        status=(
+            AuthorityStatus.REQUIRED
+            if authority_required
+            else AuthorityStatus.NOT_REQUIRED
+        ),
+        limitations=(
+            (
+                "Authority is not a lifecycle prerequisite for this claim "
+                "contract; any preferred authority context must be explicitly "
+                "declared by an authoritative source."
+            )
+            if not authority_required
+            else (
+                "Default authority contract; no authority basis is asserted "
+                "until an authoritative source is explicitly declared."
+            ),
+        ),
+        authority_notes=str(policy["authority_notes"]),
+    )
+
+
 def build_claim_composition(
     claim_type: ClaimType,
 ) -> ClaimComposition:
@@ -369,6 +781,7 @@ def build_claim_output_profile(
         claim_type
     ]
 
+    contract = claim_analytical_contract(claim_type)
     return ClaimOutputProfile(
         claim_type=claim_type,
         layer=definition.layer,
@@ -382,6 +795,11 @@ def build_claim_output_profile(
         primary_outputs=outputs,
         primary_consumers=consumers,
         source_domains=source_domains,
+        output_notes=(
+            f"V2 analytical contract: TPS={contract.get('tps', ())}; "
+            f"DAS={contract.get('das', ())}; TVS={contract.get('tvs', ())}."
+            if contract else None
+        ),
     )
 
 
@@ -399,6 +817,7 @@ class CanonicalClaimInputs:
     )
     observed_scope: ObservedEvidenceScope = field(default_factory=ObservedEvidenceScope)
     findings: ClaimFindingsState = field(default_factory=ClaimFindingsState)
+    claim_intelligence: Mapping[str, Any] = field(default_factory=dict)
     analytics: AnalyticsState = field(default_factory=AnalyticsState)
     governance: GovernanceState = field(default_factory=GovernanceState)
     relationships: RelationshipState = field(default_factory=RelationshipState)
@@ -410,6 +829,10 @@ class CanonicalClaimInputs:
     trust_intelligence: Mapping[str, Any] = field(
         default_factory=dict
     )
+    normalized_calculation_context: Any | None = None
+    das_result: Any | None = None
+    evidence_reasoning_context: Any | None = None
+    calculation_run_id: str | None = None
     snapshot_id: str | None = None
     generated_at: str | None = None
 
@@ -531,6 +954,7 @@ def _derive_claim_state(
         verification=canonical_inputs.verification,
         observed_scope=canonical_inputs.observed_scope,
         findings=canonical_inputs.findings,
+        claim_intelligence=dict(canonical_inputs.claim_intelligence),
         analytics=canonical_inputs.analytics,
         governance=canonical_inputs.governance,
         relationships=canonical_inputs.relationships,
@@ -542,6 +966,10 @@ def _derive_claim_state(
         trust_intelligence=dict(
             canonical_inputs.trust_intelligence
         ),
+        normalized_calculation_context=canonical_inputs.normalized_calculation_context,
+        das_result=canonical_inputs.das_result,
+        evidence_reasoning_context=canonical_inputs.evidence_reasoning_context,
+        calculation_run_id=canonical_inputs.calculation_run_id,
         generated_at=generated_at,
         state_source=CanonicalStateSource.UCS,
         snapshot_id=snapshot_id,
@@ -608,7 +1036,7 @@ class ClaimContextBuilder:
                 }
                 else VerificationDepth.STANDARD
             ),
-            methodology_version="UCS-V2-3",
+            methodology_version=CANONICAL_EVIDENCE_CONTRACT_VERSION,
             revalidation_required=claim_type in {
                 ClaimType.FINANCIAL,
                 ClaimType.RISK,
@@ -622,7 +1050,7 @@ class ClaimContextBuilder:
             scope or ClaimScope()
         )
         normalized_authority = self._normalize_authority(
-            authority or AuthorityModel()
+            authority if authority is not None else _default_authority(claim_type)
         )
         normalized_consumers = self._normalize_consumers(
             consumers
@@ -637,18 +1065,52 @@ class ClaimContextBuilder:
                 profile,
             )
         )
-        normalized_materiality = (
-            materiality_context
-            or self._default_materiality(
-                claim_type
-            )
+        default_materiality = self._default_materiality(
+            claim_type
         )
+        if materiality_context is None:
+            normalized_materiality = default_materiality
+        else:
+            normalized_materiality = replace(
+                materiality_context,
+                material_findings=(
+                    materiality_context.material_findings
+                    or default_materiality.material_findings
+                ),
+                notes=(
+                    materiality_context.notes
+                    or default_materiality.notes
+                ),
+            )
         normalized_freshness = (
             freshness_revalidation
             or self._default_freshness(
                 claim_type
             )
         )
+        # Historical/windowed claims use the declared evidence window as their
+        # freshness basis. This does not invent a universal age threshold.
+        has_declared_window = bool(
+            normalized_scope.period_start
+            or normalized_scope.period_end
+        )
+        if (
+            has_declared_window
+            and normalized_freshness.freshness_basis != "USER_AUTHORED_TEMPORAL_SCOPE"
+        ):
+            normalized_freshness = replace(
+                normalized_freshness,
+                freshness_mode="WINDOW_BOUND",
+                policy_mode="WINDOW_BOUND",
+                freshness_basis="DECLARED_CLAIM_EVIDENCE_WINDOW",
+                policy_basis="DECLARED_CLAIM_EVIDENCE_WINDOW",
+                expected_freshness_seconds=None,
+                evidence_age_limit_seconds=None,
+                notes=(
+                    normalized_freshness.notes
+                    or "Freshness is bounded by the persisted claim evidence window; no universal evidence-age threshold is inferred."
+                ),
+            )
         normalized_verification = (
             verification_method
             or self._default_verification_method(
@@ -707,6 +1169,85 @@ class ClaimContextBuilder:
         return scope
 
     @staticmethod
+    def normalize_existing_authority(
+        claim_type: ClaimType,
+        authority: AuthorityModel,
+    ) -> AuthorityModel:
+        """Normalize persisted authority against the current claim-type contract.
+
+        Plane A authority applicability is owned by the current canonical
+        claim-type contract, not by a legacy serialized required/preferred
+        vector.  Older claims may therefore carry stale required authority
+        fields even after the canonical contract was changed to make authority
+        optional.
+
+        For an optional-authority claim type, the current contract always wins
+        for lifecycle applicability:
+        - required authority classes/types are restored from the canonical
+          contract;
+        - independent-authority applicability is restored from the canonical
+          contract;
+        - explicit source-specific authority bases are preserved as observed
+          context;
+        - preferred values are preserved and completed from the current
+          canonical preferences;
+        - stale UNESTABLISHED/REQUIRED status is resolved through the repaired
+          canonical vector.
+
+        For a claim type whose canonical contract actually requires authority,
+        persisted authority is left untouched so the gate remains fail-closed.
+        """
+        canonical = _default_authority(claim_type)
+
+        canonical_required = bool(
+            canonical.required_authority_classes
+            or canonical.required_authority_types
+            or canonical.independent_authority_required
+        )
+
+        # Required-authority claim types must preserve the persisted authority
+        # vector and remain fail-closed.
+        if canonical_required:
+            return authority
+
+        def ordered_union(*groups):
+            seen = set()
+            result = []
+            for group in groups:
+                for value in group or ():
+                    key = getattr(value, "value", value)
+                    key = str(key)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    result.append(value)
+            return tuple(result)
+
+        normalized = replace(
+            authority,
+            required_authority_classes=canonical.required_authority_classes,
+            required_authority_types=canonical.required_authority_types,
+            independent_authority_required=canonical.independent_authority_required,
+            preferred_authority_classes=ordered_union(
+                authority.preferred_authority_classes,
+                canonical.preferred_authority_classes,
+            ),
+            preferred_authority_types=ordered_union(
+                authority.preferred_authority_types,
+                canonical.preferred_authority_types,
+            ),
+        )
+
+        # Re-resolve state after repairing the applicability vector. This turns
+        # stale UNESTABLISHED/REQUIRED values into NOT_REQUIRED for optional
+        # contracts while preserving explicit CONFLICTED/PARTIAL/ESTABLISHED
+        # states. No evidence is created or inferred here.
+        return replace(
+            normalized,
+            status=resolve_authority_status(normalized),
+        )
+
+    @staticmethod
     def _normalize_authority(
         authority: AuthorityModel,
     ) -> AuthorityModel:
@@ -716,16 +1257,14 @@ class ClaimContextBuilder:
         """
         validate_authority_model(authority)
 
-        if authority.status in {
-            AuthorityStatus.NOT_REQUIRED,
-            AuthorityStatus.REQUIRED,
-        }:
-            return replace(
-                authority,
-                status=resolve_authority_status(authority),
-            )
-
-        return authority
+        # Always normalize persisted authority state through the canonical
+        # requirement vector. This repairs legacy/older serialized values such
+        # as ``UNESTABLISHED`` on claims whose current contract has no required
+        # authority, while preserving explicit exceptional states.
+        return replace(
+            authority,
+            status=resolve_authority_status(authority),
+        )
 
     @staticmethod
     def _normalize_consumers(
@@ -802,6 +1341,7 @@ class ClaimContextBuilder:
                 verification=request.verification,
             observed_scope=request.observed_scope,
             findings=request.findings,
+            claim_intelligence=dict(request.claim_intelligence),
             analytics=request.analytics,
             governance=request.governance,
             relationships=request.relationships,
@@ -813,6 +1353,10 @@ class ClaimContextBuilder:
             trust_intelligence=dict(
                 request.trust_intelligence
             ),
+            normalized_calculation_context=request.normalized_calculation_context,
+            das_result=request.das_result,
+            evidence_reasoning_context=request.evidence_reasoning_context,
+            calculation_run_id=request.calculation_run_id,
             snapshot_id=request.snapshot_id,
             generated_at=request.generated_at,
         )
@@ -865,23 +1409,50 @@ class ClaimContextBuilder:
         claim_type: ClaimType,
         profile: EvidenceRequirementProfile,
     ) -> SufficiencyRule:
+        # Only explicitly declared REQUIRED evidence controls contribute to
+        # lifecycle sufficiency. Authority and independent-source checks are
+        # therefore opt-in through the requirement contract rather than hidden
+        # defaults.
+        #
+        # Due Diligence is a cross-pillar institutional assessment. Its evidence
+        # profile may declare independent-source and reconciliation semantics for
+        # review visibility, but those are not additional DD lifecycle gates.
+        # DD relies on the already-established lower-pillar evidence, verification
+        # and audit state instead of demanding a second Registry reconciliation or
+        # source-count determination at the aggregate claim boundary.
+        is_due_diligence = claim_type is ClaimType.DUE_DILIGENCE
+
+        independent_source_requirement = (
+            0
+            if is_due_diligence
+            else max(
+                (
+                    requirement.min_independent_sources
+                    for requirement in profile.required_requirements
+                ),
+                default=0,
+            )
+        )
+        reconciliation_requirement = (
+            False
+            if is_due_diligence
+            else any(
+                item.reconciliation_required
+                for item in profile.required_requirements
+            )
+        )
+
         return SufficiencyRule(
             minimum_required_items=len(
                 profile.required_requirements
             ),
             minimum_required_coverage_ratio=1.0,
-            minimum_independent_sources=max(
-                (
-                    requirement.min_independent_sources
-                    for requirement in profile.required_requirements
-                ),
-                default=1,
+            minimum_independent_sources=independent_source_requirement,
+            require_authority=any(
+                requirement.authority is AuthorityRequirement.REQUIRED
+                for requirement in profile.required_requirements
             ),
-            require_authority=True,
-            require_reconciliation=any(
-                item.reconciliation_required
-                for item in profile.required_requirements
-            ),
+            require_reconciliation=reconciliation_requirement,
             allow_partial=True,
             allow_conditional=True,
             block_on_conflict=True,
@@ -900,10 +1471,184 @@ class ClaimContextBuilder:
             required_outcome=SufficiencyOutcome.SUFFICIENT,
         )
 
+    # Canonical Plane A materiality policy.
+    #
+    # These are material consideration areas, not observations about the
+    # current evidence state. They describe the conditions that can change
+    # institutional decision posture for each claim type before Plane B
+    # evidence is materialized.
+    _DEFAULT_MATERIALITY_POLICY: dict[
+        ClaimType,
+        dict[str, tuple[str, ...] | str],
+    ] = {
+        ClaimType.IDENTITY: {
+            "findings": (
+                "material identity discrepancy",
+                "material ownership discrepancy",
+                "material authorization or control exception",
+            ),
+            "notes": (
+                "Materiality is assessed against identity, ownership and "
+                "authorization conditions. A matter is material when a "
+                "discrepancy or exception could change the institutional "
+                "identity, ownership or reliance posture."
+            ),
+        },
+        ClaimType.INFRASTRUCTURE: {
+            "findings": (
+                "material availability impairment",
+                "material connectivity failure",
+                "material authentication or environment-control exception",
+            ),
+            "notes": (
+                "Materiality is assessed against availability, connectivity "
+                "and authentication conditions. A matter is material when "
+                "operational impairment or control failure could change "
+                "institutional reliance on the operating environment."
+            ),
+        },
+        ClaimType.FINANCIAL: {
+            "findings": (
+                "material capital or funding discrepancy",
+                "material settlement exception",
+                "material custody or collateral exposure",
+            ),
+            "notes": (
+                "Materiality is assessed against capital, funding, settlement "
+                "and custody conditions. A matter is material when its "
+                "magnitude, persistence or interaction could change the "
+                "supported financial decision or reliance posture."
+            ),
+        },
+        ClaimType.TRADING: {
+            "findings": (
+                "material performance deviation",
+                "material execution-quality exception",
+                "material strategy or trading-behaviour deviation",
+            ),
+            "notes": (
+                "Materiality is assessed against performance, execution and "
+                "strategy-behaviour conditions. A matter is material when "
+                "its magnitude, persistence or interaction could reasonably "
+                "change the supported trading or allocation decision."
+            ),
+        },
+        ClaimType.RISK: {
+            "findings": (
+                "material drawdown deterioration",
+                "material exposure concentration",
+                "material leverage excess",
+                "material margin stress",
+                "material position-sizing or concentration exception",
+            ),
+            "notes": (
+                "Materiality is assessed against drawdown, exposure, leverage, "
+                "margin and concentration conditions. A matter is material "
+                "when its magnitude, persistence or interaction could change "
+                "the institutional risk, allocation or reliance posture."
+            ),
+        },
+        ClaimType.GOVERNANCE: {
+            "findings": (
+                "material control deficiency",
+                "material approval exception",
+                "material override or policy breach",
+                "material decision-governance weakness",
+            ),
+            "notes": (
+                "Materiality is assessed against control, approval, override "
+                "and policy conditions. A matter is material when a governance "
+                "deficiency could change institutional control, accountability "
+                "or decision posture."
+            ),
+        },
+        ClaimType.DUE_DILIGENCE: {
+            "findings": (
+                "material review-readiness gap",
+                "material evidence-sufficiency deficiency",
+                "material institutional-review exception",
+            ),
+            "notes": (
+                "Materiality is assessed against review readiness, evidence "
+                "sufficiency and institutional-review conditions. A matter is "
+                "material when it could change whether the claim can support "
+                "independent institutional reliance."
+            ),
+        },
+        ClaimType.TRANSPARENCY: {
+            "findings": (
+                "material observability gap",
+                "material traceability break",
+                "material disclosure deficiency",
+            ),
+            "notes": (
+                "Materiality is assessed against observability, traceability "
+                "and disclosure conditions. A matter is material when reduced "
+                "visibility or traceability could change institutional reliance "
+                "on the claim."
+            ),
+        },
+        ClaimType.INTEGRITY: {
+            "findings": (
+                "material authenticity exception",
+                "material provenance gap",
+                "material manipulation indicator",
+                "material consistency break",
+            ),
+            "notes": (
+                "Materiality is assessed against authenticity, provenance, "
+                "manipulation and consistency conditions. A matter is material "
+                "when it could change confidence in the integrity or reliability "
+                "of the underlying evidence."
+            ),
+        },
+        ClaimType.COMPLIANCE: {
+            "findings": (
+                "material regulatory-status exception",
+                "material licensing deficiency",
+                "material sanctions exposure",
+                "material jurisdictional exception",
+            ),
+            "notes": (
+                "Materiality is assessed against regulatory status, licensing, "
+                "sanctions and jurisdiction conditions. A matter is material "
+                "when it could change regulatory reliance, eligibility or "
+                "institutional decision posture."
+            ),
+        },
+        ClaimType.REPUTATION: {
+            "findings": (
+                "material reference deficiency",
+                "material dispute exposure",
+                "material adverse external review",
+                "material counterparty-experience concern",
+            ),
+            "notes": (
+                "Materiality is assessed against references, disputes, external "
+                "reviews and counterparty experience. A matter is material when "
+                "it could reasonably change institutional confidence or reliance."
+            ),
+        },
+        ClaimType.TRUST_INTELLIGENCE: {
+            "findings": (
+                "material trust-state deterioration",
+                "material adverse trust trend",
+                "material dependency change",
+                "material cross-pillar trust change",
+            ),
+            "notes": (
+                "Materiality is assessed against trust state, trend, dependencies "
+                "and material cross-pillar changes. A matter is material when it "
+                "could change institutional trust, confidence or allocation posture."
+            ),
+        },
+    }
+
     @staticmethod
     def _default_materiality(
         claim_type: ClaimType,
     ) -> MaterialityContext:
+        policy = ClaimContextBuilder._DEFAULT_MATERIALITY_POLICY[claim_type]
         dimensions = {
             ClaimType.IDENTITY: (
                 "identity",
@@ -978,8 +1723,10 @@ class ClaimContextBuilder:
         return MaterialityContext(
             materiality_basis=dimensions,
             decision_impact_dimensions=dimensions,
+            material_findings=tuple(policy["findings"]),
             default_level=MaterialityLevel.MODERATE,
             threshold_policy="CLAIM_SPECIFIC",
+            notes=str(policy["notes"]),
         )
 
     @staticmethod
@@ -995,9 +1742,20 @@ class ClaimContextBuilder:
         }
 
         return FreshnessRevalidationPolicy(
+            freshness_mode=("TIME_BOUND" if sensitive else "EVENT_DRIVEN"),
+            freshness_basis="CLAIM_TYPE_SENSITIVITY_POLICY",
             expected_freshness_seconds=86400 if sensitive else None,
             evidence_age_limit_seconds=604800 if sensitive else None,
             change_sensitive=sensitive,
+            policy_mode="CURRENT_STATE_TIME_BOUND" if sensitive else "EVENT_DRIVEN",
+            policy_basis="CLAIM_TYPE_SENSITIVITY_POLICY",
+            stale_policy="REVALIDATE_AFFECTED_SCOPE",
+            notes=(
+                "Claim-type sensitivity policy applies a time-bound freshness contract."
+                if sensitive
+                else
+                "Freshness is event-driven unless a finite claim evidence window changes the basis."
+            ),
             event_triggers=(
                 "ownership_change",
                 "key_person_change",
@@ -1032,6 +1790,18 @@ class ClaimContextBuilder:
             ),
             adaptive_monitoring=True,
         )
+
+    # Canonical Plane A methodology note for the default TVS contract.
+    # This describes the declared verification methodology only. It does not
+    # assert that verification has completed or that the claim is verified.
+    _DEFAULT_VERIFICATION_METHOD_NOTES = (
+        "TVS V2 evaluates claim-specific evidence sufficiency, authority, "
+        "independence and dependency, coverage, freshness, and reconciliation "
+        "state. Where applicable, the verification contract also requires "
+        "representation/reality reconciliation against source evidence. "
+        "Verification results and verification-state notes are materialized "
+        "separately by the canonical TVS result."
+    )
 
     @staticmethod
     def _default_verification_method(
@@ -1077,6 +1847,7 @@ class ClaimContextBuilder:
                     ClaimType.INTEGRITY,
                 }
             ),
+            notes=ClaimContextBuilder._DEFAULT_VERIFICATION_METHOD_NOTES,
         )
 
     @staticmethod
@@ -1084,13 +1855,32 @@ class ClaimContextBuilder:
         claim: CanonicalClaim,
     ) -> ClaimContext:
         specification = claim.specification
+        normalized_existing_authority = ClaimContextBuilder.normalize_existing_authority(
+            specification.claim_type,
+            specification.authority_model,
+        )
+
         context = ClaimContextBuilder().build(
             claim_type=specification.claim_type,
             scope=specification.scope,
-            authority=specification.authority_model,
+            authority=normalized_existing_authority,
             consumers=specification.consumers,
             reliability=specification.reliability_policy,
         )
+
+        # Use the normalized values produced by the canonical builder rather
+        # than re-inserting the raw persisted vectors below. In particular, a
+        # legacy Transparency claim may persist ``UNESTABLISHED`` authority even
+        # though its current Plane-A contract has no required authority. The
+        # normalized context must carry ``NOT_REQUIRED`` forward.
+        normalized_authority = context.requested_authority
+        normalized_scope = context.requested_scope
+        normalized_consumers = context.requested_consumers
+        normalized_reliability = context.requested_reliability
+        normalized_sufficiency = context.sufficiency_rules
+        normalized_materiality = context.materiality_context
+        normalized_freshness = context.freshness_revalidation
+        normalized_verification = context.verification_method
 
         return ClaimContext(
             claim_type=context.claim_type,
@@ -1103,20 +1893,25 @@ class ClaimContextBuilder:
                     or context.evidence_requirements
                 ),
             ),
-            requested_scope=specification.scope,
-            requested_authority=specification.authority_model,
-            requested_consumers=specification.consumers,
-            requested_reliability=specification.reliability_policy,
-            sufficiency_rules=specification.sufficiency_rules,
-            materiality_context=specification.materiality_context,
-            freshness_revalidation=specification.freshness_revalidation,
-            verification_method=specification.verification_method,
+            requested_scope=normalized_scope,
+            requested_authority=normalized_authority,
+            requested_consumers=normalized_consumers,
+            requested_reliability=normalized_reliability,
+            sufficiency_rules=normalized_sufficiency,
+            materiality_context=normalized_materiality,
+            freshness_revalidation=normalized_freshness,
+            verification_method=normalized_verification,
             output_profile=build_claim_output_profile(
                 specification.claim_type
             ),
             metadata={
                 "claim_id": specification.identity.claim_id,
                 "version_number": specification.identity.version_number,
+                "authority_normalized": (
+                    normalized_authority.status.value
+                    if hasattr(normalized_authority.status, "value")
+                    else str(normalized_authority.status)
+                ),
             },
         )
 
@@ -1283,15 +2078,40 @@ def resolve_scope_status(
 def resolve_authority_status(
     authority: AuthorityModel,
 ) -> AuthorityStatus:
+    """Resolve authority state from the canonical Plane-A requirement vector.
+
+    A persisted authority status can legitimately be stale when an earlier
+    snapshot or authoring path stored ``UNESTABLISHED`` before the claim-type
+    contract was normalized.  The absence of required authority classes/types
+    is therefore authoritative for applicability: it resolves to
+    ``NOT_REQUIRED`` unless an explicit exceptional state (for example
+    ``CONFLICTED`` or ``PARTIAL``) has been recorded.
+
+    Required-authority claims remain fail-closed: without a qualifying basis
+    they resolve to ``UNESTABLISHED``.  No authority is inferred from ordinary
+    evidence, provider identity, claim scope, or materialization completion.
+    """
     validate_authority_model(authority)
 
-    if authority.status not in {
-        AuthorityStatus.NOT_REQUIRED,
-        AuthorityStatus.REQUIRED,
+    required = bool(
+        authority.required_authority_types
+        or authority.required_authority_classes
+        or authority.independent_authority_required
+    )
+
+    # Preserve explicit exceptional/observed states. They are control-plane
+    # information and must never be silently downgraded.
+    if authority.status in {
+        AuthorityStatus.CONFLICTED,
+        AuthorityStatus.PARTIAL,
+        AuthorityStatus.ESTABLISHED,
     }:
         return authority.status
 
-    if not authority.required_authority_types and not authority.required_authority_classes:
+    # No authority is required by the canonical claim contract. A legacy
+    # ``UNESTABLISHED``/``REQUIRED`` status is not allowed to become a lifecycle
+    # blocker for an optional-authority claim such as Transparency.
+    if not required:
         return AuthorityStatus.NOT_REQUIRED
 
     if authority.has_authority_basis:
@@ -1354,9 +2174,59 @@ def validate_claim_context(
             "minimum_required_coverage_ratio must be > 0 and <= 1."
         )
 
-    if context.sufficiency_rules.minimum_independent_sources <= 0:
+    if context.sufficiency_rules.minimum_independent_sources < 0:
         raise ValueError(
-            "minimum_independent_sources must be positive."
+            "minimum_independent_sources must be >= 0."
+        )
+
+    required_requirements = profile.required_requirements
+    is_due_diligence = context.claim_type is ClaimType.DUE_DILIGENCE
+    expected_independent_sources = (
+        0
+        if is_due_diligence
+        else max(
+            (
+                requirement.min_independent_sources
+                for requirement in required_requirements
+            ),
+            default=0,
+        )
+    )
+    expected_authority_requirement = any(
+        requirement.authority is AuthorityRequirement.REQUIRED
+        for requirement in required_requirements
+    )
+
+    if (
+        context.sufficiency_rules.minimum_independent_sources
+        != expected_independent_sources
+    ):
+        raise ValueError(
+            "Sufficiency independent-source requirement must be derived from "
+            "the canonical evidence requirement profile."
+        )
+
+    if (
+        context.sufficiency_rules.require_authority
+        != expected_authority_requirement
+    ):
+        raise ValueError(
+            "Sufficiency authority requirement must be derived from the "
+            "canonical evidence requirement profile."
+        )
+
+    expected_reconciliation_requirement = (
+        False
+        if is_due_diligence
+        else any(
+            requirement.reconciliation_required
+            for requirement in required_requirements
+        )
+    )
+    if context.sufficiency_rules.require_reconciliation != expected_reconciliation_requirement:
+        raise ValueError(
+            "Sufficiency reconciliation requirement must follow the canonical "
+            "lifecycle policy for the claim type."
         )
 
     if not context.verification_method.engine:
@@ -1369,16 +2239,57 @@ def validate_claim_context(
         for types in ENGINE_EVIDENCE_TYPES.values()
         for evidence_type in types
     }
+    # The claim matrix may deliberately declare a semantic evidence class even
+    # when no single acquisition engine owns that class directly (for example
+    # DEAL or a provider report surface). Validation accepts the frozen semantic
+    # vocabulary without asserting producer ownership.
+    acquisition_vocab.update(
+        semantic_type
+        for raw_type in EVIDENCE_TYPE_SEMANTIC_MAP
+        for semantic_type in semantic_types_for_evidence_type(raw_type)
+    )
+
+    # Governance audit_event remains a special source-originated acquisition
+    # contract. Application-generated audit ledger events must not be promoted
+    # to provider evidence simply because they share the same semantic label.
+    conditional_source_originated_acquisition_vocab = {"audit_event"}
 
     for requirement in profile.requirements:
+        evidence_type = str(requirement.evidence_type).strip().lower()
+
+        # Raw Evidence Explorer/provider labels must never become separate
+        # Plane-A claim requirements when they normalize into another semantic
+        # class. Example: DEAL is a registered raw class that contributes to
+        # canonical EXECUTION; it is not a second claim requirement.
+        primary_semantic = primary_semantic_evidence_type(evidence_type)
         if (
-            requirement.origin is EvidenceOrigin.ACQUISITION
-            and requirement.evidence_type not in acquisition_vocab
+            primary_semantic
+            and primary_semantic != evidence_type
+            and evidence_type in {
+                str(raw).strip().lower()
+                for raw in EVIDENCE_TYPE_SEMANTIC_MAP
+            }
         ):
             raise ValueError(
-                f"Unknown acquisition evidence type: "
-                f"{requirement.evidence_type!r}."
+                "Raw/provider evidence alias cannot be a standalone claim "
+                f"requirement: {requirement.evidence_type!r}; use "
+                f"{primary_semantic!r}."
             )
+
+        if requirement.origin is EvidenceOrigin.ACQUISITION:
+            declared_by_engine = bool(requirement.source_engines)
+            known_engine_type = evidence_type in acquisition_vocab
+            known_conditional_source_type = (
+                evidence_type in conditional_source_originated_acquisition_vocab
+                and bool(requirement.conditional_required)
+                and declared_by_engine
+            )
+
+            if not known_engine_type and not known_conditional_source_type:
+                raise ValueError(
+                    f"Unknown acquisition evidence type: "
+                    f"{requirement.evidence_type!r}."
+                )
 
         if (
             requirement.origin is not EvidenceOrigin.ACQUISITION
@@ -1515,6 +2426,7 @@ __all__ = [
     "CanonicalClaimInputs",
     "ClaimContext",
     "ClaimContextBuilder",
+    "_default_authority",
     "build_claim_composition",
     "build_claim_output_profile",
     "CanonicalClaimInputs",

@@ -1,3 +1,4 @@
+
 """
 Trading Truth Layer (TTL)
 
@@ -39,6 +40,9 @@ from .models import ProviderConnection
 
 from app.services.evidence_acquisition.desktop_trading_engine.desktop_connector import (
     DesktopConnector,
+)
+from app.services.evidence_acquisition.financial_engine.engine import (
+    financial_engine,
 )
 
 
@@ -101,6 +105,7 @@ class ProviderSynchronizationOrchestrator:
         *,
         workspace_id: int,
         connector: DesktopConnector,
+        provider_source_context_id: str | None = None,
     ):
         """
         Execute the complete Desktop Trading Engine synchronization
@@ -122,6 +127,7 @@ class ProviderSynchronizationOrchestrator:
         return self.desktop_engine.synchronize_evidence(
             connector,
             workspace_id=workspace_id,
+            provider_source_context_id=provider_source_context_id,
         )
 
     def synchronize_connection(
@@ -129,6 +135,7 @@ class ProviderSynchronizationOrchestrator:
         *,
         workspace_id: int,
         connection_id: str,
+        provider_source_context_id: str | None = None,
     ):
         """
         Synchronize a single provider connection.
@@ -138,12 +145,18 @@ class ProviderSynchronizationOrchestrator:
             connection_id,
         )
     
-        result = self._synchronize_desktop_connection(
+        connection = runtime.connection
+
+        if connection.engine == "financial_engine":
+            return financial_engine.synchronize_provider(
+                runtime.provider,
+            )
+
+        return self._synchronize_desktop_connection(
             workspace_id=workspace_id,
             connector=runtime.provider.connector,
+            provider_source_context_id=provider_source_context_id,
         )
-
-        return result
 
 
 # ============================================================================

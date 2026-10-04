@@ -3,6 +3,34 @@ from __future__ import annotations
 from .models import AcceptanceCase
 
 
+
+def _complete_context(evidence: dict[str, list[dict]], registry_id: str) -> dict:
+    return {
+        "evidence": evidence,
+        "evidence_profile": {
+            "total_objects": sum(len(v) for v in evidence.values()),
+            "providers": tuple(
+                sorted({
+                    str(item.get("provider_name"))
+                    for values in evidence.values()
+                    for item in values
+                    if item.get("provider_name")
+                })
+            ),
+            "evidence_types": tuple(evidence.keys()),
+            "registry_snapshot_id": registry_id,
+            "limitations": (),
+        },
+        "coverage_context": {"state": "complete"},
+        "freshness_context": {"state": "current"},
+        "authority_context": {"state": "available"},
+        "independence_context": {"state": "independent"},
+        "dependency_context": {"state": "resolved"},
+        "sufficiency_context": {"state": "sufficient"},
+        "reconciliation_context": {"state": "reconciled"},
+    }
+
+
 def build_acceptance_cases() -> tuple[AcceptanceCase, ...]:
     return (
         AcceptanceCase(
@@ -405,6 +433,121 @@ def build_acceptance_cases() -> tuple[AcceptanceCase, ...]:
             },
             expected_statuses={
                 "evidence": "CONTEXT_INCOMPLETE",
+            },
+        ),
+        AcceptanceCase(
+            name="08_tier1_non_trading_evidence",
+            description=(
+                "A non-trading claim with explicit live-provider provenance "
+                "receives a real Evidence Authenticity score."
+            ),
+            registry_context=_complete_context(
+                {
+                    "financial": [
+                        {
+                            "id": "financial-live-1",
+                            "provider_name": "mt5",
+                            "evidence_source": "mt5_live",
+                        }
+                    ]
+                },
+                "accept-008",
+            ),
+            expected_score=27.0,
+            expected_statuses={
+                "evidence": "READY_FOR_VERIFICATION",
+            },
+        ),
+        AcceptanceCase(
+            name="09_tier2_non_trading_evidence",
+            description=(
+                "A non-trading claim with broker statement provenance is scored "
+                "below Tier I without being treated as unavailable."
+            ),
+            registry_context=_complete_context(
+                {
+                    "financial": [
+                        {
+                            "id": "financial-csv-1",
+                            "provider_name": "broker-a",
+                            "evidence_source": "broker_csv",
+                        }
+                    ]
+                },
+                "accept-009",
+            ),
+            expected_score=23.27,
+            expected_statuses={
+                "evidence": "READY_FOR_VERIFICATION",
+            },
+        ),
+        AcceptanceCase(
+            name="10_tier3_non_trading_evidence",
+            description=(
+                "Manual/imported evidence remains lower-tier and receives a "
+                "nonzero provenance score."
+            ),
+            registry_context=_complete_context(
+                {
+                    "identity": [
+                        {
+                            "id": "identity-manual-1",
+                            "evidence_source": "manual",
+                        }
+                    ]
+                },
+                "accept-010",
+            ),
+            expected_score=18.6,
+            expected_statuses={
+                "evidence": "READY_FOR_VERIFICATION",
+            },
+        ),
+        AcceptanceCase(
+            name="11_unknown_provenance_blocks_score",
+            description=(
+                "Eligible evidence with unknown provenance cannot receive a "
+                "fabricated numeric authenticity score."
+            ),
+            registry_context=_complete_context(
+                {
+                    "financial": [
+                        {
+                            "id": "financial-unknown-1",
+                            "provider_name": "broker-a",
+                            "evidence_source": "unrecognized_source",
+                        }
+                    ]
+                },
+                "accept-011",
+            ),
+            expected_score=0.0,
+            expected_statuses={
+                "evidence": "CONTEXT_INCOMPLETE",
+            },
+        ),
+        AcceptanceCase(
+            name="12_manual_downgrade",
+            description=(
+                "A live-provider object that was manually modified is forcibly "
+                "downgraded to Tier III."
+            ),
+            registry_context=_complete_context(
+                {
+                    "risk": [
+                        {
+                            "id": "risk-modified-1",
+                            "provider_name": "mt5",
+                            "evidence_source": "mt5_live",
+                            "manually_modified": True,
+                        }
+                    ]
+                },
+                "accept-012",
+            ),
+            expected_score=18.6,
+            expected_statuses={
+                "evidence": "READY_FOR_VERIFICATION",
             },
         ),
         AcceptanceCase(

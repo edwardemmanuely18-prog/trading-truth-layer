@@ -436,6 +436,9 @@ class TimeStampedEvidence(MarketEvidence):
 
     updated_at: Optional[datetime] = None
 
+    # Semantic opening timestamp where the provider actually exposes one.
+    opened_at: Optional[datetime] = None
+
     closed_at: Optional[datetime] = None
 
 
@@ -662,6 +665,112 @@ class ConnectionEvidence(InfrastructureEvidence):
 # ============================================================================
 # Gateway Account Evidence
 # ============================================================================
+
+
+# ============================================================================
+# Gateway Financial Evidence
+# ============================================================================
+
+
+@dataclass(slots=True)
+class BalanceEvidence(FinancialEvidence):
+    """
+    Canonical account balance snapshot acquired through a gateway.
+    """
+
+    balance_id: Optional[str] = None
+
+    balance: float = 0.0
+
+    equity: Optional[float] = None
+
+    credit: float = 0.0
+
+    floating_profit: Optional[float] = None
+
+    realized_profit: Optional[float] = None
+
+    unrealized_profit: Optional[float] = None
+
+    cash: Optional[float] = None
+
+    available_funds: Optional[float] = None
+
+    withdrawable_funds: Optional[float] = None
+
+    buying_power: Optional[float] = None
+
+    reserved_funds: Optional[float] = None
+
+    bonus: Optional[float] = None
+
+    account_value: Optional[float] = None
+
+
+@dataclass(slots=True)
+class MarginEvidence(FinancialEvidence):
+    """
+    Canonical account margin and risk-capacity snapshot.
+    """
+
+    margin_id: Optional[str] = None
+
+    margin_used: float = 0.0
+
+    free_margin: float = 0.0
+
+    margin_level: Optional[float] = None
+
+    initial_margin: Optional[float] = None
+
+    maintenance_margin: Optional[float] = None
+
+    required_margin: Optional[float] = None
+
+    available_margin: Optional[float] = None
+
+    stop_out_level: Optional[float] = None
+
+    margin_call_level: Optional[float] = None
+
+    leverage: Optional[float] = None
+
+    risk_exposure: Optional[float] = None
+
+    margin_utilization: Optional[float] = None
+
+
+@dataclass(slots=True)
+class EquityEvidence(FinancialEvidence):
+    """
+    Canonical account equity valuation snapshot.
+    """
+
+    equity_id: Optional[str] = None
+
+    opening_balance: Optional[float] = None
+
+    current_balance: Optional[float] = None
+
+    current_equity: float = 0.0
+
+    peak_equity: Optional[float] = None
+
+    minimum_equity: Optional[float] = None
+
+    floating_profit: Optional[float] = None
+
+    realized_profit: Optional[float] = None
+
+    unrealized_profit: Optional[float] = None
+
+    daily_profit: Optional[float] = None
+
+    weekly_profit: Optional[float] = None
+
+    monthly_profit: Optional[float] = None
+
+    account_return_pct: Optional[float] = None
 
 
 @dataclass(slots=True)
@@ -896,6 +1005,10 @@ class PositionEvidence(PricedEvidence):
 
     direction: Optional[str] = None
 
+    # Explicit position lifecycle state. Provider adapters may emit OPEN/FLAT
+    # (or another canonical status) when the provider exposes the state.
+    position_status: Optional[str] = None
+
     average_price: Optional[float] = None
 
     # Canonical semantic alias for average acquisition/open price.
@@ -904,6 +1017,9 @@ class PositionEvidence(PricedEvidence):
     current_price: Optional[float] = None
 
     market_value: Optional[float] = None
+
+    # Explicit exposure is distinct from the generic PricedEvidence.value.
+    exposure: Optional[float] = None
 
     unrealized_pnl: Optional[float] = None
 
@@ -914,6 +1030,12 @@ class PositionEvidence(PricedEvidence):
     commission: Optional[float] = None
 
     margin_used: Optional[float] = None
+
+    currency: Optional[str] = None
+
+    # Spot holdings are state evidence. The opening timestamp is emitted only
+    # when it can be supported by real provider trade history.
+    opened_at: Optional[datetime] = None
 
 
 # ============================================================================
@@ -937,11 +1059,26 @@ class TradeEvidence(PricedEvidence):
 
     side: Optional[str] = None
 
+    # Provider-derived trade lifecycle. A BUY fill without a matched SELL
+    # remains OPEN; a matched SELL can become CLOSED or PARTIAL.
+    trade_status: Optional[str] = None
+
     trade_time: Optional[datetime] = None
+
+    # Explicit execution/round-trip prices. These remain distinct from the
+    # generic PricedEvidence.price field.
+    entry_price: Optional[float] = None
+    exit_price: Optional[float] = None
+    average_entry_price: Optional[float] = None
+    average_exit_price: Optional[float] = None
+
+    opened_at: Optional[datetime] = None
 
     gross_pnl: Optional[float] = None
 
     net_pnl: Optional[float] = None
+
+    realized_pnl: Optional[float] = None
 
     commission: Optional[float] = None
 
@@ -950,6 +1087,8 @@ class TradeEvidence(PricedEvidence):
     swap: Optional[float] = None
 
     realized: bool = False
+
+    currency: Optional[str] = None
 
 
 # ============================================================================
@@ -1043,6 +1182,18 @@ class GatewayEvidencePackage:
 
     account: Optional[AccountEvidence] = None
 
+    balances: List[BalanceEvidence] = field(
+        default_factory=list
+    )
+
+    equities: List[EquityEvidence] = field(
+        default_factory=list
+    )
+
+    margins: List[MarginEvidence] = field(
+        default_factory=list
+    )
+
     instruments: List[InstrumentEvidence] = field(
         default_factory=list
     )
@@ -1132,6 +1283,12 @@ class GatewayEvidencePackage:
 
         total += len(self.positions)
 
+        total += len(self.balances)
+
+        total += len(self.equities)
+
+        total += len(self.margins)
+
         total += len(self.trades)
 
         return total
@@ -1175,6 +1332,9 @@ class GatewayEvidencePackage:
                 if self.account is not None
                 else []
             ),
+            "balances": list(self.balances),
+            "equities": list(self.equities),
+            "margins": list(self.margins),
             "instruments": list(self.instruments),
             "market_data": list(self.market_data),
             "quotes": list(self.quotes),
@@ -1229,6 +1389,11 @@ __all__ = [
     "EndpointEvidence",
     "ConnectionEvidence",
     "AccountEvidence",
+
+    # Financial Evidence
+    "BalanceEvidence",
+    "MarginEvidence",
+    "EquityEvidence",
 
     # Market Evidence
     "InstrumentEvidence",

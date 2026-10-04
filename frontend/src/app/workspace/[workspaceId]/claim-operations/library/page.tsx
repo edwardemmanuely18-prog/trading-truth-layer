@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "next/navigation";
 
-import { api, API_BASE_URL } from "@/lib/api";
+import {
+  api,
+  type UCSClaimLibraryResponse,
+} from "@/lib/api";
 import ClaimOperationsPageShell, {
   Badge,
   Metric,
@@ -15,130 +18,35 @@ import {
   type UcsClaimType,
 } from "../../../../../components/claim-operations/ucsV2Model";
 
-type ClaimRecord = {
-  id?: number;
-  workspace_id?: number;
-  name?: string;
-  status?: string;
-  visibility?: string;
-  version_number?: number;
-  claim_hash?: string;
-  verification_status?: string;
-  claim_type?: string;
-  layer?: string;
-  pillar_number?: number;
-  primary_outputs?: string[];
-  performance_required?: boolean;
+type CapabilityRecord = {
+  tps: string[];
+  das: string[];
+};
 
-  state_available?: boolean;
-  performance_available?: boolean;
-  computed_outputs?: Record<string, unknown>;
-  state_error?: string;
+type ClaimRecord = {
+  id: number;
+  workspace_id: number;
+  claim_number?: number | null;
+  name: string;
+  status: string;
+  visibility: string;
+  version_number: number;
+  claim_hash?: string | null;
+  claim_type?: string | null;
+  layer?: string | null;
+  pillar_number?: number | null;
+  snapshot_id?: string | null;
+  state_available?: boolean | null;
+  tvs_certificate_id?: string | null;
+  analytical_capabilities: CapabilityRecord;
 };
 
 const TYPE_MAP = new Map(
-  CLAIM_PROFILES.map((profile) => [profile.type, profile])
+  CLAIM_PROFILES.map((profile) => [profile.type, profile]),
 );
 
-/*
- * The audited performance vocabulary is retained as an internal machine-key
- * set. The browser always renders human-readable labels.
- */
-const AUDITED_PERFORMANCE_OUTPUTS = [
-  "average_execution_price",
-  "average_loss",
-  "average_win",
-  "benchmark_context",
-  "bid_ask_quality",
-  "cancellation_rate",
-  "drawdown",
-  "execution_consistency",
-  "execution_context",
-  "execution_cost",
-  "execution_count",
-  "execution_latency",
-  "execution_price_comparison",
-  "execution_price_context",
-  "expectancy",
-  "exposure_utilization",
-  "fill_distribution",
-  "fill_quality",
-  "fill_rate",
-  "gross_exposure",
-  "gross_loss",
-  "gross_profit",
-  "holding_duration",
-  "loss_rate",
-  "mark_to_market",
-  "market_regime",
-  "market_timing_context",
-  "market_volatility",
-  "net_exposure",
-  "net_profit",
-  "open_position_count",
-  "order_count",
-  "order_lifecycle_duration",
-  "order_to_trade_conversion",
-  "partial_fill_rate",
-  "payoff_ratio",
-  "position_concentration",
-  "position_turnover",
-  "price_validation",
-  "profit_factor",
-  "quote_freshness",
-  "recovery_factor",
-  "rejection_rate",
-  "relative_performance",
-  "slippage",
-  "spread",
-  "spread_at_execution",
-  "strategy_performance",
-  "trade_count",
-  "trade_duration",
-  "trade_frequency",
-  "unfilled_rate",
-  "unrealized_pnl",
-  "valuation_reference",
-  "volatility",
-  "win_rate",
-  "sharpe",
-  "sortino",
-] as const;
-
-const AUDITED_PERFORMANCE_SET = new Set<string>(
-  AUDITED_PERFORMANCE_OUTPUTS
-);
-
-/*
- * Risk has explicit claim-page performance consumers. Only metrics that are
- * actually part of the audited performance vocabulary are shown here.
- * Claim-specific scores such as risk score are owned outside performance.
- */
-const CLAIM_PERFORMANCE_OUTPUTS: Record<string, string[]> = {
-  TRADING: [...AUDITED_PERFORMANCE_OUTPUTS],
-  RISK: [
-    "drawdown",
-    "exposure_utilization",
-    "gross_exposure",
-    "net_exposure",
-    "open_position_count",
-    "position_concentration",
-    "position_turnover",
-    "unrealized_pnl",
-    "volatility",
-    "sharpe",
-    "sortino",
-  ],
-  FINANCIAL: [],
-  TRUST_INTELLIGENCE: [],
-};
-
-const PERFORMANCE_BEARING_CLAIMS = new Set([
-  "TRADING",
-  "RISK",
-  "FINANCIAL",
-  "TRUST_INTELLIGENCE",
-]);
+const PAGE_SIZES = [25, 50, 100] as const;
+const CLAIM_TYPES = CLAIM_PROFILES.map((profile) => profile.type);
 
 function humanizeLabel(value: string): string {
   return value
@@ -149,251 +57,245 @@ function humanizeLabel(value: string): string {
     .replace(/^./, (character) => character.toUpperCase());
 }
 
+function formatNumber(value: unknown, maximumFractionDigits = 0): string {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "0";
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(numeric);
+}
+
 function normalizeClaim(row: Record<string, unknown>): ClaimRecord {
+  const rawCapabilities = row.analytical_capabilities;
+  const capabilities = rawCapabilities && typeof rawCapabilities === "object"
+    ? rawCapabilities as Record<string, unknown>
+    : {};
+
   return {
-    id: Number(row.id ?? 0) || undefined,
-    workspace_id: Number(row.workspace_id ?? 0) || undefined,
+    id: Number(row.id ?? 0) || 0,
+    workspace_id: Number(row.workspace_id ?? 0) || 0,
+    claim_number: row.claim_number == null ? null : Number(row.claim_number),
     name: String(row.name ?? "Unnamed Claim"),
-    status: String(row.lifecycle ?? row.status ?? ""),
-    visibility: String(row.visibility ?? ""),
+    status: String(row.lifecycle ?? row.status ?? "UNKNOWN").toUpperCase(),
+    visibility: String(row.visibility ?? "UNKNOWN").toUpperCase(),
     version_number: Number(row.version_number ?? 1) || 1,
-    claim_hash:
-      row.claim_hash == null ? undefined : String(row.claim_hash),
-    verification_status:
-      row.verification_status == null
-        ? undefined
-        : String(row.verification_status),
-    claim_type:
-      row.claim_type == null
-        ? undefined
-        : String(row.claim_type).toUpperCase(),
-    layer: row.layer == null ? undefined : humanizeLabel(String(row.layer)),
-    pillar_number:
-      row.pillar_number == null ? undefined : Number(row.pillar_number),
-    primary_outputs: Array.isArray(row.primary_outputs)
-      ? row.primary_outputs.map(String)
-      : [],
-    performance_required:
-      row.performance_required == null
-        ? undefined
-        : Boolean(row.performance_required),
+    claim_hash: row.claim_hash == null ? null : String(row.claim_hash),
+    claim_type: row.claim_type == null ? null : String(row.claim_type).toUpperCase(),
+    layer: row.layer == null ? null : humanizeLabel(String(row.layer)),
+    pillar_number: row.pillar_number == null ? null : Number(row.pillar_number),
+    snapshot_id: row.snapshot_id == null ? null : String(row.snapshot_id),
+    state_available: typeof row.state_available === "boolean" ? row.state_available : null,
+    tvs_certificate_id:
+      row.tvs_certificate_id == null ? null : String(row.tvs_certificate_id),
+    analytical_capabilities: {
+      tps: Array.isArray(capabilities.tps)
+        ? capabilities.tps.map(String)
+        : [],
+      das: Array.isArray(capabilities.das)
+        ? capabilities.das.map(String)
+        : [],
+    },
   };
 }
 
-function applicablePerformanceOutputs(claim: ClaimRecord): string[] {
-  const type = String(claim.claim_type ?? "").toUpperCase();
-  const configured = CLAIM_PERFORMANCE_OUTPUTS[type] ?? [];
-
-  return configured.filter((key) => AUDITED_PERFORMANCE_SET.has(key));
-}
-
-function outputState(
-  claim: ClaimRecord,
-  key: string
-): "COMPUTED" | "PENDING" {
-  const value = claim.computed_outputs?.[key];
-  return value !== null && value !== undefined ? "COMPUTED" : "PENDING";
-}
-
-async function loadClaimState(
+async function fetchClaimLibrary(
   workspaceId: number,
-  claimId: number,
-  versionNumber: number
-): Promise<Pick<
-  ClaimRecord,
-  | "state_available"
-  | "performance_available"
-  | "computed_outputs"
-  | "state_error"
->> {
-  const token =
-    typeof window !== "undefined"
-      ? localStorage.getItem("ttl_access_token")
-      : null;
+  filters: {
+    search: string;
+    lifecycle: string;
+    claimType: string;
+    visibility: string;
+    pillar: string;
+    materialization: string;
+    sort: "NEWEST" | "OLDEST";
+    pageSize: number;
+    cursor: string | null;
+  },
+): Promise<UCSClaimLibraryResponse> {
+  return api.getUcsV2ClaimLibrary(workspaceId, filters);
+}
 
-  try {
-    const params = new URLSearchParams();
-    params.set("version_number", String(versionNumber));
+function CapabilityList({
+  title,
+  metrics,
+  tone,
+  emptyText,
+}: {
+  title: string;
+  metrics: string[];
+  tone: "info" | "success";
+  emptyText: string;
+}) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+          {title}
+        </div>
+        <Badge value={`${metrics.length} applicable`} tone={tone} />
+      </div>
 
-    const response = await fetch(
-      `${API_BASE_URL}/workspaces/${workspaceId}/claims/${claimId}/ucs?${params.toString()}`,
-      {
-        cache: "no-store",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      }
-    );
-
-    if (response.status === 404) {
-      return {
-        state_available: false,
-        performance_available: false,
-        computed_outputs: {},
-      };
-    }
-
-    if (!response.ok) {
-      return {
-        state_available: false,
-        performance_available: false,
-        computed_outputs: {},
-        state_error: `Claim state request failed with status ${response.status}.`,
-      };
-    }
-
-    const payload = (await response.json()) as Record<string, unknown>;
-    const state = (payload.state ?? {}) as Record<string, unknown>;
-    const analytics = (state.analytics ?? {}) as Record<string, unknown>;
-    const performance = (state.performance ??
-      analytics.performance ??
-      {}) as Record<string, unknown>;
-
-    const derivedCandidate =
-      performance.derived_outputs ??
-      performance.derivedOutputs ??
-      analytics.derived_outputs ??
-      analytics.derivedOutputs ??
-      {};
-
-    const computedOutputs =
-      derivedCandidate &&
-      typeof derivedCandidate === "object" &&
-      !Array.isArray(derivedCandidate)
-        ? (derivedCandidate as Record<string, unknown>)
-        : {};
-
-    const materialized =
-      state.materialized === true ||
-      state.available === true ||
-      state.snapshot_available === true;
-
-    return {
-      state_available: materialized,
-      performance_available:
-        Object.keys(computedOutputs).length > 0 ||
-        performance.available === true,
-      computed_outputs: computedOutputs,
-    };
-  } catch (cause) {
-    return {
-      state_available: false,
-      performance_available: false,
-      computed_outputs: {},
-      state_error:
-        cause instanceof Error
-          ? cause.message
-          : "Unable to load the claim state.",
-    };
-  }
+      {metrics.length ? (
+        <div className="mt-3 max-h-40 overflow-y-auto pr-1">
+          <div className="flex flex-wrap gap-2">
+          {metrics.map((metric) => (
+            <span
+              key={metric}
+              className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700"
+            >
+              {metric}
+            </span>
+          ))}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 text-xs leading-5 text-slate-500">
+          {emptyText}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default function ClaimLibraryPage() {
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
-  const router = useRouter();
 
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("ALL");
-  const [sort, setSort] = useState("NEWEST");
+  const [lifecycle, setLifecycle] = useState("ALL");
+  const [claimType, setClaimType] = useState("ALL");
+  const [visibility, setVisibility] = useState("ALL");
+  const [pillar, setPillar] = useState("ALL");
+  const [materialization, setMaterialization] = useState("ALL");
+  const [sort, setSort] = useState<"NEWEST" | "OLDEST">("NEWEST");
+  const [pageSize, setPageSize] = useState(50);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [cursorHistory, setCursorHistory] = useState<string[]>([]);
+  const [hasNext, setHasNext] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [filteredTotal, setFilteredTotal] = useState(0);
+  const [workspaceTotal, setWorkspaceTotal] = useState(0);
+  const [lifecycleCounts, setLifecycleCounts] = useState({
+    DRAFT: 0,
+    VERIFIED: 0,
+    PUBLISHED: 0,
+    LOCKED: 0,
+  });
 
-  useEffect(() => {
-    let active = true;
+  const resetPagination = useCallback(() => {
+    setCursor(null);
+    setCursorHistory([]);
+  }, []);
 
-    async function load() {
-      try {
-        setLoading(true);
-        setError("");
-
-        const inventory = await api.getUcsV2Claims(workspaceId);
-
-        const normalized = inventory.claims.map((row) =>
-          normalizeClaim(row as Record<string, unknown>)
-        );
-
-        const enriched = await Promise.all(
-          normalized.map(async (claim) => {
-            if (!claim.id) return claim;
-
-            const state = await loadClaimState(
-              workspaceId,
-              claim.id,
-              claim.version_number ?? 1
-            );
-
-            return {
-              ...claim,
-              ...state,
-            };
-          })
-        );
-
-        if (!active) return;
-        setClaims(enriched);
-      } catch (cause) {
-        if (!active) return;
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Unable to load the claim registry."
-        );
-      } finally {
-        if (active) setLoading(false);
-      }
+  const load = useCallback(async () => {
+    if (!Number.isInteger(workspaceId) || workspaceId < 1) {
+      setLoading(false);
+      setError("Invalid workspace identifier.");
+      return;
     }
 
+    try {
+      setLoading(true);
+      setError("");
+
+      const payload = await fetchClaimLibrary(workspaceId, {
+        search,
+        lifecycle,
+        claimType,
+        visibility,
+        pillar,
+        materialization,
+        sort,
+        pageSize,
+        cursor,
+      });
+
+      setClaims(
+        payload.claims.map((row) => normalizeClaim(row as Record<string, unknown>)),
+      );
+      setWorkspaceTotal(Number(payload.total ?? 0));
+      setFilteredTotal(Number(payload.filtered_total ?? 0));
+      setHasNext(Boolean(payload.has_next));
+      setNextCursor(payload.next_cursor ?? null);
+
+      const metadata = payload.metadata ?? {};
+      const rawCounts = metadata.lifecycle_counts;
+      if (rawCounts && typeof rawCounts === "object") {
+        const counts = rawCounts as Record<string, unknown>;
+        setLifecycleCounts({
+          DRAFT: Number(counts.DRAFT ?? 0),
+          VERIFIED: Number(counts.VERIFIED ?? 0),
+          PUBLISHED: Number(counts.PUBLISHED ?? 0),
+          LOCKED: Number(counts.LOCKED ?? 0),
+        });
+      }
+    } catch (cause) {
+      setClaims([]);
+      setHasNext(false);
+      setNextCursor(null);
+      setError(
+        cause instanceof Error ? cause.message : "Unable to load the claim library.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    workspaceId,
+    search,
+    lifecycle,
+    claimType,
+    visibility,
+    pillar,
+    materialization,
+    sort,
+    pageSize,
+    cursor,
+  ]);
+
+  useEffect(() => {
     void load();
+  }, [load]);
 
-    return () => {
-      active = false;
-    };
-  }, [workspaceId]);
+  const applyFilters = useCallback(() => {
+    setSearch(searchDraft.trim());
+    resetPagination();
+  }, [resetPagination, searchDraft]);
 
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
+  const clearFilters = useCallback(() => {
+    setSearchDraft("");
+    setSearch("");
+    setLifecycle("ALL");
+    setClaimType("ALL");
+    setVisibility("ALL");
+    setPillar("ALL");
+    setMaterialization("ALL");
+    setSort("NEWEST");
+    resetPagination();
+  }, [resetPagination]);
 
-    const rows = claims.filter((claim) => {
-      const searchable = [
-        claim.name,
-        claim.claim_hash,
-        claim.status,
-        claim.visibility,
-        claim.claim_type,
-        claim.layer,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
+  const goNext = useCallback(() => {
+    if (!hasNext || !nextCursor) return;
+    setCursorHistory((history) => [...history, cursor ?? ""]);
+    setCursor(nextCursor);
+  }, [cursor, hasNext, nextCursor]);
 
-      const queryMatch = !query || searchable.includes(query);
-      const statusMatch =
-        status === "ALL" ||
-        String(claim.status ?? "").toUpperCase() === status;
+  const goPrevious = useCallback(() => {
+    if (!cursorHistory.length) return;
+    const history = [...cursorHistory];
+    const previous = history.pop() ?? "";
+    setCursorHistory(history);
+    setCursor(previous || null);
+  }, [cursorHistory]);
 
-      return queryMatch && statusMatch;
-    });
-
-    return [...rows].sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0));
-  }, [claims, search, status]);
-
-  const lifecycle = {
-    draft: claims.filter((claim) => claim.status?.toUpperCase() === "DRAFT")
-      .length,
-    verified: claims.filter(
-      (claim) => claim.status?.toUpperCase() === "VERIFIED"
-    ).length,
-    published: claims.filter(
-      (claim) => claim.status?.toUpperCase() === "PUBLISHED"
-    ).length,
-    locked: claims.filter(
-      (claim) => claim.status?.toUpperCase() === "LOCKED"
-    ).length,
-  };
+  const lifecycleFilterCounts = useMemo(() => [
+    ["ALL", workspaceTotal],
+    ["DRAFT", lifecycleCounts.DRAFT],
+    ["VERIFIED", lifecycleCounts.VERIFIED],
+    ["PUBLISHED", lifecycleCounts.PUBLISHED],
+    ["LOCKED", lifecycleCounts.LOCKED],
+  ] as const, [workspaceTotal, lifecycleCounts]);
 
   return (
     <ClaimOperationsPageShell
@@ -401,331 +303,227 @@ export default function ClaimLibraryPage() {
       current="library"
       eyebrow="Institutional Claim Governance"
       title="Claim Library"
-      description="The workspace registry for lifecycle-governed claims. Each record exposes canonical identity and the claim-specific analytical state available for inspection."
+      description="Institutional claim registry with bounded server-side pagination. Each record shows its governed TPS/DAS analytical capabilities without exposing metric values; locked claims surface their TVS verification certificate when issued."
     >
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Metric
-          label="Total Claims"
-          value={String(claims.length)}
-          detail="Workspace claim inventory"
-        />
-        <Metric
-          label="Draft / Verified"
-          value={`${lifecycle.draft} / ${lifecycle.verified}`}
-          detail="Lifecycle inventory"
-        />
-        <Metric
-          label="Published / Locked"
-          value={`${lifecycle.published} / ${lifecycle.locked}`}
-          detail="Governed lifecycle"
-        />
-        <Metric
-          label="Claim Route"
-          value="Canonical"
-          detail="Claim detail is served by the canonical route"
-        />
+        <Metric label="Workspace Claims" value={formatNumber(workspaceTotal)} detail="All canonical UCS claim records" />
+        <Metric label="Draft" value={formatNumber(lifecycleCounts.DRAFT)} detail="Current workspace lifecycle aggregate" />
+        <Metric label="Verified" value={formatNumber(lifecycleCounts.VERIFIED)} detail="Current workspace lifecycle aggregate" />
+        <Metric label="Published" value={formatNumber(lifecycleCounts.PUBLISHED)} detail="Current workspace lifecycle aggregate" />
+      </div>
+
+      <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <Metric label="Locked" value={formatNumber(lifecycleCounts.LOCKED)} detail="Current workspace lifecycle aggregate" />
+        <Metric label="Filtered Claims" value={formatNumber(filteredTotal)} detail="Matches current server-side filters" />
+        <Metric label="Current Page" value={String(claims.length)} detail={`Bounded page size ${pageSize}`} />
+        <Metric label="Sort" value={sort === "NEWEST" ? "Newest" : "Oldest"} detail="Keyset-paginated ordering" />
       </div>
 
       <div className="mt-4 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
-        <div className="font-semibold">Claim inspection</div>
+        <div className="font-semibold">Analytical capability contract</div>
         <div className="mt-1 leading-6">
-          Canonical claim identity comes from the claim registry. Analytical
-          values are displayed only when supplied by the canonical downstream
-          state; the browser performs no business calculations.
+          Each claim card shows only the TPS and DAS metrics that its canonical claim type can produce. Metric values are intentionally excluded from the Library; values remain in Internal Claim View and its canonical materialized snapshot.
         </div>
       </div>
 
       <div className="mt-6">
         <Panel
           title="Registry Controls"
-          description="Search, sort and lifecycle filters operate on the canonical claim inventory."
+          description="Use server-side filters to narrow large claim inventories before the records reach the browser. Filter changes reset the page cursor."
         >
-          <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr_1fr]">
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search name, claim ID, hash, status, type..."
-              className="rounded-2xl border border-slate-300 px-4 py-3 text-sm"
-            />
-            <select
-              value={sort}
-              onChange={(event) => setSort(event.target.value)}
-              className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm"
-            >
-              <option value="NEWEST">Newest</option>
-              <option value="NET_PNL">Best Net Profit</option>
-              <option value="WIN_RATE">Best Win Rate</option>
+          <div className="grid gap-3 xl:grid-cols-[2fr_1fr_1fr_1fr]">
+            <div className="flex gap-2">
+              <input
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") applyFilters();
+                }}
+                placeholder="Search claim name, ID, hash, type..."
+                className="min-w-0 flex-1 rounded-2xl border border-slate-300 px-4 py-3 text-sm"
+              />
+              <button type="button" onClick={applyFilters} className="rounded-2xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800">
+                Search
+              </button>
+            </div>
+
+            <select value={claimType} onChange={(event) => { setClaimType(event.target.value); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              <option value="ALL">All claim types</option>
+              {CLAIM_TYPES.map((type) => <option key={type} value={type}>{humanizeLabel(type)}</option>)}
             </select>
-            <select
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
-              className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm"
-            >
-              <option value="ALL">All statuses</option>
+
+            <select value={lifecycle} onChange={(event) => { setLifecycle(event.target.value); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              <option value="ALL">All lifecycle states</option>
               <option value="DRAFT">Draft</option>
               <option value="VERIFIED">Verified</option>
               <option value="PUBLISHED">Published</option>
               <option value="LOCKED">Locked</option>
             </select>
+
+            <select value={visibility} onChange={(event) => { setVisibility(event.target.value); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              <option value="ALL">All visibility</option>
+              <option value="PRIVATE">Private</option>
+              <option value="UNLISTED">Unlisted</option>
+              <option value="PUBLIC">Public</option>
+            </select>
+          </div>
+
+          <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+            <select value={pillar} onChange={(event) => { setPillar(event.target.value); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              <option value="ALL">All pillars</option>
+              {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((value) => <option key={value} value={value}>Pillar {value}</option>)}
+            </select>
+
+            <select value={materialization} onChange={(event) => { setMaterialization(event.target.value); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              <option value="ALL">All analytical state</option>
+              <option value="MATERIALIZED">Materialized</option>
+              <option value="UNMATERIALIZED">Not materialized</option>
+            </select>
+
+            <select value={sort} onChange={(event) => { setSort(event.target.value as "NEWEST" | "OLDEST"); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              <option value="NEWEST">Newest first</option>
+              <option value="OLDEST">Oldest first</option>
+            </select>
+
+            <select value={String(pageSize)} onChange={(event) => { setPageSize(Number(event.target.value)); resetPagination(); }} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm">
+              {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} per page</option>)}
+            </select>
+
+            <button type="button" onClick={clearFilters} className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Clear filters
+            </button>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
-            {["ALL", "DRAFT", "VERIFIED", "PUBLISHED", "LOCKED"].map(
-              (value) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setStatus(value)}
-                  className={
-                    status === value
-                      ? "rounded-full bg-slate-950 px-4 py-2 text-xs font-semibold text-white"
-                      : "rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600"
-                  }
-                >
-                  {value === "ALL" ? "All" : humanizeLabel(value)}
-                </button>
-              )
-            )}
+            {lifecycleFilterCounts.map(([value, count]) => (
+              <button key={value} type="button" onClick={() => { setLifecycle(value); resetPagination(); }} className={lifecycle === value ? "rounded-full bg-slate-950 px-4 py-2 text-xs font-semibold text-white" : "rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600"}>
+                {value === "ALL" ? "All" : humanizeLabel(value)} <span className="ml-1 opacity-70">{formatNumber(count)}</span>
+              </button>
+            ))}
           </div>
         </Panel>
       </div>
 
       <div className="mt-6">
-        <Panel
-          title="Workspace Claim Registry"
-          description="Select a claim to open its canonical detail page."
-        >
+        <Panel title="Workspace Claim Registry" description="Only the current page is loaded. Open a claim to enter the complete canonical Internal Claim View.">
           {loading ? (
             <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, index) => (
-                <div
-                  key={index}
-                  className="h-24 animate-pulse rounded-2xl bg-slate-100"
-                />
-              ))}
+              {Array.from({ length: Math.min(pageSize, 6) }).map((_, index) => <div key={index} className="h-40 animate-pulse rounded-2xl bg-slate-100" />)}
             </div>
           ) : error ? (
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
-              {error}
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">
-              No claims match the current registry filters.
-            </div>
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">{error}</div>
+          ) : claims.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">No claims match the current registry filters.</div>
           ) : (
-            <div className="space-y-4">
-              {filtered.map((claim) => {
-                const claimId = claim.id;
-                const claimType = claim.claim_type as
-                  | UcsClaimType
-                  | undefined;
-                const profile = claimType
-                  ? TYPE_MAP.get(claimType)
-                  : undefined;
-                const applicable = applicablePerformanceOutputs(claim);
-                const performanceBearing =
-                  claim.performance_required ??
-                  PERFORMANCE_BEARING_CLAIMS.has(
-                    String(claimType ?? "").toUpperCase()
-                  );
-                const computedCount = applicable.filter(
-                  (key) => outputState(claim, key) === "COMPUTED"
-                ).length;
-                const pendingCount = Math.max(
-                  applicable.length - computedCount,
-                  0
-                );
-                const claimPath = claimId
-                  ? `/workspace/${workspaceId}/ucs/${claimId}?version_number=${claim.version_number ?? 1}`
-                  : undefined;
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+                <div>Showing {claims.length} records from {formatNumber(filteredTotal)} filtered matches.</div>
+                <div>Workspace lifecycle: {formatNumber(lifecycleCounts.DRAFT)} draft · {formatNumber(lifecycleCounts.VERIFIED)} verified · {formatNumber(lifecycleCounts.PUBLISHED)} published · {formatNumber(lifecycleCounts.LOCKED)} locked</div>
+              </div>
 
-                return (
-                  <div
-                    key={claimId ?? `claim-${claim.name}`}
-                    role={claimPath ? "link" : undefined}
-                    tabIndex={claimPath ? 0 : undefined}
-                    onClick={() => {
-                      if (claimPath) router.push(claimPath);
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        claimPath &&
-                        (event.key === "Enter" || event.key === " ")
-                      ) {
-                        event.preventDefault();
-                        router.push(claimPath);
-                      }
-                    }}
-                    className={`rounded-2xl border border-slate-200 p-5 ${
-                      claimPath
-                        ? "cursor-pointer transition hover:border-slate-400 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-slate-400"
-                        : ""
-                    }`}
-                  >
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      <div>
-                        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                          Workspace Claim Record
+              <div className="space-y-4">
+                {claims.map((claim) => {
+                  const claimType = claim.claim_type as UcsClaimType | null;
+                  const profile = claimType ? TYPE_MAP.get(claimType) : undefined;
+                  const claimPath = `/workspace/${workspaceId}/ucs/${claim.id}?version_number=${claim.version_number}`;
+
+                  return (
+                    <div key={`${claim.id}:${claim.version_number}`} className={`rounded-3xl border p-6 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${claim.status === "LOCKED" ? "border-emerald-200 bg-white" : "border-slate-200 bg-white"}`}>
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Workspace Claim Record</div>
+                          <h3 className="mt-1 truncate text-xl font-semibold text-slate-950">{claim.name}</h3>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Badge value={claim.status || "UNKNOWN"} />
+                            <Badge value={claim.visibility || "UNKNOWN"} tone="info" />
+                            {claimType ? <Badge value={`Pillar ${claim.pillar_number ?? profile?.pillarNumber ?? "—"} · ${profile?.label ?? humanizeLabel(claimType)}`} tone="success" /> : <Badge value="Claim type unavailable" tone="warning" />}
+                            <Badge value={claim.state_available === true ? "Snapshot materialized" : claim.state_available === false ? "Not materialized" : "Snapshot state not requested"} tone={claim.state_available === true ? "success" : "neutral"} />
+                            <Badge value={`Version ${claim.version_number}`} />
+                          </div>
                         </div>
-                        <h3 className="mt-1 text-xl font-semibold text-slate-950">
-                          {claim.name}
-                        </h3>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Badge value={claim.status || "Unknown"} />
-                          <Badge
-                            value={claim.visibility || "Visibility unavailable"}
-                            tone="info"
-                          />
-                          {claimType ? (
-                            <Badge
-                              value={`Pillar ${
-                                claim.pillar_number ?? profile?.pillarNumber ?? "—"
-                              } · ${profile?.label ?? humanizeLabel(String(claimType))}`}
-                              tone="success"
-                            />
-                          ) : (
-                            <Badge
-                              value="Claim type unavailable"
-                              tone="warning"
-                            />
-                          )}
-                          {performanceBearing ? (
-                            <Badge
-                              value={
-                                applicable.length
-                                  ? `Performance ${computedCount}/${applicable.length}`
-                                  : "Performance pending"
-                              }
-                              tone={
-                                applicable.length && computedCount === applicable.length
-                                  ? "success"
-                                  : "warning"
-                              }
-                            />
-                          ) : null}
-                          <Badge
-                            value={`Version ${claim.version_number ?? 1}`}
-                          />
-                        </div>
+
+                        <Link href={claimPath} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">Open Claim</Link>
                       </div>
 
-                      {claimPath ? (
-                        <Link
-                          href={claimPath}
-                          onClick={(event) => event.stopPropagation()}
-                          className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white"
-                        >
-                          Open Claim
-                        </Link>
-                      ) : null}
-                    </div>
+                      <div className="mt-5 grid gap-3 md:grid-cols-5">
+                        <Mini label="Claim ID" value={String(claim.id)} />
+                        <Mini label="Lifecycle" value={claim.status || "—"} />
+                        <Mini label="Visibility" value={claim.visibility || "—"} />
+                        <Mini label="Layer" value={claim.layer || "—"} />
+                        <Mini label="Hash" value={claim.claim_hash ? `${claim.claim_hash.slice(0, 18)}…` : "—"} />
+                      </div>
 
-                    <div className="mt-5 grid gap-3 md:grid-cols-5">
-                      <Mini label="Claim ID" value={String(claimId ?? "—")} />
-                      <Mini label="Lifecycle" value={claim.status || "—"} />
-                      <Mini label="Visibility" value={claim.visibility || "—"} />
-                      <Mini label="Layer" value={claim.layer || "—"} />
-                      <Mini
-                        label="Hash"
-                        value={
-                          claim.claim_hash
-                            ? `${claim.claim_hash.slice(0, 18)}…`
-                            : "—"
-                        }
-                      />
-                    </div>
+                      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+                        <CapabilityList title="TPS · Metrics this claim can produce" metrics={claim.analytical_capabilities.tps} tone="info" emptyText="This claim type has no direct TPS metric family in the current ownership model." />
+                        <CapabilityList title="DAS · Metrics this claim can produce" metrics={claim.analytical_capabilities.das} tone="success" emptyText={claimType === "TRUST_INTELLIGENCE" ? "Trust Intelligence is cross-pillar and is not a direct TPS/DAS metric owner." : "No direct DAS capability has been registered for this claim type."} />
+                      </div>
 
-                    {claimType ? (
-                      <div className="mt-4 rounded-2xl border border-blue-100 bg-blue-50/50 p-4">
-                        <div className="grid gap-3 md:grid-cols-4">
-                          <Mini
-                            label="Claim Type"
-                            value={humanizeLabel(String(claimType))}
-                          />
-                          <Mini label="Layer" value={claim.layer || "—"} />
-                          <Mini
-                            label="Performance Computed"
-                            value={
-                              performanceBearing
-                                ? claim.performance_available
-                                  ? `${computedCount} / ${applicable.length}`
-                                  : "Awaiting state"
-                                : "Not required"
-                            }
-                          />
-                          <Mini
-                            label="Performance Pending"
-                            value={
-                              performanceBearing
-                                ? claim.performance_available
-                                  ? String(pendingCount)
-                                  : applicable.length
-                                    ? String(applicable.length)
-                                    : "Pending"
-                                : "Not required"
-                            }
-                          />
-                        </div>
-
-                        {performanceBearing ? (
-                          <div className="mt-4">
-                            <div className="text-sm font-semibold text-slate-800">
-                              Applicable performance outputs
+                      <div className="mt-4">
+                        {claim.status === "LOCKED" ? (
+                          <section className="relative overflow-hidden rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-slate-50 p-5 shadow-sm">
+                            <div className="absolute right-0 top-0 h-24 w-24 rounded-full bg-emerald-200/30 blur-2xl" />
+                            <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                              <div className="flex items-start gap-4">
+                                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-200 bg-white text-emerald-700 shadow-sm">
+                                  <span className="text-xl">✓</span>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">
+                                    TVS · Verification Certificate
+                                  </div>
+                                  <div className="mt-1 text-base font-semibold text-slate-950">
+                                    Locked claim
+                                  </div>
+                                  <div className="mt-1 text-xs leading-5 text-slate-600">
+                                    The certificate is a verification artifact owned by TVS. It is not a performance metric or trust score.
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                                {claim.tvs_certificate_id ? (
+                                  <div className="rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm">
+                                    Certificate {claim.tvs_certificate_id}
+                                  </div>
+                                ) : null}
+                                {claim.tvs_certificate_id ? (
+                                  <Link
+                                    href={`/verify/claim/${encodeURIComponent(claim.tvs_certificate_id)}`}
+                                    className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800"
+                                  >
+                                    View Public Verification
+                                  </Link>
+                                ) : null}
+                              </div>
                             </div>
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              {applicable.length ? (
-                                applicable.map((key) => {
-                                  const computed =
-                                    outputState(claim, key) === "COMPUTED";
-                                  return (
-                                    <span
-                                      key={key}
-                                      className={
-                                        computed
-                                          ? "rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800"
-                                          : "rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500"
-                                      }
-                                      title={
-                                        computed
-                                          ? "Computed in canonical performance state"
-                                          : "Awaiting canonical performance state"
-                                      }
-                                    >
-                                      {humanizeLabel(key)}
-                                    </span>
-                                  );
-                                })
-                              ) : (
-                                <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500">
-                                  Performance outputs are not defined in the audited set for this claim type.
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                          </section>
                         ) : null}
                       </div>
-                    ) : null}
 
-                    {claim.state_error ? (
-                      <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-                        Downstream claim state could not be loaded: {claim.state_error}
-                      </div>
-                    ) : null}
-
-                    {profile ? (
                       <div className="mt-4 rounded-2xl bg-slate-50 p-4">
-                        <div className="text-sm font-semibold text-slate-800">
-                          Institutional question
-                        </div>
-                        <div className="mt-1 text-sm leading-6 text-slate-600">
-                          {profile.institutionalQuestion}
+                        <div className="grid gap-3 md:grid-cols-3">
+                          <Mini label="Analytical values" value="Not displayed in Library" />
+                          <Mini label="TPS / DAS engines" value="Not invoked" />
+                          <Mini label="Internal View" value="Open for current values" />
                         </div>
                       </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
+
+                      {profile ? (
+                        <div className="mt-4 rounded-2xl bg-slate-50 p-4">
+                          <div className="text-sm font-semibold text-slate-800">Institutional question</div>
+                          <div className="mt-1 text-sm leading-6 text-slate-600">{profile.institutionalQuestion}</div>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                <button type="button" onClick={goPrevious} disabled={!cursorHistory.length || loading} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50">Previous</button>
+                <div className="text-xs font-medium text-slate-500">Server-side page · {claims.length} loaded</div>
+                <button type="button" onClick={goNext} disabled={!hasNext || loading} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Next</button>
+              </div>
+            </>
           )}
         </Panel>
       </div>
@@ -733,21 +531,11 @@ export default function ClaimLibraryPage() {
   );
 }
 
-function Mini({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
+function Mini({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-      <div className="text-xs uppercase tracking-wide text-slate-400">
-        {label}
-      </div>
-      <div className="mt-1 truncate text-sm font-semibold text-slate-700">
-        {value}
-      </div>
+    <div className="rounded-xl border border-slate-100 bg-white p-3">
+      <div className="text-xs uppercase tracking-wide text-slate-400">{label}</div>
+      <div className="mt-1 truncate text-sm font-semibold text-slate-700">{value}</div>
     </div>
   );
 }

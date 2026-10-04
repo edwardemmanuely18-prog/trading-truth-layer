@@ -59,7 +59,6 @@ class DesktopEvidenceNormalizer:
 
         normalized["user"] = self.normalize_user(
             normalized.get("user"),
-            normalized.get("account"),
         )
 
         normalized["broker"] = self.normalize_broker(
@@ -274,48 +273,44 @@ class DesktopEvidenceNormalizer:
     def normalize_user(
         self,
         user: Any,
-        account: Any = None,
     ) -> dict[str, Any]:
         """
-        Normalize canonical user information.
+        Normalize explicitly acquired user information.
+
+        USER evidence is a distinct evidence type. An ACCOUNT object MUST
+        NOT be promoted into USER merely because it exposes a login/name.
+        When the acquisition layer does not supply a dedicated user object,
+        USER remains unavailable.
         """
 
-        if user is None and account is None:
+        if user is None:
             return {}
 
-        source = user or account
-
         return {
-
-            "user_id": self._get(
-                source,
-                "login",
+            "user_id": (
+                self._get(user, "user_id")
+                or self._get(user, "login")
             ),
-
-            "user_name": self._get(
-                source,
-                "name",
+            "user_name": (
+                self._get(user, "user_name")
+                or self._get(user, "name")
             ),
-
-            "full_name": self._get(
-                source,
-                "name",
+            "full_name": (
+                self._get(user, "full_name")
+                or self._get(user, "name")
             ),
-
-            "email": self._get(
-                source,
-                "email",
-            ),
-
-            "country": self._get(
-                source,
-                "country",
-            ),
-
-            "timezone": self._get(
-                source,
-                "timezone",
-            ),
+            "first_name": self._get(user, "first_name"),
+            "last_name": self._get(user, "last_name"),
+            "email": self._get(user, "email"),
+            "company": self._get(user, "company"),
+            "country": self._get(user, "country"),
+            "timezone": self._get(user, "timezone"),
+            "locale": self._get(user, "locale"),
+            "permissions": self._get(user, "permissions"),
+            "authentication_method": self._get(user, "authentication_method"),
+            "authenticated": self._get(user, "authenticated"),
+            "login_time": self._get(user, "login_time"),
+            "last_activity": self._get(user, "last_activity"),
         }
 
     def normalize_broker(

@@ -72,6 +72,18 @@ class IBKRGatewaySnapshot:
         default_factory=list,
     )
 
+    balances: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    equities: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
+    margins: list[dict[str, Any]] = field(
+        default_factory=list,
+    )
+
     instruments: list[dict[str, Any]] = field(
         default_factory=list,
     )
@@ -407,6 +419,7 @@ class IBKRGatewaySession(
             "value": value,
             "currency": currency,
             "tag": tag,
+            "observed_at": datetime.utcnow(),
         }
 
     def accountSummaryEnd(
@@ -508,8 +521,14 @@ class IBKRGatewaySession(
                 if quantity < 0
                 else "FLAT"
             ),
+            "position_status": (
+                "OPEN"
+                if quantity != 0
+                else "FLAT"
+            ),
             "environment": self.environment,
             "observed_at": datetime.utcnow(),
+            "modified_at": datetime.utcnow(),
         }
 
         for index, existing in enumerate(
@@ -1589,11 +1608,17 @@ class IBKRGatewayAdapter(
             "All",
             (
                 "NetLiquidation,"
+                "TotalCashValue,"
                 "BuyingPower,"
                 "CashBalance,"
                 "AvailableFunds,"
                 "ExcessLiquidity,"
-                "EquityWithLoanValue"
+                "EquityWithLoanValue,"
+                "InitMarginReq,"
+                "MaintMarginReq,"
+                "FullInitMarginReq,"
+                "FullMaintMarginReq,"
+                "Leverage"
             ),
         )
 
@@ -2073,6 +2098,298 @@ class IBKRGatewayAdapter(
         return observations
 
     # ------------------------------------------------------------------
+    # Financial observation builder
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _summary_number(
+        summary: dict[str, Any],
+        *tags: str,
+    ) -> tuple[float | None, str | None, str | None, datetime | None]:
+        for tag in tags:
+            item = summary.get(tag)
+            if not isinstance(item, dict):
+                continue
+            raw_value = item.get("value")
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                continue
+            currency = item.get("currency")
+            observed_at = item.get("observed_at")
+            if not isinstance(observed_at, datetime):
+                observed_at = None
+            return (
+                value,
+                str(currency).strip() if currency else None,
+                tag,
+                observed_at,
+            )
+        return None, None, None, None
+
+    def _enrich_positions_from_market_data(self) -> None:
+        """Fill missing current marks from already-acquired provider data."""
+        if not self.session.positions:
+            return
+
+        last_by_symbol: dict[str, float] = {}
+        for observation in self.session.market_data.values():
+            symbol = observation.get("symbol")
+            last = observation.get("last")
+            if symbol is None or last is None:
+                continue
+            try:
+                price = float(last)
+            except (TypeError, ValueError):
+                continue
+            if price < 0:
+                continue
+            last_by_symbol[str(symbol).upper()] = price
+
+        for position in self.session.positions:
+            if position.get("current_price") is not None:
+                continue
+            symbol = position.get("symbol")
+            if not symbol:
+                continue
+            price = last_by_symbol.get(str(symbol).upper())
+            if price is not None:
+                position["current_price"] = price
+                position["modified_at"] = (
+                    position.get("modified_at")
+                    or position.get("observed_at")
+                )
+
+    def _derive_position_open_times_from_executions(self) -> None:
+        """Use only observed execution transitions to populate opened_at."""
+        if not self.session.positions or not self.session.executions:
+            return
+
+        grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for execution in self.session.executions:
+            account_id = str(
+                execution.get("account_id")
+                or execution.get("account")
+                or ""
+            ).strip()
+            symbol = str(
+                execution.get("symbol")
+                or ""
+            ).strip().upper()
+            if account_id and symbol:
+                grouped.setdefault(
+                    (account_id, symbol),
+                    [],
+                ).append(execution)
+
+        for position in self.session.positions:
+            if position.get("opened_at") is not None:
+                continue
+
+            account_id = str(
+                position.get("account_id")
+                or ""
+            ).strip()
+            symbol = str(
+                position.get("symbol")
+                or ""
+            ).strip().upper()
+            try:
+                target = float(position.get("quantity"))
+            except (TypeError, ValueError):
+                continue
+
+            if not account_id or not symbol or target == 0:
+                continue
+
+            rows = grouped.get((account_id, symbol), [])
+            if not rows:
+                continue
+
+            rows = sorted(
+                rows,
+                key=lambda row: (
+                    row.get("execution_time")
+                    or row.get("time")
+                    or datetime.max
+                ),
+            )
+
+            running = 0.0
+            target_sign = 1 if target > 0 else -1
+
+            for row in rows:
+                side = str(
+                    row.get("side")
+                    or ""
+                ).upper()
+                try:
+                    qty_value = row.get("quantity")
+                    if qty_value is None:
+                        qty_value = row.get("shares")
+                    qty = abs(float(qty_value))
+                except (TypeError, ValueError):
+                    continue
+
+                if qty == 0:
+                    continue
+
+                if side in {"BUY", "BOT", "BOUGHT"}:
+                    delta = qty
+                elif side in {"SELL", "SLD", "SOLD"}:
+                    delta = -qty
+                else:
+                    continue
+
+                previous = running
+                running += delta
+
+                crossed_into_target = (
+                    previous == 0
+                    and running * target_sign > 0
+                )
+                reversed_into_target = (
+                    previous * target_sign < 0
+                    and running * target_sign > 0
+                )
+
+                if crossed_into_target or reversed_into_target:
+                    opened_at = row.get("execution_time") or row.get("time")
+                    if opened_at is not None:
+                        position["opened_at"] = opened_at
+                        position["modified_at"] = (
+                            position.get("modified_at")
+                            or position.get("observed_at")
+                        )
+                        position.setdefault(
+                            "_provider_fields",
+                            {},
+                        )["opened_at_basis"] = (
+                            "observed_execution_transition"
+                        )
+                    break
+
+    def _build_financial_observations(
+        self,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        balances: list[dict[str, Any]] = []
+        equities: list[dict[str, Any]] = []
+        margins: list[dict[str, Any]] = []
+
+        accounts = (
+            self.session.managed_accounts
+            or sorted(self.session.account_summary.keys())
+        )
+
+        for account_id in accounts:
+            summary = self.session.account_summary.get(account_id, {})
+            if not summary:
+                continue
+
+            balance, balance_currency, balance_tag, balance_time = self._summary_number(
+                summary, "CashBalance", "TotalCashValue"
+            )
+            equity, equity_currency, equity_tag, equity_time = self._summary_number(
+                summary, "NetLiquidation"
+            )
+            cash, cash_currency, _, cash_time = self._summary_number(
+                summary, "CashBalance", "TotalCashValue"
+            )
+            available, available_currency, available_tag, available_time = self._summary_number(
+                summary, "AvailableFunds"
+            )
+            buying_power, buying_currency, buying_tag, buying_time = self._summary_number(
+                summary, "BuyingPower"
+            )
+            initial_margin, initial_currency, initial_tag, initial_time = self._summary_number(
+                summary, "InitMarginReq"
+            )
+            maintenance_margin, maintenance_currency, maintenance_tag, maintenance_time = self._summary_number(
+                summary, "MaintMarginReq"
+            )
+            full_initial_margin, _, full_initial_tag, _ = self._summary_number(
+                summary, "FullInitMarginReq"
+            )
+            full_maintenance_margin, _, full_maintenance_tag, _ = self._summary_number(
+                summary, "FullMaintMarginReq"
+            )
+            leverage, leverage_currency, leverage_tag, leverage_time = self._summary_number(
+                summary, "Leverage"
+            )
+
+            currency = (
+                balance_currency
+                or equity_currency
+                or cash_currency
+                or available_currency
+                or buying_currency
+                or initial_currency
+                or maintenance_currency
+                or leverage_currency
+            )
+
+            if balance is not None:
+                balances.append({
+                    "balance_id": f"{account_id}:{balance_tag}",
+                    "account_id": account_id,
+                    "currency": currency,
+                    "balance": balance,
+                    "equity": equity,
+                    "cash": cash,
+                    "available_funds": available,
+                    "buying_power": buying_power,
+                    "financial_scope": "account_summary",
+                    "snapshot_time": balance_time or available_time or buying_time or datetime.utcnow(),
+                    "environment": self.environment,
+                    "provider_reference": f"{account_id}:{balance_tag}",
+                    "provider_reference_type": "account_summary_tag",
+                    "account_summary": summary,
+                })
+
+            if equity is not None:
+                equities.append({
+                    "equity_id": f"{account_id}:{equity_tag}",
+                    "account_id": account_id,
+                    "currency": equity_currency or currency,
+                    "opening_balance": balance,
+                    "current_balance": cash,
+                    "current_equity": equity,
+                    "snapshot_time": equity_time or balance_time or datetime.utcnow(),
+                    "environment": self.environment,
+                    "provider_reference": f"{account_id}:{equity_tag}",
+                    "provider_reference_type": "account_summary_tag",
+                    "account_summary": summary,
+                    "_provider_fields": {
+                        "equity_with_loan_value": self._summary_number(summary, "EquityWithLoanValue")[0],
+                    },
+                })
+
+            margin_used = initial_margin if initial_margin is not None else maintenance_margin
+            if margin_used is not None or available is not None or buying_power is not None:
+                margins.append({
+                    "margin_id": f"{account_id}:{initial_tag or maintenance_tag or 'margin'}",
+                    "account_id": account_id,
+                    "currency": initial_currency or maintenance_currency or available_currency or buying_currency or currency,
+                    "margin_used": margin_used or 0.0,
+                    "free_margin": available if available is not None else (buying_power or 0.0),
+                    "available_margin": available if available is not None else buying_power,
+                    "initial_margin": initial_margin if initial_margin is not None else full_initial_margin,
+                    "maintenance_margin": maintenance_margin if maintenance_margin is not None else full_maintenance_margin,
+                    "required_margin": initial_margin if initial_margin is not None else maintenance_margin,
+                    "leverage": leverage,
+                    "snapshot_time": max(
+                        [v for v in (initial_time, maintenance_time, available_time, leverage_time) if isinstance(v, datetime)],
+                        default=datetime.utcnow(),
+                    ),
+                    "environment": self.environment,
+                    "provider_reference": f"{account_id}:{initial_tag or maintenance_tag or full_initial_tag or full_maintenance_tag or available_tag or buying_tag or 'margin'}",
+                    "provider_reference_type": "account_summary_tag",
+                    "account_summary": summary,
+                })
+
+        return balances, equities, margins
+
+    # ------------------------------------------------------------------
     # Canonical snapshot construction
     # ------------------------------------------------------------------
 
@@ -2263,6 +2580,8 @@ class IBKRGatewayAdapter(
             self._build_account_observations()
         )
 
+        balances, equities, margins = self._build_financial_observations()
+
         return IBKRGatewaySnapshot(
 
             gateways=[
@@ -2287,6 +2606,12 @@ class IBKRGatewayAdapter(
 
             accounts=
                 account_observations,
+
+            balances=balances,
+
+            equities=equities,
+
+            margins=margins,
 
             instruments=list(
                 self.session.instruments.values()
@@ -2425,6 +2750,9 @@ class IBKRGatewayAdapter(
 
         self._request_market_data()
 
+        self._enrich_positions_from_market_data()
+        self._derive_position_open_times_from_executions()
+
         self.record_acquisition()
 
         return self._collect_evidence()
@@ -2483,6 +2811,9 @@ class IBKRGatewayAdapter(
                     "endpoints",
                     "connections",
                     "accounts",
+                    "balances",
+                    "equities",
+                    "margins",
                     "instruments",
                     "market_data",
                     "quotes",

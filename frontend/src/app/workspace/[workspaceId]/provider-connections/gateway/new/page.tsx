@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -104,14 +105,15 @@ type GatewayConnectionConfiguration = {
 };
 
 const PROVIDERS = [
-    ["fix", "FIX"],
     ["interactive_brokers", "Interactive Brokers Gateway"],
-    ["tws", "Trader Workstation (TWS)"],
-    ["rest", "REST API"],
-    ["websocket", "WebSocket API"],
-    ["grpc", "gRPC Services"],
-    ["openapi", "OpenAPI Services"],
+    ["binance", "Binance Spot"],
+    ["kraken", "Kraken Spot"],
 ] as const;
+
+const OPERATIONAL_GATEWAY_PROVIDERS: ReadonlySet<string> =
+    new Set<string>(
+        PROVIDERS.map(([value]) => value),
+    );
 
 const ALL_GATEWAY_EVIDENCE_CATEGORIES: GatewayEvidenceCategory[] = [
     "gateways",
@@ -251,18 +253,27 @@ export default function GatewayProviderConnectionNewPage() {
     const workspaceId = Number(params.workspaceId);
 
     const queryProvider =
-        searchParams.get("provider")?.trim() ??
+        searchParams.get("provider")?.trim().toLowerCase() ??
         "interactive_brokers";
 
-    const initialProvider =
-        PROVIDERS.some(
-            ([value]) => value === queryProvider,
-        )
+    const initialProvider: string =
+        OPERATIONAL_GATEWAY_PROVIDERS.has(queryProvider)
             ? queryProvider
             : "interactive_brokers";
 
     const [provider, setProvider] =
         useState<string>(initialProvider);
+
+    useEffect(() => {
+        if (
+            queryProvider &&
+            !OPERATIONAL_GATEWAY_PROVIDERS.has(queryProvider)
+        ) {
+            router.replace(
+                `/workspace/${workspaceId}/provider-connections/gateway`,
+            );
+        }
+    }, [queryProvider, router, workspaceId]);
 
     const [configuration, setConfiguration] =
         useState<GatewayConnectionConfiguration>(
@@ -342,6 +353,10 @@ export default function GatewayProviderConnectionNewPage() {
             ),
         [provider],
     );
+
+    useEffect(() => {
+        sanitizePersistedDraft();
+    }, [provider, providerFormDefinition, workspaceId]);
 
     function showFeedback(
         state: "idle" | "success" | "error",
@@ -668,6 +683,78 @@ export default function GatewayProviderConnectionNewPage() {
         );
     }
 
+    function buildDraftCredentials(): ProviderFormValues {
+        const sensitiveFields = new Set(
+            providerFormDefinition.fields
+                .filter(
+                    (field) =>
+                        field.sensitive ||
+                        field.type === "password",
+                )
+                .map((field) => field.name),
+        );
+
+        return Object.fromEntries(
+            Object.entries(credentials)
+                .filter(([key]) => !sensitiveFields.has(key))
+                .map(([key, value]) => [
+                    key,
+                    typeof value === "string"
+                        ? value.trim()
+                        : value,
+                ]),
+        );
+    }
+
+    function sanitizePersistedDraft() {
+        if (typeof window === "undefined") {
+            return;
+        }
+
+        const draftKey = `ttl:gateway-provider-connection-draft:${workspaceId}:${provider}`;
+
+        try {
+            const rawDraft = window.localStorage.getItem(draftKey);
+            if (!rawDraft) {
+                return;
+            }
+
+            const parsed = JSON.parse(rawDraft) as {
+                provider?: string;
+                workspaceId?: number;
+                configuration?: GatewayConnectionConfiguration;
+                credentials?: ProviderFormValues;
+            };
+
+            if (!parsed || typeof parsed !== "object") {
+                window.localStorage.removeItem(draftKey);
+                return;
+            }
+
+            const sanitizedCredentials = Object.fromEntries(
+                Object.entries(parsed.credentials ?? {}).filter(
+                    ([key]) =>
+                        !providerFormDefinition.fields.some(
+                            (field) =>
+                                field.name === key &&
+                                (field.sensitive ||
+                                    field.type === "password"),
+                        ),
+                ),
+            );
+
+            window.localStorage.setItem(
+                draftKey,
+                JSON.stringify({
+                    ...parsed,
+                    credentials: sanitizedCredentials,
+                }),
+            );
+        } catch {
+            window.localStorage.removeItem(draftKey);
+        }
+    }
+
     async function handleTestConnection() {
         try {
             if (!validateCurrentConfiguration()) {
@@ -941,7 +1028,7 @@ export default function GatewayProviderConnectionNewPage() {
                 provider,
                 workspaceId,
                 configuration,
-                credentials,
+                credentials: buildDraftCredentials(),
             };
 
             localStorage.setItem(

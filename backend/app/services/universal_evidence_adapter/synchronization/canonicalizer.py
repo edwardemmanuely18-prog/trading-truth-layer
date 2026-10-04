@@ -24,7 +24,7 @@ The canonicalizer does NOT:
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
     EvidenceType,
@@ -142,6 +142,12 @@ class FinancialInformation:
     realized_pnl: float | None = None
     used_margin: float | None = None
     free_margin: float | None = None
+    initial_margin: float | None = None
+    intraday_margin: float | None = None
+    maintenance_margin: float | None = None
+    position_margin: float | None = None
+    excess_initial_margin: float | None = None
+    excess_maintenance_margin: float | None = None
     buying_power: float | None = None
     collateral: float | None = None
     margin_level: float | None = None
@@ -324,6 +330,11 @@ class EvidenceCanonicalizer:
             "POSITION": (
                 ("position_id", identifiers.position_id),
                 ("trade_id", identifiers.trade_id),
+                # IBKR OpenPosition records do not expose a position-specific
+                # identifier. security_id is the provider-native identifier
+                # present on the position record and is retained as the
+                # strongest native reference without fabricating a position ID.
+                ("security_id", metadata.get("security_id")),
                 ("external_id", identifiers.external_id),
             ),
             "TRADE": (
@@ -380,6 +391,348 @@ class EvidenceCanonicalizer:
             ),
         )
 
+    @classmethod
+    def _financial_value(
+        cls,
+        evidence: RawEvidence,
+        *names: str,
+    ) -> Any:
+        """Resolve a financial value from every legitimate transport layer.
+
+        Gateway providers may place the same semantic value in typed trading
+        information, custom fields, or the preserved provider payload. The
+        canonicalizer should preserve the value rather than require a single
+        provider-specific placement.
+        """
+        trading = getattr(evidence, "trading", None)
+        custom = evidence.custom_fields or {}
+        payload = evidence.raw_payload or {}
+
+        for name in names:
+            value = getattr(trading, name, None) if trading is not None else None
+            if value is not None:
+                return value
+
+            value = custom.get(name)
+            if value is not None:
+                return value
+
+            value = cls._nested_value(payload, name)
+            if value is not None:
+                return value
+
+            # Common provider payload groupings.
+            value = cls._nested_value(payload, "financial", name)
+            if value is not None:
+                return value
+
+            value = cls._nested_value(payload, "account_summary", name)
+            if value is not None:
+                return value
+
+        return None
+
+    @classmethod
+    def _financial_value_with_aliases(
+        cls,
+        evidence: RawEvidence,
+        *names: str,
+    ) -> Any:
+        """Resolve provider financial aliases from typed/custom/raw layers."""
+        aliases: dict[str, tuple[str, ...]] = {
+            "equity": (
+                "equity",
+                "current_equity",
+                "account_value",
+                "net_liquidation",
+                "net_liquidation_value",
+                "total_equity",
+            ),
+            "balance": (
+                "balance",
+                "current_balance",
+                "cash_balance",
+                "cash",
+                "starting_cash",
+            ),
+            "buying_power": (
+                "buying_power",
+                "available_buying_power",
+                "buyingPower",
+                "availableBuyingPower",
+            ),
+            "unrealized_pnl": (
+                "unrealized_pnl",
+                "unrealized_profit",
+                "unrealized_loss",
+                "floating_profit",
+                "unrealised_pnl",
+            ),
+            "realized_pnl": (
+                "realized_pnl",
+                "realized_profit",
+                "total_realized_pnl",
+                "fifo_pnl_realized",
+                "realised_pnl",
+            ),
+        }
+        expanded: list[str] = []
+        for name in names:
+            expanded.extend(aliases.get(name, (name,)))
+
+        # Some providers represent the semantic BUYING_POWER evidence class as
+        # available_funds/availableFunds. Permit that provider alias only when
+        # the evidence is explicitly typed BUYING_POWER.
+        evidence_type = getattr(evidence, "evidence_type", None)
+        evidence_type = getattr(evidence_type, "value", evidence_type)
+        if str(evidence_type or "").strip().upper() == "BUYING_POWER":
+            expanded.extend(("available_funds", "availableFunds"))
+
+        return cls._financial_value(
+            evidence,
+            *tuple(dict.fromkeys(expanded)),
+        )
+
+    @classmethod
+    def _promote_surface_fields(
+        cls,
+        evidence: RawEvidence,
+        metadata: dict[str, Any],
+        fields: tuple[str, ...],
+    ) -> None:
+        """Promote provider fields into the flat canonical metadata surface."""
+        for field_name in fields:
+            if metadata.get(field_name) is not None:
+                continue
+            value = cls._financial_value_with_aliases(
+                evidence,
+                field_name,
+            )
+            if value is not None:
+                metadata[field_name] = value
+
+    @classmethod
+    def _authority_context_from_raw(
+        cls,
+        evidence: RawEvidence,
+        *,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        """
+        Preserve explicit authority declarations carried by the evidence.
+
+        Authority is source-specific institutional metadata. This helper only
+        promotes values that are already present on RawEvidence/custom fields
+        or inside the preserved provider payload. It never infers authority
+        from the evidence type, provider name, broker identity, or the mere
+        presence of an evidence record.
+
+        The resulting structure is intentionally metadata-level because the
+        existing Evidence Registry persistence contract stores canonical and
+        provenance metadata alongside the typed canonical evidence object.
+        """
+        custom_fields = evidence.custom_fields or {}
+        raw_payload = evidence.raw_payload or {}
+
+        authority_candidates: list[Any] = [
+            metadata.get("authority"),
+            metadata.get("authority_context"),
+            metadata.get("authority_basis"),
+            metadata.get("authority_bases"),
+            custom_fields.get("authority"),
+            custom_fields.get("authority_context"),
+            custom_fields.get("authority_basis"),
+            custom_fields.get("authority_bases"),
+            cls._nested_value(raw_payload, "authority"),
+            cls._nested_value(raw_payload, "authority_context"),
+            cls._nested_value(raw_payload, "authority_basis"),
+            cls._nested_value(raw_payload, "authority_bases"),
+        ]
+
+        explicit_records: list[dict[str, Any]] = []
+
+        def add_record(value: Any) -> None:
+            if isinstance(value, Mapping):
+                record = dict(value)
+                if record:
+                    explicit_records.append(record)
+                return
+            if isinstance(value, (list, tuple, set)):
+                for item in value:
+                    if isinstance(item, Mapping):
+                        record = dict(item)
+                        if record:
+                            explicit_records.append(record)
+
+        # Mapping/list authority payloads have priority because they already
+        # represent explicit source-level authority semantics.
+        for candidate in authority_candidates:
+            add_record(candidate)
+
+        # Some providers expose authority fields flat rather than under an
+        # "authority" object. Preserve those fields as one explicit basis only
+        # when at least one authority-specific value is actually present.
+        flat = {
+            "authority_type": cls._first_non_empty(
+                metadata.get("authority_type"),
+                custom_fields.get("authority_type"),
+                cls._nested_value(raw_payload, "authority_type"),
+            ),
+            "source_id": cls._first_non_empty(
+                metadata.get("authority_source_id"),
+                metadata.get("source_id"),
+                custom_fields.get("authority_source_id"),
+                cls._nested_value(raw_payload, "authority_source_id"),
+            ),
+            "source_name": cls._first_non_empty(
+                metadata.get("authority_source_name"),
+                custom_fields.get("authority_source_name"),
+                cls._nested_value(raw_payload, "authority_source_name"),
+            ),
+            "basis": cls._first_non_empty(
+                metadata.get("authority_basis_description"),
+                custom_fields.get("authority_basis_description"),
+                cls._nested_value(raw_payload, "authority_basis_description"),
+            ),
+            "contract_id": cls._first_non_empty(
+                metadata.get("authority_contract_id"),
+                custom_fields.get("authority_contract_id"),
+                cls._nested_value(raw_payload, "authority_contract_id"),
+            ),
+            "jurisdiction": cls._first_non_empty(
+                metadata.get("authority_jurisdiction"),
+                custom_fields.get("authority_jurisdiction"),
+                cls._nested_value(raw_payload, "authority_jurisdiction"),
+            ),
+            "effective_from": cls._first_non_empty(
+                metadata.get("authority_effective_from"),
+                custom_fields.get("authority_effective_from"),
+                cls._nested_value(raw_payload, "authority_effective_from"),
+            ),
+            "effective_to": cls._first_non_empty(
+                metadata.get("authority_effective_to"),
+                custom_fields.get("authority_effective_to"),
+                cls._nested_value(raw_payload, "authority_effective_to"),
+            ),
+            "scope_description": cls._first_non_empty(
+                metadata.get("authority_scope_description"),
+                custom_fields.get("authority_scope_description"),
+                cls._nested_value(raw_payload, "authority_scope_description"),
+            ),
+        }
+
+        if any(cls._first_non_empty(value) is not None for value in flat.values()):
+            explicit_records.append(
+                {
+                    key: value
+                    for key, value in flat.items()
+                    if cls._first_non_empty(value) is not None
+                }
+            )
+
+        # If the provider supplied explicit basis records, normalize only the
+        # supported authority fields while preserving all source facts. No
+        # values are derived from broker/provider identity.
+        normalized_bases: list[dict[str, Any]] = []
+
+        for record in explicit_records:
+            normalized = {
+                "authority_type": cls._first_non_empty(
+                    record.get("authority_type"),
+                    record.get("type"),
+                ),
+                "source_id": cls._first_non_empty(
+                    record.get("source_id"),
+                    record.get("authority_source_id"),
+                    record.get("provider_id"),
+                ),
+                "source_name": cls._first_non_empty(
+                    record.get("source_name"),
+                    record.get("authority_source_name"),
+                ),
+                "basis": cls._first_non_empty(
+                    record.get("basis"),
+                    record.get("description"),
+                    record.get("authority_basis"),
+                ),
+                "contract_id": cls._first_non_empty(
+                    record.get("contract_id"),
+                    record.get("authority_contract_id"),
+                ),
+                "jurisdiction": cls._first_non_empty(
+                    record.get("jurisdiction"),
+                    record.get("authority_jurisdiction"),
+                ),
+                "effective_from": cls._first_non_empty(
+                    record.get("effective_from"),
+                    record.get("authority_effective_from"),
+                ),
+                "effective_to": cls._first_non_empty(
+                    record.get("effective_to"),
+                    record.get("authority_effective_to"),
+                ),
+                "scope_description": cls._first_non_empty(
+                    record.get("scope_description"),
+                    record.get("authority_scope_description"),
+                    record.get("scope"),
+                ),
+                "authority_weight": record.get(
+                    "authority_weight",
+                    1.0,
+                ),
+                "independent": bool(
+                    record.get(
+                        "independent",
+                        record.get("independent_authority", False),
+                    )
+                ),
+                "limitations": record.get(
+                    "limitations",
+                    record.get("authority_limitations", ()),
+                ),
+            }
+
+            normalized = {
+                key: value
+                for key, value in normalized.items()
+                if value is not None
+                and not (
+                    key == "limitations"
+                    and not value
+                )
+            }
+
+            # A source-specific authority record must contain actual authority
+            # semantics. Do not create a basis from a source_id alone unless
+            # the provider explicitly supplied it as an authority declaration.
+            if any(
+                key in normalized
+                for key in (
+                    "authority_type",
+                    "source_id",
+                    "source_name",
+                    "basis",
+                    "contract_id",
+                    "jurisdiction",
+                    "effective_from",
+                    "effective_to",
+                    "scope_description",
+                )
+            ):
+                normalized_bases.append(normalized)
+
+        if not normalized_bases:
+            return {}
+
+        generated_at = datetime.now(timezone.utc).isoformat()
+
+        return {
+            "status": "OBSERVED",
+            "authority_bases": normalized_bases,
+            "basis_count": len(normalized_bases),
+            "generated_at": generated_at,
+        }
+
     def canonicalize_raw(
         self,
         evidence: RawEvidence,
@@ -427,6 +780,115 @@ class EvidenceCanonicalizer:
                 str(provider_reference),
             )
 
+        # Preserve an explicit source-level authority declaration when the
+        # provider transport already carries one. This never infers authority
+        # from evidence type or provider identity.
+        authority_context = self._authority_context_from_raw(
+            evidence,
+            metadata=metadata,
+        )
+        if authority_context:
+            metadata["authority_context"] = authority_context
+
+        # Promote financial values to the canonical metadata surface as well
+        # as the typed FinancialInformation structure. This keeps older Registry
+        # readers and Evidence Explorer aliases compatible.
+        self._promote_surface_fields(
+            evidence,
+            metadata,
+            (
+                "balance",
+                "current_balance",
+                "equity",
+                "current_equity",
+                "account_value",
+                "cash",
+                "cash_balance",
+                "available_cash",
+                "available_funds",
+                "free_margin",
+                "available_margin",
+                "used_margin",
+                "margin",
+                "initial_margin",
+                "intraday_margin",
+                "maintenance_margin",
+                "position_margin",
+                "excess_initial_margin",
+                "excess_maintenance_margin",
+                "margin_level",
+                "buying_power",
+                "collateral",
+                "available_equity",
+                "realized_pnl",
+                "realized_profit",
+                "unrealized_pnl",
+                "unrealized_profit",
+                "floating_profit",
+                "profit",
+                "commission",
+                "fees",
+                "fee_amount",
+                "trade_fee",
+                "trade_fee_currency",
+                "balance_delta",
+                "closed_trade_profit_loss",
+                "transaction_id",
+                "swap",
+                "currency",
+                "account_currency",
+            ),
+        )
+
+        # Provider-reporting execution/order surfaces can carry semantics that
+        # are not part of the compact typed dataclasses. Preserve them in the
+        # canonical metadata surface so the Evidence Explorer can render the
+        # provider-native values without introducing provider-specific schema.
+        self._promote_surface_fields(
+            evidence,
+            metadata,
+            (
+                "execution_price",
+                "average_fill_price",
+                "remaining_quantity",
+                "limit_price",
+                "stop_price",
+                "market_position",
+                "entry_exit_classification",
+                "position_quantity_signed",
+                "side",
+                "fee_amount",
+                "trade_fee",
+                "trade_fee_currency",
+                "balance_delta",
+                "closed_trade_profit_loss",
+                "transaction_id",
+                "activity_kind",
+            ),
+        )
+
+        if evidence.evidence_type == EvidenceType.POSITION:
+            self._promote_surface_fields(
+                evidence,
+                metadata,
+                (
+                    "position_status",
+                    "opened_at",
+                    "modified_at",
+                    "closed_at",
+                    "average_price",
+                    "open_price",
+                    "current_price",
+                    "market_value",
+                    "exposure",
+                    "quantity",
+                    "position_quantity_signed",
+                    "direction",
+                    "side",
+                    "currency",
+                ),
+            )
+
         # Preserve normalized provider metadata as explicit canonical fields.
         raw_provider = getattr(evidence.metadata, "provider", None)
         raw_account = getattr(evidence.metadata, "account", None)
@@ -449,6 +911,27 @@ class EvidenceCanonicalizer:
                 metadata["broker_server"] = broker_server
 
         account_currency = self._account_currency_from_raw(evidence)
+
+        # Financial/position providers may carry currency outside the account
+        # metadata envelope. Preserve the strongest value available without
+        # inventing a reporting currency.
+        evidence_currency = self._first_non_empty(
+            getattr(evidence.trading, "currency", None),
+            metadata.get("currency"),
+            metadata.get("account_currency"),
+            self._nested_value(
+                evidence.raw_payload,
+                "currency",
+            ),
+            self._nested_value(
+                evidence.raw_payload,
+                "financial",
+                "currency",
+            ),
+        )
+        if account_currency is None:
+            account_currency = evidence_currency
+
         if account_currency is not None:
             metadata.setdefault("account_currency", account_currency)
             metadata.setdefault("currency", account_currency)
@@ -457,12 +940,14 @@ class EvidenceCanonicalizer:
         # Never allow it to become an environment value such as "active".
         environment = self._first_non_empty(
             metadata.get("environment"),
-            getattr(raw_account, "environment", None),
-            getattr(raw_account, "broker_account_type", None),
             metadata.get("account_environment"),
+            getattr(raw_account, "environment", None),
         )
         if environment is not None:
-            metadata.setdefault("environment", str(environment))
+            normalized_environment = str(environment).strip().lower()
+            metadata.setdefault("environment", normalized_environment)
+            metadata.setdefault("account_environment", normalized_environment)
+            metadata.setdefault("account_state", normalized_environment)
 
         # Preserve provider/native relationship identifiers that are not part
         # of the compact typed canonical execution contract.
@@ -550,23 +1035,72 @@ class EvidenceCanonicalizer:
         # compact canonical structures. This prevents fields such as duration,
         # trade status, gross/net P&L, slippage and strategy data from being
         # silently discarded by canonicalization.
+        # Preserve provider/native identifier aliases explicitly so the Explorer
+        # can distinguish the canonical trade key from the provider trade key.
+        for identifier_field in (
+            "trade_id",
+            "broker_trade_id",
+            "provider_trade_id",
+            "order_id",
+            "execution_id",
+            "deal_id",
+            "position_id",
+        ):
+            if metadata.get(identifier_field) is None:
+                value = evidence.custom_fields.get(identifier_field)
+                if value is None:
+                    value = getattr(evidence.provider_ids, identifier_field, None)
+                if value is not None:
+                    metadata[identifier_field] = value
+
         if evidence.evidence_type == EvidenceType.TRADE:
             trade_surface_fields = (
                 "trade_status",
                 "parent_trade_id",
+                "trade_id",
+                "broker_trade_id",
+                "provider_trade_id",
+                "trade_reference",
+                "trade_price",
+                "trade_money",
+                "quantity",
+                "volume",
+                "proceeds",
+                "net_cash",
                 "realized_pnl",
+                "fifo_pnl_realized",
                 "unrealized_pnl",
+                "mtm_pnl",
                 "gross_pnl",
                 "net_pnl",
                 "net_profit",
                 "commission",
+                "commission_currency",
+                "taxes",
                 "swap",
                 "fees",
                 "slippage",
+                "cost",
+                "close_price",
+                "open_close_indicator",
+                "order_type",
+                "order_id",
+                "execution_id",
+                "conid",
+                "security_id",
+                "security_id_type",
+                "isin",
+                "figi",
+                "exchange",
+                "listing_exchange",
+                "asset_class",
+                "market",
+                "exchange_order_id",
+                "transaction_type",
+                "report_date",
+                "order_time",
                 "strategy_id",
                 "strategy_name",
-                "broker_trade_id",
-                "trade_reference",
                 "contract_size",
                 "point_size",
             )
@@ -578,6 +1112,109 @@ class EvidenceCanonicalizer:
                     value = evidence.custom_fields.get(field_name)
                 if value is not None:
                     metadata[field_name] = value
+
+        if evidence.evidence_type == EvidenceType.ACCOUNT:
+            account_surface_fields = (
+                "account_name",
+                "broker_account_name",
+                "account_type",
+                "account_type_code",
+                "account_id",
+                "account_number",
+                "provider_account_id",
+                "provider_account_key",
+                "currency",
+                "account_currency",
+                "leverage",
+                "max_leverage",
+                "trading_enabled",
+                "read_only",
+                "access_rights",
+                "date_opened",
+                "date_funded",
+            )
+            account_object = getattr(evidence.metadata, "account", None)
+            for field_name in account_surface_fields:
+                if metadata.get(field_name) is not None:
+                    continue
+                value = evidence.custom_fields.get(field_name)
+                if value is None and field_name == "account_name" and account_object is not None:
+                    value = getattr(account_object, "broker_account_name", None)
+                if value is not None:
+                    metadata[field_name] = value
+            # Keep the Explorer-friendly canonical spelling alongside the
+            # broker-neutral RawMetadata field used by the registry identity.
+            if metadata.get("broker_account_name") is not None:
+                metadata.setdefault("account_name", metadata["broker_account_name"])
+
+        if evidence.evidence_type == EvidenceType.EQUITY:
+            equity_surface_fields = (
+                "equity",
+                "balance",
+                "cash",
+                "unrealized_pnl",
+                "unrealized_profit",
+                "unrealized_loss",
+                "realized_pnl",
+                "total_realized_pnl",
+                "net_liquidation_value",
+                "equity_with_loan_value",
+                "total_equity",
+                "net_cash",
+                "available_funds",
+                "available_equity",
+                "performance_timestamp",
+            )
+            for field_name in equity_surface_fields:
+                if metadata.get(field_name) is not None:
+                    continue
+                value = evidence.custom_fields.get(field_name)
+                if value is not None:
+                    metadata[field_name] = value
+
+        if evidence.evidence_type == EvidenceType.INSTRUMENT:
+            instrument_surface_fields = (
+                "symbol",
+                "description",
+                "asset_class",
+                "exchange",
+                "listing_exchange",
+                "market",
+                "conid",
+                "security_id",
+                "security_id_type",
+                "isin",
+                "figi",
+                "currency",
+            )
+            for field_name in instrument_surface_fields:
+                if metadata.get(field_name) is not None:
+                    continue
+                value = evidence.custom_fields.get(field_name)
+                if value is not None:
+                    metadata[field_name] = value
+
+        if evidence.evidence_type == EvidenceType.POSITION:
+            for field_name in (
+                "currency",
+                "fifo_pnl_unrealized",
+                "mark_price",
+                "position_value",
+                "cost_basis_price",
+                "position",
+                "symbol",
+                "description",
+                "asset_class",
+                "security_id",
+                "security_id_type",
+                "open_price",
+                "side",
+                "open_datetime",
+            ):
+                if metadata.get(field_name) is None:
+                    value = evidence.custom_fields.get(field_name)
+                    if value is not None:
+                        metadata[field_name] = value
 
         if evidence.evidence_type == EvidenceType.MARKET_DATA:
             market_surface_fields = (
@@ -630,6 +1267,10 @@ class EvidenceCanonicalizer:
         if evidence.evidence_type == EvidenceType.POSITION:
             position_surface_fields = (
                 "position_id",
+                "security_id",
+                "security_id_type",
+                "conid",
+                "symbol",
                 "direction",
                 "average_price",
                 "open_price",
@@ -639,6 +1280,7 @@ class EvidenceCanonicalizer:
                 "realized_pnl",
                 "margin_used",
                 "leverage",
+                "position_observation_source",
             )
             for field_name in position_surface_fields:
                 if metadata.get(field_name) is not None:
@@ -670,6 +1312,7 @@ class EvidenceCanonicalizer:
             EvidenceType.TRADE: (
                 canonical_timing.opened_at
                 or canonical_timing.closed_at
+                or canonical_timing.executed_at
                 or canonical_timing.observed_at
             ),
             EvidenceType.POSITION: (
@@ -734,10 +1377,14 @@ class EvidenceCanonicalizer:
                     metadata.get("broker_server"),
                 ),
                 broker_account_id=evidence.broker_account_id,
-                broker_account_name=getattr(
-                    evidence.metadata.account,
-                    "broker_account_name",
-                    None,
+                broker_account_name=self._first_non_empty(
+                    getattr(
+                        evidence.metadata.account,
+                        "broker_account_name",
+                        None,
+                    ),
+                    metadata.get("broker_account_name"),
+                    metadata.get("account_name"),
                 ),
                 account_state=evidence.account_state,
                 account_currency=account_currency,
@@ -771,51 +1418,101 @@ class EvidenceCanonicalizer:
             ),
             timing=canonical_timing,
             financial=FinancialInformation(
-                profit=evidence.trading.profit,
-                commission=evidence.trading.commission,
-                swap=evidence.trading.swap,
-                fees=evidence.trading.fees,
-                balance=evidence.trading.balance,
-                equity=evidence.trading.equity,
-                unrealized_pnl=self._first_non_empty(
-                    self._nested_value(
-                        evidence.trading,
-                        "unrealized_pnl",
-                    ),
-                    evidence.custom_fields.get(
-                        "unrealized_pnl"
-                    ),
+                profit=self._financial_value(
+                    evidence,
+                    "profit",
+                    "net_profit",
                 ),
-                realized_pnl=self._first_non_empty(
-                    self._nested_value(
-                        evidence.trading,
-                        "realized_pnl",
-                    ),
-                    evidence.custom_fields.get(
-                        "realized_pnl"
-                    ),
+                commission=self._financial_value(
+                    evidence,
+                    "commission",
                 ),
-                used_margin=self._first_non_empty(
-                    self._nested_value(
-                        evidence.trading,
-                        "margin",
-                    ),
-                    evidence.custom_fields.get(
-                        "margin_used"
-                    ),
+                swap=self._financial_value(
+                    evidence,
+                    "swap",
                 ),
-                free_margin=self._first_non_empty(
-                    self._nested_value(
-                        evidence.trading,
-                        "free_margin",
-                    ),
-                    evidence.custom_fields.get(
-                        "free_margin"
-                    ),
+                fees=self._financial_value(
+                    evidence,
+                    "fees",
                 ),
-                buying_power=evidence.trading.buying_power,
-                collateral=evidence.trading.collateral,
-                margin_level=evidence.trading.margin_level,
+                balance=self._financial_value(
+                    evidence,
+                    "balance",
+                    "current_balance",
+                    "cash_balance",
+                    "cash",
+                ),
+                equity=self._financial_value(
+                    evidence,
+                    "equity",
+                    "current_equity",
+                    "account_value",
+                    "net_liquidation",
+                    "net_liquidation_value",
+                    "total_equity",
+                ),
+                unrealized_pnl=self._financial_value(
+                    evidence,
+                    "unrealized_pnl",
+                    "unrealized_profit",
+                    "floating_profit",
+                    "unrealised_pnl",
+                ),
+                realized_pnl=self._financial_value(
+                    evidence,
+                    "realized_pnl",
+                    "realized_profit",
+                    "realised_pnl",
+                ),
+                used_margin=self._financial_value(
+                    evidence,
+                    "used_margin",
+                    "margin_used",
+                    "margin",
+                ),
+                free_margin=self._financial_value(
+                    evidence,
+                    "free_margin",
+                    "available_funds",
+                    "available_margin",
+                ),
+                initial_margin=self._financial_value(
+                    evidence,
+                    "initial_margin",
+                ),
+                intraday_margin=self._financial_value(
+                    evidence,
+                    "intraday_margin",
+                ),
+                maintenance_margin=self._financial_value(
+                    evidence,
+                    "maintenance_margin",
+                ),
+                position_margin=self._financial_value(
+                    evidence,
+                    "position_margin",
+                ),
+                excess_initial_margin=self._financial_value(
+                    evidence,
+                    "excess_initial_margin",
+                ),
+                excess_maintenance_margin=self._financial_value(
+                    evidence,
+                    "excess_maintenance_margin",
+                ),
+                buying_power=self._financial_value_with_aliases(
+                    evidence,
+                    "buying_power",
+                ),
+                collateral=self._financial_value(
+                    evidence,
+                    "collateral",
+                    "excess_liquidity",
+                ),
+                margin_level=self._financial_value(
+                    evidence,
+                    "margin_level",
+                ),
             ),
             provenance=provenance,
             metadata=metadata,
@@ -872,6 +1569,10 @@ class EvidenceCanonicalizer:
                 or metadata.get("position_id")
                 or metadata.get("broker_position_id")
             ),
+            "security_id": (
+                metadata.get("security_id")
+                or metadata.get("provider_security_id")
+            ),
             "execution_id": (
                 execution.execution_id
                 or metadata.get("execution_id")
@@ -886,6 +1587,9 @@ class EvidenceCanonicalizer:
 
         timing = evidence.timing
 
+        # Binance TRADE records represent provider fill/execution events.
+        # Accept executed_at as the semantic TRADE timestamp without inventing
+        # opened_at/closed_at lifecycle timestamps.
         semantic_timestamp = {
             "ORDER": timing.created_at or timing.observed_at,
             "EXECUTION": timing.executed_at or timing.observed_at,
@@ -893,6 +1597,7 @@ class EvidenceCanonicalizer:
             "TRADE": (
                 timing.opened_at
                 or timing.closed_at
+                or timing.executed_at
                 or timing.observed_at
             ),
             "POSITION": (
@@ -937,6 +1642,7 @@ class EvidenceCanonicalizer:
             "POSITION": (
                 identifiers["position_id"]
                 or identifiers["trade_id"]
+                or identifiers["security_id"]
             ),
         }.get(evidence_type, True)
 
