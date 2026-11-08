@@ -40,6 +40,7 @@ Important semantic rule:
 The score is an evidence-completeness score, not a truth/veracity score.
 """
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -48,6 +49,9 @@ from typing import Any, Mapping
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
     RawEvidence,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -1231,42 +1235,14 @@ class ProvenanceBuilder:
         completeness = self.assess_completeness(evidence)
         source_engine = self._resolve_source_engine(evidence)
 
-        print(
-            "RESOLVED_SOURCE_ENGINE:",
-            {
+        logger.debug(
+            "Resolved source engine for provenance",
+            extra={
                 "evidence_type": self._evidence_type_key(evidence),
                 "source_engine": source_engine,
+                "canonical_evidence_id": canonical_evidence_id,
             },
         )
-
-        print("\n" + "=" * 100)
-        print("V2 PROVENANCE BUILDER DEBUG")
-
-        print(
-            {
-                "evidence_type": self._evidence_type_key(evidence),
-                "canonical_evidence_id": canonical_evidence_id,
-                "provider_name": evidence.provider_name,
-                "provider_platform": evidence.provider_platform,
-                "metadata_provider_platform": (
-                    evidence.metadata.provider.provider_platform
-                    if evidence.metadata
-                    else None
-                ),
-                "custom_source_engine": (
-                    evidence.custom_fields.get("source_engine")
-                    if isinstance(evidence.custom_fields, dict)
-                    else None
-                ),
-                "raw_source_engine": (
-                    evidence.raw_payload.get("source_engine")
-                    if isinstance(evidence.raw_payload, dict)
-                    else None
-                ),
-            }
-        )
-
-        print("=" * 100)
 
         provenance = self.build(
             canonical_evidence_id=canonical_evidence_id,
@@ -1297,23 +1273,6 @@ class ProvenanceBuilder:
                 "completeness_version": "1.0",
             },
             completeness=completeness,
-        )
-
-        print(
-            "PROVENANCE_RESULT:",
-            {
-                "evidence_type": self._evidence_type_key(evidence),
-                "source_engine": getattr(
-                    provenance,
-                    "source_engine",
-                    None,
-                ),
-                "metadata_source_engine": (
-                    provenance.metadata.get("source_engine")
-                    if isinstance(provenance.metadata, dict)
-                    else None
-                ),
-            },
         )
 
         return provenance

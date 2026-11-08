@@ -1,15 +1,19 @@
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Mapping
 
-from app.services.evidence_contract_v2.registry import CLAIM_ANALYTICAL_CONTRACTS, ENGINE_SOURCE_EVIDENCE_TYPES, EVIDENCE_EXPLORER_TYPES, EVIDENCE_TYPE_SPECS
+from app.services.evidence_contract_v2.registry import CLAIM_ANALYTICAL_CONTRACTS, ENGINE_SOURCE_EVIDENCE_TYPES, EVIDENCE_EXPLORER_TYPES, EVIDENCE_TYPE_SPECS, institutional_supporting_record_types
 from .evidence_taxonomy import (
     EVIDENCE_TYPE_SEMANTIC_MAP,
+    INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP,
     semantic_types_for_evidence_type,
 )
+from .source_metric_intelligence import SOURCE_METRIC_CLAIM_APPLICABILITY
+from .requirement_metric_alternative_policy import resolve_requirement_metric_keys
+from .claim_type_questions import CANONICAL_QUESTIONS_BY_CLAIM_TYPE
 
-CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-4"
+CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-7"
 
 class TrustLayer(str, Enum):
     LAYER_I_FOUNDATIONAL = "LAYER_I_FOUNDATIONAL"
@@ -91,7 +95,7 @@ class MaterialityLevel(str, Enum):
     CRITICAL = "CRITICAL"
 
 class AuthorityRequirement(str, Enum):
-    REQUIRED="REQUIRED"; PREFERRED="PREFERRED"; NOT_REQUIRED="NOT_REQUIRED"
+    REQUIRED="REQUIRED"; CONDITIONAL="CONDITIONAL"; PREFERRED="PREFERRED"; NOT_REQUIRED="NOT_REQUIRED"
 
 @dataclass(frozen=True, slots=True)
 class PillarDefinition:
@@ -142,6 +146,8 @@ class ScopeBoundaryType(str, Enum):
     JURISDICTION = "JURISDICTION"
     PERIOD = "PERIOD"
     SOURCE = "SOURCE"
+    SOURCE_ENVIRONMENT = "SOURCE_ENVIRONMENT"
+    INSTITUTIONAL_SOURCE_CONNECTION = "INSTITUTIONAL_SOURCE_CONNECTION"
     AGGREGATION = "AGGREGATION"
 
 
@@ -157,6 +163,21 @@ class AuthorityStatus(str, Enum):
     PARTIAL = "PARTIAL"
     UNESTABLISHED = "UNESTABLISHED"
     CONFLICTED = "CONFLICTED"
+
+
+class AuthorityApplicability(str, Enum):
+    """Whether authority is a lifecycle requirement for this claim assertion.
+
+    CONDITIONAL is the default for claim-type templates: the template may name
+    relevant authority concepts, but those concepts do not become a gate until
+    the claim's explicit requirement profile activates authority. REQUIRED is
+    reserved for an explicit claim-level or requirement-profile obligation.
+    """
+
+    REQUIRED = "REQUIRED"
+    CONDITIONAL = "CONDITIONAL"
+    NOT_REQUIRED = "NOT_REQUIRED"
+    UNRESOLVED = "UNRESOLVED"
 
 
 class ScopeResolutionStatus(str, Enum):
@@ -215,7 +236,10 @@ class ClaimScope:
         return bool(
             self.source_ids
             or any(
-                item.boundary_type is ScopeBoundaryType.SOURCE
+                item.boundary_type in {
+                    ScopeBoundaryType.SOURCE,
+                    ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+                }
                 for item in self.boundaries
             )
         )
@@ -233,6 +257,66 @@ class EvidenceRequirement:
     freshness_required: bool=False; reconciliation_required: bool=False
     conditional_required: bool=False
     notes: str|None=None
+    # Institutional-source eligibility is separate from engine ownership.
+    # These constraints only select potentially eligible registered evidence;
+    # they do not alter claim sufficiency or TVS verification.
+    source_adapter_families: tuple[str, ...] = ()
+    source_metric_keys: tuple[str, ...] = ()
+    # Governs cross-class substitution through exact approved target bindings or catalog policy.
+    # The metadata records additive canonical-hash defaults so pre-existing JSON payloads
+    # that predate these fields retain their original hash shape after reconstruction.
+    source_metric_alternatives_mode: str = field(
+        default="GOVERNED_MAPPING",
+        metadata={"hash_compatibility_default": "GOVERNED_MAPPING"},
+    )
+    # Separate semantic mapping eligibility from lifecycle obligation enforcement.
+    lifecycle_enforcement: str = field(
+        default="AUTO",
+        metadata={"hash_compatibility_default": "AUTO"},
+    )
+    # Internal, non-persisted provenance used only to preserve which additive fields
+    # were present in the original canonical JSON payload. None means a new claim.
+    _persisted_hash_fields: frozenset[str] | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+        metadata={"canonical_hash": False, "canonical_persistence": False},
+    )
+    # For accepted legacy enum aliases, retain (persisted_value, normalized_value)
+    # pairs so hash verification and JSON round-trips preserve the exact historical
+    # token while business logic sees the current canonical enum. The override is
+    # applied only while the field still has the normalized value; an intentional
+    # later edit automatically disables it. This metadata is never itself hashed
+    # or persisted.
+    _persisted_hash_values: tuple[tuple[str, Any, Any], ...] | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+        metadata={"canonical_hash": False, "canonical_persistence": False},
+    )
+
+    @property
+    def is_lifecycle_required(self) -> bool:
+        return is_lifecycle_required_requirement(self)
+
+
+def is_lifecycle_required_requirement(requirement: Any) -> bool:
+    """Return whether a requirement is an explicit lifecycle obligation."""
+    level = str(getattr(getattr(requirement, "level", None), "value", getattr(requirement, "level", "")) or "").strip().upper()
+    if level != "REQUIRED":
+        return False
+    raw_mode = getattr(requirement, "lifecycle_enforcement", None)
+    if raw_mode is None:
+        return True
+    mode = str(raw_mode or "AUTO").strip().upper()
+    origin = str(getattr(getattr(requirement, "origin", None), "value", getattr(requirement, "origin", "")) or "").strip().upper()
+    if mode == "REQUIRED":
+        return True
+    if mode in {"ELIGIBILITY_ONLY", "NON_BLOCKING", "NOT_REQUIRED", "DISABLED"}:
+        return False
+    if mode == "AUTO":
+        return origin != "ACQUISITION"
+    return False
 
 @dataclass(frozen=True, slots=True)
 class EvidenceRequirementProfile:
@@ -242,12 +326,19 @@ class EvidenceRequirementProfile:
     verification_depth: VerificationDepth = VerificationDepth.STANDARD
     methodology_version: str = CANONICAL_EVIDENCE_CONTRACT_VERSION
     revalidation_required: bool = False
+    # Claim-level authority policy is deliberately separate from each
+    # EvidenceRequirement.authority flag, which describes source/evidence-level
+    # authority expectations rather than whether the entire claim needs an
+    # authority basis to transition lifecycle. None means inherit the claim's
+    # explicit AuthorityModel applicability/template default.
+    authority_applicability: "AuthorityApplicability | None" = None
+    authority_requirement_reason: str | None = None
 
     @property
     def required_requirements(self) -> tuple[EvidenceRequirement, ...]:
         return tuple(
             item for item in self.requirements
-            if item.level is EvidenceRequirementLevel.REQUIRED
+            if item.is_lifecycle_required
             and not item.conditional_required
         )
 
@@ -257,6 +348,7 @@ class EvidenceRequirementProfile:
             item for item in self.requirements
             if item.level is EvidenceRequirementLevel.REQUIRED
             and item.conditional_required
+            and item.is_lifecycle_required
         )
 
     @property
@@ -331,6 +423,254 @@ class EvidenceRequirementProfile:
         )
 
 
+
+def coerce_evidence_requirement(value: Any, *, index: int | None = None) -> EvidenceRequirement:
+    """Reconstruct one persisted evidence requirement at a domain boundary.
+
+    UCS JSON hydration is intentionally backward compatible and may retain a
+    nested requirement as a Mapping when an older enum token cannot be decoded
+    by the generic dataclass hydrator. Lifecycle policy must not operate on that
+    raw Mapping: requirement fields are semantically typed and are used by
+    identity comparisons throughout the evidence contract.
+
+    This adapter accepts the canonical persisted field names, normalizes
+    case/spacing for enum tokens, preserves additive-field presence for
+    historical canonical-hash compatibility, and fails with a field-specific
+    message when a required semantic value is not recognized.
+    """
+    if isinstance(value, EvidenceRequirement):
+        return value
+    if not isinstance(value, Mapping):
+        location = f" at index {index}" if index is not None else ""
+        raise TypeError(
+            f"Evidence requirement{location} must be an EvidenceRequirement "
+            f"or persisted mapping; received {type(value).__name__}."
+        )
+
+    raw_type = value.get("evidence_type")
+    evidence_type = str(getattr(raw_type, "value", raw_type) or "").strip()
+    location = (
+        f" at index {index} ({evidence_type or 'unknown evidence type'})"
+        if index is not None
+        else f" ({evidence_type or 'unknown evidence type'})"
+    )
+    if not evidence_type:
+        raise ValueError(f"Persisted evidence requirement{location} has no evidence_type.")
+
+    aliases: dict[type[Enum], dict[str, str]] = {
+        # Historical canonical-matrix defect: bank_statement was authored with
+        # EvidenceRole.CORROBORATING in the level field. The only safe level
+        # equivalent is SUPPORTING; preserve its corroborating role separately.
+        EvidenceRequirementLevel: {
+            "CORROBORATING": "SUPPORTING",
+        },
+        EvidenceRole: {
+            "CORROBORATION": "CORROBORATING",
+            "CORROBORATIVE": "CORROBORATING",
+        },
+        EvidenceOrigin: {
+            "REGISTRY": "REGISTRY_DERIVED",
+            "DERIVED": "SUBSYSTEM_DERIVED",
+            "SYSTEM_DERIVED": "SUBSYSTEM_DERIVED",
+            "SUBSYSTEM": "SUBSYSTEM_DERIVED",
+        },
+        AuthorityRequirement: {
+            "NONE": "NOT_REQUIRED",
+            "NOT_APPLICABLE": "NOT_REQUIRED",
+        },
+    }
+
+    persisted_hash_values: dict[str, tuple[Any, Any]] = {}
+
+    def enum_field(
+        field_name: str,
+        enum_type: type[Enum],
+        *,
+        default: Enum | None = None,
+    ) -> Enum:
+        raw = value.get(field_name, default)
+        raw = getattr(raw, "value", raw)
+        raw_persisted = raw
+        token = str(raw or "").strip().upper().replace("-", "_").replace(" ", "_")
+        if not token:
+            if default is not None:
+                return default
+            raise ValueError(
+                f"Persisted evidence requirement{location} is missing required "
+                f"field '{field_name}'."
+            )
+        canonical_token = aliases.get(enum_type, {}).get(token, token)
+        if canonical_token != raw_persisted:
+            # Keep the source token for integrity hashing / canonical JSON. A
+            # legacy alias may be normalized for current logic, but silently
+            # replacing it here would change the historical claim hash.
+            persisted_hash_values[field_name] = (raw_persisted, canonical_token)
+        token = canonical_token
+        try:
+            return enum_type(token)
+        except (TypeError, ValueError) as exc:
+            allowed = ", ".join(str(item.value) for item in enum_type)
+            raise ValueError(
+                f"Persisted evidence requirement{location} has unsupported "
+                f"{field_name}={raw!r}; expected one of: {allowed}."
+            ) from exc
+
+    def sequence_field(field_name: str) -> tuple[str, ...]:
+        raw = value.get(field_name, ())
+        if raw is None:
+            return ()
+        if isinstance(raw, str):
+            items = (raw,)
+        elif isinstance(raw, (tuple, list, set, frozenset)):
+            items = tuple(raw)
+        else:
+            raise ValueError(
+                f"Persisted evidence requirement{location} has invalid "
+                f"{field_name}; expected a string or sequence."
+            )
+        return tuple(
+            str(getattr(item, "value", item)).strip()
+            for item in items
+            if str(getattr(item, "value", item)).strip()
+        )
+
+    def boolean_field(field_name: str, default: bool) -> bool:
+        raw = value.get(field_name, default)
+        if isinstance(raw, bool):
+            return raw
+        if raw in (0, 1):
+            return bool(raw)
+        token = str(raw or "").strip().upper()
+        if token in {"TRUE", "YES", "Y", "1"}:
+            return True
+        if token in {"FALSE", "NO", "N", "0", ""}:
+            return False if raw is not None else default
+        raise ValueError(
+            f"Persisted evidence requirement{location} has invalid "
+            f"{field_name}={raw!r}; expected a boolean."
+        )
+
+    try:
+        min_sources = int(value.get("min_independent_sources", 0) or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Persisted evidence requirement{location} has invalid "
+            "min_independent_sources."
+        ) from exc
+    if min_sources < 0:
+        raise ValueError(
+            f"Persisted evidence requirement{location} has negative "
+            "min_independent_sources."
+        )
+
+    authority = enum_field(
+        "authority",
+        AuthorityRequirement,
+        default=AuthorityRequirement.NOT_REQUIRED,
+    )
+
+    notes = value.get("notes")
+    if notes is not None and not isinstance(notes, str):
+        notes = str(notes)
+
+    return EvidenceRequirement(
+        evidence_type=evidence_type,
+        level=enum_field("level", EvidenceRequirementLevel),
+        role=enum_field("role", EvidenceRole),
+        origin=enum_field("origin", EvidenceOrigin),
+        source_engines=sequence_field("source_engines"),
+        authority=authority,
+        min_independent_sources=min_sources,
+        coverage_required=boolean_field("coverage_required", True),
+        freshness_required=boolean_field("freshness_required", False),
+        reconciliation_required=boolean_field("reconciliation_required", False),
+        conditional_required=boolean_field("conditional_required", False),
+        notes=notes,
+        source_adapter_families=sequence_field("source_adapter_families"),
+        source_metric_keys=sequence_field("source_metric_keys"),
+        source_metric_alternatives_mode=str(
+            value.get("source_metric_alternatives_mode", "GOVERNED_MAPPING")
+            or "GOVERNED_MAPPING"
+        ),
+        lifecycle_enforcement=str(
+            value.get("lifecycle_enforcement", "AUTO") or "AUTO"
+        ),
+        _persisted_hash_fields=frozenset(str(key) for key in value.keys()),
+        _persisted_hash_values=tuple(
+            (field_name, original, normalized)
+            for field_name, (original, normalized) in sorted(persisted_hash_values.items())
+        ) or None,
+    )
+
+
+def normalize_lifecycle_requirement_profile(
+    profile: EvidenceRequirementProfile | None,
+) -> EvidenceRequirementProfile | None:
+    """Normalize legacy/default evidence classes into non-blocking mapping targets.
+
+    The canonical claim-type matrix is an acquisition vocabulary and semantic
+    mapping surface; it is not a universal checklist of native provider record
+    names. Only requirements explicitly marked ``lifecycle_enforcement=REQUIRED``
+    may turn a missing evidence class into a lifecycle blocker. Legacy profiles
+    with no enforcement marker are normalized deterministically: REQUIRED
+    ACQUISITION rows remain semantic mapping targets with ELIGIBILITY_ONLY
+    enforcement, while REQUIRED derived and cross-pillar obligations remain required.
+    """
+    if profile is None:
+        return None
+    normalized: list[EvidenceRequirement] = []
+    iec_family = "INSTITUTIONAL_SOURCE_ADAPTER"
+    for index, raw_requirement in enumerate(tuple(getattr(profile, "requirements", ()) or ())):
+        # Persisted JSON may retain a nested requirement mapping when the
+        # generic hydrator encounters a legacy enum token. Reconstruct it here
+        # before applying lifecycle policy; never call dataclasses.replace on
+        # an untyped mapping.
+        requirement = coerce_evidence_requirement(raw_requirement, index=index)
+        level_token = str(getattr(getattr(requirement, "level", None), "value", getattr(requirement, "level", "")) or "").strip().upper()
+        origin_token = str(getattr(getattr(requirement, "origin", None), "value", getattr(requirement, "origin", "")) or "").strip().upper()
+        mode = str(getattr(requirement, "lifecycle_enforcement", "AUTO") or "AUTO").strip().upper()
+        new_level = getattr(requirement, "level", None)
+
+        if mode in {"", "AUTO"}:
+            if level_token == "REQUIRED" and origin_token == "ACQUISITION":
+                mode = "ELIGIBILITY_ONLY"
+            elif level_token == "REQUIRED":
+                mode = "REQUIRED"
+            else:
+                mode = "NON_BLOCKING"
+        elif mode in {"ELIGIBILITY_ONLY", "NON_BLOCKING", "NOT_REQUIRED", "DISABLED"} and level_token == "REQUIRED":
+            # Keep canonical semantic level for mapping and display; lifecycle
+            # enforcement is independently controlled by this policy marker.
+            pass
+
+        changes: dict[str, Any] = {}
+        if new_level is not getattr(requirement, "level", None):
+            changes["level"] = new_level
+        if mode != str(getattr(requirement, "lifecycle_enforcement", "AUTO") or "AUTO").strip().upper():
+            changes["lifecycle_enforcement"] = mode
+        # IEC mappings are governed acquisition paths for every claim type. They
+        # may qualify as eligible evidence without promoting their native class to
+        # a lifecycle requirement. Trust Intelligence still consumes cross-pillar
+        # claim states rather than provider records in its own dedicated profile.
+        if origin_token == "ACQUISITION":
+            families = tuple(getattr(requirement, "source_adapter_families", ()) or ())
+            if iec_family not in {str(value).strip().upper() for value in families}:
+                changes["source_adapter_families"] = tuple(dict.fromkeys((*families, iec_family)))
+        if changes:
+            normalized.append(replace(requirement, **changes))
+        else:
+            normalized.append(requirement)
+
+    # Re-version the normalized profile so persisted snapshots cannot look current
+    # after the policy meaning of REQUIRED has changed.
+    return replace(
+        profile,
+        requirements=tuple(normalized),
+        methodology_version=CANONICAL_EVIDENCE_CONTRACT_VERSION,
+    )
+
+
+
 @dataclass(frozen=True, slots=True)
 class EvidenceCapability:
     """
@@ -370,6 +710,10 @@ class AuthorityBasis:
     authority_weight: float = 1.0
     independent: bool = False
     limitations: tuple[str, ...] = ()
+    # Preserve provider/source terminology after the canonical type is resolved.
+    native_authority_type: str | None = None
+    authority_instrument: str | None = None
+    native_authority_instrument: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,6 +732,9 @@ class AuthorityModel:
     status: AuthorityStatus = AuthorityStatus.NOT_REQUIRED
     limitations: tuple[str, ...] = ()
     authority_notes: str | None = None
+    # None denotes a legacy serialized model that predates applicability.
+    # The canonical context builder normalizes it against the current profile.
+    applicability: AuthorityApplicability | None = None
 
     @property
     def has_authority_basis(self) -> bool:
@@ -585,6 +932,9 @@ class EvidenceStateSummary:
     evidence_count: int = 0
     evidence_type_count: int = 0
     evidence_type_counts: Mapping[str, int] = field(default_factory=dict)
+    # Count of unique canonical Registry objects that passed claim eligibility,
+    # grouped by canonical semantic evidence class.
+    eligible_evidence_type_counts: Mapping[str, int] = field(default_factory=dict)
     coverage_ratio: float | None = None
     # Eligible object coverage is eligible / registered, never a proxy for
     # required-evidence coverage. Kept under the legacy name for compatibility.
@@ -613,6 +963,11 @@ class EvidenceStateSummary:
     unmapped_count: int | None = None
     non_eligible_or_unmapped_count: int | None = None
     required_requirement_count: int = 0
+    # Requirements with at least one governed Registry representation, whether
+    # or not that representation passed claim-scope eligibility.
+    mapped_required_requirement_count: int = 0
+    requirement_mapping_coverage_ratio: float | None = None
+    # Requirements supported by at least one eligible claim-scoped object.
     matched_required_requirement_count: int = 0
     missing_required_requirement_count: int = 0
     requirement_status: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
@@ -624,6 +979,10 @@ class EvidenceStateSummary:
     conflicts: tuple[str, ...] = ()
     capabilities: tuple[Mapping[str, Any], ...] = ()
     registry_snapshot_id: str | None = None
+    # TTL projection time and source Registry snapshot time are distinct.
+    # The former is supplied by UCS; the latter remains unavailable unless the
+    # source Registry actually reports it.
+    registry_generated_at: str | None = None
     generated_at: str | None = None
 
 
@@ -693,6 +1052,9 @@ class VerificationStateSummary:
     certificate_id: str | None = None
     notes: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
+    # When supplied by the upstream Registry, distinct from the UCS projection
+    # generation timestamp. Never synthesize this from the materialization time.
+    registry_generated_at: str | None = None
     generated_at: str | None = None
 
 
@@ -717,7 +1079,10 @@ class ObservedEvidenceScope:
     strategies: tuple[str, ...] = ()
     currencies: tuple[str, ...] = ()
     jurisdictions: tuple[str, ...] = ()
+    # Actual source/source-connection identifiers; never Registry object IDs.
     source_ids: tuple[str, ...] = ()
+    # Unique canonical Registry object IDs eligible in this materialized scope.
+    registry_evidence_ids: tuple[str, ...] = ()
     provider_names: tuple[str, ...] = ()
     provider_platforms: tuple[str, ...] = ()
     broker_servers: tuple[str, ...] = ()
@@ -727,6 +1092,13 @@ class ObservedEvidenceScope:
     resolution_status: str = "UNSET"
     scope_notes: str | None = None
     generated_at: str | None = None
+    period_timezone_state: str = "NOT_ASSESSED"
+    # Bounded, payload-free event projections built from eligible Registry records.
+    # The full source payload remains owned by Evidence Registry.
+    timeline_events: tuple[Mapping[str, Any], ...] = ()
+    timeline_summary: Mapping[str, Any] = field(default_factory=dict)
+    # Only set when supplied by an explicit workspace/claim display-timezone setting.
+    display_timezone: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -808,7 +1180,13 @@ class AnalyticsState:
     domain_output_states: Mapping[str, str] = field(default_factory=dict)
     domain_output_metadata: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     metric_contexts: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    # Claim-scoped inventory of source-reported metrics supplied through IEC.
+    # It is descriptive, read-only, and does not mean the values are verified.
+    source_metric_inventory: Mapping[str, Any] = field(default_factory=dict)
+    # ``domain_output_count`` is the declared output denominator. Keep the
+    # computed numerator separate so every claim type uses the same semantics.
     domain_output_count: int = 0
+    domain_computed_count: int = 0
     domain_unavailable_count: int = 0
     domain_insufficient_count: int = 0
     domain_not_applicable_count: int = 0
@@ -1302,18 +1680,18 @@ _LAYER3 = TrustLayer.LAYER_III_VERIFICATION; _LAYER4 = TrustLayer.LAYER_IV_MARKE
 def _p(t,l,n,title,q,purpose,examples,ev,eng): return PillarDefinition(t,l,n,title,q,purpose,examples,ev,eng)
 
 PILLAR_DEFINITIONS = {
-ClaimType.IDENTITY:_p(ClaimType.IDENTITY,_LAYER1,1,"Identity","Who are you and can your environment be trusted?","Establish the identity of the trading participant.",("Identity Verified","Organization Verified","Broker Account Verified","Ownership Verified","Provider Identity Verified"),("user","broker","account","authentication"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.INFRASTRUCTURE:_p(ClaimType.INFRASTRUCTURE,_LAYER1,2,"Infrastructure","Who are you and can your environment be trusted?","Establish trust in the operating environment.",("Desktop Environment Verified","Gateway Connectivity Verified","Trading Environment Verified","Platform Integrity Verified","Authentication Verified","Provider Synchronization Verified"),("terminal","server","gateway","session","authentication","connection","endpoint"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
-ClaimType.FINANCIAL:_p(ClaimType.FINANCIAL,_LAYER1,3,"Financial","Who are you and can your environment be trusted?","Establish financial legitimacy.",("Capital Verified","Funding Verified","Settlement Verified","Custody Verified","Cash Flow Verified","Collateral Verified","Payment Verification"),("cash_balance","cash_transfer","settlement_confirmation","custody_holding","funding_event","balance","corporate_action","balance_adjustment","collateral","payment"),("FINANCIAL_ENGINE",)),
-ClaimType.TRADING:_p(ClaimType.TRADING,_LAYER2,4,"Trading","How do you actually operate?","Measure trading operations.",("Trading Performance","Execution Quality","Position Management","Portfolio Performance","Trade History","Strategy Statistics"),("order","execution","position","trade","symbol","instrument","price","quote","market_data","history","trade_cost","corporate_action","equity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
-ClaimType.RISK:_p(ClaimType.RISK,_LAYER2,5,"Risk","How do you actually operate?","Measure institutional risk discipline.",("Risk Management","Drawdown Control","Exposure Control","Position Sizing","Margin Discipline","Leverage Management","Concentration Risk"),("position","margin","equity","balance","buying_power","symbol","instrument","price","quote","market_data","order","trade","balance_adjustment","collateral"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.GOVERNANCE:_p(ClaimType.GOVERNANCE,_LAYER2,6,"Governance","How do you actually operate?","Measure operational governance.",("Governance Framework","Policy Compliance","Operational Governance","Decision Governance","Workflow Governance","Control Framework"),("account","audit_event","authentication","session","connection","endpoint","gateway","terminal","activity","order","execution","trade","position"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
-ClaimType.DUE_DILIGENCE:_p(ClaimType.DUE_DILIGENCE,_LAYER3,7,"Due Diligence","Can independent institutions verify everything?","Establish institutional review readiness.",("Due Diligence Ready","Allocator Ready","Institutional Review Ready","Investment Committee Ready","Operational Review Ready"),("identity_claim","financial_claim","trading_claim","risk_claim","governance_claim","evidence_record","verification_result"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.TRANSPARENCY:_p(ClaimType.TRANSPARENCY,_LAYER3,8,"Transparency","Can independent institutions verify everything?","Establish evidence visibility.",("Evidence Transparency","Disclosure Completeness","Traceability","Audit Trail","Evidence Availability"),("evidence_record","audit_event","registry_snapshot","verification_artifact","history","activity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.INTEGRITY:_p(ClaimType.INTEGRITY,_LAYER3,9,"Integrity","Can independent institutions verify everything?","Establish evidence authenticity.",("Evidence Integrity","Provenance Verified","Manipulation Detection","Data Consistency","Evidence Authenticity"),("evidence_record","provenance","hash","integrity_scan","evidence_graph","activity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.COMPLIANCE:_p(ClaimType.COMPLIANCE,_LAYER4,10,"Compliance","Should institutions trust you?","Establish regulatory trust.",("Account & Identity Evidence","Authentication & Access","Broker / Provider Verification","Operational Activity Monitoring","Account Controls","System Controls","Compliance Evidence Completeness"),("user","account","authentication","broker","session","connection","endpoint","gateway","trade","order","position","execution","balance","equity","margin"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
-ClaimType.REPUTATION:_p(ClaimType.REPUTATION,_LAYER4,11,"Reputation","Should institutions trust you?","Establish market confidence.",("Independent Reviews","Institutional References","Counterparty Reputation","Professional Reputation","External Validation"),("review","reference","counterparty_record","external_validation"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
-ClaimType.TRUST_INTELLIGENCE:_p(ClaimType.TRUST_INTELLIGENCE,_LAYER4,12,"Trust Intelligence","Should institutions trust you?","Synthesize institutional trust across lower pillars.",("Institutional Trust Score","Capital Allocation Readiness","Trust Stability","Trust Trend","Confidence Rating","Institutional Confidence Index"),("identity_claim","infrastructure_claim","financial_claim","trading_claim","risk_claim","governance_claim","due_diligence_claim","transparency_claim","integrity_claim","compliance_claim","reputation_claim"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.IDENTITY:_p(ClaimType.IDENTITY,_LAYER1,1,"Identity",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["IDENTITY"],"Establish the identity of the trading participant.",("Identity Verified","Organization Verified","Broker Account Verified","Ownership Verified","Provider Identity Verified"),("user","broker","account","authentication"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.INFRASTRUCTURE:_p(ClaimType.INFRASTRUCTURE,_LAYER1,2,"Infrastructure",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["INFRASTRUCTURE"],"Establish trust in the operating environment.",("Desktop Environment Verified","Gateway Connectivity Verified","Trading Environment Verified","Platform Integrity Verified","Authentication Verified","Provider Synchronization Verified"),("terminal","server","gateway","session","authentication","connection","endpoint"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.FINANCIAL:_p(ClaimType.FINANCIAL,_LAYER1,3,"Financial",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["FINANCIAL"],"Establish financial legitimacy.",("Capital Verified","Funding Verified","Settlement Verified","Custody Verified","Cash Flow Verified","Collateral Verified","Payment Verification"),("cash_balance","cash_transfer","settlement_confirmation","custody_holding","funding_event","balance","corporate_action","balance_adjustment","collateral","payment"),("FINANCIAL_ENGINE",)),
+ClaimType.TRADING:_p(ClaimType.TRADING,_LAYER2,4,"Trading",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["TRADING"],"Measure trading operations.",("Trading Performance","Execution Quality","Position Management","Portfolio Performance","Trade History","Strategy Statistics"),("order","execution","position","trade","symbol","instrument","price","quote","market_data","history","trade_cost","corporate_action","equity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.RISK:_p(ClaimType.RISK,_LAYER2,5,"Risk",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["RISK"],"Measure institutional risk discipline.",("Risk Management","Drawdown Control","Exposure Control","Position Sizing","Margin Discipline","Leverage Management","Concentration Risk"),("position","margin","equity","balance","buying_power","symbol","instrument","price","quote","market_data","order","trade","balance_adjustment","collateral","risk_position","risk_snapshot","risk_limit","risk_limit_breach","risk_override_event","stress_test","source_metric"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.GOVERNANCE:_p(ClaimType.GOVERNANCE,_LAYER2,6,"Governance",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["GOVERNANCE"],"Measure operational governance.",("Governance Framework","Policy Compliance","Operational Governance","Decision Governance","Workflow Governance","Control Framework"),("account","audit_event","authentication","session","connection","endpoint","gateway","terminal","activity","order","execution","trade","position"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.DUE_DILIGENCE:_p(ClaimType.DUE_DILIGENCE,_LAYER3,7,"Due Diligence",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["DUE_DILIGENCE"],"Establish institutional review readiness.",("Due Diligence Ready","Allocator Ready","Institutional Review Ready","Investment Committee Ready","Operational Review Ready"),("identity_claim","financial_claim","trading_claim","risk_claim","governance_claim","evidence_record","verification_result"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.TRANSPARENCY:_p(ClaimType.TRANSPARENCY,_LAYER3,8,"Transparency",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["TRANSPARENCY"],"Establish evidence visibility.",("Evidence Transparency","Disclosure Completeness","Traceability","Audit Trail","Evidence Availability"),("evidence_record","audit_event","registry_snapshot","verification_artifact","history","activity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.INTEGRITY:_p(ClaimType.INTEGRITY,_LAYER3,9,"Integrity",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["INTEGRITY"],"Establish evidence authenticity.",("Evidence Integrity","Provenance Verified","Manipulation Detection","Data Consistency","Evidence Authenticity"),("evidence_record","provenance","hash","integrity_scan","evidence_graph","activity","provider_report"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.COMPLIANCE:_p(ClaimType.COMPLIANCE,_LAYER4,10,"Compliance",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["COMPLIANCE"],"Establish regulatory trust.",("Account & Identity Evidence","Authentication & Access","Broker / Provider Verification","Operational Activity Monitoring","Account Controls","System Controls","Compliance Evidence Completeness"),("user","account","authentication","broker","session","connection","endpoint","gateway","trade","order","position","execution","balance","equity","margin"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE")),
+ClaimType.REPUTATION:_p(ClaimType.REPUTATION,_LAYER4,11,"Reputation",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["REPUTATION"],"Establish market confidence.",("Independent Reviews","Institutional References","Counterparty Reputation","Professional Reputation","External Validation"),("review","reference","counterparty_record","external_validation"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
+ClaimType.TRUST_INTELLIGENCE:_p(ClaimType.TRUST_INTELLIGENCE,_LAYER4,12,"Trust Intelligence",CANONICAL_QUESTIONS_BY_CLAIM_TYPE["TRUST_INTELLIGENCE"],"Synthesize institutional trust across lower pillars.",("Institutional Trust Score","Capital Allocation Readiness","Trust Stability","Trust Trend","Confidence Rating","Institutional Confidence Index"),("identity_claim","infrastructure_claim","financial_claim","trading_claim","risk_claim","governance_claim","due_diligence_claim","transparency_claim","integrity_claim","compliance_claim","reputation_claim"),("DESKTOP_TRADING_ENGINE","GATEWAY_ENGINE","FINANCIAL_ENGINE")),
 }
 
 
@@ -1382,7 +1760,37 @@ def _requirement(
     reconciliation_required: bool = False,
     conditional_required: bool = False,
     notes: str | None = None,
+    source_adapter_families: tuple[str, ...] = (),
+    source_metric_keys: tuple[str, ...] = (),
+    lifecycle_required: bool = False,
 ) -> EvidenceRequirement:
+    if not isinstance(level, EvidenceRequirementLevel):
+        raise TypeError(
+            "Evidence requirement level must be an EvidenceRequirementLevel; "
+            f"received {type(level).__name__}."
+        )
+    if not isinstance(role, EvidenceRole):
+        raise TypeError(
+            "Evidence requirement role must be an EvidenceRole; "
+            f"received {type(role).__name__}."
+        )
+    if not isinstance(origin, EvidenceOrigin):
+        raise TypeError(
+            "Evidence requirement origin must be an EvidenceOrigin; "
+            f"received {type(origin).__name__}."
+        )
+
+    origin_token = str(getattr(origin, "value", origin) or "").strip().upper()
+    level_token = str(getattr(level, "value", level) or "").strip().upper()
+    if level_token == "REQUIRED" and origin_token == "ACQUISITION" and not lifecycle_required:
+        # Keep the canonical concept available for mapping/role checks, but do
+        # not turn a static acquisition class into a universal lifecycle blocker.
+        # A claim-specific contract may opt in with lifecycle_required=True.
+        lifecycle_enforcement = "ELIGIBILITY_ONLY"
+    elif level_token == "REQUIRED":
+        lifecycle_enforcement = "REQUIRED"
+    else:
+        lifecycle_enforcement = "NON_BLOCKING"
     return EvidenceRequirement(
         evidence_type=evidence_type,
         level=level,
@@ -1396,6 +1804,9 @@ def _requirement(
         reconciliation_required=reconciliation_required,
         conditional_required=conditional_required,
         notes=notes,
+        source_adapter_families=source_adapter_families,
+        source_metric_keys=source_metric_keys,
+        lifecycle_enforcement=lifecycle_enforcement,
     )
 
 
@@ -2362,7 +2773,10 @@ def _install_canonical_semantic_capabilities() -> None:
         "BALANCE_ADJUSTMENT": "Provider-reported balance adjustment detail; it is not itself a cash ledger authority.",
         "PROVIDER_REPORT": "Provider/report surface; report-specific metrics remain source-reported and are not recomputed here.",
     }
-    for _raw, _semantic_types in EVIDENCE_TYPE_SEMANTIC_MAP.items():
+    _semantic_groups = list(EVIDENCE_TYPE_SEMANTIC_MAP.values()) + list(
+        INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP.values()
+    )
+    for _semantic_types in _semantic_groups:
         for _semantic in _semantic_types:
             _key = str(_semantic).strip().upper()
             if not _key or _key in EVIDENCE_CAPABILITIES:
@@ -2581,7 +2995,7 @@ CLAIM_EVIDENCE_MATRIX = {
             coverage_required=False,
         ),
         _requirement(
-            "bank_statement", level=_CORR, role=_CORR, origin=_ACQ,
+            "bank_statement", level=_SUP, role=_CORR, origin=_ACQ,
             source_engines=("FINANCIAL_ENGINE",),
             authority=AuthorityRequirement.PREFERRED,
             reconciliation_required=True,
@@ -3181,6 +3595,226 @@ def _merge_v2_claim_analytical_contracts() -> None:
 
 _merge_v2_claim_analytical_contracts()
 
+
+# Canonical UCS extension for institutional-source evidence. These are all
+# SUPPORTING requirements: a source adapter can contribute evidence without
+# silently replacing existing required evidence or changing TVS sufficiency.
+# Trust Intelligence is intentionally excluded because it consumes canonical
+# lower-pillar states rather than directly acquired raw source records.
+_INSTITUTIONAL_CLAIM_SUPPORT: dict[ClaimType, dict[str, tuple[str, ...]]] = {
+    ClaimType.IDENTITY: {
+        "records": institutional_supporting_record_types(ClaimType.IDENTITY),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.IDENTITY.value in claims)),
+    },
+    ClaimType.INFRASTRUCTURE: {
+        "records": institutional_supporting_record_types(ClaimType.INFRASTRUCTURE),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.INFRASTRUCTURE.value in claims)),
+    },
+    ClaimType.FINANCIAL: {
+        "records": institutional_supporting_record_types(ClaimType.FINANCIAL),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.FINANCIAL.value in claims)),
+    },
+    ClaimType.TRADING: {
+        "records": institutional_supporting_record_types(ClaimType.TRADING),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.TRADING.value in claims)),
+    },
+    ClaimType.RISK: {
+        "records": institutional_supporting_record_types(ClaimType.RISK),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.RISK.value in claims)),
+    },
+    ClaimType.GOVERNANCE: {
+        "records": institutional_supporting_record_types(ClaimType.GOVERNANCE),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.GOVERNANCE.value in claims)),
+    },
+    ClaimType.DUE_DILIGENCE: {
+        "records": institutional_supporting_record_types(ClaimType.DUE_DILIGENCE),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.DUE_DILIGENCE.value in claims)),
+    },
+    ClaimType.TRANSPARENCY: {
+        "records": institutional_supporting_record_types(ClaimType.TRANSPARENCY),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.TRANSPARENCY.value in claims)),
+    },
+    ClaimType.INTEGRITY: {
+        "records": institutional_supporting_record_types(ClaimType.INTEGRITY),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.INTEGRITY.value in claims)),
+    },
+    ClaimType.COMPLIANCE: {
+        "records": institutional_supporting_record_types(ClaimType.COMPLIANCE),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.COMPLIANCE.value in claims)),
+    },
+    ClaimType.REPUTATION: {
+        "records": institutional_supporting_record_types(ClaimType.REPUTATION),
+        "metrics": tuple(sorted(key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items() if ClaimType.REPUTATION.value in claims)),
+    },
+}
+
+
+
+def _append_institutional_source_supporting_requirements() -> None:
+    for claim_type, support in _INSTITUTIONAL_CLAIM_SUPPORT.items():
+        definition = PILLAR_DEFINITIONS.get(claim_type)
+        if definition is not None:
+            added_types = tuple(support["records"]) + (("source_metric",) if support["metrics"] else ())
+            PILLAR_DEFINITIONS[claim_type] = replace(
+                definition,
+                default_evidence_types=tuple(dict.fromkeys((*definition.default_evidence_types, *added_types))),
+            )
+        requirements = list(CLAIM_EVIDENCE_MATRIX.get(claim_type, ()))
+        existing = {
+            (str(item.evidence_type).strip().lower(), tuple(item.source_adapter_families), tuple(item.source_metric_keys))
+            for item in requirements
+        }
+        for semantic_type in support["records"]:
+            key = (semantic_type, ("INSTITUTIONAL_SOURCE_ADAPTER",), ())
+            if key in existing:
+                continue
+            requirements.append(_requirement(
+                semantic_type,
+                level=_SUP,
+                role=_SUPPORT,
+                origin=_ACQ,
+                coverage_required=False,
+                source_adapter_families=("INSTITUTIONAL_SOURCE_ADAPTER",),
+                notes=(
+                    "Institutional-source supporting evidence mapped through an explicitly allow-listed native-record semantic "
+                    "from the provisional IEC crosswalk. Eligibility is claim-specific and does not establish "
+                    "sufficiency or independent source authority."
+                ),
+            ))
+            existing.add(key)
+        metric_keys = tuple(dict.fromkeys(str(value).strip().lower() for value in support["metrics"] if str(value).strip()))
+        if metric_keys:
+            key = ("source_metric", ("INSTITUTIONAL_SOURCE_ADAPTER",), metric_keys)
+            if key not in existing:
+                requirements.append(_requirement(
+                    "source_metric",
+                    level=_SUP,
+                    role=_SUPPORT,
+                    origin=_ACQ,
+                    coverage_required=False,
+                    source_adapter_families=("INSTITUTIONAL_SOURCE_ADAPTER",),
+                    source_metric_keys=metric_keys,
+                    notes=(
+                        "Source-produced metrics are eligible only for the explicitly allow-listed metric keys. "
+                        "They remain producer-attributed observations and are not TTL-derived analytics or verification verdicts."
+                    ),
+                ))
+        # A source-native risk snapshot and its source-computed 99% one-day VaR
+        # must be acquired together when the institutional adapter is expected to
+        # preserve typed input lineage inside one canonical registration batch.
+        # This is a supporting-only composite requirement; it does not replace the
+        # independent raw risk_snapshot or source_metric entries above.
+        if claim_type == ClaimType.RISK:
+            composite_key = (
+                "risk_snapshot",
+                ("INSTITUTIONAL_SOURCE_ADAPTER",),
+                ("var_99_1d",),
+            )
+            if composite_key not in existing:
+                requirements.append(_requirement(
+                    "risk_snapshot",
+                    level=_SUP,
+                    role=_SUPPORT,
+                    origin=_ACQ,
+                    coverage_required=False,
+                    source_adapter_families=("INSTITUTIONAL_SOURCE_ADAPTER",),
+                    source_metric_keys=("var_99_1d",),
+                    notes=(
+                        "Composite institutional-source support: acquire the source-native RISK_SNAPSHOT and "
+                        "producer-attributed var_99_1d in the same acquisition result so typed input lineage "
+                        "can be resolved through the canonical Registry. Supporting-only; this is not a risk "
+                        "verification verdict or a claim-sufficiency decision."
+                    ),
+                ))
+        CLAIM_EVIDENCE_MATRIX[claim_type] = tuple(requirements)
+
+
+_append_institutional_source_supporting_requirements()
+
+
+def _apply_catalogued_metric_alternatives_to_required_profiles() -> None:
+    """Seed exact catalog-approved alternatives into current default profiles.
+
+    Empty fields in older persisted profiles inherit the same versioned policy
+    transiently in the producer/gate; they are not silently rewritten here.
+    The raw requirement remains REQUIRED and every source, scope, period,
+    authority, reconciliation, freshness, independence and conflict control stays
+    mandatory where the target requirement declares it.
+    """
+    for claim_type, requirements in tuple(CLAIM_EVIDENCE_MATRIX.items()):
+        claim_name = claim_type.value if isinstance(claim_type, ClaimType) else str(claim_type)
+        claim_metric_keys = tuple(sorted(
+            key for key, claims in SOURCE_METRIC_CLAIM_APPLICABILITY.items()
+            if claim_name in claims
+        ))
+        updated = []
+        for requirement in requirements:
+            level = str(getattr(getattr(requirement, "level", None), "value", getattr(requirement, "level", ""))).upper()
+            if level != "REQUIRED":
+                updated.append(requirement)
+                continue
+            alternative_mode = str(getattr(requirement, "source_metric_alternatives_mode", "GOVERNED_MAPPING") or "GOVERNED_MAPPING").strip().upper()
+            if alternative_mode in {"STRICT_EXPLICIT", "REQUIRE_EXPLICIT_ALLOWLIST", "DISABLED", "DENY", "NONE", "NO_ALTERNATIVES", "METRIC_ALTERNATIVES_DISABLED"}:
+                updated.append(requirement)
+                continue
+            target = str(getattr(requirement, "evidence_type", "") or "").strip().upper()
+            approved_keys, rule, permission_source = resolve_requirement_metric_keys(
+                claim_name, target, (requirement,), claim_metric_keys=claim_metric_keys,
+            )
+            if not isinstance(rule, Mapping) or not approved_keys:
+                updated.append(requirement)
+                continue
+            # A non-empty profile allow-list narrows the shared catalog. Empty
+            # fields in legacy persisted profiles inherit only the exact catalog
+            # pair, avoiding a claim edit while preserving fail-closed semantics.
+            notes = str(getattr(requirement, "notes", "") or "").strip()
+            policy_note = (
+                f"Catalogued source-metric alternative under {rule['catalog_version']} ({rule['rule_id']}); "
+                f"permission source {permission_source}; the requirement remains REQUIRED and every source/period/freshness/authority/reconciliation/conflict control applies."
+            )
+            updated.append(replace(
+                requirement,
+                source_metric_keys=approved_keys,
+                source_metric_alternatives_mode="CATALOG_DEFAULTS",
+                notes=(f"{notes} {policy_note}".strip()),
+            ))
+        CLAIM_EVIDENCE_MATRIX[claim_type] = tuple(updated)
+
+
+_apply_catalogued_metric_alternatives_to_required_profiles()
+
+
+def _add_governed_iec_ingress_to_required_acquisition_profiles() -> None:
+    """Let exact server-mapped IEC evidence enter required acquisition contracts.
+
+    This adds an acquisition route, not a waiver: the resolver still requires an
+    exact approved source-native mapping for the exact claim type and canonical
+    requirement, and REQUIRED mappings must have the REQUIRED role. Source-metric
+    cross-class alternatives remain governed by the separate exact catalog.
+    Trust Intelligence remains dependent on canonical lower-pillar states.
+    """
+    iec_family = "INSTITUTIONAL_SOURCE_ADAPTER"
+    for claim_type, requirements in tuple(CLAIM_EVIDENCE_MATRIX.items()):
+        if claim_type == ClaimType.TRUST_INTELLIGENCE:
+            continue
+        updated = []
+        for requirement in requirements:
+            level = str(getattr(getattr(requirement, "level", None), "value", getattr(requirement, "level", ""))).upper()
+            origin = str(getattr(getattr(requirement, "origin", None), "value", getattr(requirement, "origin", ""))).upper()
+            if level != "REQUIRED" or origin != "ACQUISITION":
+                updated.append(requirement)
+                continue
+            families = tuple(dict.fromkeys(
+                str(value).strip().upper()
+                for value in ((*tuple(getattr(requirement, "source_adapter_families", ()) or ()), iec_family))
+                if str(value).strip()
+            ))
+            updated.append(replace(requirement, source_adapter_families=families))
+        CLAIM_EVIDENCE_MATRIX[claim_type] = tuple(updated)
+
+
+_add_governed_iec_ingress_to_required_acquisition_profiles()
+
 # Replace the previous ad-hoc default evidence names with the canonical matrix.
 # The pillar definitions remain the human-readable summary surface.
 
@@ -3194,6 +3828,8 @@ __all__ = [
     "AuthorityStatus",
     "AuthorityBasis",
     "CANONICAL_EVIDENCE_CONTRACT_VERSION",
+    "normalize_lifecycle_requirement_profile",
+    "is_lifecycle_required_requirement",
     "EVIDENCE_TYPE_SEMANTIC_MAP",
     "AuthorityRequirement",
     "CanonicalClaim",
@@ -3248,6 +3884,7 @@ __all__ = [
     "EVIDENCE_CAPABILITIES",
     "EvidenceOrigin",
     "EvidenceRequirement",
+    "coerce_evidence_requirement",
     "EvidenceRequirementLevel",
     "EvidenceRequirementProfile",
     "EvidenceRole",

@@ -214,7 +214,8 @@ export default function ClaimSchemaForm({ workspaceId }: Props) {
 
         const tpl =
           await api.getClaimTemplate(
-            Number(templateId)
+            Number(templateId),
+            workspaceId
           );
 
         setName(
@@ -253,7 +254,7 @@ export default function ClaimSchemaForm({ workspaceId }: Props) {
 
     loadTemplate();
 
-  }, [templateId]);
+  }, [templateId, workspaceId]);
 
   useEffect(() => {
 

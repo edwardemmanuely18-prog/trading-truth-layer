@@ -4,11 +4,28 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { api, type UCSCreateDraftClaimPayload, type UCSUpdateDraftClaimPayload } from "@/lib/api";
+import { api, institutionalEvidenceConnectivityApi, institutionalSystemConnectivityApi, type UCSCreateDraftClaimPayload, type UCSUpdateDraftClaimPayload } from "@/lib/api";
 import ClaimOperationsPageShell, { Badge, Panel } from "@/components/claim-operations/ClaimOperationsShell";
 import { CLAIM_PROFILES, type UcsClaimType } from "../../../../../components/claim-operations/ucsV2Model";
 
 type TemporalScopeMode = "PERIOD" | "AS_OF" | "LOOKBACK" | "ONGOING";
+type InstitutionalParentScopeMode = "ALL" | "SELECTED";
+
+type IECParentConnectionOption = {
+  id: string;
+  profileId: string;
+  institutionName: string;
+  systemName: string;
+  systemKey: string;
+  vendorName: string;
+  sourceRole: string;
+  environment: string;
+  state: string;
+  pscId: string;
+  parentConnectionId: string | null;
+  descendantCount: number;
+  connectionIds: string[];
+};
 
 
 type TemplateBlueprint = {
@@ -32,6 +49,7 @@ type TemplateBlueprint = {
   scope_notes?: string | null;
   account_scope_mode?: "ALL" | "SELECTED";
   account_ids?: string[];
+  boundaries?: Array<{ boundary_type?: string; values?: string[]; mode?: string; source?: string | null; required?: boolean; notes?: string | null }>;
 };
 
 const TEMPLATE_BLUEPRINT_PREFIX = "UCS_V2_BLUEPRINT:";
@@ -42,7 +60,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function normalizeStringArray(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(String).map((item) => item.trim()).filter(Boolean);
-  if (typeof value === "string") return value.split(/[,;\\n]+/).map((item) => item.trim()).filter(Boolean);
+  if (typeof value === "string") return value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean);
+  return [];
+}
+
+function normalizeRelianceLimitations(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String).map((item) => item.trim()).filter(Boolean);
+  if (typeof value === "string") return value.split(/[;\r\n]+/).map((item) => item.replace(/^\s*(?:[-*•]+|\d+[.)])\s*/, "").trim()).filter(Boolean);
   return [];
 }
 
@@ -94,12 +118,17 @@ export default function ClaimBuilderV2Page() {
   const profile = CLAIM_PROFILES.find((item) => item.type === claimType) ?? CLAIM_PROFILES[3];
 
   const [name, setName] = useState("");
-  const [institutionalQuestion, setInstitutionalQuestion] = useState(profile.institutionalQuestion);
+  // This is the workspace-authored claim-specific question. The canonical Plane A
+  // institutional question is system-defined by claim type and is not edited here.
+  const [institutionalQuestion, setInstitutionalQuestion] = useState("");
   const [decisionSupported, setDecisionSupported] = useState("");
   const [businessContext, setBusinessContext] = useState("");
   const [scopeNotes, setScopeNotes] = useState("");
   const [accountScopeMode, setAccountScopeMode] = useState<"ALL" | "SELECTED">("ALL");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  // Preserve source-environment constraints already embedded in an editable draft or selected template.
+  // This is intentionally read-only: environment eligibility is not a Claim Builder scope control.
+  const [preservedSourceEnvironmentBoundary, setPreservedSourceEnvironmentBoundary] = useState<Record<string, unknown> | null>(null);
   const [availableAccounts, setAvailableAccounts] = useState<Array<{
     id: string;
     label: string;
@@ -127,10 +156,24 @@ export default function ClaimBuilderV2Page() {
   const [accountRefreshing, setAccountRefreshing] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [accountSearch, setAccountSearch] = useState("");
+  const [availableParentConnections, setAvailableParentConnections] = useState<IECParentConnectionOption[]>([]);
+  const [parentConnectionScopeMode, setParentConnectionScopeMode] = useState<InstitutionalParentScopeMode>("ALL");
+  const [selectedParentConnectionIds, setSelectedParentConnectionIds] = useState<string[]>([]);
+  const [pendingParentBoundaryIds, setPendingParentBoundaryIds] = useState<string[] | null>(null);
+  const [parentConnectionLoading, setParentConnectionLoading] = useState(true);
+  const [parentConnectionError, setParentConnectionError] = useState<string | null>(null);
+  const [parentConnectionSearch, setParentConnectionSearch] = useState("");
 
   function splitList(value: string | null | undefined): string[] {
     if (!value) return [];
     return value.split(/[,;\n]+/).map((item) => item.trim()).filter(Boolean);
+  }
+
+  function splitRelianceLimitations(value: string | null | undefined): string[] {
+    if (!value) return [];
+    return value.split(/[;\r\n]+/)
+      .map((item) => item.replace(/^\s*(?:[-*•]+|\d+[.)])\s*/, "").trim())
+      .filter(Boolean);
   }
 
   const loadInstitutionalAccounts = useCallback(
@@ -264,6 +307,125 @@ export default function ClaimBuilderV2Page() {
     };
   }, [loadInstitutionalAccounts]);
 
+  const loadInstitutionalParentConnections = useCallback(async () => {
+    try {
+      setParentConnectionError(null);
+      setParentConnectionLoading(true);
+
+      const profileResponse = await institutionalEvidenceConnectivityApi.listProfiles(workspaceId);
+      const profileResults = await Promise.all(
+        (profileResponse.profiles ?? []).map(async (profile) => ({
+          profile,
+          response: await institutionalSystemConnectivityApi.list(
+            workspaceId,
+            profile.institutional_profile_id,
+          ),
+        })),
+      );
+
+      const systems = profileResults.flatMap(({ profile, response }) =>
+        (response.systems ?? []).map((system) => ({
+          system,
+          institutionName: profile.legal_name || profile.institutional_profile_id,
+          profileId: profile.institutional_profile_id,
+        })),
+      );
+      const byConnectionId = new Map(systems.map((item) => [item.system.system_connection_id, item]));
+      const childrenByParent = new Map<string, string[]>();
+
+      for (const item of systems) {
+        const parentId = String(item.system.parent_system_connection_id ?? "").trim();
+        if (!parentId || !byConnectionId.has(parentId)) continue;
+        childrenByParent.set(parentId, [
+          ...(childrenByParent.get(parentId) ?? []),
+          item.system.system_connection_id,
+        ]);
+      }
+
+      const descendantsFor = (rootId: string): string[] => {
+        const result = new Set<string>([rootId]);
+        const pending = [rootId];
+        while (pending.length) {
+          const current = pending.pop()!;
+          for (const childId of childrenByParent.get(current) ?? []) {
+            if (result.has(childId)) continue;
+            result.add(childId);
+            pending.push(childId);
+          }
+        }
+        return Array.from(result).sort();
+      };
+
+      const options = systems
+        .filter(({ system }) => !String(system.parent_system_connection_id ?? "").trim())
+        .map(({ system, institutionName, profileId }) => {
+          const connectionIds = descendantsFor(system.system_connection_id);
+          return {
+            id: system.system_connection_id,
+            profileId,
+            institutionName,
+            systemName: system.system_name || system.system_key || system.system_connection_id,
+            systemKey: system.system_key || "Unknown system key",
+            vendorName: system.vendor_name || "Unknown vendor",
+            sourceRole: system.source_role || "UNKNOWN",
+            environment: system.environment || "UNKNOWN",
+            state: system.state || "UNKNOWN",
+            pscId: system.psc_id || "Unknown PSC",
+            parentConnectionId: system.parent_system_connection_id || null,
+            descendantCount: Math.max(0, connectionIds.length - 1),
+            connectionIds,
+          };
+        })
+        // A selectable parent API must currently own a registered child hierarchy.
+        // Standalone root connections without parent-child links are source systems, not parent APIs.
+        .filter((connection) => connection.descendantCount > 0)
+        .sort((a, b) =>
+          `${a.institutionName} ${a.systemName}`.localeCompare(`${b.institutionName} ${b.systemName}`),
+        );
+
+      setAvailableParentConnections(options);
+    } catch (error) {
+      setAvailableParentConnections([]);
+      setParentConnectionError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load IEC parent connections for this workspace.",
+      );
+    } finally {
+      setParentConnectionLoading(false);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void loadInstitutionalParentConnections();
+  }, [loadInstitutionalParentConnections]);
+
+  useEffect(() => {
+    if (pendingParentBoundaryIds === null || parentConnectionLoading) return;
+    const persistedIds = new Set(pendingParentBoundaryIds.map(String));
+    const allKnownConnectionIds = new Set(availableParentConnections.flatMap((connection) => connection.connectionIds));
+    const boundaryMatchesAllKnownHierarchies = allKnownConnectionIds.size > 0 &&
+      persistedIds.size === allKnownConnectionIds.size &&
+      Array.from(allKnownConnectionIds).every((id) => persistedIds.has(id));
+    if (boundaryMatchesAllKnownHierarchies || pendingParentBoundaryIds.length === 0) {
+      setSelectedParentConnectionIds([]);
+      setParentConnectionScopeMode("ALL");
+    } else {
+      // The persisted boundary contains each selected parent plus its descendants.
+      // Rehydrate only the shallowest selected roots, otherwise a saved top-level
+      // hierarchy would incorrectly check every nested parent in the UI.
+      const selectedRoots = availableParentConnections
+        .filter((connection) =>
+          persistedIds.has(connection.id) &&
+          (!connection.parentConnectionId || !persistedIds.has(connection.parentConnectionId))
+        )
+        .map((connection) => connection.id);
+      setSelectedParentConnectionIds(selectedRoots);
+      setParentConnectionScopeMode("SELECTED");
+    }
+    setPendingParentBoundaryIds(null);
+  }, [availableParentConnections, parentConnectionLoading, pendingParentBoundaryIds]);
+
   useEffect(() => {
     if (selectedAccountIds.length === 0) return;
 
@@ -298,22 +460,48 @@ export default function ClaimBuilderV2Page() {
 
         setClaimType(response.claim.claim_type as UcsClaimType);
         setName(response.claim.name ?? "");
-        setInstitutionalQuestion(response.claim.institutional_question ?? profile.institutionalQuestion);
+        const authoredQuestion = typeof contract.institutional_question === "string"
+          ? contract.institutional_question.trim()
+          : "";
+        const canonicalQuestion = profile.institutionalQuestion.trim();
+        const storedQuestion = String(response.claim.institutional_question ?? "").trim();
+        setInstitutionalQuestion(authoredQuestion || (storedQuestion && storedQuestion !== canonicalQuestion ? storedQuestion : ""));
         setBusinessContext(response.definition.business_context ?? "");
         setDecisionSupported(response.definition.decision_context ?? "");
         setScopeNotes(scope?.scope_notes ?? "");
         const existingAccountIds = Array.from(new Set(Array.isArray(scope?.account_ids) ? scope.account_ids.map(String) : []));
         setSelectedAccountIds(existingAccountIds);
         setAccountScopeMode(existingAccountIds.length ? "SELECTED" : "ALL");
+        const existingBoundaries = Array.isArray(contract.boundaries) ? contract.boundaries : [];
+        const environmentBoundary = existingBoundaries.find((boundary: unknown) =>
+          isRecord(boundary) && String(boundary.boundary_type ?? "").toUpperCase() === "SOURCE_ENVIRONMENT"
+        );
+        const institutionalConnectionBoundary = existingBoundaries.find((boundary: unknown) =>
+          isRecord(boundary) && String(boundary.boundary_type ?? "").toUpperCase() === "INSTITUTIONAL_SOURCE_CONNECTION"
+        );
+        if (isRecord(institutionalConnectionBoundary)) {
+          setPendingParentBoundaryIds(
+            Array.isArray(institutionalConnectionBoundary.values)
+              ? institutionalConnectionBoundary.values.map(String)
+              : [],
+          );
+        } else {
+          setPendingParentBoundaryIds([]);
+          setParentConnectionScopeMode("ALL");
+          setSelectedParentConnectionIds([]);
+        }
+        setPreservedSourceEnvironmentBoundary(
+          isRecord(environmentBoundary) ? environmentBoundary : null,
+        );
         setIntendedConsumers(
           Array.isArray(contract.intended_consumers)
             ? contract.intended_consumers.join(", ")
             : (definition.consumers?.intended_consumers ?? []).join(", ")
         );
         setRelianceLimitations(
-          Array.isArray(contract.reliance_limitations)
-            ? contract.reliance_limitations.join(", ")
-            : (definition.consumers?.reliance_limitations ?? []).join(", ")
+          normalizeRelianceLimitations(
+            contract.reliance_limitations ?? contract.reliance_limits ?? definition.consumers?.reliance_limitations ?? [],
+          ).join("\n")
         );
 
         const mode = temporal.mode as TemporalScopeMode | undefined;
@@ -360,8 +548,8 @@ export default function ClaimBuilderV2Page() {
         const nextProfile = CLAIM_PROFILES.find((item) => item.type === templateClaimType);
         if (blueprint?.institutional_question) {
           setInstitutionalQuestion(blueprint.institutional_question);
-        } else if (nextProfile) {
-          setInstitutionalQuestion(nextProfile.institutionalQuestion);
+        } else {
+          setInstitutionalQuestion("");
         }
       }
 
@@ -376,7 +564,7 @@ export default function ClaimBuilderV2Page() {
 
       if (blueprint) {
         setIntendedConsumers(normalizeStringArray(blueprint.intended_consumers).join(", "));
-        setRelianceLimitations(normalizeStringArray(blueprint.reliance_limitations).join(", "));
+        setRelianceLimitations(normalizeRelianceLimitations(blueprint.reliance_limitations).join("\n"));
 
         const temporal = blueprint.temporal_scope;
         if (temporal?.mode) setTemporalScopeMode(temporal.mode);
@@ -389,6 +577,24 @@ export default function ClaimBuilderV2Page() {
         const ids = Array.isArray(blueprint.account_ids) ? blueprint.account_ids.map(String).filter(Boolean) : [];
         setSelectedAccountIds(ids);
         setAccountScopeMode(blueprint.account_scope_mode === "SELECTED" || ids.length ? "SELECTED" : "ALL");
+
+        const templateEnvironmentBoundary = (blueprint.boundaries ?? []).find(
+          (boundary) => String(boundary.boundary_type ?? "").toUpperCase() === "SOURCE_ENVIRONMENT",
+        );
+        setPreservedSourceEnvironmentBoundary(
+          isRecord(templateEnvironmentBoundary) ? templateEnvironmentBoundary : null,
+        );
+
+        const templateConnectionBoundary = (blueprint.boundaries ?? []).find(
+          (boundary) => String(boundary.boundary_type ?? "").toUpperCase() === "INSTITUTIONAL_SOURCE_CONNECTION",
+        );
+        if (templateConnectionBoundary) {
+          setPendingParentBoundaryIds(normalizeStringArray(templateConnectionBoundary.values));
+        } else {
+          setParentConnectionScopeMode("ALL");
+          setSelectedParentConnectionIds([]);
+          setPendingParentBoundaryIds([]);
+        }
       }
 
       setTemplateApplied(true);
@@ -446,6 +652,84 @@ export default function ClaimBuilderV2Page() {
     );
   }, [availableAccounts, accountSearch]);
 
+  const filteredParentConnections = useMemo(() => {
+    const query = parentConnectionSearch.trim().toLowerCase();
+    if (!query) return availableParentConnections;
+    return availableParentConnections.filter((connection) =>
+      [
+        connection.id, connection.institutionName, connection.systemName, connection.systemKey,
+        connection.vendorName, connection.sourceRole, connection.environment, connection.state,
+        connection.pscId,
+      ].join(" ").toLowerCase().includes(query),
+    );
+  }, [availableParentConnections, parentConnectionSearch]);
+
+  const scopeBoundaryPayload = useMemo(() => {
+    const boundaries: Array<{
+      boundary_type: string;
+      values: string[];
+      mode: string;
+      source: string;
+      required: boolean;
+      notes: string;
+    }> = [];
+
+    if (
+      preservedSourceEnvironmentBoundary &&
+      String(preservedSourceEnvironmentBoundary.boundary_type ?? "").toUpperCase() === "SOURCE_ENVIRONMENT"
+    ) {
+      const rawValues = normalizeStringArray(preservedSourceEnvironmentBoundary.values);
+      const mode = String(preservedSourceEnvironmentBoundary.mode ?? "INCLUDE").toUpperCase();
+      boundaries.push({
+        boundary_type: "SOURCE_ENVIRONMENT",
+        values: rawValues,
+        mode: mode === "EXCLUDE" ? "EXCLUDE" : "INCLUDE",
+        source: typeof preservedSourceEnvironmentBoundary.source === "string"
+          ? preservedSourceEnvironmentBoundary.source
+          : "UCS_CLAIM_SCOPE",
+        required: preservedSourceEnvironmentBoundary.required !== false,
+        notes: typeof preservedSourceEnvironmentBoundary.notes === "string"
+          ? preservedSourceEnvironmentBoundary.notes
+          : "Preserved system-defined source-environment constraint.",
+      });
+    }
+
+    const includedRoots = new Set(
+      parentConnectionScopeMode === "SELECTED"
+        ? selectedParentConnectionIds
+        : availableParentConnections.map((connection) => connection.id),
+    );
+    const includedConnectionIds = Array.from(new Set(
+      availableParentConnections
+        .filter((connection) => includedRoots.has(connection.id))
+        .flatMap((connection) => connection.connectionIds),
+    )).sort();
+    if (includedConnectionIds.length) {
+      boundaries.push({
+        boundary_type: "INSTITUTIONAL_SOURCE_CONNECTION",
+        values: includedConnectionIds,
+        mode: "INCLUDE",
+        source: "UCS_CLAIM_SCOPE",
+        required: true,
+        notes: parentConnectionScopeMode === "SELECTED"
+          ? "Includes the selected IEC parent APIs and their registered descendant connections."
+          : "Includes all registered IEC parent API hierarchies and their registered descendants.",
+      });
+    }
+
+    return boundaries;
+  }, [
+    preservedSourceEnvironmentBoundary, parentConnectionScopeMode,
+    selectedParentConnectionIds, availableParentConnections,
+  ]);
+
+  const selectedParentScopeConnectionCount = useMemo(() => {
+    const selectedRoots = new Set(selectedParentConnectionIds);
+    return new Set(availableParentConnections
+      .filter((connection) => selectedRoots.has(connection.id))
+      .flatMap((connection) => connection.connectionIds)).size;
+  }, [availableParentConnections, selectedParentConnectionIds]);
+
   const temporalSummary = useMemo(() => {
     switch (temporalScopeMode) {
       case "PERIOD":
@@ -474,12 +758,13 @@ export default function ClaimBuilderV2Page() {
     Boolean(decisionSupported.trim()),
     isTemporalReady,
     accountScopeMode === "ALL" || selectedAccountIds.length > 0,
+    parentConnectionScopeMode === "ALL" || selectedParentConnectionIds.length > 0,
   ].filter(Boolean).length;
 
   function changeClaimType(value: UcsClaimType) {
     const next = CLAIM_PROFILES.find((item) => item.type === value) ?? profile;
     setClaimType(value);
-    setInstitutionalQuestion(next.institutionalQuestion);
+    setInstitutionalQuestion("");
   }
 
   async function handleSubmitDraftClaim() {
@@ -488,10 +773,17 @@ export default function ClaimBuilderV2Page() {
 
     const missing: string[] = [];
     if (!name.trim()) missing.push("Claim Name");
-    if (!institutionalQuestion.trim()) missing.push("Institutional Question");
+    if (!institutionalQuestion.trim()) missing.push("Claim-Specific Question");
     if (!decisionSupported.trim()) missing.push("Decision Supported");
     if (!isTemporalReady) missing.push("Evidence Observation Window");
     if (accountScopeMode === "SELECTED" && selectedAccountIds.length === 0) missing.push("Selected Accounts");
+    if (parentConnectionScopeMode === "SELECTED" && selectedParentConnectionIds.length === 0) missing.push("Selected IEC Parent Connections");
+    if (parentConnectionLoading || parentConnectionError) {
+      missing.push("Loaded IEC Parent API Topology");
+    }
+    if (parentConnectionScopeMode === "SELECTED" && selectedParentScopeConnectionCount === 0) {
+      missing.push("Selected IEC Parent API Hierarchy");
+    }
 
     if (missing.length) {
       setCreateError(`Complete the required fields: ${missing.join(", ")}.`);
@@ -508,7 +800,7 @@ export default function ClaimBuilderV2Page() {
           business_context: businessContext.trim() || null,
           decision_supported: decisionSupported.trim(),
           intended_consumers: splitList(intendedConsumers),
-          reliance_limitations: splitList(relianceLimitations),
+          reliance_limitations: splitRelianceLimitations(relianceLimitations),
           temporal_scope: {
             mode: temporalScopeMode,
             period_start: periodStart || null,
@@ -519,7 +811,8 @@ export default function ClaimBuilderV2Page() {
           },
           evidence_scope: scopeNotes.trim() || null,
           account_ids: accountScopeMode === "SELECTED" ? selectedAccountIds : [],
-        } as UCSUpdateDraftClaimPayload & { account_ids?: string[] };
+          boundaries: scopeBoundaryPayload,
+        };
         const response = await api.updateUcsV2DraftClaim(workspaceId, editClaimId, payload);
         router.push(
           `/workspace/${workspaceId}/ucs/${editClaimId}?claim_type=${encodeURIComponent(response.claim.claim_type)}&version_number=${response.navigation.version_number}`,
@@ -535,7 +828,7 @@ export default function ClaimBuilderV2Page() {
         business_context: businessContext.trim() || null,
         decision_supported: decisionSupported.trim(),
         intended_consumers: splitList(intendedConsumers),
-        reliance_limitations: splitList(relianceLimitations),
+        reliance_limitations: splitRelianceLimitations(relianceLimitations),
         temporal_scope: {
           mode: temporalScopeMode,
           period_start: periodStart || null,
@@ -548,8 +841,9 @@ export default function ClaimBuilderV2Page() {
         },
         evidence_scope: scopeNotes.trim() || null,
         account_ids: accountScopeMode === "SELECTED" ? selectedAccountIds : [],
+        boundaries: scopeBoundaryPayload,
         methodology_notes: `UCS Builder · ${profile.type} · ${formatTemporalMode(temporalScopeMode)}`,
-      } as UCSCreateDraftClaimPayload & { account_ids?: string[] };
+      };
 
       const response = await api.createUcsV2DraftClaim(workspaceId, payload);
       const claimId = response.navigation.claim_id;
@@ -634,7 +928,7 @@ export default function ClaimBuilderV2Page() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Claim Name" required value={name} onChange={setName} placeholder="e.g. August Trading Claim" />
-              <Field label="Institutional Question" required value={institutionalQuestion} onChange={setInstitutionalQuestion} placeholder="What should this claim establish?" />
+              <Field label="Claim-Specific Question" required value={institutionalQuestion} onChange={setInstitutionalQuestion} placeholder="What should this particular claim establish?" />
             </div>
 
             <Field
@@ -663,7 +957,7 @@ export default function ClaimBuilderV2Page() {
                 label="Reliance Limitations"
                 value={relianceLimitations}
                 onChange={setRelianceLimitations}
-                placeholder="Optional: disclose conditions or reliance constraints"
+                placeholder="Optional: enter one complete limitation per line; commas remain part of a sentence"
               />
             </div>
 
@@ -846,6 +1140,123 @@ export default function ClaimBuilderV2Page() {
               ) : null}
             </div>
 
+            <div className="rounded-3xl border border-slate-300 bg-white p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-slate-950">Claim Scope · IEC Parent Connections</div>
+                  <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">Choose from IEC parent APIs that have a registered child hierarchy, or restrict institutional-source evidence to selected parents and their linked child connections. These are system connections, not provider trading-account IDs.</p>
+                </div>
+                <Badge
+                  value={parentConnectionScopeMode === "ALL" ? "ALL PARENT HIERARCHIES" : `${selectedParentConnectionIds.length} PARENT${selectedParentConnectionIds.length === 1 ? "" : "S"} · ${selectedParentScopeConnectionCount} CONNECTIONS`}
+                  tone={parentConnectionScopeMode === "ALL" ? "neutral" : "info"}
+                />
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setParentConnectionScopeMode("ALL")}
+                  className={`rounded-xl border px-4 py-2 text-sm font-semibold ${parentConnectionScopeMode === "ALL" ? "border-blue-300 bg-blue-50 text-blue-900" : "border-slate-300 bg-white text-slate-700"}`}
+                >All registered parent hierarchies</button>
+                <button
+                  type="button"
+                  onClick={() => setParentConnectionScopeMode("SELECTED")}
+                  className={`rounded-xl border px-4 py-2 text-sm font-semibold ${parentConnectionScopeMode === "SELECTED" ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-slate-300 bg-white text-slate-700"}`}
+                >Selected parent connections</button>
+              </div>
+
+              {parentConnectionScopeMode === "SELECTED" ? (
+                <div className="mt-4">
+                  <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
+                    <div className="min-w-0 flex-1">
+                      <input
+                        value={parentConnectionSearch}
+                        onChange={(event) => setParentConnectionSearch(event.target.value)}
+                        placeholder="Search institution, system, vendor, role, or environment…"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                        aria-label="Search IEC parent APIs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadInstitutionalParentConnections()}
+                      disabled={parentConnectionLoading}
+                      className="inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >{parentConnectionLoading ? "Refreshing…" : "Refresh IEC connections"}</button>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{parentConnectionLoading ? "Loading IEC parent API hierarchies…" : `${filteredParentConnections.length} shown · ${availableParentConnections.length} parent APIs with registered child hierarchies`}</span>
+                    <span className="uppercase tracking-[0.12em] text-slate-400">IEC connection topology</span>
+                  </div>
+
+                  {parentConnectionError ? (
+                    <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800">
+                      Unable to load IEC parent API hierarchies: {parentConnectionError}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-3 max-h-[28rem] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-slate-50 p-2 shadow-inner">
+                    {parentConnectionLoading ? (
+                      <div className="flex items-center justify-center px-4 py-12 text-sm text-slate-500">
+                        <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-700" />
+                        Loading registered IEC connections…
+                      </div>
+                    ) : filteredParentConnections.length ? (
+                      <div className="space-y-2">
+                        {filteredParentConnections.map((connection) => {
+                          const checked = selectedParentConnectionIds.includes(connection.id);
+                          return (
+                            <label
+                              key={`${connection.profileId}:${connection.id}`}
+                              className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3 hover:bg-slate-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => setSelectedParentConnectionIds((current) =>
+                                  checked
+                                    ? current.filter((id) => id !== connection.id)
+                                    : Array.from(new Set([...current, connection.id]))
+                                )}
+                                className="mt-1 h-4 w-4"
+                              />
+                              <span className="min-w-0">
+                                <span className="block text-sm font-semibold text-slate-900">{connection.systemName}</span>
+                                <span className="block text-xs text-slate-500">
+                                  {connection.institutionName} · {connection.vendorName} · {connection.sourceRole}
+                                </span>
+                                <span className="mt-1 block text-[11px] uppercase tracking-[0.12em] text-slate-400">
+                                  {connection.environment} · State {connection.state} · {connection.descendantCount} linked descendant connection{connection.descendantCount === 1 ? "" : "s"}
+                                </span>
+                                <span className="mt-1 block break-all text-[10px] text-slate-400">
+                                  Connection ID: {connection.id} · PSC: {connection.pscId}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : parentConnectionError ? (
+                      <div className="px-4 py-12 text-center text-sm text-slate-500">IEC parent connections could not be loaded. Refresh the list before using a selected parent scope.</div>
+                    ) : availableParentConnections.length ? (
+                      <div className="px-4 py-12 text-center text-sm text-slate-500">No parent APIs match “{parentConnectionSearch}”.</div>
+                    ) : (
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+                        No IEC parent APIs with registered child hierarchies were found in this workspace. Register or discover the parent’s child APIs in Institutional Evidence Connectivity, then refresh this list.
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedParentConnectionIds.length > 0 && !parentConnectionLoading && !parentConnectionError ? (
+                    <p className="mt-3 text-xs leading-5 text-slate-600">The saved claim scope will include the selected parent IDs and their currently registered descendants ({selectedParentScopeConnectionCount} connection IDs total). Eligibility checks will apply this boundary to IEC-sourced evidence and metrics only; the provider-account selector remains a separate scope dimension.</p>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="mt-3 text-xs leading-5 text-slate-500">No IEC parent-connection filter will be applied. The claim continues to use the existing provider-account scope; source eligibility and restrictions remain governed by the canonical claim contract.</p>
+              )}
+            </div>
+
             <TextArea
               label="Scope Restrictions / Notes"
               value={scopeNotes}
@@ -856,7 +1267,7 @@ export default function ClaimBuilderV2Page() {
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
               <div className="text-sm font-semibold text-slate-900">System-managed contract</div>
               <p className="mt-2 text-sm leading-6 text-slate-600">
-                You do not need to manually define evidence classes, provider classes, authority rules, verification rules, sufficiency thresholds, materiality or freshness policies here. Those are canonical UCS defaults owned by the selected claim type and are exposed after the draft is created.
+                You do not need to manually define evidence classes, provider classes, authority rules, verification rules, sufficiency thresholds, materiality or freshness policies here. Those are canonical UCS defaults owned by the selected claim type and are exposed after the draft is created. Source-environment eligibility is governed by the canonical claim contract; any environment boundary already embedded in a template or existing draft is preserved as a system-managed constraint.
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Badge value="Evidence Matrix" tone="info" />

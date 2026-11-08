@@ -47,6 +47,7 @@ def run_acceptance_case(
     context = build_verification_context(
         scope=scope,
         registry_context=case.registry_context,
+        claim=case.claim,
     )
 
     context_ready = perf_counter()

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from .models import AcceptanceCase
 
 
@@ -29,6 +31,28 @@ def _complete_context(evidence: dict[str, list[dict]], registry_id: str) -> dict
         "sufficiency_context": {"state": "sufficient"},
         "reconciliation_context": {"state": "reconciled"},
     }
+
+
+def _canonical_locked_claim():
+    """Canonical claim fixture for the V2 transparency acceptance path."""
+    return SimpleNamespace(
+        specification=SimpleNamespace(
+            claim_type="TRADING",
+            identity=SimpleNamespace(claim_id=1, workspace_id=1, version_number=1, root_claim_id=1),
+            scope=SimpleNamespace(
+                period_start="2026-01-01T00:00:00Z",
+                period_end="2026-10-31T23:59:59Z",
+                symbols=("XAUUSD", "EURUSD"),
+                resolution_status="DEFINED",
+            ),
+        ),
+        lifecycle=SimpleNamespace(lifecycle="LOCKED", visibility="PUBLIC"),
+        lineage=SimpleNamespace(root_claim_id=1, parent_claim_id=None, version_number=1, claim_hash="a" * 64),
+        verified_at="2026-10-30T10:00:00Z",
+        verified_by="acceptance-reviewer",
+        published_at="2026-10-30T10:05:00Z",
+        locked_at="2026-10-30T10:10:00Z",
+    )
 
 
 def build_acceptance_cases() -> tuple[AcceptanceCase, ...]:
@@ -187,21 +211,27 @@ def build_acceptance_cases() -> tuple[AcceptanceCase, ...]:
                 "metadata": {
                     "registry_evidence_count": 7,
                     "claim_trade_count": 2,
-                    "transparency_context": {
-                        "public": True,
-                        "verification_hash": True,
-                        "claim_hash": True,
-                        "pdf": True,
-                        "evidence_snapshot": True,
-                        "scope_hash": True,
-                        "lifecycle_hash": True,
-                        "integrity_snapshot": True,
-                    },
+                    "canonical_audit_events_enumerated": True,
+                    "canonical_audit_event_count": 3,
+                    "governance_audit_events_enumerated": True,
+                    "governance_audit_event_count": 1,
                     "network_provenance": {
                         "primary_tier": "tier_1",
                     },
                 },
+                "transparency_integrity_scan": {
+                    "scan_id": "acceptance-integrity-scan-v1",
+                    "source_engine": "INTEGRITY_MONITOR_V2",
+                    "claim_id": 1,
+                    "workspace_id": 1,
+                    "version_number": 1,
+                    "completed_at": "2026-10-30T10:11:00Z",
+                    "status": "VALID",
+                    "scanned_record_count": 7,
+                    "registry_snapshot_id": "accept-002",
+                },
             },
+            claim=_canonical_locked_claim(),
             expected_statuses={
                 "evidence": "CONTEXT_INCOMPLETE",
                 "governance": "Locked",

@@ -8,6 +8,7 @@ V1 compatibility.
 from .authorization_service import AuthorizationService
 from .sqlalchemy_grant_store import SQLAlchemyAuthorizationGrantStore
 from .capabilities import (
+    INTELLIGENCE_READ,
     ALL_CAPABILITIES,
     IEAN_INVITATION_CREATE,
     IEAN_INVITATION_REVOKE,
@@ -39,6 +40,7 @@ __all__ = [
     "ResourceRef",
     "ResourceScope",
     "ALL_CAPABILITIES",
+    "INTELLIGENCE_READ",
     "IEAN_PARTICIPANT_READ",
     "IEAN_PARTICIPANT_MANAGE",
     "IEAN_REQUEST_CREATE",

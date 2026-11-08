@@ -47,13 +47,9 @@ class MT5Adapter(BaseDesktopAdapter):
         self.server = server
         self.path = path
 
-        print("=" * 80)
-        print("MT5 __INIT__")
-        print("=" * 80)
-        print("login :", login)
-        print("server:", server)
-        print("path  :", path)
-        print("=" * 80)
+        # Do not print account identifiers, servers or filesystem paths.
+        # Adapter diagnostics should be emitted through the application's
+        # structured logger with sensitive fields redacted.
 
     # ------------------------------------------------------------------
     # Provider Information
@@ -942,6 +938,67 @@ class MT5Adapter(BaseDesktopAdapter):
 
         return history
 
+    def acquire_scoped_deals(
+        self,
+        *,
+        account_id: str,
+        start_time: datetime,
+        end_time: datetime,
+    ) -> Dict[str, Any]:
+        """Acquire only bounded historical DEAL records for one verified account.
+
+        This narrow entry point exists for claim-scoped IEC execution. It does
+        not call the wide ``acquire()`` method, and it does not retrieve current
+        orders/positions, account balance/equity snapshots, market prices,
+        symbols, or other evidence families. MT5's history API returns native
+        deal rows, so downstream IEC must project authorized fields before UEA.
+        """
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise ValueError("account_id must be explicitly supplied")
+        if not isinstance(start_time, datetime) or not isinstance(end_time, datetime):
+            raise ValueError("start_time and end_time must be datetimes")
+        for field_name, value in (("start_time", start_time), ("end_time", end_time)):
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{field_name} must be timezone-aware")
+        start_time = start_time.astimezone(UTC)
+        end_time = end_time.astimezone(UTC)
+        if start_time > end_time:
+            raise ValueError("start_time cannot be after end_time")
+        if end_time > datetime.now(UTC):
+            raise ValueError("end_time cannot be in the future")
+
+        # MT5 account history is scoped to the currently authenticated terminal
+        # account. Verify that native account before requesting any history.
+        account = self._build_account()
+        current_login = getattr(account, "login", None)
+        if current_login is None or str(current_login) != account_id.strip():
+            raise PermissionError("connected MT5 account does not match the authorized account scope")
+
+        deals = self._build_deals(start_time, end_time)
+        payload = {
+            "connector_name": self.provider_name,
+            "connector_version": self.provider_version,
+            "schema_version": "1.0",
+            # Keep only the minimum account identity required to attach the
+            # records to their source. Do not include live financial state.
+            "terminal": {},
+            "user": None,
+            "broker": None,
+            "server": None,
+            "account": {"login": current_login},
+            "financial": {},
+            "symbols": [],
+            "prices": [],
+            "orders": [],
+            "executions": [],
+            "deals": deals,
+            "trades": [],
+            "positions": [],
+            "history": [],
+            "activity": [],
+        }
+        return desktop_evidence_normalizer.normalize(payload)
+
 
     @staticmethod
     def _extract_symbol_name(value: Any) -> str | None:
@@ -1231,3 +1288,4 @@ class MT5Adapter(BaseDesktopAdapter):
         return desktop_evidence_normalizer.normalize(
             payload,
         )
+        

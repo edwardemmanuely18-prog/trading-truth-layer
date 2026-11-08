@@ -1,0 +1,163 @@
+"""Source-produced metric contract. TTL-derived analytics must use their own engine contracts."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from .common import ContractValidationError, MetricInputBasis, assert_no_secret_material, require_non_empty, require_utc_aware
+from .source_environment import normalize_source_environment
+from .scope import validate_source_scope
+
+MetricValue = str | int | float | bool | list[Any] | dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class SourceInputReference:
+    """Typed source-native lineage reference supplied by an institutional system.
+
+    Native IDs are only meaningful in their source/type/schema/scope namespace.
+    The reference deliberately does not contain a TTL canonical evidence ID; IEC
+    resolves it only against lineage records that match every supplied identity
+    component.
+    """
+
+    source_system_id: str
+    record_type: str
+    schema_version: str
+    source_record_id: str
+    scope: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("source_system_id", "record_type", "schema_version", "source_record_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip() or len(value.strip()) > 512:
+                raise ContractValidationError(f"source input reference {name} must be a non-empty string of at most 512 characters")
+            object.__setattr__(self, name, value.strip())
+        object.__setattr__(self, "record_type", self.record_type.upper())
+        object.__setattr__(self, "scope", validate_source_scope(self.scope, field_name="source_input_reference.scope"))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_system_id": self.source_system_id,
+            "record_type": self.record_type,
+            "schema_version": self.schema_version,
+            "source_record_id": self.source_record_id,
+            "scope": dict(self.scope),
+        }
+
+
+def serialize_source_input_reference(value: "SourceInputReference | str") -> dict[str, Any] | str:
+    """Serialize a typed lineage reference while retaining legacy opaque strings."""
+    if isinstance(value, SourceInputReference):
+        return value.to_dict()
+    if isinstance(value, str):
+        return value
+    raise ContractValidationError("source input references must be typed references or legacy strings")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceMetric:
+    metric_id: str
+    metric_key: str
+    value: MetricValue
+    unit: str | None
+    currency: str | None
+    period_start: datetime | None
+    period_end: datetime | None
+    granularity: str | None
+    producer: str
+    producer_version: str | None
+    source_metric_id: str | None
+    methodology_name: str | None
+    methodology_version: str | None
+    methodology_reference: str | None
+    input_basis: MetricInputBasis = MetricInputBasis.UNKNOWN
+    input_evidence_refs: tuple[str, ...] = ()
+    reported_at: datetime | None = None
+    scope: dict[str, Any] = field(default_factory=dict)
+    precision: str | None = None
+    limitations: tuple[str, ...] = ()
+    provenance_ref: str | None = None
+    source_input_refs: tuple[SourceInputReference | str, ...] = ()
+    # Recoverable source-native representation. This is never interpreted as a
+    # TTL-derived result and is stored separately from normalized metric fields.
+    source_schema_version: str | None = None
+    source_system_id: str | None = None
+    source_native_payload: dict[str, Any] = field(default_factory=dict)
+    # Canonical institutional runtime/deployment environment, separate from
+    # trading-account environment. UNKNOWN is explicit when the source does not
+    # provide one; the original configured/source label is retained separately.
+    source_environment: str = "UNKNOWN"
+    source_environment_label: str | None = None
+    # Measurement-contract metadata is kept separate from the raw payload.
+    metric_definition_id: str | None = None
+    period_semantics: str | None = None
+    quantity_dimension: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("metric_id", "metric_key", "producer"):
+            require_non_empty(getattr(self, name), name)
+        canonical_environment, source_label = normalize_source_environment(
+            self.source_environment,
+            label=self.source_environment_label,
+        )
+        object.__setattr__(self, "source_environment", canonical_environment)
+        object.__setattr__(self, "source_environment_label", source_label)
+        for name in ("metric_definition_id", "period_semantics", "quantity_dimension"):
+            raw = getattr(self, name)
+            if raw is not None and (not isinstance(raw, str) or len(raw) > 512):
+                raise ContractValidationError(f"source metric {name} must be a string of at most 512 characters or null")
+            if isinstance(raw, str):
+                object.__setattr__(self, name, raw.strip() or None)
+        for name in ("period_start", "period_end", "reported_at"):
+            require_utc_aware(getattr(self, name), name)
+        if self.period_start and self.period_end and self.period_start > self.period_end:
+            raise ContractValidationError("source metric period_start cannot be after period_end")
+        def valid_value(item: Any) -> bool:
+            if item is None or isinstance(item, (str, bool, int)):
+                return True
+            if isinstance(item, float):
+                return item == item and item not in (float("inf"), float("-inf"))
+            if isinstance(item, dict):
+                return all(isinstance(key, str) and valid_value(nested) for key, nested in item.items())
+            if isinstance(item, (list, tuple)):
+                return all(valid_value(nested) for nested in item)
+            return False
+        if not valid_value(self.value):
+            raise ContractValidationError("source metric value must be JSON-compatible and finite at every nesting level")
+        object.__setattr__(self, "scope", validate_source_scope(self.scope, field_name="source_metric.scope"))
+        assert_no_secret_material(self.source_native_payload, field_name="source_metric.source_native_payload")
+        if not isinstance(self.source_native_payload, dict):
+            raise ContractValidationError("source_metric.source_native_payload must be an object")
+        try:
+            import json
+            json.dumps(self.source_native_payload, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ContractValidationError("source metric native payload must be finite JSON data") from exc
+        if self.source_schema_version is not None and (not isinstance(self.source_schema_version, str) or len(self.source_schema_version) > 256):
+            raise ContractValidationError("source metric schema version must be a string of at most 256 characters")
+        for ref in self.input_evidence_refs:
+            if not isinstance(ref, str) or not ref.strip():
+                raise ContractValidationError("source metric canonical input evidence references must be non-empty strings")
+        for ref in self.source_input_refs:
+            if isinstance(ref, str):
+                if not ref.strip() or len(ref.strip()) > 512:
+                    raise ContractValidationError("legacy source-native input references must be non-empty strings of at most 512 characters")
+            elif not isinstance(ref, SourceInputReference):
+                raise ContractValidationError("source metric source_input_refs must contain typed SourceInputReference values or legacy strings")
+        # Missing method/time/basis details must be explicit rather than appearing fully specified.
+        limitations = list(self.limitations)
+        for missing, code in (
+            (not self.methodology_name and not self.methodology_reference, "SOURCE_METHODOLOGY_NOT_PROVIDED"),
+            (self.input_basis == MetricInputBasis.UNKNOWN, "SOURCE_INPUT_BASIS_UNKNOWN"),
+            (self.reported_at is None, "SOURCE_REPORTED_AT_NOT_PROVIDED"),
+            (self.period_start is None or self.period_end is None, "SOURCE_METRIC_PERIOD_NOT_FULLY_SPECIFIED"),
+            (self.source_metric_id is None, "SOURCE_METRIC_ID_NOT_PROVIDED"),
+            (self.metric_definition_id is None, "SOURCE_METRIC_DEFINITION_ID_NOT_PROVIDED"),
+            (self.period_semantics is None, "SOURCE_METRIC_PERIOD_SEMANTICS_NOT_PROVIDED"),
+            (self.input_basis in {MetricInputBasis.SOURCE_RECORDS, MetricInputBasis.MIXED_INPUTS} and not (self.input_evidence_refs or self.source_input_refs), "SOURCE_INPUT_EVIDENCE_REFERENCES_NOT_PROVIDED"),
+        ):
+            if missing and code not in limitations:
+                limitations.append(code)
+        object.__setattr__(self, "limitations", tuple(limitations))

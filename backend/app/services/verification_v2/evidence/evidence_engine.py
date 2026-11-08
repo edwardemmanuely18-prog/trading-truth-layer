@@ -49,8 +49,13 @@ class EvidenceAssessmentEngine:
     ) -> tuple[EvidenceAssessment, ComponentResult]:
         assessment = self._build_assessment(context)
         records = tuple(context.eligible_evidence_records)
+        metric_support_records = tuple(getattr(context, "source_metric_support_records", ()) or ())
 
-        if not records:
+        # Source metrics use a separate governed support channel. They must still
+        # reach the TVS scorer when no raw eligible record is present; otherwise
+        # the score engine's positive-only metric contribution would be silently
+        # skipped by this legacy early return.
+        if not records and not metric_support_records:
             status = self._v2_readiness_status(assessment, context)
             component = ComponentResult(
                 name=self.NAME,
@@ -58,8 +63,8 @@ class EvidenceAssessmentEngine:
                 maximum_points=EVIDENCE_AUTHENTICITY_WEIGHT,
                 status=status,
                 reason=(
-                    "No eligible claim-scoped canonical evidence is available "
-                    "for the Evidence component."
+                    "No eligible claim-scoped evidence or governed source-metric support "
+                    "is available for the Evidence component."
                 ),
                 details={
                     "raw_subscore": 0.0,
@@ -110,9 +115,10 @@ class EvidenceAssessmentEngine:
             maximum_points=EVIDENCE_AUTHENTICITY_WEIGHT,
             status=v2_status,
             reason=(
-                "Evidence is assessed from the claim-specific UCS evidence contract. "
-                "Acquisition method, provenance and source context remain evidence metadata; "
-                "Tier 1/2/3 is not a canonical TVS scoring dimension."
+                "Evidence is assessed through the universal source-neutral contribution model. "
+                "Eligible raw evidence contributes through canonical purpose coverage and evidence quality; "
+                "approved claim-applicable source metrics contribute separately through analytical support. "
+                "Native source field names and acquisition tiers are not scoring identities."
             ),
             details={
                 **score_details,
@@ -569,8 +575,19 @@ class EvidenceAssessmentEngine:
                 profile.providers
             ),
             evidence_count=(
-                len(context.eligible_evidence_records)
-                if context.eligible_evidence_records
+                len({
+                    str(
+                        getattr(record, "evidence_id", None)
+                        or getattr(record, "canonical_evidence_id", None)
+                        or getattr(record, "id", None)
+                        or f"object:{id(record)}"
+                    )
+                    for record in (
+                        tuple(context.eligible_evidence_records)
+                        + tuple(getattr(context, "source_metric_support_records", ()) or ())
+                    )
+                })
+                if (context.eligible_evidence_records or getattr(context, "source_metric_support_records", ()))
                 else profile.total_objects
             ),
             evidence_type_count=len(

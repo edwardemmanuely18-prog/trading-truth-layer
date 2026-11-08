@@ -195,6 +195,7 @@ class FinancialPackageRawEvidenceAdapter:
         *,
         workspace_id: int | None = None,
         provider_id: str | None = None,
+        provider_source_context_id: str | None = None,
         account_id: str | None = None,
         synchronization_id: str | None = None,
         synchronization_session: str | None = None,
@@ -256,6 +257,7 @@ class FinancialPackageRawEvidenceAdapter:
             provider_name=provider_name,
             workspace_id=workspace_id,
             provider_id=provider_id,
+            provider_source_context_id=provider_source_context_id,
             account_id=resolved_account_id,
             synchronization_id=synchronization_id,
             synchronization_session=synchronization_session,
@@ -368,6 +370,7 @@ class FinancialPackageRawEvidenceAdapter:
         provider_name: str,
         workspace_id: int | None,
         provider_id: str | None,
+        provider_source_context_id: str | None,
         account_id: str,
         synchronization_id: str,
         synchronization_session: str,
@@ -465,7 +468,7 @@ class FinancialPackageRawEvidenceAdapter:
 
         additional_metadata = {
             "source_engine": self.ENGINE_SOURCE,
-                "provider_source_context_id": provider_source_context_id,
+            "provider_source_context_id": provider_source_context_id,
             "engine": self.ENGINE_SOURCE,
             "provider": provider_name,
             "provider_reference": self._provider_reference(evidence),

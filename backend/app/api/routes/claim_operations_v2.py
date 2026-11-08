@@ -22,8 +22,12 @@ from sqlalchemy.exc import OperationalError
 from app.api.deps import (
     get_current_user,
     get_ucs_service,
-    require_workspace_member,
     require_workspace_operator_or_owner,
+)
+
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    require_v2_workspace_access,
 )
 
 from app.services.claim_operations_v2.claim_governance import (
@@ -34,6 +38,13 @@ from app.services.claim_operations_v2.claim_governance import (
 from app.core.db import get_db
 from app.models.user import User
 from app.models.claim_governance import UCSClaimGovernanceRecord
+from app.services.claim_operations_v2.models import AuthorityApplicability, PILLAR_DEFINITIONS
+from app.services.claim_operations_v2.requirement_policy import (
+    REQUIREMENT_POLICY_VERSION,
+    requirement_profile_summary_matches,
+    resolve_authority_requirement,
+)
+from app.services.claim_operations_v2.authority_ontology import AUTHORITY_ONTOLOGY_VERSION, normalize_authority_instrument, normalize_authority_type
 from app.services.claim_operations_v2 import (
     AuthorityModel,
     ClaimOperationsService,
@@ -57,12 +68,17 @@ from app.services.claim_operations_v2 import (
 
 from app.services.investigation_center_v2 import InvestigationCenterService
 
+from app.services.source_environment import normalize_source_environment_scope
+
 from app.services.claim_operations_v2.claim_materialization import (
     ClaimMaterializationError,
     ClaimMaterializationService,
 )
 from app.services.temporal_trust_v2 import TemporalTrustService
-
+from app.services.claim_operations_v2.source_metric_intelligence import (
+    REQUIREMENT_METRIC_ALTERNATIVE_POLICY_VERSION,
+)
+from app.services.claim_operations_v2.evidence_taxonomy import canonical_evidence_type
 
 router = APIRouter(
     tags=["UCS V2"],
@@ -77,6 +93,57 @@ _MATERIALIZATION_PROGRESS_LOCK = threading.Lock()
 _LIFECYCLE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ucs-lifecycle")
 _LIFECYCLE_PROGRESS: dict[str, dict[str, Any]] = {}
 _LIFECYCLE_PROGRESS_LOCK = threading.Lock()
+
+
+def _metric_alternative_policy_ready_for_missing_requirements(
+    evidence_state: Any,
+    requirement_profile: Any = None,
+) -> bool:
+    """Return false when a relevant missing obligation has not been resolved.
+
+    Missing evidence remains a lifecycle blocker, but it must not be treated as
+    snapshot staleness. When a profile-required target is missing, preflight must
+    rematerialize once if the source-metric alternative policy has not yet been
+    evaluated on that target. Unknown or non-profile missing labels remain blocked
+    by the normal lifecycle gate; they do not trigger an endless refresh loop.
+    """
+    if evidence_state is None:
+        return False
+    missing = tuple(getattr(evidence_state, "missing_required", ()) or ())
+    if not missing:
+        return True
+
+    required_profile_targets: set[str] = set()
+    for requirement in (getattr(requirement_profile, "requirements", ()) or ()):
+        level = str(getattr(getattr(requirement, "level", None), "value", getattr(requirement, "level", "")) or "").strip().upper()
+        if level == "REQUIRED":
+            target = canonical_evidence_type(getattr(requirement, "evidence_type", ""))
+            if target:
+                required_profile_targets.add(target)
+
+    status = getattr(evidence_state, "requirement_status", {}) or {}
+    if not isinstance(status, Mapping):
+        status = {}
+    normalized: dict[str, Mapping[str, Any]] = {}
+    for key, row in status.items():
+        if isinstance(row, Mapping):
+            target = canonical_evidence_type(key)
+            if target:
+                normalized[target] = row
+
+    for raw_requirement in missing:
+        target = canonical_evidence_type(raw_requirement)
+        # No target requirement means there is no configured permission for a
+        # metric alternative. Keep the gate fail-closed, but don't refresh forever.
+        if not target or target not in required_profile_targets:
+            continue
+        row = normalized.get(target)
+        resolution = row.get("source_metric_alternative_resolution") if isinstance(row, Mapping) else None
+        if not isinstance(resolution, Mapping):
+            return False
+        if resolution.get("policy_version") != REQUIREMENT_METRIC_ALTERNATIVE_POLICY_VERSION:
+            return False
+    return True
 
 
 def _now_iso() -> str:
@@ -143,15 +210,18 @@ class UCSClaimLifecycleProgressResponse(BaseModel):
 
 
 def require_ucs_workspace_access(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    return require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_workspace_access,
+    ),
+) -> V2WorkspaceAuthorization:
+    """
+    V2 canonical UCS workspace authorization boundary.
+
+    Retains the existing dependency name so the large UCS route surface
+    does not require a route-by-route rename, while delegating authorization
+    to the V2 authorization domain.
+    """
+    return access
 
 
 
@@ -372,8 +442,21 @@ def _run_lifecycle_operation(
         temporal = TemporalTrustService(db).get_claim_temporal_state(
             workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
         )
-        if temporal.revalidation_required:
-            raise RuntimeError("Lifecycle transition blocked by Temporal Trust revalidation requirement.")
+        temporal_revalidation_required = bool(
+            getattr(temporal, "revalidation_required", False)
+        )
+        if temporal_revalidation_required:
+            emit(
+                status="RUNNING",
+                progress_percent=11,
+                stage="Lifecycle preflight · refreshing required evidence state",
+                stage_index=1,
+                stage_count=5,
+                message=(
+                    "Temporal Trust reports revalidation required. Refreshing the canonical "
+                    "Registry-to-TVS snapshot before deciding whether the lifecycle action remains blocked."
+                ),
+            )
 
         # Lifecycle verification must never evaluate a stale Plane-B snapshot.
         # The lifecycle gate is intentionally fail-closed, so the correct repair
@@ -404,13 +487,60 @@ def _run_lifecycle_operation(
             "authority_model",
             None,
         )
-        canonical_authority_required = bool(
-            getattr(preflight_authority, "required_authority_classes", ())
-            or getattr(preflight_authority, "required_authority_types", ())
-            or getattr(preflight_authority, "independent_authority_required", False)
+        from app.services.claim_operations_v2.claim_context import ClaimContextBuilder
+        preflight_context = ClaimContextBuilder.from_existing_claim(preflight_claim)
+        authority_decision = resolve_authority_requirement(
+            preflight_context.requested_authority,
+            preflight_context.evidence_requirements,
+            preflight_context.sufficiency_rules,
         )
+        canonical_authority_required = authority_decision.required is True
 
         snapshot_bundle = preflight.snapshot_bundle
+        # Carry forward the exact, preflight-approved Plane-B calculation outputs
+        # as the source for lifecycle-aware TVS recomputation after the state change.
+        lifecycle_source_bundle = snapshot_bundle
+        # Currentness belongs to the assembled canonical state and its persisted
+        # source-snapshot metadata, not to CanonicalSnapshotBundle itself (which
+        # has no top-level stale/revalidation fields). Reassemble from the exact
+        # current bundle so the shared currentness semantics are applied even to
+        # snapshots created before this lifecycle fix.
+        preflight_state = (
+            claim_service.assemble_from_snapshot_bundle(preflight_claim, bundle=snapshot_bundle)
+            if snapshot_bundle is not None else None
+        )
+
+        metadata_stale = False
+        metadata_revalidation_required = False
+        if snapshot_bundle is not None:
+            for meta_name in ("evidence_meta", "performance_meta", "verification_meta"):
+                source_meta = getattr(snapshot_bundle, meta_name, None)
+                if source_meta is None:
+                    continue
+                availability = str(getattr(getattr(source_meta, "availability", None), "value", getattr(source_meta, "availability", "")) or "").strip().upper()
+                metadata_stale = metadata_stale or bool(getattr(source_meta, "stale", False)) or availability in {"STALE", "INVALID"}
+                metadata_revalidation_required = metadata_revalidation_required or bool(getattr(source_meta, "revalidation_required", False))
+        cache_status = str(getattr(getattr(preflight, "cache_status", None), "value", getattr(preflight, "cache_status", "")) or "").strip().upper()
+        snapshot_marked_stale = (
+            bool(getattr(preflight_state, "stale", False))
+            or metadata_stale
+            or cache_status in {"STALE", "INVALID"}
+        )
+        snapshot_revalidation_required = (
+            bool(getattr(preflight_state, "revalidation_required", False))
+            or metadata_revalidation_required
+        )
+        metric_alternative_policy_ready = _metric_alternative_policy_ready_for_missing_requirements(
+            getattr(preflight_state, "evidence", None),
+            preflight_context.evidence_requirements,
+        )
+        # Refresh if Temporal Trust or the canonical snapshot is stale, or if a
+        # missing required obligation has not yet been evaluated by the current
+        # claim-wide metric-alternative producer. Missing evidence itself remains
+        # a lifecycle blocker; it is not conflated with snapshot currentness.
+        # stale. Metric alternatives never clear true source freshness or a
+        # persisted snapshot invalidation marker.
+        claim = preflight_claim
         authority_materialization = (
             snapshot_bundle.governance_metadata.get("authority_materialization")
             if snapshot_bundle is not None
@@ -427,15 +557,42 @@ def _run_lifecycle_operation(
             authority_materialization.get("status") or ""
         ).strip().upper()
         authority_ready = authority_status in {
+            "NOT_REQUIRED",
             "MATERIALIZED",
             "ESTABLISHED",
             "COMPLETED",
             "SATISFIED",
             "CANONICAL_SUPPLIED",
         }
+        snapshot_requirement_policy_version = str(
+            authority_materialization.get("requirement_policy_version") or ""
+        )
+        snapshot_authority_ontology_version = str(
+            authority_materialization.get("authority_ontology_version") or ""
+        )
+        stored_requirement_profile_summary = authority_materialization.get("requirement_profile_summary")
+        preflight_evidence = getattr(preflight_state, "evidence", None)
+        preflight_requirement_activations = getattr(preflight_evidence, "requirement_status", {}) or {}
+        requirement_summary_ready = requirement_profile_summary_matches(
+            stored_requirement_profile_summary,
+            preflight_context.evidence_requirements,
+            activations=(
+                preflight_requirement_activations
+                if isinstance(preflight_requirement_activations, Mapping)
+                else {}
+            ),
+        )
 
-        needs_full_materialization = snapshot_bundle is None or (
-            canonical_authority_required and not authority_ready
+        needs_full_materialization = (
+            temporal_revalidation_required
+            or snapshot_bundle is None
+            or snapshot_marked_stale
+            or snapshot_revalidation_required
+            or snapshot_requirement_policy_version != REQUIREMENT_POLICY_VERSION
+            or snapshot_authority_ontology_version != AUTHORITY_ONTOLOGY_VERSION
+            or not requirement_summary_ready
+            or not metric_alternative_policy_ready
+            or (canonical_authority_required and not authority_ready)
         )
 
         print(
@@ -445,9 +602,31 @@ def _run_lifecycle_operation(
                 "version_number": version_number,
                 "claim_type": claim_type.value,
                 "snapshot_present": snapshot_bundle is not None,
+                "snapshot_marked_stale": snapshot_marked_stale,
+                "metadata_revalidation_required": metadata_revalidation_required,
+                "snapshot_revalidation_required": snapshot_revalidation_required,
+                "temporal_revalidation_required": temporal_revalidation_required,
                 "canonical_authority_required": canonical_authority_required,
                 "authority_status": authority_status or "UNESTABLISHED",
+                "authority_applicability": authority_decision.applicability,
+                "authority_requirement_state": authority_decision.state,
+                "authority_requirement_source": authority_decision.source,
                 "authority_ready": authority_ready,
+                "snapshot_requirement_policy_version": snapshot_requirement_policy_version,
+                "current_requirement_policy_version": REQUIREMENT_POLICY_VERSION,
+                "snapshot_authority_ontology_version": snapshot_authority_ontology_version,
+                "current_authority_ontology_version": AUTHORITY_ONTOLOGY_VERSION,
+                "requirement_summary_ready": requirement_summary_ready,
+                "stored_requirement_summary_policy_version": (
+                    stored_requirement_profile_summary.get("policy_version")
+                    if isinstance(stored_requirement_profile_summary, Mapping)
+                    else "MISSING"
+                ),
+                "requirement_summary_comparison": (
+                    "EXACT_MATCH" if requirement_summary_ready else "CONTENT_MISMATCH_OR_MISSING"
+                ),
+                "metric_alternative_policy_ready": metric_alternative_policy_ready,
+                "current_metric_alternative_policy_version": REQUIREMENT_METRIC_ALTERNATIVE_POLICY_VERSION,
                 "needs_full_materialization": needs_full_materialization,
             },
             flush=True,
@@ -507,12 +686,31 @@ def _run_lifecycle_operation(
                 claim_type=claim_type,
                 load_snapshot=True,
             )
-            if not preflight_after_materialization.found:
+            if not preflight_after_materialization.found or preflight_after_materialization.claim is None:
                 raise RuntimeError(
                     "Lifecycle preflight materialization completed, but the canonical claim/version could not be reloaded."
                 )
 
+            # Use the exact reloaded claim/version that corresponds to the
+            # snapshot just materialized, not the preflight caller's stale object.
+            claim = preflight_after_materialization.claim
             materialized_bundle = preflight_after_materialization.snapshot_bundle
+            lifecycle_source_bundle = materialized_bundle
+            # Refresh Temporal Trust after the canonical Registry/CNS/TPS/DAS/
+            # Reasoning/TVS materialization. The state captured before the refresh
+            # may describe the snapshot we just replaced; re-use only the current
+            # status when the lifecycle-sensitive snapshot is refreshed below.
+            temporal = TemporalTrustService(db).get_claim_temporal_state(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+            if bool(getattr(temporal, "revalidation_required", False)):
+                raise RuntimeError(
+                    "Lifecycle preflight refreshed the canonical evidence snapshot, "
+                    "but Temporal Trust still reports unresolved revalidation. Review "
+                    "the remaining revalidation conditions before retrying the lifecycle action."
+                )
             materialized_authority = (
                 materialized_bundle.governance_metadata.get("authority_materialization")
                 if materialized_bundle is not None
@@ -530,6 +728,38 @@ def _run_lifecycle_operation(
             materialized_authority_status = str(
                 materialized_authority.get("status") or ""
             ).strip().upper()
+            materialized_state = (
+                claim_service.assemble_from_snapshot_bundle(claim, bundle=materialized_bundle)
+                if materialized_bundle is not None else None
+            )
+            materialized_evidence = getattr(materialized_state, "evidence", None)
+            materialized_activations = getattr(materialized_evidence, "requirement_status", {}) or {}
+            materialized_requirement_summary = materialized_authority.get("requirement_profile_summary")
+            materialized_requirement_context = ClaimContextBuilder.from_existing_claim(claim)
+            materialized_requirement_summary_ready = requirement_profile_summary_matches(
+                materialized_requirement_summary,
+                materialized_requirement_context.evidence_requirements,
+                activations=materialized_activations if isinstance(materialized_activations, Mapping) else {},
+            )
+            print(
+                "[UCS DEBUG][LIFECYCLE][REQUIREMENT_SUMMARY_REVALIDATION]",
+                {
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "policy_version": (
+                        materialized_requirement_summary.get("policy_version")
+                        if isinstance(materialized_requirement_summary, Mapping) else "MISSING"
+                    ),
+                    "summary_matches_current_profile": materialized_requirement_summary_ready,
+                },
+                flush=True,
+            )
+            if not materialized_requirement_summary_ready:
+                raise RuntimeError(
+                    "Lifecycle preflight refreshed the canonical snapshot, but the persisted requirement-profile "
+                    "evaluation still does not match the exact reloaded claim profile and evidence activations. "
+                    "Inspect REQUIREMENT_SUMMARY_REVALIDATION diagnostics before retrying the lifecycle action."
+                )
 
             print(
                 "[UCS DEBUG][LIFECYCLE][PREFLIGHT_COMPLETE]",
@@ -599,70 +829,115 @@ def _run_lifecycle_operation(
                 snapshot_id=event.get("snapshot_id"),
             )
 
-        # Lifecycle transitions now enter this section only after lifecycle
-        # preflight has established that the exact version has the Plane-B state
-        # required by the gate. Do not run the upstream engines again here.
-        # Refresh the governance history from its dedicated producer so the newly
-        # persisted lifecycle audit event is represented in the refreshed snapshot.
-        current_governance_history = ClaimGovernanceService(db).list_history(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
+        # The lifecycle transition has changed the canonical claim context.
+        # TVS consumes that context (including lifecycle, governance history and
+        # current claim-scoped evidence), so re-run TVS and downstream projection
+        # from the existing canonical inputs. Reuse the persisted TPS/DAS outputs
+        # and their calculation-run ID when available; do not reacquire provider
+        # data or recalculate those engines for a governance-only transition.
+        # ClaimMaterializationService reads the dedicated governance producer
+        # after the transition has been persisted, so it sees the latest lifecycle
+        # audit event without a duplicate history query here.
+        reuse_inputs = ClaimMaterializationService.lifecycle_reuse_inputs(
+            lifecycle_source_bundle
         )
         emit(
             status="RUNNING",
             progress_percent=55,
-            stage=f"{action.title()} · refreshing TVS",
+            stage=f"{action.title()} · recomputing lifecycle-aware TVS",
             stage_index=3,
             stage_count=5,
-            message="Recomputing lifecycle-sensitive TVS components from the existing canonical Plane-B inputs.",
-        )
-        lifecycle_bundle = claim_service.refresh_lifecycle_snapshot(
-            claim=persisted,
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            temporal_state=temporal,
-            governance_history=current_governance_history,
-            # The lifecycle-sensitive TVS certificate is canonical Plane-B state
-            # and must survive process restart/public verification. Persist the
-            # refreshed snapshot; this does not rerun Registry/CNS/TPS/DAS.
-            persist=True,
+            message=(
+                "Re-evaluating TVS against the transitioned claim and latest governance history; "
+                "reusing the persisted TPS/DAS calculations and canonical Registry evidence where available."
+            ),
+            snapshot_id=getattr(lifecycle_source_bundle, "composite_snapshot_id", None),
         )
 
-        if lifecycle_bundle is None:
-            emit(
-                status="RUNNING",
-                progress_percent=52,
-                stage="No prior snapshot found · running full materialization",
-                stage_index=3,
-                stage_count=5,
-                message="The claim has no persisted Plane B snapshot, so the canonical materialization path is required.",
+        materializer = ClaimMaterializationService(
+            claim_service=claim_service,
+            governance_service=ClaimGovernanceService(db),
+            temporal_trust_service=TemporalTrustService(db),
+            investigation_service=InvestigationCenterService(db),
+        )
+        materialized = materializer.materialize(
+            claim=persisted,
+            workspace=None,
+            claim_type=claim_type,
+            scope=scope,
+            snapshot_id=getattr(lifecycle_source_bundle, "composite_snapshot_id", None),
+            progress_callback=progress_callback,
+            require_temporal_trust=True,
+            **reuse_inputs,
+        )
+        if materialized.tvs_certificate is None:
+            raise RuntimeError(
+                "Lifecycle rematerialization completed without producing a fresh TVS certificate; "
+                "the previous score was not silently reused."
             )
-            materializer = ClaimMaterializationService(
-                claim_service=claim_service,
-                governance_service=ClaimGovernanceService(db),
-                temporal_trust_service=TemporalTrustService(db),
-                investigation_service=InvestigationCenterService(db),
-            )
-            materialized = materializer.materialize(
-                claim=persisted, workspace=None, claim_type=claim_type, scope=scope,
-                progress_callback=progress_callback, require_temporal_trust=True,
-            )
-            snapshot_id = materialized.composite_snapshot_id
-            lifecycle_message = "Lifecycle state and the corresponding institutional snapshot are complete."
-        else:
-            emit(
-                status="RUNNING",
-                progress_percent=90,
-                stage=f"{action.title()} · lifecycle projection refreshed",
-                stage_index=4,
-                stage_count=5,
-                message="Reused the canonical Plane B evidence/analytics inputs and refreshed TVS plus lifecycle-sensitive downstream state.",
-                snapshot_id=lifecycle_bundle.composite_snapshot_id,
-            )
-            snapshot_id = lifecycle_bundle.composite_snapshot_id
-            lifecycle_message = "Lifecycle state persisted; TVS and lifecycle-sensitive downstream state were refreshed from existing canonical inputs without re-running upstream evidence acquisition or performance/DAS calculation engines."
+
+        snapshot_id = materialized.composite_snapshot_id
+        tps_reused = bool(materialized.metadata.get("tps_reused_from_prior_calculation"))
+        das_reused = bool(materialized.metadata.get("das_reused_from_prior_calculation"))
+        previous_verification = getattr(lifecycle_source_bundle, "verification", None)
+        current_verification = materialized.tvs_certificate
+        print(
+            "[UCS DEBUG][LIFECYCLE][TVS_RECOMPUTED]",
+            {
+                "claim_id": claim_id,
+                "version_number": version_number,
+                "action": action,
+                "previous_certificate_id": ClaimMaterializationService._read_value(
+                    previous_verification, "certificate_id", default=None
+                ),
+                "current_certificate_id": ClaimMaterializationService._read_value(
+                    current_verification, "certificate_id", "verification_certificate_id", default=None
+                ),
+                "previous_score": ClaimMaterializationService._read_value(
+                    previous_verification, "verification_score", "score", default=None
+                ),
+                "current_score": ClaimMaterializationService._read_value(
+                    current_verification, "verification_score", "score", default=None
+                ),
+                "current_band": ClaimMaterializationService._read_value(
+                    current_verification, "verification_band", "band", default=None
+                ),
+                "current_generated_at": ClaimMaterializationService._read_value(
+                    current_verification, "generated_at", "issued_at", default=None
+                ),
+                "tps_reused": tps_reused,
+                "das_reused": das_reused,
+                "calculation_run_id": materialized.calculation_run_id,
+            },
+            flush=True,
+        )
+        tps_status = (
+            "reused"
+            if tps_reused
+            else "recomputed"
+            if materialized.metadata.get("tps_required")
+            else "not required for this claim type"
+        )
+        das_status = (
+            "reused"
+            if das_reused
+            else "recomputed"
+            if materialized.metadata.get("das_available")
+            else "not available from the prior snapshot"
+        )
+        lifecycle_message = (
+            "Lifecycle state persisted and TVS was recomputed for the transitioned claim. "
+            f"TPS: {tps_status}; DAS: {das_status}. No provider acquisition was re-run."
+        )
+        emit(
+            status="RUNNING",
+            progress_percent=90,
+            stage=f"{action.title()} · lifecycle-aware TVS persisted",
+            stage_index=4,
+            stage_count=5,
+            message=lifecycle_message,
+            snapshot_id=snapshot_id,
+        )
 
         final_claim = claim_service.load_claim_state(
             workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, load_snapshot=False
@@ -885,6 +1160,7 @@ class UCSClaimScopeBoundaryRequest(BaseModel):
 
 
 def _split_authoring_list(value: str | None) -> tuple[str, ...]:
+    """Parse short, comma-delimited authoring fields such as consumers."""
     if not value:
         return ()
     return tuple(
@@ -892,6 +1168,29 @@ def _split_authoring_list(value: str | None) -> tuple[str, ...]:
         for item in re.split(r"[,;\n]+", value)
         if item.strip()
     )
+
+
+def _split_reliance_limitations(value: str | None) -> tuple[str, ...]:
+    """Parse limitations only at explicit item boundaries; commas are prose."""
+    if not value:
+        return ()
+    items = []
+    for item in re.split(r"[;\r\n]+", value):
+        cleaned = re.sub(r"^\s*(?:[-*•]+|\d+[.)])\s*", "", item).strip()
+        if cleaned:
+            items.append(cleaned)
+    return tuple(items)
+
+
+def _canonical_institutional_question(claim_type: Any) -> str:
+    """Return the system-defined Plane A question for a claim type."""
+    raw = getattr(claim_type, "value", claim_type)
+    try:
+        token = raw if isinstance(raw, ClaimType) else ClaimType(str(raw).strip().upper())
+    except (TypeError, ValueError):
+        return ""
+    definition = PILLAR_DEFINITIONS.get(token)
+    return str(getattr(definition, "institutional_question", "") or "").strip()
 
 
 def _enum_value(enum_cls, value: str | None):
@@ -935,6 +1234,7 @@ class UCSCreateDraftClaimRequest(BaseModel):
     evidence_classes: str | None = None
     source_classes: str | None = None
     authority_requirements: str | None = None
+    authority_applicability: str | None = None
     independence_requirements: str | None = None
     required_authority_classes: list[str] = Field(default_factory=list)
     preferred_authority_classes: list[str] = Field(default_factory=list)
@@ -980,6 +1280,14 @@ class UCSUpdateDraftClaimRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # When present, this list replaces the builder-managed source-environment
+    # and institutional source-connection boundaries only. Other canonical
+    # boundaries remain owned by the existing claim. An empty list clears both
+    # builder-managed restrictions.
+    boundaries: list[UCSClaimScopeBoundaryRequest] | None = None
+    # Omitted preserves the existing account scope; [] explicitly means all eligible
+    # provider accounts and keeps current Claim Builder ALL-mode semantics.
+    account_ids: list[str] | None = None
     name: str = Field(..., min_length=1, max_length=255)
     institutional_question: str = Field(..., min_length=1)
     business_context: str | None = None
@@ -2106,10 +2414,20 @@ def create_ucs_draft_claim(
                 status_code=422,
                 detail=f"Unsupported scope boundary mode: {boundary.mode}",
             )
+        raw_values = tuple(str(v).strip() for v in boundary.values if str(v).strip())
+        if boundary_type is ScopeBoundaryType.SOURCE_ENVIRONMENT:
+            try:
+                boundary_values = tuple(
+                    normalize_source_environment_scope(value) for value in raw_values
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        else:
+            boundary_values = raw_values
         boundaries.append(
             ScopeBoundary(
                 boundary_type=boundary_type,
-                values=tuple(str(v) for v in boundary.values if str(v).strip()),
+                values=boundary_values,
                 mode=mode,
                 source=boundary.source,
                 required=boundary.required,
@@ -2145,10 +2463,24 @@ def create_ucs_draft_claim(
             mode="json",
         )
     )
+    authoring_contract["boundaries"] = [
+        {
+            "boundary_type": str(getattr(boundary.boundary_type, "value", boundary.boundary_type)),
+            "values": list(boundary.values),
+            "mode": str(getattr(boundary.mode, "value", boundary.mode)),
+            "source": boundary.source,
+            "required": boundary.required,
+            "notes": boundary.notes,
+        }
+        for boundary in scope.boundaries
+    ]
 
     consumer_tokens = _split_authoring_list(payload.consumers)
     intended_consumers = tuple(payload.intended_consumers or consumer_tokens)
-    reliance_tokens = tuple(payload.reliance_limitations or _split_authoring_list(payload.reliance_limits))
+    reliance_tokens = tuple(
+        payload.reliance_limitations
+        or _split_reliance_limitations(payload.reliance_limits)
+    )
     consumers = ConsumerProfile(
         intended_consumers=intended_consumers,
         disclosure_class=payload.disclosure_class or "INTERNAL",
@@ -2179,9 +2511,22 @@ def create_ucs_draft_claim(
     )
     authority_bases: list[AuthorityBasis] = []
     for basis in payload.authority_bases:
-        authority_type = _enum_value(AuthorityType, basis.get("authority_type"))
+        native_authority_type = basis.get("authority_type")
+        canonical_authority_type = normalize_authority_type(native_authority_type)
+        authority_type = _enum_value(AuthorityType, canonical_authority_type or native_authority_type)
         if authority_type is None:
-            raise HTTPException(status_code=422, detail="Each authority basis requires a valid authority_type.")
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Each authority basis requires a recognized authority_type. "
+                    "Accepted native aliases are normalized through TTL's governed authority ontology."
+                ),
+            )
+        native_instrument = (
+            basis.get("authority_instrument")
+            or basis.get("document_type")
+            or basis.get("instrument_type")
+        )
         authority_bases.append(
             AuthorityBasis(
                 authority_type=authority_type,
@@ -2196,6 +2541,9 @@ def create_ucs_draft_claim(
                 authority_weight=float(basis.get("authority_weight", 1.0)),
                 independent=bool(basis.get("independent", False)),
                 limitations=tuple(str(v) for v in (basis.get("limitations") or ())),
+                native_authority_type=(str(native_authority_type) if native_authority_type is not None else None),
+                authority_instrument=normalize_authority_instrument(native_instrument),
+                native_authority_instrument=(str(native_instrument) if native_instrument is not None else None),
             )
         )
     independence_token = (payload.independence_requirements or "").strip().upper().replace(" ", "_")
@@ -2212,7 +2560,22 @@ def create_ucs_draft_claim(
         or payload.required_authority_types
         or payload.preferred_authority_types
         or payload.authority_bases
+        or payload.authority_applicability is not None
     ):
+        authored_applicability_token = (payload.authority_applicability or "").strip().upper()
+        if authored_applicability_token:
+            authored_applicability = _enum_value(AuthorityApplicability, authored_applicability_token)
+            if authored_applicability is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="authority_applicability must be REQUIRED, CONDITIONAL, NOT_REQUIRED, or UNRESOLVED.",
+                )
+        else:
+            authored_applicability = (
+                AuthorityApplicability.REQUIRED
+                if authority_classes or authority_types or independence_required
+                else AuthorityApplicability.NOT_REQUIRED
+            )
         authority = AuthorityModel(
             required_authority_classes=authority_classes,
             preferred_authority_classes=tuple(payload.preferred_authority_classes),
@@ -2220,9 +2583,10 @@ def create_ucs_draft_claim(
             preferred_authority_types=preferred_authority_types,
             authority_bases=tuple(authority_bases),
             independent_authority_required=independence_required,
+            applicability=authored_applicability,
             status=(
                 AuthorityStatus.REQUIRED
-                if authority_classes or authority_types or authority_bases or independence_required
+                if authored_applicability is AuthorityApplicability.REQUIRED
                 else AuthorityStatus.NOT_REQUIRED
             ),
         )
@@ -2252,7 +2616,7 @@ def create_ucs_draft_claim(
             workspace_id=workspace_id,
             claim_type=payload.claim_type,
             name=payload.name,
-            institutional_question=payload.institutional_question,
+            institutional_question=_canonical_institutional_question(payload.claim_type),
             actor_id=str(current_user.id),
             purpose=payload.purpose,
             business_context=payload.business_context,
@@ -2398,10 +2762,91 @@ def update_ucs_draft_claim(
         raise HTTPException(status_code=422, detail="Unsupported temporal_scope.mode.")
 
     existing_scope = claim.specification.scope
+    scope_boundaries = list(existing_scope.boundaries or ())
+    if payload.boundaries is not None:
+        supplied_managed_boundaries: list[ScopeBoundary] = []
+        managed_boundary_types = {
+            ScopeBoundaryType.SOURCE_ENVIRONMENT,
+            ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+        }
+        for boundary in payload.boundaries:
+            boundary_type = _enum_value(ScopeBoundaryType, boundary.boundary_type)
+            mode = _enum_value(ScopeInclusionMode, boundary.mode)
+            if boundary_type is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unsupported scope boundary type: {boundary.boundary_type}",
+                )
+            if boundary_type not in managed_boundary_types:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Draft update permits changing only the builder-managed "
+                        "SOURCE_ENVIRONMENT and INSTITUTIONAL_SOURCE_CONNECTION "
+                        "boundaries; other canonical boundaries are preserved."
+                    ),
+                )
+            if mode is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unsupported scope boundary mode: {boundary.mode}",
+                )
+            raw_values = tuple(str(v).strip() for v in boundary.values if str(v).strip())
+            if not raw_values:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Boundary {boundary_type.value} requires at least one value.",
+                )
+            if boundary_type is ScopeBoundaryType.SOURCE_ENVIRONMENT:
+                try:
+                    boundary_values = tuple(
+                        normalize_source_environment_scope(value) for value in raw_values
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                if len(set(boundary_values)) != len(boundary_values):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="SOURCE_ENVIRONMENT boundary contains duplicate canonical values.",
+                    )
+            else:
+                boundary_values = tuple(dict.fromkeys(raw_values))
+                if len(boundary_values) != len(raw_values):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="INSTITUTIONAL_SOURCE_CONNECTION boundary contains duplicate values.",
+                    )
+            supplied_managed_boundaries.append(
+                ScopeBoundary(
+                    boundary_type=boundary_type,
+                    values=boundary_values,
+                    mode=mode,
+                    source=boundary.source or "UCS_CLAIM_SCOPE",
+                    required=boundary.required,
+                    notes=boundary.notes,
+                )
+            )
+        for managed_type in managed_boundary_types:
+            if sum(1 for item in supplied_managed_boundaries if item.boundary_type is managed_type) > 1:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Only one {managed_type.value} boundary may be supplied.",
+                )
+        scope_boundaries = [
+            boundary for boundary in scope_boundaries
+            if boundary.boundary_type not in managed_boundary_types
+        ] + supplied_managed_boundaries
+
     scope = replace(
         existing_scope,
         period_start=period_start,
         period_end=period_end,
+        account_ids=(
+            tuple(str(value).strip() for value in payload.account_ids if str(value).strip())
+            if payload.account_ids is not None
+            else existing_scope.account_ids
+        ),
+        boundaries=tuple(scope_boundaries),
         scope_notes=payload.evidence_scope or None,
     )
     after_mapping = perf_counter()
@@ -2424,6 +2869,17 @@ def update_ucs_draft_claim(
     )
     edited = payload.model_dump(mode="json")
     authoring_contract.update(edited)
+    authoring_contract["boundaries"] = [
+        {
+            "boundary_type": str(getattr(boundary.boundary_type, "value", boundary.boundary_type)),
+            "values": list(boundary.values),
+            "mode": str(getattr(boundary.mode, "value", boundary.mode)),
+            "source": boundary.source,
+            "required": boundary.required,
+            "notes": boundary.notes,
+        }
+        for boundary in (scope.boundaries or ())
+    ]
     authoring_contract["claim_type"] = claim.specification.claim_type.value
     authoring_contract["version_number"] = claim.specification.identity.version_number
     after_contract = perf_counter()
@@ -2434,7 +2890,7 @@ def update_ucs_draft_claim(
             claim_id=claim_id,
             actor_id=str(current_user.id),
             name=payload.name,
-            institutional_question=payload.institutional_question,
+            institutional_question=_canonical_institutional_question(claim.specification.claim_type),
             business_context=payload.business_context,
             decision_context=payload.decision_supported,
             scope=scope,

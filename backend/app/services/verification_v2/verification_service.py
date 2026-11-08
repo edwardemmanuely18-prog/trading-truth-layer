@@ -4,6 +4,12 @@ from typing import Any
 
 from .verification_context import build_verification_context
 from .verification_engine import TradingVerificationEngine
+from app.services.source_native_contract_v2 import (
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    MappingRule,
+    SourceNativeMappingCatalog,
+)
+
 from .verification_models import (
     VerificationCertificate,
     VerificationScope,
@@ -27,8 +33,16 @@ class TVSService:
     def __init__(
         self,
         engine: TradingVerificationEngine | None = None,
+        *,
+        source_native_mapping_rules: tuple[MappingRule, ...] = (),
+        source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
     ) -> None:
         self._engine = engine or TradingVerificationEngine()
+        self.source_native_mapping_catalog = source_native_mapping_catalog or (
+            SourceNativeMappingCatalog(rules=tuple(source_native_mapping_rules))
+            if source_native_mapping_rules else DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
+        )
+        self._source_native_mapping_rules = self.source_native_mapping_catalog.rules
 
     def verify_claim(
         self,
@@ -62,5 +76,6 @@ class TVSService:
             das_result=das_result,
             normalized_calculation_context=normalized_calculation_context,
             evidence_reasoning_context=evidence_reasoning_context,
+            source_native_mapping_catalog=self.source_native_mapping_catalog,
         )
         return self._engine.compute_verification_certificate(context)

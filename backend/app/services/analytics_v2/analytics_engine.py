@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 
 from .analytics_context import AnalyticsContext
 from .domain_registry import DASDomainRegistry
@@ -18,6 +19,7 @@ from .domains import (
     risk_analytics,
     transparency_analytics,
 )
+from .measurement_contracts import normalize_measurement_metadata
 from .models import (
     AnalyticsLimitation,
     AnalyticsOutput,
@@ -26,6 +28,78 @@ from .models import (
     DomainAnalyticsMetadata,
     DomainAnalyticsResult,
 )
+
+
+_CURRENCY_METADATA_FIELDS = ("currency_code", "denomination", "currency", "currency_source")
+
+
+def _normalize_output_currency_metadata(
+    outputs: Mapping[str, AnalyticsOutput],
+    context_metadata: Mapping[str, object] | None,
+) -> dict[str, AnalyticsOutput]:
+    """Persist a declared denomination alongside source-owned DAS outputs.
+
+    The measurement registry supplies semantics for known monetary outputs. CNS
+    reporting currency is attached only when the normalized producer context
+    explicitly declares it and the output contract is monetary (or the output
+    itself explicitly declares a currency denomination). Values are unchanged.
+    """
+    context = dict(context_metadata or {})
+    normalized_outputs: dict[str, AnalyticsOutput] = {}
+
+    reporting_currency = context.get("reporting_currency")
+    currency_normalization = context.get("currency_normalization")
+    if not isinstance(reporting_currency, str) and isinstance(currency_normalization, Mapping):
+        reporting_currency = currency_normalization.get("reporting_currency")
+    reporting_currency = (
+        reporting_currency.strip().upper()
+        if isinstance(reporting_currency, str) and reporting_currency.strip()
+        else None
+    )
+
+    for key, output in outputs.items():
+        supplied = dict(output.metadata or {})
+        contract = normalize_measurement_metadata(
+            "DAS",
+            key,
+            supplied=supplied,
+            context=context,
+        )
+        raw_code = contract.get("currency_code") or contract.get("denomination") or contract.get("currency")
+        if not isinstance(raw_code, str):
+            normalized_outputs[key] = output
+            continue
+
+        code = raw_code.strip().upper()
+        if len(code) != 3 or not code.isalpha():
+            normalized_outputs[key] = output
+            continue
+
+        explicit_contract = normalize_measurement_metadata(
+            "DAS", key, supplied=supplied, context={}
+        )
+        explicit_code = (
+            explicit_contract.get("currency_code")
+            or explicit_contract.get("denomination")
+        )
+        metadata = dict(supplied)
+        metadata["currency_code"] = code
+        metadata["denomination"] = code
+        metadata["currency"] = code
+        if supplied.get("currency_source"):
+            metadata["currency_source"] = supplied["currency_source"]
+        elif isinstance(explicit_code, str) and explicit_code.strip():
+            metadata["currency_source"] = "producer_declared_currency"
+        elif reporting_currency == code:
+            metadata["currency_source"] = "reporting_currency"
+        elif contract.get("currency_source") is not None:
+            metadata["currency_source"] = contract["currency_source"]
+
+        normalized_outputs[key] = (
+            replace(output, metadata=metadata) if metadata != supplied else output
+        )
+
+    return normalized_outputs
 
 
 class DomainAnalyticsEngine:
@@ -436,6 +510,11 @@ class DomainAnalyticsEngine:
                 for key, output in outputs.items()
                 if key in allowed_outputs
             }
+
+        # Keep denomination on the canonical DAS output before Claim Operations
+        # materializes the claim snapshot. TI can then transport the same source
+        # metadata into metric catalogues and historical-series responses.
+        outputs = _normalize_output_currency_metadata(outputs, context.metadata)
 
         for key, output in outputs.items():
             if output.state in {

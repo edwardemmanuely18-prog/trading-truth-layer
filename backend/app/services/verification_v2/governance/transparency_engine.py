@@ -11,196 +11,115 @@ TRANSPARENCY_MAXIMUM = 8.0
 
 
 class TransparencyAssessmentEngine:
-    """
-    V2 Transparency component.
+    """Assess the eight canonical V2 transparency artifacts.
 
-    Historical V1 compatibility is strict:
+    The component consumes ``VerificationContext.transparency_context``, which
+    is assembled at the TVS context boundary from canonical UCS V2 lifecycle,
+    lineage, scope and Evidence Registry state. It intentionally does not read
+    legacy flat claim fields or caller-provided boolean metadata.
 
-        public
-        verification_hash
-        claim_hash
-        locked_pdf_path
-        evidence_snapshot_hash
-        scope_hash
-        lifecycle_hash
-        integrity_snapshot_json
-
-    Each present artifact contributes exactly one point.
-
-    V2 does not infer the existence of an artifact merely because a related
-    subsystem object exists.
+    A PDF/report and the TVS certificate produced by this calculation are not
+    prerequisites. Public disclosure is established from LOCKED + PUBLIC state;
+    verification provenance is the claim's own verification event.
     """
 
     NAME = "Transparency"
 
     ARTIFACT_KEYS = (
-        "public",
-        "verification",
-        "claim_hash",
-        "pdf",
-        "evidence_snapshot",
-        "scope_hash",
-        "lifecycle_hash",
-        "integrity_snapshot",
+        "public_disclosure",
+        "verification_attestation",
+        "claim_lineage",
+        "source_snapshot_manifest",
+        "evidence_manifest",
+        "scope_manifest",
+        "lifecycle_audit_trail",
+        "integrity_assessment",
     )
 
-    def assess(
-        self,
-        context: VerificationContext,
-    ) -> ComponentResult:
-        claim = context.claim
+    ARTIFACT_LABELS = {
+        "public_disclosure": "Public disclosure state",
+        "verification_attestation": "Claim verification provenance",
+        "claim_lineage": "Canonical claim lineage hash",
+        "source_snapshot_manifest": "Canonical source snapshot manifest",
+        "evidence_manifest": "Claim-scoped evidence manifest",
+        "scope_manifest": "Canonical claim scope",
+        "lifecycle_audit_trail": "Persisted lifecycle audit trail",
+        "integrity_assessment": "Integrity Monitor V2 observation",
+    }
 
-        public = self._value(
-            context,
-            claim,
-            ("public", "is_public"),
-        )
+    def assess(self, context: VerificationContext) -> ComponentResult:
+        raw_context = getattr(context, "transparency_context", None)
+        transparency = raw_context if isinstance(raw_context, Mapping) else {}
+        raw_artifacts = transparency.get("artifacts")
+        raw_artifacts = raw_artifacts if isinstance(raw_artifacts, Mapping) else {}
 
-        # V1 counts verification only when verification_hash exists.
-        # `verified_at` is a lifecycle field, not a transparency artifact.
-        verification = self._value(
-            context,
-            claim,
-            ("verification_hash",),
-        )
+        artifacts: dict[str, dict[str, Any]] = {}
+        states: dict[str, str] = {}
+        warnings: list[str] = []
+        recommendations: list[str] = []
+        earned = 0.0
 
-        claim_hash = self._value(
-            context,
-            claim,
-            ("claim_hash",),
-        )
+        for key in self.ARTIFACT_KEYS:
+            raw_artifact = raw_artifacts.get(key)
+            artifact = dict(raw_artifact) if isinstance(raw_artifact, Mapping) else {
+                "status": "UNKNOWN",
+                "reason": "The canonical V2 transparency context did not supply this artifact.",
+            }
+            status = str(artifact.get("status") or "UNKNOWN").strip().upper()
+            if status not in {"PRESENT", "MISSING", "INVALID", "UNKNOWN", "NOT_APPLICABLE"}:
+                status = "UNKNOWN"
+                artifact["status"] = status
+                artifact["reason"] = "The artifact status was not recognised by the V2 contract."
 
-        pdf = self._value(
-            context,
-            claim,
-            (
-                "pdf",
-                "locked_pdf_path",
-            ),
-        )
+            artifacts[key] = artifact
+            states[key] = status
 
-        evidence_snapshot = self._value(
-            context,
-            claim,
-            (
-                "evidence_snapshot",
-                "evidence_snapshot_hash",
-            ),
-        )
+            if status == "PRESENT":
+                earned += 1.0
+            elif status == "INVALID":
+                warnings.append(
+                    f"{self.ARTIFACT_LABELS[key]} is present but fails its V2 validation requirements."
+                )
+                recommendations.append(
+                    f"Resolve the validation issue for {self.ARTIFACT_LABELS[key].lower()}."
+                )
+            elif status == "MISSING":
+                recommendations.append(
+                    f"Provide or establish {self.ARTIFACT_LABELS[key].lower()}."
+                )
+            elif status == "UNKNOWN":
+                warnings.append(
+                    f"Availability of {self.ARTIFACT_LABELS[key].lower()} could not be established from the supplied V2 context."
+                )
 
-        scope_hash = self._value(
-            context,
-            claim,
-            ("scope_hash",),
-        )
-
-        lifecycle_hash = self._value(
-            context,
-            claim,
-            ("lifecycle_hash",),
-        )
-
-        integrity_snapshot = self._value(
-            context,
-            claim,
-            (
-                "integrity_snapshot",
-                "integrity_snapshot_json",
-            ),
-        )
-
-        artifacts = {
-            "public": public,
-            "verification": verification,
-            "claim_hash": claim_hash,
-            "pdf": pdf,
-            "evidence_snapshot": evidence_snapshot,
-            "scope_hash": scope_hash,
-            "lifecycle_hash": lifecycle_hash,
-            "integrity_snapshot": integrity_snapshot,
-        }
-
-        score = sum(
-            1.0
-            for value in artifacts.values()
-            if value
-        )
+        score = min(earned, TRANSPARENCY_MAXIMUM)
+        status = "Transparent" if score == TRANSPARENCY_MAXIMUM else "Partial"
+        present_count = int(score)
 
         return ComponentResult(
             name=self.NAME,
-            earned_points=min(
-                score,
-                TRANSPARENCY_MAXIMUM,
-            ),
+            earned_points=score,
             maximum_points=TRANSPARENCY_MAXIMUM,
-            status=(
-                "Transparent"
-                if score == TRANSPARENCY_MAXIMUM
-                else "Partial"
-            ),
+            status=status,
             reason=(
-                "Derived from the canonical public verification artifact "
-                "fields used by the production V1 component."
+                "Derived from eight canonical V2 disclosure artifacts: public lifecycle state, "
+                "claim verification provenance, claim lineage, Evidence Registry snapshot, "
+                "evidence manifest, claim scope, persisted audit history and Integrity Monitor "
+                "V2 observation. Legacy flat flags, PDF paths and the in-flight TVS certificate "
+                "are not scoring inputs."
             ),
             details={
-                "public": public,
-                "verification": verification,
-                "claim_hash": claim_hash,
-                "pdf": pdf,
-                "evidence_snapshot": evidence_snapshot,
-                "scope_hash": scope_hash,
-                "lifecycle_hash": lifecycle_hash,
-                "integrity_snapshot": integrity_snapshot,
-                "observed_artifact_count": int(
-                    score
-                ),
+                "schema_version": transparency.get("schema_version", "2.0"),
+                "claim_binding": transparency.get("claim_binding", {}),
+                "artifacts": artifacts,
+                "artifact_states": states,
+                "observed_artifact_count": present_count,
+                "required_artifact_count": len(self.ARTIFACT_KEYS),
+                "legacy_metadata_flags_used": False,
             },
+            warnings=tuple(dict.fromkeys(warnings)),
+            recommendations=tuple(dict.fromkeys(recommendations)),
         )
 
-    @staticmethod
-    def _value(
-        context: VerificationContext,
-        claim: Any,
-        keys: tuple[str, ...],
-    ) -> bool:
-        transparency = (
-            context.metadata.get(
-                "transparency_context"
-            )
-        )
 
-        if isinstance(
-            transparency,
-            Mapping,
-        ):
-            for key in keys:
-                if key in transparency:
-                    return bool(
-                        transparency[key]
-                    )
-
-        if claim is not None:
-            for key in keys:
-                if isinstance(
-                    claim,
-                    Mapping,
-                ):
-                    value = claim.get(
-                        key
-                    )
-                else:
-                    value = getattr(
-                        claim,
-                        key,
-                        None,
-                    )
-
-                if value is not None:
-                    return bool(value)
-
-        return False
-
-
-__all__ = [
-    "TransparencyAssessmentEngine",
-]
+__all__ = ["TransparencyAssessmentEngine"]

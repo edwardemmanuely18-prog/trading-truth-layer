@@ -5,10 +5,20 @@ from typing import Any
 
 from .analytics_context import (
     AnalyticsContext,
+    EVIDENCE_KEY_ALIASES,
     SEMANTIC_EVIDENCE_KEYS,
     _canonical_evidence_key,
 )
 from .models import AnalyticsScope
+from app.services.source_native_contract_v2 import (
+    CONTRACT_VERSION,
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    MappingRule,
+    SourceNativeMappingCatalog,
+    build_source_metric_inventory,
+    build_source_native_record_inventory,
+    project_source_native_record,
+)
 
 
 class DASRegistryProjectionError(ValueError):
@@ -16,7 +26,23 @@ class DASRegistryProjectionError(ValueError):
 
 
 class DASRegistryAdapter:
-    """Projects already-canonical Registry state into DAS context."""
+    """Projects already-canonical Registry state into DAS context.
+
+    Optional mapping rules must come from a server-owned catalog; source
+    declarations are never treated as mapping approval.
+    """
+
+    def __init__(
+        self,
+        *,
+        source_native_mapping_rules: Sequence[MappingRule] = (),
+        source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
+    ) -> None:
+        self.source_native_mapping_catalog = source_native_mapping_catalog or (
+            SourceNativeMappingCatalog(rules=tuple(source_native_mapping_rules))
+            if source_native_mapping_rules else DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
+        )
+        self._source_native_mapping_rules = self.source_native_mapping_catalog.rules
 
     def build_context(
         self,
@@ -41,6 +67,60 @@ class DASRegistryAdapter:
             value = envelope.get(context_key)
             if isinstance(value, Mapping):
                 metadata.setdefault(context_key, dict(value))
+        source_evidence = envelope.get("evidence", {})
+        source_metrics = tuple(source_evidence.get("source_metrics", ())) if isinstance(source_evidence, Mapping) else ()
+        source_records = tuple(source_evidence.get("institutional_source_records", ())) if isinstance(source_evidence, Mapping) else ()
+        native_contract_meta = metadata.get("source_native_contract")
+        native_contract_meta = native_contract_meta if isinstance(native_contract_meta, Mapping) else {}
+        claim_type = scope.metadata.get("claim_type") if isinstance(scope.metadata, Mapping) else None
+        claim_type = getattr(claim_type, "value", claim_type) or native_contract_meta.get("claim_type")
+        source_native_projections: list[dict[str, Any]] = []
+        target_collections = set(SEMANTIC_EVIDENCE_KEYS) - {
+            "institutional_source_records", "source_metrics"
+        }
+        for source_record in source_records:
+            projected = project_source_native_record(
+                source_record,
+                mapping_rules=self._source_native_mapping_rules,
+                allowed_target_types=tuple(EVIDENCE_KEY_ALIASES.keys()),
+                allowed_domain_views=(
+                    "DAS", "TRADING", "RISK", "FINANCIAL", "GOVERNANCE",
+                    "TRANSPARENCY", "IDENTITY", "COMPLIANCE", "INFRASTRUCTURE",
+                    "DUE_DILIGENCE", "REPUTATION", "INTEGRITY",
+                ),
+                claim_type=(str(claim_type) if claim_type is not None else None),
+            )
+            if projected is None:
+                continue
+            target_collection = _canonical_evidence_key(projected.get("evidence_type"))
+            if target_collection not in target_collections:
+                continue
+            source_evidence[target_collection] = tuple(source_evidence.get(target_collection, ())) + (projected,)
+            source_native_projections.append(projected)
+        metric_inventory = build_source_metric_inventory(source_metrics, mapping_rules=self._source_native_mapping_rules)
+        record_inventory = build_source_native_record_inventory(source_records, mapping_rules=self._source_native_mapping_rules)
+        metadata["source_native_mapping_catalog"] = self.source_native_mapping_catalog.describe()
+        metadata["source_native_metric_inventory"] = metric_inventory
+        metadata["source_native_record_inventory"] = record_inventory
+        projected_source_ids = {
+            str(item.get("source_evidence_id")) for item in source_native_projections
+            if item.get("source_evidence_id") is not None
+        }
+        source_record_ids = {
+            str(item.get("canonical_evidence_id") or item.get("evidence_id") or item.get("id"))
+            for item in source_records
+            if item.get("canonical_evidence_id") or item.get("evidence_id") or item.get("id")
+        }
+        metadata["source_native_projection_inventory"] = {
+            "projected_object_count": len(source_native_projections),
+            "source_evidence_ids": tuple(sorted(projected_source_ids)),
+            "unprojected_source_evidence_ids": tuple(sorted(source_record_ids - projected_source_ids)),
+            "unprojected_object_count": len(source_record_ids - projected_source_ids),
+            "policy": "EXACT_APPROVED_MAP_AND_CLAIM_DOMAIN_REQUIRED; SOURCE_METRICS_REMAIN_SEPARATE_INPUT_OBSERVATIONS; UNPROJECTED_RECORDS_REMAIN_IN_INVENTORY",
+        }
+        metadata["source_native_metric_usage_policy"] = (
+            "INVENTORIED_NOT_AUTO_CONSUMED; METRICS_ARE_CANDIDATES_ONLY_UNTIL_A_DOMAIN_INPUT_CONTRACT_EXISTS"
+        )
         snapshot_id = (
             metadata.get("registry_snapshot_id")
             or metadata.get("evidence_snapshot_id")

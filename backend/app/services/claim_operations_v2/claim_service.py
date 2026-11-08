@@ -4,6 +4,7 @@ from dataclasses import fields, is_dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 import json
+import types
 import math
 import inspect
 from time import perf_counter
@@ -31,7 +32,10 @@ from .claim_lifecycle_gate import (
 
 from .claim_context import (
     ClaimContextBuilder,
+    resolve_authority_status,
 )
+from .requirement_policy import requirement_profile_summary_matches, resolve_authority_requirement
+from .evidence_taxonomy import canonical_evidence_type
 from .models import (
     AuthorityModel,
     CanonicalClaim,
@@ -62,6 +66,8 @@ from .models import (
     VerificationStateSummary,
     ClaimType,
     ConsumerProfile,
+    EvidenceRequirement,
+    coerce_evidence_requirement,
     FreshnessRevalidationPolicy,
     MaterialityContext,
     ReliabilityPolicy,
@@ -76,6 +82,482 @@ from .models import (
 # Claim Library analytical-capability registry.
 # Metadata only: declares which owned TPS/DAS outputs a claim type may
 # produce. The Library never reads current values and never invokes engines.
+def _compact_trust_intelligence_elite_for_persistence(value: Any) -> dict[str, Any]:
+    """Bound the persisted Elite TI payload to claim-scoped outputs.
+
+    Elite analytics is also emitted into the top-level TI projection. Keeping a
+    second copy of workspace/read-model expansions inside the nested elite object
+    defeats the projection boundary and makes JSONB reads/writes grow linearly
+    with the entire workspace population. Workspace monitoring and its two large
+    workspace graphs are reconstructed at the TI domain boundary instead.
+    """
+    if not isinstance(value, Mapping):
+        return {}
+
+    compact = dict(value)
+    for key in (
+        "workspace_claim_monitoring",
+        "workspace_claim_lineage_graph",
+        "pillar_trust_state_evolution_graph",
+        # These are persisted once at the projection root and therefore should
+        # not be duplicated inside elite_analytics.
+        "subdomains",
+        "canonical_state",
+    ):
+        compact.pop(key, None)
+    return compact
+
+
+def _compact_source_metric_inventory_for_ti_projection(value: Any) -> dict[str, Any]:
+    """Carry the bounded IEC source-native metric inventory into the TI projection.
+
+    IEC/Claim Operations remains the source owner. This adapter preserves only
+    explicitly reported inventory fields and never promotes source-reported
+    values to computed or independently verified metrics.
+    """
+    if not isinstance(value, Mapping):
+        return {
+            "status": "NOT_YET_MATERIALIZED",
+            "contract_version": None,
+            "summary": {},
+            "items": (),
+            "items_returned": 0,
+            "items_truncated": False,
+        }
+
+    raw_summary = value.get("summary") if isinstance(value.get("summary"), Mapping) else {}
+    summary_keys = (
+        "source_metric_records", "eligible_supporting",
+        "eligible_source_reported_unmapped", "mapped_but_excluded",
+        "unmapped_candidates", "mapping_metadata_incomplete",
+        "mapping_applicability_conflicts", "mapping_applicability_missing",
+        "dimension_conflicts", "non_numeric_values", "not_applicable_to_claim",
+        "mapping_contract_approved", "scope_eligible_values_disclosed",
+        "eligible_values_disclosed", "diagnostic_graphable_source_reported_observations",
+        "diagnostic_graph_withheld_or_not_graphable",
+    )
+    summary = {key: raw_summary.get(key) for key in summary_keys if raw_summary.get(key) is not None}
+    raw_items = value.get("items") if isinstance(value.get("items"), (list, tuple)) else ()
+    item_fields = (
+        "evidence_id", "native_key", "source_metric_key", "canonical_metric_key_basis",
+        "label", "source_system_id", "source_adapter_family", "source_schema_version",
+        "producer", "producer_version", "source_environment", "source_reported_value",
+        "value_disclosed", "scope_eligible", "scope_eligibility_explicit", "scope_status",
+        "mapping_current", "freshness_status", "source_authority_status", "reconciliation_status",
+        "conflict_status", "source_reported_unit", "source_reported_currency", "quantity_dimension",
+        "metric_definition_id", "period_semantics", "period_start", "period_end", "reported_at",
+        "granularity", "scope", "methodology_name", "methodology_version", "input_basis",
+        "limitations", "mapping_status", "mapping_reason", "mapping_version", "mapping_fingerprint",
+        "target_semantic_type", "approved_requirement_targets", "evidence_role", "approved_claim_types",
+        "supporting_claim_candidates", "claim_applicability_basis", "claim_disposition",
+        "eligible_for_claim", "matched_requirements", "exclusion_reasons",
+        "source_reported_not_independently_verified", "diagnostic_visualization_state",
+        "diagnostic_visualization_mode", "diagnostic_visualization_graphable",
+        "diagnostic_visualization_time_basis", "diagnostic_visualization_reasons", "generated_at",
+    )
+    items = []
+    for raw in raw_items[:200]:
+        if not isinstance(raw, Mapping):
+            continue
+        item = {key: raw.get(key) for key in item_fields if key in raw}
+        # Value disclosure is explicit; a hidden value must not cross the TI boundary.
+        if item.get("value_disclosed") is not True:
+            item.pop("source_reported_value", None)
+        items.append(item)
+    total = len(raw_items)
+    return {
+        "status": "AVAILABLE" if value.get("contract_version") else "PARTIAL",
+        "contract_version": value.get("contract_version"),
+        "claim_type": value.get("claim_type"),
+        "policy": value.get("policy"),
+        "summary": summary,
+        "items": tuple(items),
+        "items_returned": len(items),
+        "items_total": total,
+        "items_truncated": total > len(items),
+        "owner": "IEC_CLAIM_OPERATIONS",
+        "source_reported_not_independently_verified": True,
+    }
+
+
+def _compact_verification_for_ti_projection(value: Any) -> dict[str, Any]:
+    """Persist the bounded canonical TVS verification context used by TI.
+
+    TVS remains the sole verification authority. This adapter only transports
+    canonical fields already produced by TVS and preserves component state,
+    detail, score and assessment metadata without persisting the full bundle.
+    """
+    if not isinstance(value, Mapping):
+        return {}
+
+    sources: tuple[Mapping[str, Any], ...] = tuple(
+        source
+        for source in (
+            value,
+            value.get("result") if isinstance(value.get("result"), Mapping) else None,
+            value.get("metadata") if isinstance(value.get("metadata"), Mapping) else None,
+            value.get("certificate") if isinstance(value.get("certificate"), Mapping) else None,
+        )
+        if isinstance(source, Mapping)
+    )
+
+    def first(*keys: str) -> Any:
+        for source in sources:
+            for key in keys:
+                candidate = source.get(key)
+                if candidate is not None:
+                    return candidate
+        return None
+
+    def first_mapping(*keys: str) -> dict[str, Any]:
+        for source in sources:
+            for key in keys:
+                candidate = source.get(key)
+                if isinstance(candidate, Mapping):
+                    return dict(candidate)
+        return {}
+
+    compact: dict[str, Any] = {}
+    fields = {
+        "available": first("available"),
+        "version": first("version", "tvs_version"),
+        "verification_score": first("verification_score", "score"),
+        "verification_maximum": first("verification_maximum", "maximum_points", "maximum"),
+        "assessed_verification_score": first("assessed_verification_score", "assessed_earned_score"),
+        "assessed_verification_maximum": first("assessed_verification_maximum", "assessed_maximum_score"),
+        "score_basis": first("score_basis"),
+        "verification_band": first("verification_band", "band"),
+        "verification_state": first("verification_state", "state"),
+        "evidence_score": first("evidence_score"),
+        "integrity_score": first("integrity_score"),
+        "governance_score": first("governance_score"),
+        "transparency_score": first("transparency_score"),
+        "stability_score": first("stability_score"),
+        "network_score": first("network_score"),
+        "review_score": first("review_score"),
+        "dispute_score": first("dispute_score"),
+        "evidence_maximum": first("evidence_maximum"),
+        "integrity_maximum": first("integrity_maximum"),
+        "governance_maximum": first("governance_maximum"),
+        "transparency_maximum": first("transparency_maximum"),
+        "stability_maximum": first("stability_maximum"),
+        "network_maximum": first("network_maximum"),
+        "review_maximum": first("review_maximum"),
+        "dispute_maximum": first("dispute_maximum"),
+        "certificate_id": first("certificate_id", "verification_certificate_id"),
+        "notes": first("notes"),
+        "limitations": first("limitations"),
+        "generated_at": first("generated_at", "issued_at"),
+        "verified_at": first("verified_at", "generated_at", "issued_at"),
+        "assessment_coverage_ratio": first("assessment_coverage_ratio"),
+        "assessment_state": first("assessment_state"),
+    }
+    for key, candidate in fields.items():
+        if candidate is not None:
+            compact[key] = candidate
+
+    compact["component_states"] = first_mapping("component_states")
+    compact["component_details"] = first_mapping("component_details")
+    compact["component_scores"] = first_mapping("component_scores")
+
+    # Preserve the explicit canonical component map when TVS exposes it under
+    # the result/certificate object but not as a pre-normalized dictionary.
+    if not compact["component_states"] or not compact["component_details"]:
+        for source in sources:
+            components = source.get("components")
+            if not isinstance(components, (list, tuple)):
+                continue
+            states = dict(compact["component_states"])
+            details = dict(compact["component_details"])
+            for component in components:
+                if not isinstance(component, Mapping):
+                    continue
+                name = str(component.get("component") or component.get("name") or "").strip()
+                if not name:
+                    continue
+                state = component.get("assessment_state") or component.get("state")
+                if state is not None:
+                    states.setdefault(name, str(state))
+                detail = {k: v for k, v in component.items() if k not in {"component", "name"}}
+                if detail:
+                    details.setdefault(name, detail)
+            compact["component_states"] = states
+            compact["component_details"] = details
+
+    return compact
+
+
+def _compact_claim_intelligence_for_ti_projection(value: Any) -> dict[str, Any]:
+    """Persist only the bounded Claim Intelligence context TI consumes.
+
+    Older TI dependency reads had to extract the full claim_intelligence JSONB
+    member from bundle_json for every lower-pillar dependency. This projection
+    keeps the fields used by pillar-intelligence reconstruction so the normal TI
+    path stays inside the dedicated lightweight projection.
+    """
+    if not isinstance(value, Mapping):
+        return {}
+
+    allowed = (
+        "analytical_interpretations",
+        "relationships",
+        "claim_intelligence_relationships",
+        "intelligence_summary",
+        "confidence",
+        "institutional_verdict",
+        "context",
+        "scope_summary",
+        "evidence_posture",
+        "analytical_posture",
+        "temporal_posture",
+        "limitations",
+        "generated_at",
+    )
+    return {key: value.get(key) for key in allowed if key in value}
+
+
+
+def _compact_ti_canonical_state_for_persistence(value: Any) -> dict[str, Any]:
+    """Persist one bounded copy of canonical TI state.
+
+    ``pillar_intelligence`` and ``pillar_relationships`` are promoted to the
+    projection-level owners, while each canonical pillar row keeps only the
+    governed state fields needed by the snapshot.  This removes two large
+    copies of the same pillar-intelligence payload without changing the
+    in-memory canonical result.
+    """
+    if not isinstance(value, Mapping):
+        return {}
+
+    compact = dict(value)
+    compact.pop("workspace_claim_monitoring", None)
+    compact.pop("pillar_intelligence", None)
+    compact.pop("pillar_relationships", None)
+
+    pillar_states = compact.get("pillar_states")
+    if isinstance(pillar_states, (list, tuple)):
+        compact["pillar_states"] = tuple(
+            {
+                key: item.get(key)
+                for key in item.keys()
+                if key != "intelligence"
+            }
+            for item in pillar_states
+            if isinstance(item, Mapping)
+        )
+    return compact
+
+
+def _compact_ti_subdomains_for_persistence(value: Any) -> dict[str, Any]:
+    """Persist TI subdomains without repeating pillar intelligence/relationships.
+
+    TI-01 is a governed state projection.  Its pillar rows do not need a second
+    copy of the full pillar-intelligence map because that map is stored once at
+    the projection root and hydrated by the read-model loader.
+    """
+    if not isinstance(value, Mapping):
+        return {}
+
+    compact: dict[str, Any] = {}
+    for key, raw_value in value.items():
+        if not isinstance(raw_value, Mapping):
+            compact[key] = raw_value
+            continue
+
+        item = dict(raw_value)
+        if str(key).upper() == "TI-01":
+            item.pop("pillar_intelligence", None)
+            item.pop("pillar_relationships", None)
+            pillars = item.get("pillars")
+            if isinstance(pillars, (list, tuple)):
+                item["pillars"] = tuple(
+                    {
+                        field: row.get(field)
+                        for field in row.keys()
+                        if field != "intelligence"
+                    }
+                    for row in pillars
+                    if isinstance(row, Mapping)
+                )
+        compact[key] = item
+    return compact
+
+
+def _hydrate_ti_materialized_projection(
+    projection: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct the existing public TI response shape from v7 storage.
+
+    v7 stores each large canonical object once.  Hydration happens only at the
+    API read boundary, so callers retain the existing contract without paying
+    the JSONB duplication cost on every persisted snapshot.
+    """
+    trust_intelligence = projection.get("trust_intelligence")
+    ti = dict(trust_intelligence) if isinstance(trust_intelligence, Mapping) else {}
+
+    pillar_intelligence = projection.get("pillar_intelligence")
+    pillar_intelligence = (
+        dict(pillar_intelligence)
+        if isinstance(pillar_intelligence, Mapping)
+        else {}
+    )
+
+    pillar_relationships = projection.get("pillar_relationships")
+    if isinstance(pillar_relationships, (list, tuple)):
+        pillar_relationships_value = tuple(
+            dict(item) for item in pillar_relationships if isinstance(item, Mapping)
+        )
+    else:
+        pillar_relationships_value = ()
+
+    canonical_state = projection.get("canonical_state")
+    canonical = dict(canonical_state) if isinstance(canonical_state, Mapping) else {}
+    if pillar_intelligence:
+        canonical["pillar_intelligence"] = pillar_intelligence
+    if pillar_relationships_value:
+        canonical["pillar_relationships"] = pillar_relationships_value
+
+    # Restore canonical pillar-row intelligence for consumers that historically
+    # read it from canonical_state.pillar_states[].intelligence.
+    states = canonical.get("pillar_states")
+    if isinstance(states, (list, tuple)):
+        hydrated_states = []
+        for row in states:
+            if not isinstance(row, Mapping):
+                continue
+            item = dict(row)
+            pillar = str(item.get("pillar") or "").upper()
+            intelligence = pillar_intelligence.get(pillar)
+            if isinstance(intelligence, Mapping):
+                item["intelligence"] = dict(intelligence)
+            hydrated_states.append(item)
+        canonical["pillar_states"] = tuple(hydrated_states)
+
+    subdomains = projection.get("subdomains")
+    hydrated_subdomains = (
+        dict(subdomains) if isinstance(subdomains, Mapping) else {}
+    )
+    ti01 = hydrated_subdomains.get("TI-01")
+    if isinstance(ti01, Mapping):
+        ti01 = dict(ti01)
+        if pillar_intelligence:
+            ti01["pillar_intelligence"] = pillar_intelligence
+        if pillar_relationships_value:
+            ti01["pillar_relationships"] = pillar_relationships_value
+        pillars = ti01.get("pillars")
+        if isinstance(pillars, (list, tuple)):
+            hydrated_pillars = []
+            for row in pillars:
+                if not isinstance(row, Mapping):
+                    continue
+                item = dict(row)
+                pillar = str(item.get("pillar") or "").upper()
+                intelligence = pillar_intelligence.get(pillar)
+                if isinstance(intelligence, Mapping):
+                    item["intelligence"] = dict(intelligence)
+                hydrated_pillars.append(item)
+            ti01["pillars"] = tuple(hydrated_pillars)
+        hydrated_subdomains["TI-01"] = ti01
+
+    ti["pillar_intelligence"] = pillar_intelligence
+    ti["pillar_relationships"] = pillar_relationships_value
+    ti["canonical_state"] = canonical
+    ti["subdomains"] = hydrated_subdomains
+
+    elite = ti.get("elite_analytics")
+    if isinstance(elite, Mapping):
+        elite = dict(elite)
+        elite["canonical_state"] = canonical
+        elite["subdomains"] = hydrated_subdomains
+        elite["pillar_intelligence"] = pillar_intelligence
+        elite["pillar_relationships"] = pillar_relationships_value
+        ti["elite_analytics"] = elite
+
+    return ti
+
+
+def _compact_ti_engine_metadata_for_persistence(value: Any) -> dict[str, Any]:
+    """Keep only durable TI metadata; exclude repeated history and derived payloads."""
+    if not isinstance(value, Mapping):
+        return {}
+    allowed = (
+        "engine",
+        "methodology_version",
+        "workspace_id",
+        "claim_id",
+        "version_number",
+        "generated_at",
+        "lower_pillar_count",
+        "formula_discipline",
+        "canonical_owner",
+        "verification_owner",
+        "analytics_owner",
+        "performance_owner",
+        "temporal_owner",
+        "snapshot_contract_version",
+        "analytics_contract_version",
+        "diligence_delta_status",
+        "diligence_delta_basis",
+    )
+    return {key: value.get(key) for key in allowed if key in value}
+
+def _compact_trust_intelligence_for_persistence(value: Any) -> dict[str, Any]:
+    """Remove workspace-scoped TI read-model expansions from a claim snapshot.
+
+    The canonical TI claim snapshot must retain claim-scoped institutional state,
+    but workspace-wide claim monitoring and its derived workspace graphs are a
+    read model that can be reconstructed from the existing compact lower-pillar
+    projections. Persisting that workspace population inside every TI snapshot
+    caused the Plane-B JSONB row (and the dedicated TI projection) to grow to
+    tens of megabytes, making both writes and reads pathological.
+
+    This helper is intentionally non-mutating: the in-memory materialization
+    result remains fully populated for the current operation, while the durable
+    claim snapshot stores only claim-scoped TI state.
+    """
+    if not isinstance(value, Mapping):
+        return {}
+
+    compact = dict(value)
+
+    # Workspace monitoring is rebuilt from canonical workspace projections on
+    # read. It is not claim-scoped state and must not be copied into every TI
+    # claim snapshot.
+    compact.pop("workspace_claim_monitoring", None)
+
+    # These graphs are derived exclusively from workspace-wide monitoring and
+    # are likewise reconstructed by the TI domain resolver when needed.
+    for key in (
+        "workspace_claim_lineage_graph",
+        "pillar_trust_state_evolution_graph",
+    ):
+        compact.pop(key, None)
+
+    engine_metadata = compact.get("engine_metadata")
+    compact["engine_metadata"] = _compact_ti_engine_metadata_for_persistence(engine_metadata)
+
+    canonical_state = compact.get("canonical_state")
+    compact["canonical_state"] = _compact_ti_canonical_state_for_persistence(canonical_state)
+
+    subdomains = compact.get("subdomains")
+    compact["subdomains"] = _compact_ti_subdomains_for_persistence(subdomains)
+
+    elite = compact.get("elite_analytics")
+    if isinstance(elite, Mapping):
+        compact["elite_analytics"] = _compact_trust_intelligence_elite_for_persistence(elite)
+
+    # Keep one claim-scoped copy of pillar intelligence and relationships at the
+    # TI root.  Read-model hydration recreates the legacy nested locations.
+    if isinstance(compact.get("pillar_intelligence"), Mapping):
+        compact["pillar_intelligence"] = dict(compact["pillar_intelligence"])
+    if isinstance(compact.get("pillar_relationships"), (list, tuple)):
+        compact["pillar_relationships"] = tuple(
+            dict(item) for item in compact["pillar_relationships"] if isinstance(item, Mapping)
+        )
+
+    return compact
+
+
 CLAIM_LIBRARY_ANALYTICAL_CAPABILITIES: dict[str, dict[str, tuple[str, ...]]] = {
     "IDENTITY": {
         "tps": (),
@@ -328,6 +810,112 @@ class ClaimOperationsPersistencePort(Protocol):
         """Return the lightweight persisted projection required by Trust Intelligence."""
         ...
 
+    def get_workspace_trust_intelligence_claim_projections(
+        self,
+        *,
+        workspace_id: int,
+    ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
+        """Return compact Trust Intelligence projections for every workspace claim version."""
+        ...
+
+
+    def get_trust_intelligence_subdomain_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+        internal_subdomain_key: str,
+    ) -> Mapping[str, Any] | None:
+        """Load only the bounded JSONB children required by one TI subdomain.
+
+        V10 read optimization for semantic subdomain endpoints.  It deliberately
+        does not fetch the root ``trust_projection_json`` document or the large
+        projection-level ``pillar_intelligence`` map.  The Cross-Pillar State
+        endpoint only needs the canonical state, elite contract context and the
+        requested TI-01 projection.
+        """
+        if workspace_id < 1 or claim_id < 1 or version_number < 1:
+            raise ValueError(
+                "workspace_id, claim_id, and version_number must be positive."
+            )
+
+        key = str(internal_subdomain_key or "").strip().upper()
+        if key not in {
+            "TI-01",
+            "TI-02",
+            "TI-03",
+            "TI-04",
+            "TI-05",
+            "TI-06",
+            "TI-07",
+            "TI-08",
+        }:
+            raise ValueError("Unsupported Trust Intelligence subdomain key.")
+
+        started = perf_counter()
+        elite_json = UCSClaimSnapshot.trust_projection_json["elite_analytics"]
+        canonical_state_json = UCSClaimSnapshot.trust_projection_json["canonical_state"]
+        subdomain_json = UCSClaimSnapshot.trust_projection_json["subdomains"][key]
+        projection_version_json = UCSClaimSnapshot.trust_projection_json["projection_version"]
+
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(
+                    UCSClaimSnapshot.composite_snapshot_id,
+                    UCSClaimSnapshot.generated_at,
+                    projection_version_json,
+                    elite_json,
+                    canonical_state_json,
+                    subdomain_json,
+                )
+                .filter(
+                    UCSClaimSnapshot.workspace_id == workspace_id,
+                    UCSClaimSnapshot.claim_id == claim_id,
+                    UCSClaimSnapshot.version_number == version_number,
+                )
+            ),
+            label="GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
+        )
+
+        if row is None:
+            return None
+
+        result = {
+            "composite_snapshot_id": row[0],
+            "generated_at": row[1],
+            "projection_version": row[2],
+            "elite_analytics": row[3] if isinstance(row[3], Mapping) else {},
+            "canonical_state": row[4] if isinstance(row[4], Mapping) else {},
+            "subdomain": row[5] if isinstance(row[5], Mapping) else None,
+        }
+
+        elapsed = perf_counter() - started
+        if elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "subdomain": key,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+        return result
+
+    def get_trust_intelligence_materialized_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Return the compact canonical TI projection for one materialized TI claim."""
+        ...
+
     def save_snapshot_bundle(
         self,
         *,
@@ -337,6 +925,9 @@ class ClaimOperationsPersistencePort(Protocol):
         bundle: CanonicalSnapshotBundle,
     ) -> None:
         ...
+
+_CANONICAL_COMPATIBILITY_UNSET = object()
+
 
 def _canonical_to_json(value: Any) -> Any:
     """
@@ -349,12 +940,41 @@ def _canonical_to_json(value: Any) -> Any:
         return value.value
 
     if is_dataclass(value):
-        return {
-            field.name: _canonical_to_json(
-                getattr(value, field.name)
+        persisted_hash_fields = getattr(value, "_persisted_hash_fields", None)
+        persisted_hash_values = {
+            name: (original, normalized_value)
+            for name, original, normalized_value in (
+                getattr(value, "_persisted_hash_values", None) or ()
             )
-            for field in fields(value)
         }
+        result: dict[str, Any] = {}
+        for field in fields(value):
+            if field.metadata.get("canonical_persistence") is False:
+                continue
+            field_value = getattr(value, field.name)
+            legacy_value = persisted_hash_values.get(field.name)
+            if legacy_value is not None:
+                original_value, expected_normalized_value = legacy_value
+                current_value = getattr(field_value, "value", field_value)
+                if current_value == expected_normalized_value:
+                    # Preserve the exact persisted enum token so a lifecycle
+                    # transition can round-trip without changing historical bytes.
+                    field_value = original_value
+            compatibility_default = field.metadata.get(
+                "hash_compatibility_default",
+                _CANONICAL_COMPATIBILITY_UNSET,
+            )
+            if (
+                persisted_hash_fields is not None
+                and compatibility_default is not _CANONICAL_COMPATIBILITY_UNSET
+                and field.name not in persisted_hash_fields
+                and field_value == compatibility_default
+            ):
+                # Preserve the historical JSON shape for additive fields that
+                # were absent when this claim version was originally hashed.
+                continue
+            result[field.name] = _canonical_to_json(field_value)
+        return result
 
     if isinstance(value, Mapping):
         return {
@@ -393,7 +1013,19 @@ def _json_to_type(value: Any, annotation: Any) -> Any:
     origin = get_origin(annotation)
     args = get_args(annotation)
 
-    if origin in (Union,):
+    # EvidenceRequirement is the typed boundary for persisted claim evidence
+    # contracts. Handle it explicitly before the generic dataclass hydrator:
+    # legacy enum tokens can differ only by case/spacing and should not cause
+    # the generic catch-all to leak raw dictionaries into the domain graph.
+    # Truly unsupported values remain mappings so the lifecycle normalizer can
+    # raise a field-specific compatibility error rather than losing the record.
+    if annotation is EvidenceRequirement and isinstance(value, Mapping):
+        try:
+            return coerce_evidence_requirement(value)
+        except (TypeError, ValueError):
+            return value
+
+    if origin in (Union, types.UnionType):
         non_none = [
             item
             for item in args
@@ -476,6 +1108,16 @@ def _json_to_type(value: Any, annotation: Any) -> Any:
             for key, item in value.items()
         }
 
+    # EvidenceRequirement has a controlled legacy-enum reconstruction path.
+    # Do this before generic dataclass hydration: an older Financial payload
+    # can contain level="CORROBORATING" (an EvidenceRole token), which cannot
+    # be constructed as EvidenceRequirementLevel and would otherwise fall
+    # through the generic exception handler as an untyped Mapping. The domain
+    # coercer both restores the current typed values and retains the original
+    # token as non-persisted hash provenance for integrity verification.
+    if annotation is EvidenceRequirement and isinstance(value, Mapping):
+        return coerce_evidence_requirement(value)
+
     try:
         if isinstance(
             annotation,
@@ -509,6 +1151,12 @@ def _json_to_type(value: Any, annotation: Any) -> Any:
                         Any,
                     ),
                 )
+
+            if annotation.__name__ == "EvidenceRequirement":
+                # Preserve additive-field presence from the persisted JSON.
+                # This lets historical claims hash using their original payload
+                # shape while modern claims retain their newer hash schema.
+                kwargs["_persisted_hash_fields"] = frozenset(str(key) for key in value)
 
             return annotation(**kwargs)
     except Exception:
@@ -1730,9 +2378,10 @@ class SQLAlchemyUCSApplicationPersistence:
         """
         Load the dedicated lightweight Trust Intelligence projection.
 
-        This query intentionally never touches the large canonical ``bundle_json``
-        column. The projection is persisted alongside each snapshot at write time,
-        so TI reads only the bounded analytics/TVS summary required for synthesis.
+        The query never hydrates/deserializes the large canonical ``bundle_json``
+        document. It reads only the bounded TI projection and, for older snapshots,
+        a targeted JSONB subpath for Claim Intelligence so existing materializations
+        can remain readable without loading the full canonical bundle into Python.
         """
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
@@ -1746,6 +2395,12 @@ class SQLAlchemyUCSApplicationPersistence:
             return {}
 
         started = perf_counter()
+        # Fast path: only the dedicated compact TI projection is read. Older
+        # snapshots that predate claim_intelligence inside the projection are
+        # handled by one narrowly-scoped compatibility query below. The old
+        # implementation selected bundle_json[claim_intelligence] on every row,
+        # forcing PostgreSQL/TOAST work even when the compact projection already
+        # contained everything TI needed.
         rows = self._query_all_with_retry(
             lambda: (
                 self.db.query(
@@ -1767,17 +2422,55 @@ class SQLAlchemyUCSApplicationPersistence:
         )
 
         result: dict[tuple[int, int], Mapping[str, Any]] = {}
+        missing_claim_intelligence: list[tuple[int, int]] = []
         for row in rows:
             projection = row[4]
             if not isinstance(projection, Mapping):
-                continue
-            result[(int(row[0]), int(row[1]))] = {
-                "analytics": projection.get("analytics"),
+                projection = {}
+            analytics_projection = projection.get("analytics")
+            claim_intelligence = projection.get("claim_intelligence")
+            key = (int(row[0]), int(row[1]))
+            if not isinstance(claim_intelligence, Mapping):
+                missing_claim_intelligence.append(key)
+            result[key] = {
+                "analytics": analytics_projection,
+                "analytics_available": (
+                    bool(analytics_projection.get("available"))
+                    if isinstance(analytics_projection, Mapping)
+                    else False
+                ),
                 "verification": projection.get("verification"),
+                "claim_intelligence": claim_intelligence if isinstance(claim_intelligence, Mapping) else {},
                 "composite_snapshot_id": row[2],
                 "generated_at": row[3],
                 "projection_version": projection.get("projection_version"),
             }
+
+        if missing_claim_intelligence:
+            fallback_rows = self._query_all_with_retry(
+                lambda: (
+                    self.db.query(
+                        UCSClaimSnapshot.claim_id,
+                        UCSClaimSnapshot.version_number,
+                        UCSClaimSnapshot.bundle_json["claim_intelligence"].label("claim_intelligence"),
+                    )
+                    .filter(
+                        UCSClaimSnapshot.workspace_id == workspace_id,
+                        tuple_(
+                            UCSClaimSnapshot.claim_id,
+                            UCSClaimSnapshot.version_number,
+                        ).in_(missing_claim_intelligence),
+                    )
+                ),
+                label="GET_TI_DEPENDENCY_CLAIM_INTELLIGENCE_COMPAT",
+            )
+            for row in fallback_rows:
+                key = (int(row[0]), int(row[1]))
+                existing = result.get(key)
+                if existing is not None and isinstance(row[2], Mapping):
+                    existing = dict(existing)
+                    existing["claim_intelligence"] = dict(row[2])
+                    result[key] = existing
 
         elapsed = perf_counter() - started
         if elapsed >= 0.25:
@@ -1793,6 +2486,252 @@ class SQLAlchemyUCSApplicationPersistence:
                 flush=True,
             )
         return result
+
+    def get_workspace_trust_intelligence_claim_projections(
+        self,
+        *,
+        workspace_id: int,
+    ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
+        """Load all compact Trust Intelligence projections for one workspace.
+
+        Only the dedicated projection column is read; the large canonical
+        snapshot bundle is never hydrated.
+        """
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+
+        started = perf_counter()
+        # Workspace monitoring only consumes three compact child projections.
+        # Do not fetch the entire trust_projection_json document for every
+        # historical lower-pillar claim/version. The TI claim itself is excluded
+        # below, so the large canonical TI projection is never touched here.
+        analytics_json = UCSClaimSnapshot.trust_projection_json["analytics"]
+        verification_json = UCSClaimSnapshot.trust_projection_json["verification"]
+        claim_intelligence_json = UCSClaimSnapshot.trust_projection_json["claim_intelligence"]
+        projection_version_json = UCSClaimSnapshot.trust_projection_json["projection_version"]
+
+        rows = self._query_all_with_retry(
+            lambda: (
+                self.db.query(
+                    UCSClaimSnapshot.claim_id,
+                    UCSClaimSnapshot.version_number,
+                    UCSClaimSnapshot.composite_snapshot_id,
+                    UCSClaimSnapshot.generated_at,
+                    analytics_json,
+                    verification_json,
+                    claim_intelligence_json,
+                    projection_version_json,
+                )
+                .join(
+                    UCSClaim,
+                    and_(
+                        UCSClaim.id == UCSClaimSnapshot.claim_id,
+                        UCSClaim.workspace_id == UCSClaimSnapshot.workspace_id,
+                    ),
+                )
+                .filter(
+                    UCSClaimSnapshot.workspace_id == workspace_id,
+                    UCSClaim.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
+                )
+                .order_by(
+                    UCSClaimSnapshot.claim_id.asc(),
+                    UCSClaimSnapshot.version_number.asc(),
+                )
+            ),
+            label="GET_WORKSPACE_TI_CLAIM_PROJECTIONS",
+        )
+
+        result: dict[tuple[int, int], Mapping[str, Any]] = {}
+        for row in rows:
+            result[(int(row[0]), int(row[1]))] = {
+                "analytics": row[4],
+                "verification": row[5],
+                "claim_intelligence": row[6],
+                "composite_snapshot_id": row[2],
+                "generated_at": row[3],
+                "projection_version": row[7],
+            }
+
+        elapsed = perf_counter() - started
+        if elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_WORKSPACE_TI_CLAIM_PROJECTIONS",
+                    "workspace_id": workspace_id,
+                    "returned_count": len(result),
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+        return result
+
+    def get_trust_intelligence_subdomain_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+        internal_subdomain_key: str,
+    ) -> Mapping[str, Any] | None:
+        """Read only the bounded JSONB children needed by one TI subdomain."""
+        if workspace_id < 1 or claim_id < 1 or version_number < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        key = str(internal_subdomain_key or "").strip().upper()
+        if key not in {
+            "TI-01", "TI-02", "TI-03", "TI-04",
+            "TI-05", "TI-06", "TI-07", "TI-08",
+        }:
+            raise ValueError("Unsupported Trust Intelligence subdomain key.")
+
+        started = perf_counter()
+        elite_json = UCSClaimSnapshot.trust_projection_json["elite_analytics"]
+        canonical_state_json = UCSClaimSnapshot.trust_projection_json["canonical_state"]
+        subdomain_json = UCSClaimSnapshot.trust_projection_json["subdomains"][key]
+        projection_version_json = UCSClaimSnapshot.trust_projection_json["projection_version"]
+
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(
+                    UCSClaimSnapshot.composite_snapshot_id,
+                    UCSClaimSnapshot.generated_at,
+                    projection_version_json,
+                    elite_json,
+                    canonical_state_json,
+                    subdomain_json,
+                )
+                .filter(
+                    UCSClaimSnapshot.workspace_id == workspace_id,
+                    UCSClaimSnapshot.claim_id == claim_id,
+                    UCSClaimSnapshot.version_number == version_number,
+                )
+            ),
+            label="GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
+        )
+        if row is None:
+            return None
+
+        result = {
+            "composite_snapshot_id": row[0],
+            "generated_at": row[1],
+            "projection_version": row[2],
+            "elite_analytics": row[3] if isinstance(row[3], Mapping) else {},
+            "canonical_state": row[4] if isinstance(row[4], Mapping) else {},
+            "subdomain": row[5] if isinstance(row[5], Mapping) else None,
+        }
+        elapsed = perf_counter() - started
+        if elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "subdomain": key,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+        return result
+
+    def get_trust_intelligence_materialized_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load one materialized TI projection without hydrating ``bundle_json``.
+
+        The projection is a product read model persisted inside the existing
+        ``trust_projection_json`` JSONB column. It is intentionally separate from
+        the lower-pillar dependency projection path so materialized TI reads do
+        not traverse the full UCS snapshot.
+        """
+        if workspace_id < 1 or claim_id < 1 or version_number < 1:
+            raise ValueError(
+                "workspace_id, claim_id, and version_number must be positive."
+            )
+
+        started = perf_counter()
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(
+                    UCSClaimSnapshot.composite_snapshot_id,
+                    UCSClaimSnapshot.generated_at,
+                    UCSClaimSnapshot.trust_projection_json,
+                )
+                .filter(
+                    UCSClaimSnapshot.workspace_id == workspace_id,
+                    UCSClaimSnapshot.claim_id == claim_id,
+                    UCSClaimSnapshot.version_number == version_number,
+                )
+            ),
+            label="GET_TI_MATERIALIZED_PROJECTION",
+        )
+
+        if row is None:
+            return None
+
+        projection = row[2]
+        if not isinstance(projection, Mapping):
+            return None
+
+        trust_intelligence = projection.get("trust_intelligence")
+        if not isinstance(trust_intelligence, Mapping):
+            return None
+        trust_intelligence = dict(trust_intelligence)
+
+        projection_version = int(projection.get("projection_version") or 0)
+        if projection_version >= 7:
+            trust_intelligence = _hydrate_ti_materialized_projection(projection)
+            for key in (
+                "dependency_manifest",
+                "temporal_context",
+            ):
+                value = projection.get(key)
+                if isinstance(value, Mapping) or isinstance(value, (tuple, list)):
+                    trust_intelligence[key] = value
+        elif projection_version >= 5:
+            for key in (
+                "elite_analytics",
+                "canonical_state",
+                "subdomains",
+                "workspace_claim_monitoring",
+                "dependency_manifest",
+                "temporal_context",
+            ):
+                value = projection.get(key)
+                if isinstance(value, Mapping) or isinstance(value, (tuple, list)):
+                    trust_intelligence[key] = value
+
+        if not isinstance(trust_intelligence.get("subdomains"), Mapping):
+            elite = trust_intelligence.get("elite_analytics")
+            if isinstance(elite, Mapping) and isinstance(elite.get("subdomains"), Mapping):
+                trust_intelligence["subdomains"] = dict(elite.get("subdomains"))
+
+        elapsed = perf_counter() - started
+        if elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+
+        return {
+            "trust_intelligence": dict(trust_intelligence),
+            "composite_snapshot_id": row[0],
+            "generated_at": row[1],
+            "projection_version": projection.get("projection_version"),
+        }
 
     def save_snapshot_bundle(
         self,
@@ -1827,6 +2766,19 @@ class SQLAlchemyUCSApplicationPersistence:
                 "CanonicalSnapshotBundle serialization must produce a mapping."
             )
 
+        # Keep the full in-memory TI result for the current materialization, but
+        # do not persist workspace-wide monitoring inside every TI claim snapshot.
+        # The workspace monitoring is already reconstructable from the compact
+        # lower-pillar projections and is intentionally treated as a workspace
+        # read model. This is the critical boundary that prevents a single TI
+        # snapshot from becoming tens of megabytes.
+        payload = dict(payload)
+        raw_persisted_ti = payload.get("trust_intelligence")
+        if isinstance(raw_persisted_ti, Mapping):
+            payload["trust_intelligence"] = _compact_trust_intelligence_for_persistence(
+                raw_persisted_ti
+            )
+
         evidence_snapshot_id = (
             bundle.evidence_meta.snapshot_id
             if bundle.evidence_meta is not None
@@ -1858,12 +2810,113 @@ class SQLAlchemyUCSApplicationPersistence:
             print("[UCS DEBUG][PERSISTENCE][LARGE_SNAPSHOT]", {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "bytes": serialized_bytes, "dominant_components": dominant_components}, flush=True)
 
         raw_analytics = payload.get("analytics")
+        raw_performance = payload.get("performance")
         raw_verification = payload.get("verification")
+        raw_claim_intelligence = payload.get("claim_intelligence")
+        raw_trust_intelligence = payload.get("trust_intelligence")
+        raw_trust_intelligence_elite = (
+            raw_trust_intelligence.get("elite_analytics")
+            if isinstance(raw_trust_intelligence, Mapping)
+            else None
+        )
+        if not isinstance(raw_trust_intelligence_elite, Mapping):
+            raw_trust_intelligence_elite = (
+                raw_analytics.get("trust_intelligence_elite")
+                if isinstance(raw_analytics, Mapping)
+                else None
+            )
+        raw_subdomains = (
+            raw_trust_intelligence.get("subdomains")
+            if isinstance(raw_trust_intelligence, Mapping)
+            else None
+        )
+        if not isinstance(raw_subdomains, Mapping):
+            raw_subdomains = (
+                raw_trust_intelligence_elite.get("subdomains")
+                if isinstance(raw_trust_intelligence_elite, Mapping)
+                else {}
+            )
+        raw_analytics_available = (
+            bool(raw_analytics.get("available"))
+            if isinstance(raw_analytics, Mapping)
+            else False
+        )
+        if not raw_analytics_available and isinstance(raw_analytics, Mapping):
+            raw_analytics_available = bool(
+                raw_analytics.get("domain_outputs")
+                or raw_analytics.get("domain_output_states")
+                or raw_analytics.get("domain_output_metadata")
+                or raw_analytics.get("analytical_coverage_ratio") is not None
+                or raw_analytics.get("analytics_version")
+            )
+        compact_ti = _compact_trust_intelligence_for_persistence(raw_trust_intelligence)
+        compact_elite = _compact_trust_intelligence_elite_for_persistence(
+            raw_trust_intelligence_elite
+        )
+        compact_canonical_state = _compact_ti_canonical_state_for_persistence(
+            compact_ti.get("canonical_state")
+        )
+        compact_subdomains = _compact_ti_subdomains_for_persistence(
+            compact_ti.get("subdomains") if isinstance(compact_ti, Mapping) else {}
+        )
+        compact_engine_metadata = (
+            dict(compact_ti.get("engine_metadata"))
+            if isinstance(compact_ti.get("engine_metadata"), Mapping)
+            else {}
+        )
+
+        # The v5 projection intentionally stores one copy of each claim-scoped
+        # read model. Workspace monitoring is not persisted here; the TI domain
+        # resolver reconstructs that workspace-level view from the compact
+        # lower-pillar projections when it is needed by an institutional surface.
+        compact_trust_intelligence = {
+            key: compact_ti.get(key)
+            for key in (
+                "materialization_status",
+                "state",
+                "current_trust_state",
+                "historical_trust_state",
+                "trust_trend",
+                "trust_stability",
+                "revalidation_trigger_state",
+                "confidence",
+                "confidence_rating",
+                "institutional_confidence_index",
+                "capital_allocation_readiness",
+                "synthesis_status",
+                "pillar_count",
+                "established_pillar_count",
+                "limited_pillar_count",
+                "unavailable_pillar_count",
+                "trust_drivers",
+                "revalidation_triggers",
+                "revalidation_reasons",
+                "temporal_revalidation_context",
+                "revalidation_plan",
+                "diligence_delta",
+                "decision_context",
+                "dependencies",
+                "analytical_intelligence",
+                "analytical_relationship_graph",
+            )
+            if key in compact_ti
+        }
+        compact_trust_intelligence["engine_metadata"] = compact_engine_metadata
+
         trust_projection_json = {
-            "projection_version": 1,
+            "projection_version": 12,
             "composite_snapshot_id": bundle.composite_snapshot_id,
             "generated_at": payload.get("generated_at"),
+            # Canonical TVS verification context.  This is a bounded transport
+            # of already-produced TVS state; it is not recalculated by UCS/TI.
+            # TI dependency reads already expect this member from the compact
+            # projection, so persist it here instead of falling back to the
+            # full bundle_json on normal reads.
+            "verification": _compact_verification_for_ti_projection(
+                raw_verification
+            ),
             "analytics": {
+                "available": raw_analytics_available,
                 "domain_outputs": (
                     dict(raw_analytics.get("domain_outputs"))
                     if isinstance(raw_analytics, Mapping) and isinstance(raw_analytics.get("domain_outputs"), Mapping)
@@ -1889,24 +2942,157 @@ class SQLAlchemyUCSApplicationPersistence:
                     if isinstance(raw_analytics, Mapping)
                     else None
                 ),
+                # IEC source-native reported metrics are transported separately
+                # from computed TPS/DAS observations and are never added to the
+                # specialist-computed analytics denominator.
+                "source_metric_inventory": _compact_source_metric_inventory_for_ti_projection(
+                    raw_analytics.get("source_metric_inventory") if isinstance(raw_analytics, Mapping) else None
+                ),
                 "registry_snapshot_id": (
                     raw_analytics.get("registry_snapshot_id")
                     if isinstance(raw_analytics, Mapping)
                     else None
                 ),
-            },
-            "verification": {
-                "available": bool(raw_verification.get("available")) if isinstance(raw_verification, Mapping) else False,
-                "certificate_id": raw_verification.get("certificate_id") if isinstance(raw_verification, Mapping) else None,
-                "verification_state": raw_verification.get("verification_state") if isinstance(raw_verification, Mapping) else None,
-                "verification_band": raw_verification.get("verification_band") if isinstance(raw_verification, Mapping) else None,
-                "verified_at": (
-                    raw_verification.get("verified_at") or raw_verification.get("generated_at")
-                    if isinstance(raw_verification, Mapping)
+                "domain_output_count": (
+                    raw_analytics.get("domain_output_count")
+                    if isinstance(raw_analytics, Mapping)
                     else None
                 ),
+                "domain_computed_count": (
+                    raw_analytics.get("domain_computed_count")
+                    if isinstance(raw_analytics, Mapping)
+                    else None
+                ),
+                "domain_unavailable_count": (
+                    raw_analytics.get("domain_unavailable_count")
+                    if isinstance(raw_analytics, Mapping)
+                    else None
+                ),
+                "domain_insufficient_count": (
+                    raw_analytics.get("domain_insufficient_count")
+                    if isinstance(raw_analytics, Mapping)
+                    else None
+                ),
+                "domain_not_applicable_count": (
+                    raw_analytics.get("domain_not_applicable_count")
+                    if isinstance(raw_analytics, Mapping)
+                    else None
+                ),
+                "domain_unknown_count": (
+                    raw_analytics.get("domain_unknown_count")
+                    if isinstance(raw_analytics, Mapping)
+                    else None
+                ),
+                "domains_executed": raw_analytics.get("domains_executed") if isinstance(raw_analytics, Mapping) else (),
+                "warnings": raw_analytics.get("warnings") if isinstance(raw_analytics, Mapping) else (),
+                "limitations": raw_analytics.get("limitations") if isinstance(raw_analytics, Mapping) else (),
+                "metrics": (
+                    tuple(dict(item) for item in (raw_analytics.get("metrics") or ()) if isinstance(item, Mapping))
+                    if isinstance(raw_analytics, Mapping)
+                    else ()
+                ),
+                "metric_contexts": (
+                    dict(raw_analytics.get("metric_contexts"))
+                    if isinstance(raw_analytics, Mapping) and isinstance(raw_analytics.get("metric_contexts"), Mapping)
+                    else {}
+                ),
+                "analytics_families": tuple(raw_analytics.get("analytics_families") or ()) if isinstance(raw_analytics, Mapping) else (),
+                "elite_relationships": tuple(raw_analytics.get("elite_relationships") or ()) if isinstance(raw_analytics, Mapping) else (),
+                "interpretation": raw_analytics.get("interpretation") if isinstance(raw_analytics, Mapping) else None,
+                "generated_at": raw_analytics.get("generated_at") if isinstance(raw_analytics, Mapping) else None,
+                # Bounded TPS performance transport for Trust Intelligence.
+                # Preserve governed scalar/derived outputs without persisting
+                # large historical time-series payloads in the TI projection.
+                "performance": (
+                    {
+                        "available": bool(raw_performance.get("available")) if isinstance(raw_performance, Mapping) else False,
+                        "version": raw_performance.get("version") if isinstance(raw_performance, Mapping) else None,
+                        "trade_count": raw_performance.get("trade_count") if isinstance(raw_performance, Mapping) else None,
+                        "net_profit": raw_performance.get("net_profit") if isinstance(raw_performance, Mapping) else None,
+                        "gross_profit": raw_performance.get("gross_profit") if isinstance(raw_performance, Mapping) else None,
+                        "gross_loss": raw_performance.get("gross_loss") if isinstance(raw_performance, Mapping) else None,
+                        "profit_factor": raw_performance.get("profit_factor") if isinstance(raw_performance, Mapping) else None,
+                        "expectancy": raw_performance.get("expectancy") if isinstance(raw_performance, Mapping) else None,
+                        "average_win": raw_performance.get("average_win") if isinstance(raw_performance, Mapping) else None,
+                        "average_loss": raw_performance.get("average_loss") if isinstance(raw_performance, Mapping) else None,
+                        "payoff_ratio": raw_performance.get("payoff_ratio") if isinstance(raw_performance, Mapping) else None,
+                        "winning_trades": raw_performance.get("winning_trades") if isinstance(raw_performance, Mapping) else None,
+                        "losing_trades": raw_performance.get("losing_trades") if isinstance(raw_performance, Mapping) else None,
+                        "win_rate": raw_performance.get("win_rate") if isinstance(raw_performance, Mapping) else None,
+                        "loss_rate": raw_performance.get("loss_rate") if isinstance(raw_performance, Mapping) else None,
+                        "max_drawdown": raw_performance.get("max_drawdown") if isinstance(raw_performance, Mapping) else None,
+                        "recovery_factor": raw_performance.get("recovery_factor") if isinstance(raw_performance, Mapping) else None,
+                        "volatility": raw_performance.get("volatility") if isinstance(raw_performance, Mapping) else None,
+                        "sharpe": raw_performance.get("sharpe") if isinstance(raw_performance, Mapping) else None,
+                        "sortino": raw_performance.get("sortino") if isinstance(raw_performance, Mapping) else None,
+                        "performance_band": raw_performance.get("performance_band") if isinstance(raw_performance, Mapping) else None,
+                        "generated_at": raw_performance.get("generated_at") if isinstance(raw_performance, Mapping) else None,
+                        "derived_outputs": dict(raw_performance.get("derived_outputs") or {}) if isinstance(raw_performance, Mapping) and isinstance(raw_performance.get("derived_outputs"), Mapping) else {},
+                        "derived_output_states": dict(raw_performance.get("derived_output_states") or {}) if isinstance(raw_performance, Mapping) and isinstance(raw_performance.get("derived_output_states"), Mapping) else {},
+                        "derived_output_metadata": dict(raw_performance.get("derived_output_metadata") or {}) if isinstance(raw_performance, Mapping) and isinstance(raw_performance.get("derived_output_metadata"), Mapping) else {},
+                    }
+                ),
             },
+            "claim_intelligence": _compact_claim_intelligence_for_ti_projection(raw_claim_intelligence),
+            "trust_intelligence": compact_trust_intelligence,
+            "elite_analytics": compact_elite,
+            "canonical_state": compact_canonical_state,
+            "subdomains": compact_subdomains,
+            "pillar_intelligence": (
+                dict(compact_ti.get("pillar_intelligence"))
+                if isinstance(compact_ti.get("pillar_intelligence"), Mapping)
+                else {}
+            ),
+            "pillar_relationships": (
+                tuple(dict(item) for item in (compact_ti.get("pillar_relationships") or ()) if isinstance(item, Mapping))
+                if isinstance(compact_ti.get("pillar_relationships"), (list, tuple))
+                else ()
+            ),
+            "dependency_manifest": compact_ti.get("dependency_manifest", ()),
+            "temporal_context": compact_ti.get("temporal_context", {}),
+            "workspace_claim_monitoring": {},
         }
+
+        try:
+            persisted_projection_bytes = len(
+                json.dumps(
+                    trust_projection_json,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            )
+        except Exception:
+            persisted_projection_bytes = None
+        if persisted_projection_bytes is not None and persisted_projection_bytes > 2_000_000:
+            component_sizes: dict[str, int] = {}
+            for key, value in trust_projection_json.items():
+                try:
+                    component_sizes[str(key)] = len(
+                        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    )
+                except Exception:
+                    component_sizes[str(key)] = -1
+            nested_sizes: dict[str, int] = {}
+            for key, value in compact_elite.items():
+                try:
+                    nested_sizes[str(key)] = len(
+                        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    )
+                except Exception:
+                    nested_sizes[str(key)] = -1
+            print(
+                "[UCS DEBUG][PERSISTENCE][LARGE_TI_PROJECTION]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "bytes": persisted_projection_bytes,
+                    "projection_version": 12,
+                    "dominant_components": dict(sorted(component_sizes.items(), key=lambda item: item[1], reverse=True)[:12]),
+                    "elite_components": dict(sorted(nested_sizes.items(), key=lambda item: item[1], reverse=True)[:10]),
+                },
+                flush=True,
+            )
 
         values = {
             "workspace_id": workspace_id,
@@ -2174,16 +3360,22 @@ class ClaimOperationsService:
                 "canonical V2 claim inventory loading."
             )
 
-        claims = tuple(loader(workspace_id=workspace_id))
-        for claim in claims:
-            identity = claim.specification.identity
-            self.claim_cache.put(
-                workspace_id=identity.workspace_id,
-                claim_id=identity.claim_id,
-                version_number=identity.version_number,
-                claim=claim,
-            )
-        return claims
+        try:
+            claims = tuple(loader(workspace_id=workspace_id))
+            for claim in claims:
+                identity = claim.specification.identity
+                self.claim_cache.put(
+                    workspace_id=identity.workspace_id,
+                    claim_id=identity.claim_id,
+                    version_number=identity.version_number,
+                    claim=claim,
+                )
+            return claims
+        finally:
+            # Workspace inventory is followed by additional projection reads
+            # on TI surfaces. Release the read transaction immediately instead
+            # of carrying it through the rest of the request.
+            self._release_read_connection()
 
 
     def list_claims_for_types(
@@ -2214,33 +3406,41 @@ class ClaimOperationsService:
             )
 
         started = perf_counter()
-        claims = tuple(
-            loader(
-                workspace_id=workspace_id,
-                claim_types=tuple(claim_types),
+        try:
+            claims = tuple(
+                loader(
+                    workspace_id=workspace_id,
+                    claim_types=tuple(claim_types),
+                )
             )
-        )
-        for claim in claims:
-            identity = claim.specification.identity
-            self.claim_cache.put(
-                workspace_id=identity.workspace_id,
-                claim_id=identity.claim_id,
-                version_number=identity.version_number,
-                claim=claim,
-            )
-        elapsed = perf_counter() - started
-        if elapsed >= 0.25:
-            print(
-                "[UCS DEBUG][CLAIM_TYPE_PROJECTION]",
-                {
-                    "workspace_id": workspace_id,
-                    "requested_types": tuple(claim_type.value if isinstance(claim_type, ClaimType) else str(claim_type) for claim_type in claim_types),
-                    "returned_count": len(claims),
-                    "elapsed_seconds": round(elapsed, 6),
-                },
-                flush=True,
-            )
-        return claims
+            for claim in claims:
+                identity = claim.specification.identity
+                self.claim_cache.put(
+                    workspace_id=identity.workspace_id,
+                    claim_id=identity.claim_id,
+                    version_number=identity.version_number,
+                    claim=claim,
+                )
+            elapsed = perf_counter() - started
+            if elapsed >= 0.25:
+                print(
+                    "[UCS DEBUG][CLAIM_TYPE_PROJECTION]",
+                    {
+                        "workspace_id": workspace_id,
+                        "requested_types": tuple(claim_type.value if isinstance(claim_type, ClaimType) else str(claim_type) for claim_type in claim_types),
+                        "returned_count": len(claims),
+                        "elapsed_seconds": round(elapsed, 6),
+                    },
+                    flush=True,
+                )
+            return claims
+        finally:
+            # Do not keep the request's read transaction open after the
+            # inventory query. Domain resolution performs additional reads
+            # (materialized TI projection and workspace projections) later in
+            # the same request. Releasing here prevents the inventory read from
+            # pinning a pool connection across those later operations.
+            self._release_read_connection()
 
 
     def _release_read_connection(self) -> None:
@@ -2338,6 +3538,146 @@ class ClaimOperationsService:
             if callable(releaser):
                 releaser()
 
+    def load_workspace_trust_intelligence_claim_projections(
+        self,
+        *,
+        workspace_id: int,
+    ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
+        """Load compact Trust Intelligence projections for every workspace claim version."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires persistence for workspace Trust Intelligence projections."
+            )
+        loader = getattr(
+            self.persistence,
+            "get_workspace_trust_intelligence_claim_projections",
+            None,
+        )
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support workspace Trust Intelligence projections."
+            )
+        started = perf_counter()
+        try:
+            result = loader(workspace_id=workspace_id)
+            print(
+                "[UCS DEBUG][LOAD_WORKSPACE_TI_PROJECTIONS]",
+                {
+                    "workspace_id": workspace_id,
+                    "returned_count": len(result),
+                    "elapsed_seconds": round(perf_counter() - started, 6),
+                },
+                flush=True,
+            )
+            return result
+        finally:
+            releaser = getattr(self.persistence, "release_read_connection", None)
+            if callable(releaser):
+                releaser()
+
+    def load_materialized_trust_intelligence_subdomain(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+        internal_subdomain_key: str,
+    ) -> Mapping[str, Any] | None:
+        """Load one bounded Trust Intelligence subdomain read model."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires persistence for Trust Intelligence subdomain reads."
+            )
+        loader = getattr(
+            self.persistence,
+            "get_trust_intelligence_subdomain_projection",
+            None,
+        )
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support Trust Intelligence subdomain projection reads."
+            )
+        started = perf_counter()
+        try:
+            result = loader(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                internal_subdomain_key=internal_subdomain_key,
+            )
+            return result
+        finally:
+            self._release_read_connection()
+            elapsed = perf_counter() - started
+            if elapsed >= 0.25:
+                print(
+                    "[UCS DEBUG][LOAD_TI_SUBDOMAIN]",
+                    {
+                        "workspace_id": workspace_id,
+                        "claim_id": claim_id,
+                        "version_number": version_number,
+                        "subdomain": internal_subdomain_key,
+                        "available": result is not None if 'result' in locals() else False,
+                        "elapsed_seconds": round(elapsed, 6),
+                    },
+                    flush=True,
+                )
+
+    def load_materialized_trust_intelligence_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load the compact materialized TI claim projection without the full bundle."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires persistence for Trust Intelligence reads."
+            )
+
+        loader = getattr(
+            self.persistence,
+            "get_trust_intelligence_materialized_projection",
+            None,
+        )
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support "
+                "materialized Trust Intelligence projection reads."
+            )
+
+        started = perf_counter()
+        try:
+            result = loader(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+            elapsed = perf_counter() - started
+            print(
+                "[UCS DEBUG][LOAD_TI_MATERIALIZED]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "available": result is not None,
+                    "has_subdomains": bool(
+                        isinstance(result, Mapping)
+                        and isinstance(result.get("trust_intelligence"), Mapping)
+                        and isinstance(result.get("trust_intelligence", {}).get("subdomains"), Mapping)
+                        and result.get("trust_intelligence", {}).get("subdomains")
+                    ),
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+            return result
+        finally:
+            releaser = getattr(self.persistence, "release_read_connection", None)
+            if callable(releaser):
+                releaser()
+
     def load_claim_state(
         self,
         *,
@@ -2378,15 +3718,66 @@ class ClaimOperationsService:
         )
         after_claim_cache = perf_counter()
 
-        if claim is None:
-            # Resolve the canonical persisted claim by identity. The optional
-            # claim_type argument is only a caller hint and never changes
-            # canonical persistence selection.
-            claim = self.persistence.get_claim(
-                workspace_id=lookup.workspace_id,
-                claim_id=lookup.claim_id,
+        requested_claim_type_value = getattr(claim_type, "value", claim_type)
+        if claim is not None and claim_type is not None:
+            cached_claim_type = getattr(
+                getattr(claim, "specification", None),
+                "claim_type",
+                None,
             )
+            cached_claim_type_value = getattr(
+                cached_claim_type,
+                "value",
+                cached_claim_type,
+            )
+            if (
+                cached_claim_type_value is None
+                or str(cached_claim_type_value).strip().upper()
+                != str(requested_claim_type_value).strip().upper()
+            ):
+                # The cache is keyed by claim identity, not by caller-supplied
+                # type. Do not let a cached claim of another type satisfy a
+                # type-scoped application read.
+                claim = None
+                claim_cache_status = SnapshotAvailability.MISS
+
+        if claim is None:
+            typed_loader = getattr(self.persistence, "get_claim_for_type", None)
+            typed_lookup_used = claim_type is not None and callable(typed_loader)
+            if typed_lookup_used:
+                claim = typed_loader(
+                    workspace_id=lookup.workspace_id,
+                    claim_id=lookup.claim_id,
+                    claim_type=claim_type,
+                )
+            else:
+                # Compatibility fallback for persistence adapters that predate
+                # the typed lookup port or for callers without an explicit type.
+                claim = self.persistence.get_claim(
+                    workspace_id=lookup.workspace_id,
+                    claim_id=lookup.claim_id,
+                )
             after_claim_db = perf_counter()
+
+            if claim is not None and typed_lookup_used:
+                persisted_claim_type = getattr(
+                    getattr(claim, "specification", None),
+                    "claim_type",
+                    None,
+                )
+                persisted_claim_type_value = getattr(
+                    persisted_claim_type,
+                    "value",
+                    persisted_claim_type,
+                )
+                if (
+                    persisted_claim_type_value is None
+                    or str(persisted_claim_type_value).strip().upper()
+                    != str(requested_claim_type_value).strip().upper()
+                ):
+                    # A type-aware adapter must not return a mismatched claim.
+                    claim = None
+
             if claim is not None:
                 self.claim_cache.put(
                     workspace_id=lookup.workspace_id,
@@ -2554,124 +3945,6 @@ class ClaimOperationsService:
             },
         )
 
-    def _refresh_lifecycle_tvs(
-        self,
-        *,
-        claim: CanonicalClaim,
-        bundle: CanonicalSnapshotBundle,
-        workspace_id: int,
-        claim_id: int,
-        version_number: int,
-        governance_metadata: Mapping[str, Any],
-    ) -> VerificationStateSummary:
-        """Recompute only lifecycle-sensitive TVS from existing Plane-B inputs.
-
-        Lifecycle transitions change canonical governance state. TVS components
-        such as Governance and Stability therefore need to observe the newly
-        persisted lifecycle state, while Evidence Registry, TPS and DAS inputs
-        remain unchanged. TVS itself remains the verification authority; this
-        method only reuses the canonical TVS orchestration boundary already owned
-        by Claim Materialization.
-        """
-        if bundle.evidence is None:
-            raise RuntimeError(
-                "Lifecycle TVS refresh requires the existing canonical Registry snapshot."
-            )
-
-        if isinstance(bundle.evidence, Mapping):
-            registry_context = dict(bundle.evidence)
-        else:
-            try:
-                registry_context = dict(bundle.evidence)
-            except (TypeError, ValueError) as exc:
-                raise RuntimeError(
-                    "Lifecycle TVS refresh requires a mapping-compatible Registry snapshot."
-                ) from exc
-
-        existing_governance_context = registry_context.get("governance_context")
-        governance_context = (
-            dict(existing_governance_context)
-            if isinstance(existing_governance_context, Mapping)
-            else {}
-        )
-
-        lifecycle_obj = getattr(claim, "lifecycle", None)
-        lifecycle = getattr(lifecycle_obj, "lifecycle", None)
-        visibility = getattr(lifecycle_obj, "visibility", None)
-        lifecycle_value = getattr(lifecycle, "value", lifecycle)
-        visibility_value = getattr(visibility, "value", visibility)
-
-        governance_context.update(
-            {
-                "lifecycle": lifecycle_value,
-                "claim_status": lifecycle_value,
-                "status": lifecycle_value,
-                "visibility": visibility_value,
-                "verified_at": getattr(claim, "verified_at", None),
-                "published_at": getattr(claim, "published_at", None),
-                "locked_at": getattr(claim, "locked_at", None),
-            }
-        )
-
-        supplied_history = governance_metadata.get("governance_history")
-        if isinstance(supplied_history, Mapping):
-            governance_context["governance_history"] = dict(supplied_history)
-            audit_timeline = supplied_history.get("audit_timeline")
-            if audit_timeline is not None:
-                governance_context["lifecycle_events"] = audit_timeline
-
-        registry_context["governance_context"] = governance_context
-
-        # Reuse the canonical TVS orchestration boundary. No Registry/CNS/TPS/DAS
-        # engine is rerun here; only TVS is recomputed against the existing
-        # canonical inputs plus the newly persisted lifecycle/governance context.
-        from .claim_materialization import ClaimMaterializationService
-
-        materializer = ClaimMaterializationService(
-            claim_service=self,
-        )
-        certificate = materializer._run_tvs(
-            claim=claim,
-            workspace=None,
-            claim_id=claim_id,
-            workspace_id=workspace_id,
-            registry_context=registry_context,
-            tps_result=bundle.performance,
-            das_result=bundle.das_result,
-            normalized_calculation_context=bundle.normalized_calculation_context,
-            evidence_reasoning_context=bundle.evidence_reasoning_context,
-            scope=claim.specification.scope,
-            snapshot_id=(
-                bundle.composite_snapshot_id
-                or f"ucs:{workspace_id}:{claim_id}:{version_number}"
-            ),
-        )
-
-        refreshed_verification = self._adapt_tvs_certificate(certificate)
-        if not refreshed_verification.available:
-            raise RuntimeError(
-                "Lifecycle TVS refresh completed without a usable verification state."
-            )
-
-        print(
-            "[UCS DEBUG][LIFECYCLE][TVS_REFRESH]",
-            {
-                "workspace_id": workspace_id,
-                "claim_id": claim_id,
-                "version_number": version_number,
-                "lifecycle": lifecycle_value,
-                "verification_score": refreshed_verification.verification_score,
-                "verification_maximum": refreshed_verification.verification_maximum,
-                "verification_band": refreshed_verification.verification_band,
-                "verification_state": refreshed_verification.verification_state,
-                "certificate_id": refreshed_verification.certificate_id,
-                "governance_context_keys": tuple(sorted(governance_context.keys())),
-            },
-            flush=True,
-        )
-
-        return refreshed_verification
-
     def refresh_lifecycle_snapshot(
         self,
         *,
@@ -2733,6 +4006,7 @@ class ClaimOperationsService:
         generated_at = datetime.now(timezone.utc).isoformat()
         evidence = self._adapt_registry_snapshot(bundle.evidence)
         performance = self._adapt_tps_result(bundle.performance)
+        verification = self._adapt_tvs_certificate(bundle.verification)
 
         # Runtime-only metadata may temporarily recover the canonical governance
         # history from the dedicated bundle field so downstream recomposition can
@@ -2760,14 +4034,28 @@ class ClaimOperationsService:
                     "generated_at": getattr(history, "generated_at", None),
                 }
 
-        verification = self._refresh_lifecycle_tvs(
-            claim=claim,
-            bundle=bundle,
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            governance_metadata=runtime_metadata,
-        )
+        authoring_contract: Mapping[str, Any] | None = None
+        authoring_loader = getattr(self, "get_claim_authoring_contract", None)
+        if not callable(authoring_loader):
+            authoring_contract = {"_authoring_contract_read_status": "NOT_SUPPORTED"}
+        else:
+            try:
+                authoring_contract = authoring_loader(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                )
+                if authoring_contract is None:
+                    authoring_contract = {"_authoring_contract_read_status": "NOT_FOUND"}
+                elif isinstance(authoring_contract, Mapping):
+                    authoring_contract = {**authoring_contract, "_authoring_contract_read_status": "AVAILABLE"}
+            except Exception as exc:
+                authoring_contract = {"_authoring_contract_read_status": "READ_FAILED"}
+                print(
+                    "[UCS DEBUG][LIFECYCLE_REFRESH][AUTHORING_CONTRACT_WARNING]",
+                    {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "error_type": type(exc).__name__},
+                    flush=True,
+                )
 
         downstream_started = perf_counter()
         downstream = DownstreamMaterializationService().materialize(
@@ -2782,6 +4070,7 @@ class ClaimOperationsService:
             evidence_reasoning_context=bundle.evidence_reasoning_context,
             temporal_state=temporal_state,
             normalized_calculation_context=bundle.normalized_calculation_context,
+            authoring_contract=authoring_contract,
             snapshot_id=bundle.composite_snapshot_id or f"ucs:{workspace_id}:{claim_id}:{version_number}",
             generated_at=generated_at,
         )
@@ -3768,49 +5057,42 @@ class ClaimOperationsService:
         changing its stored claim hash merely because a read path encountered a
         legacy value.
 
-        The normalization is intentionally narrow:
-        - authority_model comes from ClaimContextBuilder.from_existing_claim();
-        - when the canonical authority vector is empty, a stale
-          SufficiencyRule.require_authority flag is cleared for the gate view;
-        - all other persisted Plane A fields remain unchanged;
-        - the normalized view is never persisted or returned as the transitioned
-          canonical claim.
+        The normalization uses the shared, versioned requirement-policy engine:
+        - type-template authority vocabulary is normalized to CONDITIONAL unless
+          claim-specific policy explicitly activates a claim-level authority gate;
+        - per-evidence authority rules remain in the evidence requirement profile
+          and are not misinterpreted as a universal claim-level authority basis;
+        - contradictory explicit policy fields remain UNRESOLVED and fail closed;
+        - all persisted Plane A fields and claim hashes remain unchanged.
 
-        Required-authority claims remain fail-closed because a non-empty
-        canonical authority vector is preserved unchanged.
+        This transient view is never persisted or returned as the transitioned
+        canonical claim.
         """
         context = self.context_builder.from_existing_claim(claim)
         specification = claim.specification
         normalized_authority = context.requested_authority
-
-        canonical_authority_required = bool(
-            getattr(normalized_authority, "required_authority_classes", ())
-            or getattr(normalized_authority, "required_authority_types", ())
-            or getattr(
-                normalized_authority,
-                "independent_authority_required",
-                False,
-            )
+        normalized_sufficiency = context.sufficiency_rules
+        decision = resolve_authority_requirement(
+            normalized_authority,
+            context.evidence_requirements,
+            normalized_sufficiency,
         )
 
-        normalized_sufficiency = specification.sufficiency_rules
-        if (
-            not canonical_authority_required
-            and getattr(normalized_sufficiency, "require_authority", False)
-        ):
-            # A stale/derived sufficiency flag must never override the canonical
-            # Plane-A authority applicability contract. This changes only the
-            # transient gate view; the persisted claim remains untouched.
-            normalized_sufficiency = replace(
-                normalized_sufficiency,
-                require_authority=False,
-            )
-
+        # The gate view carries the current canonical requirement contract as a
+        # coherent unit. Legacy Plane-A vectors and derived sufficiency flags are
+        # normalized together; persisted claims and hashes remain untouched.
         return replace(
             claim,
             specification=replace(
                 specification,
-                authority_model=normalized_authority,
+                authority_model=replace(
+                    normalized_authority,
+                    status=resolve_authority_status(
+                        normalized_authority,
+                        required=decision.required,
+                    ),
+                ),
+                evidence_requirements=context.evidence_requirements,
                 sufficiency_rules=normalized_sufficiency,
             ),
         )
@@ -3904,20 +5186,59 @@ class ClaimOperationsService:
         # and .available, while the raw stored TVS object is adapted into those
         # fields only at the UCS read-model boundary.
         gate_snapshot = None
-        if result.metadata:
-            canonical_state = result.metadata.get("canonical_state")
-            if canonical_state is not None:
-                gate_snapshot = canonical_state
-
-        if gate_snapshot is None and result.snapshot_bundle is not None:
+        gate_snapshot_source = "UNAVAILABLE"
+        # Use the exact persisted snapshot bundle as the only authoritative source
+        # when one is available. The load result may also expose a cached
+        # metadata.canonical_state read model; that view can have a different
+        # requirement profile or stale governance metadata than the bundle that
+        # preflight just checked. Reassemble through the same canonical boundary
+        # used by lifecycle preflight so both stages evaluate identical inputs.
+        if result.snapshot_bundle is not None:
             gate_snapshot = self.assemble_from_snapshot_bundle(
                 canonical_claim,
                 bundle=result.snapshot_bundle,
             )
+            gate_snapshot_source = "PERSISTED_BUNDLE_REASSEMBLY"
+        elif result.metadata:
+            canonical_state = result.metadata.get("canonical_state")
+            if canonical_state is not None:
+                gate_snapshot = canonical_state
+                gate_snapshot_source = "METADATA_FALLBACK_NO_BUNDLE"
 
         raw_authority_model = canonical_claim.specification.authority_model
         raw_sufficiency = canonical_claim.specification.sufficiency_rules
         gate_claim = self._build_lifecycle_gate_claim_view(canonical_claim)
+
+        gate_evidence = getattr(gate_snapshot, "evidence", None)
+        gate_activations = getattr(gate_evidence, "requirement_status", {}) or {}
+        gate_authority_materialization = (
+            gate_snapshot.governance_metadata.get("authority_materialization")
+            if gate_snapshot is not None
+            and isinstance(getattr(gate_snapshot, "governance_metadata", None), Mapping)
+            else {}
+        )
+        if not isinstance(gate_authority_materialization, Mapping):
+            gate_authority_materialization = {}
+        gate_stored_summary = gate_authority_materialization.get("requirement_profile_summary")
+        gate_summary_matches = requirement_profile_summary_matches(
+            gate_stored_summary,
+            gate_claim.specification.evidence_requirements,
+            activations=gate_activations if isinstance(gate_activations, Mapping) else {},
+        )
+        print(
+            "[UCS DEBUG][LIFECYCLE][GATE_REQUIREMENT_SUMMARY_CONTEXT]",
+            {
+                "claim_id": persisted_identity.claim_id,
+                "version_number": persisted_identity.version_number,
+                "snapshot_id": getattr(gate_snapshot, "snapshot_id", None),
+                "snapshot_source": gate_snapshot_source,
+                "gate_profile_requirement_count": len(getattr(gate_claim.specification.evidence_requirements, "requirements", ()) or ()),
+                "gate_activation_count": len(gate_activations) if isinstance(gate_activations, Mapping) else 0,
+                "stored_summary_policy_version": gate_stored_summary.get("policy_version") if isinstance(gate_stored_summary, Mapping) else "MISSING",
+                "gate_summary_matches": gate_summary_matches,
+            },
+            flush=True,
+        )
 
         authority_model = gate_claim.specification.authority_model
         authority_materialization = (
@@ -4005,6 +5326,21 @@ class ClaimOperationsService:
                         False,
                     )
                 ),
+                "authority_applicability": resolve_authority_requirement(
+                    authority_model,
+                    getattr(gate_claim.specification, "evidence_requirements", None),
+                    getattr(gate_claim.specification, "sufficiency_rules", None),
+                ).applicability,
+                "authority_requirement_state": resolve_authority_requirement(
+                    authority_model,
+                    getattr(gate_claim.specification, "evidence_requirements", None),
+                    getattr(gate_claim.specification, "sufficiency_rules", None),
+                ).state,
+                "authority_requirement_source": resolve_authority_requirement(
+                    authority_model,
+                    getattr(gate_claim.specification, "evidence_requirements", None),
+                    getattr(gate_claim.specification, "sufficiency_rules", None),
+                ).source,
                 "claim_service_module": __file__,
                 "claim_context_module": inspect.getfile(
                     self.context_builder.__class__
@@ -4269,6 +5605,37 @@ class ClaimOperationsService:
         )
         if not isinstance(evidence_type_counts, Mapping):
             evidence_type_counts = {}
+        eligible_evidence_type_counts = cls._read(
+            profile,
+            "eligible_evidence_type_counts",
+            default={},
+        )
+        if not isinstance(eligible_evidence_type_counts, Mapping):
+            eligible_evidence_type_counts = {}
+
+        def canonical_count_map(values: Mapping[str, Any]) -> dict[str, int]:
+            normalized: dict[str, int] = {}
+            for raw_key, raw_value in values.items():
+                canonical = canonical_evidence_type(raw_key)
+                if not canonical or raw_value is None:
+                    continue
+                try:
+                    count = max(0, int(raw_value))
+                except (TypeError, ValueError):
+                    continue
+                # Legacy snapshots may contain singular/plural aliases. Without
+                # object IDs we cannot safely sum them; keep the maximum alias
+                # count. New canonical projections have already deduplicated IDs.
+                normalized[canonical] = max(normalized.get(canonical, 0), count)
+            return dict(sorted(normalized.items()))
+
+        canonical_evidence_type_counts = canonical_count_map(evidence_type_counts)
+        canonical_eligible_type_counts = canonical_count_map(eligible_evidence_type_counts)
+        if canonical_evidence_type_counts:
+            # The canonical map collapses harmless singular/plural aliases.
+            # Use its cardinality instead of a legacy raw alias-list count.
+            evidence_type_count = len(canonical_evidence_type_counts)
+
         if isinstance(evidence_types, Mapping):
             evidence_type_count = len(evidence_types)
         elif isinstance(evidence_types, (list, tuple, set)):
@@ -4285,6 +5652,8 @@ class ClaimOperationsService:
         # zero observed classes while a non-empty canonical count map exists.
         if evidence_type_count <= 0 and evidence_type_counts:
             evidence_type_count = len(evidence_type_counts)
+        if canonical_evidence_type_counts:
+            evidence_type_count = len(canonical_evidence_type_counts)
 
         coverage = cls._read(
             profile,
@@ -4451,11 +5820,8 @@ class ClaimOperationsService:
 
             evidence_count=int(evidence_count or 0),
             evidence_type_count=evidence_type_count,
-            evidence_type_counts={
-                str(key).upper(): int(value or 0)
-                for key, value in evidence_type_counts.items()
-                if value is not None
-            },
+            evidence_type_counts=canonical_evidence_type_counts,
+            eligible_evidence_type_counts=canonical_eligible_type_counts,
             coverage_ratio=_optional_ratio(coverage_ratio),
             object_coverage_ratio=_optional_ratio(object_coverage_ratio),
             eligible_object_coverage_ratio=_optional_ratio(
@@ -4568,11 +5934,27 @@ class ClaimOperationsService:
                     "source_snapshot_id",
                 ),
             ),
+            # Compact persisted Registry snapshots keep the TTL evidence-
+            # projection timestamp inside evidence_profile. Read that canonical
+            # location as a fallback after the live/root envelope aliases.
+            # Do not substitute it for registry_generated_at: the source
+            # Registry timestamp has separate semantics and may be absent.
             generated_at=cls._read(
                 snapshot,
                 "generated_at",
                 "created_at",
-                default=cls._read(provenance, "generated_at_utc"),
+                default=cls._read(
+                    profile,
+                    "generated_at",
+                    "projection_generated_at",
+                    default=cls._read(provenance, "generated_at_utc"),
+                ),
+            ),
+            registry_generated_at=cls._read(
+                profile,
+                "registry_generated_at",
+                "source_registry_generated_at",
+                default=cls._read(provenance, "registry_generated_at"),
             ),
         )
 
@@ -4609,6 +5991,22 @@ class ClaimOperationsService:
         )
         if not isinstance(derived_output_metadata, Mapping):
             derived_output_metadata = {}
+
+        # TPS publishes one authoritative state per derived output in
+        # PerformanceMetadata. Preserve that state through the UCS compact
+        # read model; a non-null value alone is not sufficient evidence that
+        # the owning engine declared the output COMPUTED.
+        derived_output_states = cls._read(
+            metrics,
+            "derived_output_states",
+            default=cls._read(
+                metadata,
+                "derived_output_states",
+                default=cls._read(result, "derived_output_states", default={}),
+            ),
+        )
+        if not isinstance(derived_output_states, Mapping):
+            derived_output_states = {}
 
         trade_count_value = cls._read(
             win_loss,
@@ -4738,6 +6136,11 @@ class ClaimOperationsService:
                 str(key): dict(value)
                 for key, value in derived_output_metadata.items()
                 if isinstance(value, Mapping)
+            },
+            derived_output_states={
+                str(key): str(getattr(value, "value", value)).strip().upper()
+                for key, value in derived_output_states.items()
+                if str(key).strip() and value is not None and str(getattr(value, "value", value)).strip()
             },
         )
 
@@ -5652,6 +7055,9 @@ class ClaimOperationsService:
                 "evidence_type_count": state.evidence.evidence_type_count,
                 "observed_class_count": state.evidence.evidence_type_count,
                 "evidence_type_counts": dict(state.evidence.evidence_type_counts),
+                "eligible_evidence_type_counts": dict(state.evidence.eligible_evidence_type_counts),
+                "generated_at": state.evidence.generated_at,
+                "registry_generated_at": state.evidence.registry_generated_at,
                 "coverage_ratio": state.evidence.coverage_ratio,
                 "required_evidence_coverage_ratio": state.evidence.required_evidence_coverage_ratio,
                 "object_coverage_ratio": state.evidence.object_coverage_ratio,
@@ -5766,6 +7172,7 @@ class ClaimOperationsService:
                 "currencies": list(state.observed_scope.currencies),
                 "jurisdictions": list(state.observed_scope.jurisdictions),
                 "source_ids": list(state.observed_scope.source_ids),
+                "registry_evidence_ids": list(state.observed_scope.registry_evidence_ids),
                 "provider_names": list(state.observed_scope.provider_names),
                 "provider_platforms": list(state.observed_scope.provider_platforms),
                 "broker_servers": list(state.observed_scope.broker_servers),
@@ -5825,6 +7232,7 @@ class ClaimOperationsService:
                 "domain_output_states": dict(state.analytics.domain_output_states),
                 "domain_output_metadata": dict(state.analytics.domain_output_metadata),
                 "domain_output_count": state.analytics.domain_output_count,
+                "domain_computed_count": state.analytics.domain_computed_count,
                 "domain_unavailable_count": state.analytics.domain_unavailable_count,
                 "domain_insufficient_count": state.analytics.domain_insufficient_count,
                 "domain_not_applicable_count": state.analytics.domain_not_applicable_count,
@@ -6022,6 +7430,9 @@ class ClaimOperationsService:
                 "evidence_type_count": snapshot.evidence_type_count,
                 "evidence_types": sorted(str(k) for k in snapshot.evidence_type_counts),
                 "evidence_type_counts": dict(snapshot.evidence_type_counts),
+                "eligible_evidence_type_counts": dict(snapshot.eligible_evidence_type_counts),
+                "generated_at": snapshot.generated_at,
+                "registry_generated_at": snapshot.registry_generated_at,
                 "providers": int(snapshot.source_count or 0),
                 "source_count": snapshot.source_count,
                 "independent_source_count": snapshot.independent_source_count,
@@ -6098,6 +7509,18 @@ class ClaimOperationsService:
         profile = snapshot.get("evidence_profile")
         if isinstance(profile, Mapping):
             profile = dict(profile)
+            # Preserve the projection and source-Registry timestamps when a
+            # producer supplied them at the root envelope rather than inside
+            # evidence_profile. These are distinct clocks and must never be
+            # substituted for one another.
+            if profile.get("generated_at") is None:
+                projection_generated_at = snapshot.get("generated_at") or snapshot.get("created_at")
+                if projection_generated_at is not None:
+                    profile["generated_at"] = projection_generated_at
+            if profile.get("registry_generated_at") is None:
+                registry_generated_at = snapshot.get("registry_generated_at")
+                if registry_generated_at is not None:
+                    profile["registry_generated_at"] = registry_generated_at
             # Normalize legacy direct-root snapshots before they can produce an
             # empty EvidenceStateSummary. This makes persisted rows self-healing
             # at the canonical summary boundary without inventing counts.

@@ -188,6 +188,46 @@ class VerificationAggregateEngine:
                 "reason": component_reason,
             }
 
+            # Keep the Evidence component's governed score trace visible through
+            # the canonical aggregate projection. This is diagnostic metadata
+            # only: the aggregate still uses earned_points and never recalculates
+            # the component's source-metric bonus or base score.
+            if component_name == "evidence":
+                source_details = self._read_field(component, "details")
+                if isinstance(source_details, Mapping):
+                    for detail_key in (
+                        "scoring_profile",
+                        "contribution_model_version",
+                        "scoring_semantics",
+                        "dimensions",
+                        "dimension_points",
+                        "dimension_weights",
+                        "not_applicable_dimensions",
+                        "assessment_purposes",
+                        "covered_assessment_purposes",
+                        "eligible_raw_evidence_count",
+                        "eligible_source_metric_count",
+                        "eligible_contribution_count",
+                        "raw_core_score",
+                        "source_diversity_contribution",
+                        "observed_evidence_types",
+                        "observed_evidence_count",
+                        "source_traceable_count",
+                        "required_evidence_types",
+                        "supporting_evidence_types",
+                        "corroborating_evidence_types",
+                        "observed_evidence_types",
+                        "observed_evidence_count",
+                        "source_traceable_count",
+                        "base_score_traceability_population_count",
+                        "source_metric_records_excluded_from_base_traceability_denominator",
+                        "pre_source_metric_bonus_score",
+                        "source_metric_contribution",
+                        "interpretation",
+                    ):
+                        if detail_key in source_details:
+                            component_details[component_name][detail_key] = source_details[detail_key]
+
         maximum_score = sum(
             item.maximum_points
             for item in canonical_components
@@ -305,6 +345,14 @@ class VerificationAggregateEngine:
             return components.get(name)
 
         return getattr(components, name, None)
+
+    @staticmethod
+    def _read_field(component: Any, field_name: str) -> Any:
+        if component is None:
+            return None
+        if isinstance(component, Mapping):
+            return component.get(field_name)
+        return getattr(component, field_name, None)
 
     @staticmethod
     def _number_field(

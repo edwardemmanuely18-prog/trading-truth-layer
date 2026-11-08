@@ -18,6 +18,7 @@ from .claim_intelligence_contract import (
     DecisionDimensionSpec,
     FindingLineage,
 )
+from .source_metric_intelligence import build_source_metric_finding_candidates
 
 
 class ClaimIntelligenceRules:
@@ -278,8 +279,31 @@ class ClaimIntelligenceRules:
 
     @classmethod
     def _evidence_counts(cls, evidence: Any) -> dict[str, int]:
+        """Return observed Registry counts by semantic class, not object IDs."""
         raw = cls._read(evidence, "evidence_type_counts", default={}) or {}
-        return {str(k).upper(): int(v or 0) for k, v in raw.items()}
+        if not isinstance(raw, Mapping):
+            return {}
+        return {str(k).strip().upper(): int(v or 0) for k, v in raw.items()}
+
+    @classmethod
+    def _eligible_evidence_counts(cls, evidence: Any) -> tuple[dict[str, int], bool]:
+        """Return eligibility counts and whether class-level eligibility is known.
+
+        A total eligible-object count is not enough to infer which semantic
+        classes are eligible. An explicit empty class map is considered known
+        only when the total eligible count is explicitly zero.
+        """
+        raw = cls._read(evidence, "eligible_evidence_type_counts", default=None)
+        total_eligible = cls._read(evidence, "eligible_count", default=None)
+        if isinstance(raw, Mapping) and raw:
+            return ({str(k).strip().upper(): int(v or 0) for k, v in raw.items()}, True)
+        try:
+            explicitly_zero = total_eligible is not None and int(total_eligible) == 0
+        except (TypeError, ValueError):
+            explicitly_zero = False
+        if explicitly_zero:
+            return ({}, True)
+        return ({}, False)
 
     @classmethod
     def _metric_catalog(cls, performance: Any, analytics: Any) -> dict[str, dict[str, Any]]:
@@ -359,30 +383,146 @@ class ClaimIntelligenceRules:
                 return "SECONDS"
             return None
 
+        def measurement_meta(key: str) -> Mapping[str, Any]:
+            for candidate in metadata_candidates:
+                if not isinstance(candidate, Mapping):
+                    continue
+                entry = candidate.get(key)
+                if isinstance(entry, Mapping):
+                    return entry
+            return {}
+
+        def normalized_measurement_period(item_meta: Mapping[str, Any]) -> Mapping[str, Any] | None:
+            """Preserve an output's explicitly supplied measurement window.
+
+            Owners use both nested period objects and flat start/end metadata.
+            Do not substitute claim scope: scope is not proof of the period used
+            by a specific engine output.
+            """
+            raw_period = item_meta.get("measurement_period")
+            if raw_period is None:
+                raw_period = item_meta.get("period")
+
+            if isinstance(raw_period, Mapping):
+                period = dict(raw_period)
+                start = period.get("start")
+                if start is None:
+                    start = period.get("period_start", period.get("start_date"))
+                end = period.get("end")
+                if end is None:
+                    end = period.get("period_end", period.get("end_date"))
+                if start is not None or end is not None:
+                    period["start"] = start
+                    period["end"] = end
+                    return period
+            elif isinstance(raw_period, (tuple, list)) and len(raw_period) >= 2:
+                return {"start": raw_period[0], "end": raw_period[1]}
+
+            start = next((item_meta.get(key) for key in ("measurement_period_start", "period_start") if item_meta.get(key) is not None), None)
+            end = next((item_meta.get(key) for key in ("measurement_period_end", "period_end") if item_meta.get(key) is not None), None)
+            if start is None and end is None:
+                return None
+            result: dict[str, Any] = {"start": start, "end": end}
+            semantics = item_meta.get("measurement_period_semantics", item_meta.get("period_semantics"))
+            if semantics is not None:
+                result["semantics"] = semantics
+            return result
+
         for field in fields:
             value = resolve(field)
             if value is None:
                 continue
+            item_meta = measurement_meta(field)
             catalog[field] = {
+                **dict(item_meta),
                 "value": value,
-                "unit": unit_for(field),
+                "unit": item_meta.get("unit") or item_meta.get("display_unit") or unit_for(field),
                 "source": "TPS",
+                "owner_system": "TPS",
                 "state": resolve_state(field, value),
+                "provenance_type": "ENGINE_OUTPUT",
+                "independently_verified": item_meta.get("independently_verified"),
+                "registry_evidence_refs": item_meta.get("registry_evidence_refs", ()),
+                "source_evidence_refs": item_meta.get("source_evidence_refs", ()),
+                "measurement_period": normalized_measurement_period(item_meta),
+                "methodology": item_meta.get("methodology", item_meta.get("method")),
+                "methodology_version": item_meta.get("methodology_version", item_meta.get("version")),
             }
 
         domain_outputs = cls._read(analytics, "domain_outputs", default={}) or {}
         domain_states = cls._read(analytics, "domain_output_states", default={}) or {}
+        domain_metadata = cls._read(analytics, "domain_output_metadata", default={}) or {}
         if isinstance(domain_outputs, Mapping):
             for key, value in domain_outputs.items():
                 token = str(key)
+                item_meta = domain_metadata.get(key, {}) if isinstance(domain_metadata, Mapping) else {}
+                item_meta = item_meta if isinstance(item_meta, Mapping) else {}
                 catalog[token] = {
+                    **dict(item_meta),
                     "value": value,
-                    "unit": None,
+                    "unit": item_meta.get("display_unit") or item_meta.get("unit"),
                     "source": "DAS",
+                    "owner_system": "DAS",
                     "state": str(
                         domain_states.get(key, "COMPUTED" if value is not None else "UNAVAILABLE")
                     ).upper(),
+                    "provenance_type": "ENGINE_OUTPUT",
+                    "registry_evidence_refs": item_meta.get("registry_evidence_refs", ()),
+                    "source_evidence_refs": item_meta.get("source_evidence_refs", item_meta.get("source_evidence", ())),
+                    "measurement_period": normalized_measurement_period(item_meta),
+                    "methodology": item_meta.get("methodology"),
+                    "methodology_version": item_meta.get("methodology_version", item_meta.get("version")),
                 }
+
+        # Source-reported values are available to downstream interpretation only
+        # under an explicit namespace. They never overwrite a TPS/DAS metric and
+        # are not represented as TTL-computed outputs.
+        source_inventory = cls._read(analytics, "source_metric_inventory", default={}) or {}
+        source_items = source_inventory.get("items", ()) if isinstance(source_inventory, Mapping) else ()
+        for item_index, item in enumerate(source_items or ()):
+            if not isinstance(item, Mapping) or item.get("claim_disposition") != "ELIGIBLE_SUPPORTING":
+                continue
+            native_key = str(item.get("native_key") or "").strip().lower()
+            if not native_key or not item.get("value_disclosed"):
+                continue
+            evidence_id = str(item.get("evidence_id") or "").strip()
+            # Distinct Registry observations must not overwrite each other when
+            # a provider reuses the same native metric key across environments.
+            catalog_key = f"source_metric::{native_key}::{evidence_id or item_index}"
+            catalog[catalog_key] = {
+                "value": item.get("source_reported_value"),
+                "title": item.get("label") or native_key.replace("_", " ").title(),
+                "unit": item.get("source_reported_unit"),
+                "source": "IEC_SOURCE_REPORTED",
+                "owner_system": "IEC",
+                "state": "SOURCE_REPORTED",
+                "provenance_type": "SOURCE_SUBMITTED",
+                "mapping_status": item.get("mapping_status"),
+                "claim_disposition": item.get("claim_disposition"),
+                "measurement_period": {
+                    "start": item.get("period_start"),
+                    "end": item.get("period_end"),
+                    "semantics": item.get("period_semantics"),
+                },
+                "methodology": item.get("methodology_name"),
+                "methodology_version": item.get("methodology_version"),
+                "evidence_id": evidence_id or None,
+                "source_evidence_refs": (evidence_id,) if evidence_id else (),
+                "independently_verified": item.get("independently_verified") if isinstance(item.get("independently_verified"), bool) else None,
+                "verification_state": item.get("verification_state") or (
+                    "INDEPENDENTLY_VERIFIED" if item.get("independently_verified") is True
+                    else "NOT_INDEPENDENTLY_VERIFIED" if item.get("independently_verified") is False
+                    else "NOT_ESTABLISHED"
+                ),
+                "decision_dimensions": tuple(
+                    str(value).strip() for value in (
+                        item.get("decision_dimensions") or item.get("decision_dimension_refs") or ()
+                    ) if str(value).strip()
+                ) if isinstance(item.get("decision_dimensions", item.get("decision_dimension_refs", ())), (list, tuple, set)) else (),
+                "limitations": tuple(item.get("limitations") or ()) if isinstance(item.get("limitations"), (list, tuple)) else (),
+                "source_system_id": item.get("source_system_id") or item.get("source_system"),
+                "source_environment": item.get("source_environment") or item.get("environment"),
+            }
         return catalog
 
     @classmethod
@@ -404,6 +544,8 @@ class ClaimIntelligenceRules:
         blob = " ".join(
             (
                 intent.institutional_question,
+                getattr(intent, "submitted_question", None) or "",
+                getattr(intent, "effective_decision_question", None) or "",
                 intent.purpose,
                 intent.decision_supported,
                 intent.business_context or "",
@@ -474,7 +616,8 @@ class ClaimIntelligenceRules:
         profile_version: str,
         generated_at: str | None,
     ) -> tuple[DecisionDimensionAssessment, ...]:
-        counts = cls._evidence_counts(evidence)
+        observed_counts = cls._evidence_counts(evidence)
+        eligible_counts, eligibility_counts_available = cls._eligible_evidence_counts(evidence)
         metrics = cls._metric_catalog(performance, analytics)
         verification_state, verification_band = cls._verification_state(verification)
         conflicts = cls._reasoning_conflicts(reasoning)
@@ -485,22 +628,57 @@ class ClaimIntelligenceRules:
             if not cls._dimension_is_applicable(spec, intent):
                 continue
 
-            expected_refs = tuple(dict.fromkeys(str(v).upper() for v in spec.evidence_types if str(v).strip()))
-            evidence_refs = cls._evidence_refs(spec, counts)
+            expected_refs = tuple(dict.fromkeys(str(v).strip().upper() for v in spec.evidence_types if str(v).strip()))
+            observed_refs = cls._evidence_refs(spec, observed_counts)
+            eligible_refs = cls._evidence_refs(spec, eligible_counts) if eligibility_counts_available else ()
+            excluded_refs = tuple(ref for ref in observed_refs if eligibility_counts_available and ref not in set(eligible_refs))
             analytic_refs = cls._analytic_refs(spec, metrics)
-            missing_evidence = tuple(v for v in expected_refs if v not in evidence_refs)
-            evidence_present = bool(evidence_refs)
             analytics_present = bool(analytic_refs)
+            analytic_link_basis = (
+                "EXPLICIT_PROFILE_METRIC_KEYS" if analytic_refs and spec.analytics_keys
+                else "LEGACY_SEMANTIC_TERM_MATCH" if analytic_refs
+                else "NOT_ESTABLISHED"
+            )
+            legacy_required_analytics_match = bool(spec.requires_analytics and analytic_refs and not spec.analytics_keys)
+            missing_observed = tuple(ref for ref in expected_refs if ref not in set(observed_refs))
+            missing_eligible = tuple(ref for ref in expected_refs if ref not in set(eligible_refs)) if eligibility_counts_available else ()
+            evidence_present = bool(eligible_refs)
+            eligibility_unknown = bool(spec.requires_evidence and not eligibility_counts_available)
 
+            observed_class_counts = {ref: int(observed_counts.get(ref, 0) or 0) for ref in expected_refs}
+            eligible_class_counts = {ref: int(eligible_counts.get(ref, 0) or 0) for ref in expected_refs} if eligibility_counts_available else {}
             limitations: list[str] = []
-            if spec.requires_evidence and missing_evidence:
+            if spec.requires_evidence and missing_observed:
                 limitations.append(
-                    "Expected evidence not directly represented in the claim-scoped mapped population: "
-                    + ", ".join(missing_evidence)
-                    + "."
+                    "Expected evidence classes are not observed in the current Registry summary: "
+                    + ", ".join(missing_observed) + "."
+                )
+            if spec.requires_evidence and excluded_refs:
+                limitations.append(
+                    "Evidence classes are observed but have no eligible supporting records in the current class breakdown: "
+                    + ", ".join(excluded_refs) + ". Resolve mapping, eligibility or scope before relying on these classes."
+                )
+            if eligibility_unknown:
+                limitations.append(
+                    "Eligible Registry counts by evidence class are not materialized; raw class presence cannot establish decision support."
+                )
+            if spec.requires_evidence and eligibility_counts_available and missing_eligible and not excluded_refs:
+                limitations.append(
+                    "Required evidence classes without eligible supporting records: "
+                    + ", ".join(missing_eligible) + "."
+                )
+            if spec.requires_evidence and not expected_refs:
+                limitations.append(
+                    "The decision profile requires evidence but declares no expected semantic evidence classes; support cannot be fully established from the current profile contract."
                 )
             if spec.requires_analytics and not analytics_present:
-                limitations.append("No qualifying analytical output was computed for this decision dimension.")
+                limitations.append(
+                    "No qualifying computed analytical output is associated with this decision dimension."
+                )
+            if legacy_required_analytics_match:
+                limitations.append(
+                    "Analytical association relies on legacy semantic-term matching rather than explicit profile metric-key bindings; treat it as a candidate association until the profile is bound to exact output keys."
+                )
             if conflicts:
                 limitations.append(
                     f"{conflicts} unresolved reconciliation conflict(s) remain in the claim-scoped reasoning state."
@@ -508,16 +686,32 @@ class ClaimIntelligenceRules:
             if spec.full_support_requires_verification and verification_band in limiting_bands:
                 limitations.append(f"Current TVS verification posture is {verification_band}.")
 
-            # A computed analytic population is legitimate claim support even
-            # when its direct Registry representation is incomplete. It is not
-            # upgraded to full support; the missing evidence remains explicit.
-            if spec.requires_evidence and not evidence_present and not analytics_present:
+            # Evidence may only contribute direct support when its class-level
+            # eligibility is explicitly represented. Unknown eligibility is a
+            # limitation, never an implied positive.
+            if spec.requires_evidence and eligibility_unknown:
+                # Unknown class-level eligibility is not positive support. Observed
+                # classes and diagnostic analytics may inform investigation, but do
+                # not establish the requirement under an unknown eligibility contract.
                 state = "NOT_SUPPORTED"
-            elif spec.requires_evidence and not evidence_present and analytics_present:
+                limitations.insert(0, "The current projection does not establish eligible support for any required evidence class; observed records or diagnostic analytics cannot substitute for class-level eligibility.")
+            elif spec.requires_evidence and expected_refs and not evidence_present:
+                # Coverage/diagnostic metrics explain a gap; they do not prove the
+                # claim-specific fact when no required direct evidence class is eligible.
+                state = "NOT_SUPPORTED"
+                if analytics_present:
+                    limitations.insert(0, "Analytical outputs are available, but none of the required direct evidence classes is eligible for this decision dimension. The output describes coverage or context; it does not establish the underlying assertion.")
+            elif spec.requires_evidence and expected_refs and missing_eligible:
+                # Partial support requires at least one eligible expected class;
+                # remaining class gaps constrain the conclusion.
                 state = "SUPPORTED_WITH_LIMITATIONS"
-                limitations.insert(0, "Analytical support is present, but the direct evidence classes required by the decision dimension are not fully represented.")
+            elif spec.requires_evidence and not expected_refs:
+                state = "SUPPORTED_WITH_LIMITATIONS" if evidence_present else "NOT_SUPPORTED"
+                limitations.insert(0, "The profile does not define expected evidence classes for this requirement; stronger support cannot be established until the evidence contract is completed.")
             elif spec.requires_analytics and not analytics_present:
                 state = "PARTIALLY_SUPPORTED" if evidence_present else "NOT_SUPPORTED"
+            elif legacy_required_analytics_match:
+                state = "SUPPORTED_WITH_LIMITATIONS" if (evidence_present or analytics_present) else "NOT_SUPPORTED"
             elif verification_band in limiting_bands:
                 state = "SUPPORTED_WITH_LIMITATIONS"
             elif conflicts:
@@ -526,83 +720,78 @@ class ClaimIntelligenceRules:
                 state = "SUPPORTED"
 
             expected_label = ", ".join(expected_refs) if expected_refs else "the claim-defined evidence contract"
-            observed_label = ", ".join(evidence_refs) if evidence_refs else "none directly represented"
+            observed_label = ", ".join(observed_refs) if observed_refs else "none"
+            eligible_label = ", ".join(eligible_refs) if eligible_refs else ("not established" if eligibility_unknown else "none")
             analytics_label = ", ".join(analytic_refs) if analytic_refs else "none"
 
-            is_risk_dimension = spec.key in {
-                "EXPOSURE",
-                "LEVERAGE_MARGIN",
-                "CONCENTRATION",
-                "POSITION_SIZING",
-                "DRAWDOWN_STRESS",
-                "RISK_CONTROLS_AND_CONTINUITY",
-            }
-            if is_risk_dimension:
+            observed_counts_label = ", ".join(f"{ref}: {observed_class_counts.get(ref, 0)}" for ref in expected_refs) or "no expected classes configured"
+            eligible_counts_label = ", ".join(f"{ref}: {eligible_class_counts.get(ref, 0)}" for ref in expected_refs) if eligibility_counts_available else "class-level eligible counts not supplied"
+            if spec.key in {"EXPOSURE", "LEVERAGE_MARGIN", "CONCENTRATION", "POSITION_SIZING", "DRAWDOWN_STRESS", "RISK_CONTROLS_AND_CONTINUITY"}:
                 observation = cls._risk_dimension_observation(
                     spec=spec,
                     state=state,
-                    evidence_refs=evidence_refs,
+                    evidence_refs=eligible_refs,
                     expected_refs=expected_refs,
                     analytic_refs=analytic_refs,
-                    counts=counts,
+                    counts=eligible_counts if eligibility_counts_available else {},
                     metrics=metrics,
                     verification_band=verification_band,
                     conflicts=conflicts,
                 )
-            elif evidence_present and analytics_present:
-                observation = (
-                    f"Observed evidence {observed_label} and analytical outputs {analytics_label} are available for "
-                    f"the {spec.title.lower()} decision dimension. The evidence contract expects {expected_label}."
-                )
-            elif evidence_present:
-                observation = (
-                    f"Observed evidence {observed_label} is available for the {spec.title.lower()} dimension; "
-                    f"analytics are {analytics_label}. The evidence contract expects {expected_label}."
-                )
-            elif analytics_present:
-                observation = (
-                    f"Analytical outputs {analytics_label} are available for {spec.title.lower()}, but direct mapped "
-                    f"evidence is {observed_label}. The evidence contract expects {expected_label}."
-                )
+                observation += f" Observed class counts by required evidence type: {observed_counts_label}. Eligible class counts by required evidence type: {eligible_counts_label}."
             else:
                 observation = (
-                    f"No direct evidence or analytical support is currently materialized for {spec.title.lower()}. "
-                    f"The evidence contract expects {expected_label}."
+                    f"{spec.title}: expected evidence classes are {expected_label}. "
+                    f"Observed class counts: {observed_counts_label}. "
+                    f"Eligible class counts: {eligible_counts_label}. "
+                    f"Eligible classes represented: {eligible_label}. "
+                    f"Associated analytical outputs: {analytics_label}. "
+                    "Analytical coverage outputs describe the evidence population; they do not independently establish the claim-specific assertion."
                 )
+                if excluded_refs:
+                    observation += " Observed-but-not-eligible classes: " + ", ".join(excluded_refs) + "."
+                if missing_observed:
+                    observation += " Expected classes not observed: " + ", ".join(missing_observed) + "."
 
             if state == "SUPPORTED":
-                interpretation = f"The current materialized state supports assessment of {spec.title.lower()} within the authored claim scope."
+                interpretation = (
+                    f"Eligible Registry evidence classes and their associated analytical inputs support the {spec.title.lower()} assessment "
+                    "within the authored claim scope. This is not a substitute for object-level review of the underlying records."
+                )
             elif state == "SUPPORTED_WITH_LIMITATIONS":
-                interpretation = (
-                    f"The current state supports assessment of {spec.title.lower()}, but the conclusion is bounded by "
-                    "evidence representation, reconciliation or verification limitations."
-                )
+                reasons = "; ".join(limitations) or "the available evidence and verification boundary"
+                interpretation = f"The {spec.title.lower()} assessment remains limited: {reasons}"
             elif state == "PARTIALLY_SUPPORTED":
-                interpretation = (
-                    f"The current state supports part of the {spec.title.lower()} assessment, but the claim lacks the "
-                    "full evidence/analytics context required for a complete institutional conclusion."
-                )
+                reasons = "; ".join(limitations) or "one or more required analytical inputs are not available"
+                interpretation = f"The {spec.title.lower()} assessment is partial: {reasons}"
             elif state == "CONFLICTED":
-                interpretation = f"The {spec.title.lower()} assessment is materially affected by unresolved contradictory or reconciliation state."
+                interpretation = f"The {spec.title.lower()} assessment is conflicted by unresolved reconciliation state ({conflicts} conflict(s))."
             else:
-                interpretation = f"The current materialized state does not establish sufficient support for {spec.title.lower()}."
+                reasons = "; ".join(limitations) or "required eligible evidence or computed analytical inputs are not established"
+                interpretation = f"The current materialized state does not establish sufficient support for {spec.title.lower()}: {reasons}"
 
-            if spec.materiality_weight.upper() == "HIGH" or spec.key in set(intent.materiality_dimensions):
-                decision_impact = "MATERIAL"
-            else:
-                decision_impact = "CONTEXTUAL"
-            reliance_impact = (
-                "CONSTRAINED"
-                if state != "SUPPORTED" or verification_band in limiting_bands
-                else "NO_ADDITIONAL_LIMITATION"
-            )
+            decision_impact = "MATERIAL" if spec.materiality_weight.upper() == "HIGH" or spec.key in set(intent.materiality_dimensions) else "CONTEXTUAL"
+            reliance_impact = "CONSTRAINED" if state != "SUPPORTED" or verification_band in limiting_bands else "NO_ADDITIONAL_LIMITATION"
             materiality = spec.materiality_weight.upper()
-            recommendation = None
-            if state != "SUPPORTED":
-                recommendation = (
-                    f"Review the {spec.title.lower()} evidence, analytical and verification limitations "
-                    "before higher-assurance reliance."
-                )
+            action_parts: list[str] = []
+            if missing_observed:
+                action_parts.append("Acquire or map Registry evidence for expected classes: " + ", ".join(missing_observed) + ".")
+            if excluded_refs:
+                action_parts.append("Resolve eligibility, mapping or temporal-scope disposition for existing records in: " + ", ".join(excluded_refs) + ".")
+            if eligibility_unknown:
+                action_parts.append("Expose the canonical eligible-evidence counts by semantic class in the materialized Registry summary; do not infer eligibility from raw counts.")
+            if spec.requires_analytics and not analytics_present:
+                requested = tuple(spec.analytics_keys) or tuple(spec.analytics_terms)
+                action_parts.append("Have the owning TPS/DAS service expose the required computed outputs: " + (", ".join(requested) if requested else spec.title) + "; do not substitute source-reported values.")
+            elif legacy_required_analytics_match:
+                action_parts.append("Bind this decision dimension to the exact governed TPS/DAS output keys in the claim profile; do not treat a name/term match as an established dependency.")
+            if conflicts:
+                action_parts.append(f"Resolve or disposition the {conflicts} open reconciliation conflict(s), then reassess {spec.title.lower()}.")
+            if spec.full_support_requires_verification and verification_band in limiting_bands:
+                action_parts.append(f"Review the current TVS {verification_band} verification posture and its specific limitations.")
+            if state != "SUPPORTED" and not action_parts:
+                action_parts.append(f"Review the specific evidence and analytical inputs for {spec.title.lower()} before higher-assurance reliance.")
+            recommendation = " ".join(dict.fromkeys(action_parts)) or None
 
             results.append(
                 DecisionDimensionAssessment(
@@ -616,9 +805,16 @@ class ClaimIntelligenceRules:
                     materiality=materiality,
                     interpretation=interpretation,
                     observation=observation,
-                    evidence_refs=evidence_refs,
+                    evidence_refs=observed_refs,
                     expected_evidence_refs=expected_refs,
+                    observed_evidence_refs=observed_refs,
+                    eligible_evidence_refs=eligible_refs,
+                    excluded_evidence_refs=excluded_refs,
+                    observed_evidence_class_counts=observed_class_counts,
+                    eligible_evidence_class_counts=eligible_class_counts,
+                    evidence_eligibility_state="ESTABLISHED" if eligibility_counts_available else "NOT_ESTABLISHED",
                     analytic_refs=analytic_refs,
+                    analytic_link_basis=analytic_link_basis,
                     reasoning_refs=(f"RECONCILIATION_CONFLICTS:{conflicts}",) if conflicts else (),
                     verification_refs=(f"TVS:{verification_state}",) if verification_state != "NOT_AVAILABLE" else (),
                     limitations=tuple(dict.fromkeys(limitations)),
@@ -657,32 +853,71 @@ class ClaimIntelligenceRules:
         interpretations: list[AnalyticalInterpretation] = []
         is_risk_claim = str(getattr(profile, "claim_type", "")).upper() == "RISK"
 
+        def normalize_dimension(value: Any) -> str:
+            return str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+
         for metric, data in metrics.items():
             state = str(data.get("state", "UNAVAILABLE")).upper()
             value = data.get("value")
+            provenance = str(data.get("provenance_type") or ("SOURCE_SUBMITTED" if data.get("source") == "IEC_SOURCE_REPORTED" or state == "SOURCE_REPORTED" else "ENGINE_OUTPUT" if data.get("source") in {"TPS", "DAS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"} else "UNCLASSIFIED")).upper()
             relevant_specs_list: list[DecisionDimensionSpec] = []
+            decision_dimension_linkage: dict[str, str] = {}
+            explicit_dimensions_raw = data.get("decision_dimensions") or data.get("decision_dimension_refs") or ()
+            if isinstance(explicit_dimensions_raw, str):
+                explicit_dimensions_raw = (explicit_dimensions_raw,)
+            explicit_dimension_tokens = {
+                normalize_dimension(item)
+                for item in explicit_dimensions_raw
+                if str(item or "").strip()
+            } if isinstance(explicit_dimensions_raw, (tuple, list, set)) else set()
+            normalized_metric = str(metric).strip().lower().replace("-", "_")
+
             for spec in dimension_specs:
                 if not cls._dimension_is_applicable(spec, intent):
                     continue
-                explicit_refs = cls._analytic_refs(spec, metrics)
-                if is_risk_claim and spec.analytics_keys:
-                    # Risk profiles are deliberately key-bound. Do not fall back
-                    # to broad analytics_terms, which can pull TPS Trading/P&L
-                    # metrics such as payoff_ratio into a Risk interpretation.
-                    if metric in explicit_refs:
+                spec_token = normalize_dimension(spec.key)
+
+                # Source observations are context, not computed analysis. They
+                # are associated with a decision only if an approved/source
+                # adapter supplied an explicit dimension link; name matching is
+                # intentionally not accepted for source-submitted values.
+                if provenance == "SOURCE_SUBMITTED":
+                    if spec_token in explicit_dimension_tokens:
                         relevant_specs_list.append(spec)
+                        decision_dimension_linkage[spec.key] = "EXPLICIT_SOURCE_MAPPING"
                     continue
-                if metric in explicit_refs or any(
-                    term.lower() in metric.lower() for term in spec.analytics_terms
-                ):
+
+                # Output metadata is an explicit relation when present. For
+                # computed outputs, the profile's declared key list remains the
+                # authority when it exists; semantic term matches are retained
+                # only as candidates for legacy profiles without key bindings.
+                if provenance != "ENGINE_OUTPUT":
+                    continue
+
+                if spec.analytics_keys:
+                    configured = {str(key).strip().lower().replace("-", "_") for key in spec.analytics_keys}
+                    if normalized_metric in configured:
+                        relevant_specs_list.append(spec)
+                        decision_dimension_linkage[spec.key] = "EXPLICIT_PROFILE_METRIC_KEY"
+                    # An engine-supplied dimension association does not override
+                    # a stricter profile metric-key allowlist.
+                    continue
+
+                if spec_token in explicit_dimension_tokens:
                     relevant_specs_list.append(spec)
+                    decision_dimension_linkage[spec.key] = "EXPLICIT_OUTPUT_DIMENSION_MAPPING"
+                    continue
+
+                term_match = any(str(term).lower() in normalized_metric for term in spec.analytics_terms if str(term).strip())
+                if term_match:
+                    relevant_specs_list.append(spec)
+                    decision_dimension_linkage[spec.key] = "LEGACY_SEMANTIC_TERM_MATCH"
 
             relevant_specs = tuple(relevant_specs_list)
             decision_dimensions = tuple(dict.fromkeys(spec.key for spec in relevant_specs))
             if is_risk_claim and not decision_dimensions:
-                # A materialized metric that is not declared in a Risk decision
-                # dimension is not claim-level Risk decision support. Leave it
-                # visible to DAS/UI consumers, but do not promote it into CIL.
+                # Risk profiles are deliberately key-bound. Unlinked metrics
+                # remain available to the owner but are not promoted into CIL.
                 continue
             evidence_refs = tuple(dict.fromkeys(
                 evidence_type
@@ -703,19 +938,71 @@ class ClaimIntelligenceRules:
             ) if relevant_specs else "MODERATE"
             decision_impact = "MATERIAL" if materiality in {"HIGH", "CRITICAL"} else "CONTEXTUAL"
 
-            limitations: list[str] = []
+            # Preserve limitations reported by the owning output before adding
+            # claim-level interpretation limits. The browser must not hide why
+            # an output is unavailable or insufficient when the owner supplied it.
+            raw_limitations = data.get("limitations") or ()
+            limitations: list[str] = [
+                str(item).strip()
+                for item in raw_limitations
+                if str(item or "").strip()
+            ] if isinstance(raw_limitations, (tuple, list, set)) else ([str(raw_limitations).strip()] if str(raw_limitations or "").strip() else [])
+            raw_required_inputs = data.get("required_inputs") or ()
+            required_inputs = tuple(dict.fromkeys(
+                str(item).strip() for item in raw_required_inputs if str(item or "").strip()
+            )) if isinstance(raw_required_inputs, (tuple, list, set)) else ((str(raw_required_inputs).strip(),) if str(raw_required_inputs or "").strip() else ())
+            raw_missing_inputs = data.get("missing_inputs") or ()
+            missing_inputs = tuple(dict.fromkeys(
+                str(item).strip() for item in raw_missing_inputs if str(item or "").strip()
+            )) if isinstance(raw_missing_inputs, (tuple, list, set)) else ((str(raw_missing_inputs).strip(),) if str(raw_missing_inputs or "").strip() else ())
+            explicit_state_reason = str(
+                data.get("state_reason") or data.get("unavailable_reason") or data.get("reason") or ""
+            ).strip()
+            if not explicit_state_reason and state in {"UNAVAILABLE", "INSUFFICIENT"}:
+                if limitations:
+                    explicit_state_reason = limitations[0]
+                elif state == "UNAVAILABLE":
+                    explicit_state_reason = "The owning engine marked this output unavailable in the materialized snapshot; no more specific reason was supplied."
+                else:
+                    explicit_state_reason = "The owning engine marked this output insufficient; no more specific reason was supplied."
+                if required_inputs and not missing_inputs:
+                    explicit_state_reason += " Declared prerequisites: " + ", ".join(required_inputs) + "; the snapshot does not identify which prerequisite, if any, is missing."
+            if missing_inputs:
+                missing_note = "Missing prerequisites recorded by the owning engine: " + ", ".join(missing_inputs) + "."
+                if missing_note not in limitations:
+                    limitations.append(missing_note)
             if metric == "trade_count" and population["Registry_trade_count"] and value is not None and population["Registry_trade_count"] != value:
                 limitations.append(
                     f"TPS population ({value}) differs from direct Registry TRADE population ({population['Registry_trade_count']}); the two populations are not interchangeable."
                 )
 
-            dimension_label = ", ".join(spec.title for spec in relevant_specs) or "the authored claim decision context"
-            state_phrase = {
-                "COMPUTED": "computed",
-                "INSUFFICIENT": "insufficient for computation",
-                "UNAVAILABLE": "unavailable",
-                "NOT_APPLICABLE": "not applicable",
-            }.get(state, state.lower())
+            dimension_label = ", ".join(spec.title for spec in relevant_specs) or "no decision dimension is explicitly linked"
+            linkage_labels = {
+                "EXPLICIT_PROFILE_METRIC_KEY": "the exact metric key declared by the claim profile",
+                "EXPLICIT_OUTPUT_DIMENSION_MAPPING": "explicit dimension metadata supplied by the owning engine",
+                "EXPLICIT_SOURCE_MAPPING": "an explicit source-to-decision mapping",
+                "LEGACY_SEMANTIC_TERM_MATCH": "a legacy semantic-term match that remains a candidate association",
+            }
+            linkage_summary = "; ".join(
+                f"{key}: {linkage_labels.get(basis, basis)}"
+                for key, basis in decision_dimension_linkage.items()
+            ) or "No explicit decision-dimension linkage was established."
+            if state == "SOURCE_REPORTED":
+                verified_value = data.get("independently_verified")
+                state_phrase = (
+                    "reported by the source and independently verified under the supplied verification state"
+                    if verified_value is True
+                    else "reported by the source and not independently verified"
+                    if verified_value is False
+                    else "reported by the source; independent verification is not established"
+                )
+            else:
+                state_phrase = {
+                    "COMPUTED": "computed by the owning analytical engine",
+                    "INSUFFICIENT": "insufficient inputs for computation",
+                    "UNAVAILABLE": "unavailable from the owning engine",
+                    "NOT_APPLICABLE": "not applicable to this claim profile",
+                }.get(state, state.replace("_", " ").lower())
             value_text = cls._format_metric_value(metric, data)
             text = (
                 f"{metric.replace('_', ' ').title()} is {state_phrase}"
@@ -724,6 +1011,8 @@ class ClaimIntelligenceRules:
             )
             if metric == "trade_count" and value is not None:
                 text += f" The TPS trade population is {value}; the direct Registry TRADE population is {population['Registry_trade_count']}."
+            if explicit_state_reason and state in {"UNAVAILABLE", "INSUFFICIENT"}:
+                text += f" Output-state explanation: {explicit_state_reason}"
             if limitations:
                 text += " " + " ".join(limitations)
 
@@ -738,8 +1027,11 @@ class ClaimIntelligenceRules:
                 if risk_text:
                     text = risk_text
 
-            if decision_dimensions:
+            text += f" Decision-linkage basis: {linkage_summary}."
+            if decision_dimensions and provenance == "ENGINE_OUTPUT":
                 text += " This interpretation does not recalculate the owning engine's output."
+            if provenance == "SOURCE_SUBMITTED" and not decision_dimensions:
+                text += " This source observation is not used as a decision-linked analytical input because no explicit source-to-decision mapping was supplied."
 
             interpretations.append(
                 AnalyticalInterpretation(
@@ -755,12 +1047,29 @@ class ClaimIntelligenceRules:
                     interpretation=text,
                     limitations=tuple(dict.fromkeys(limitations)),
                     decision_dimensions=decision_dimensions,
+                    decision_dimension_linkage=decision_dimension_linkage,
                     evidence_refs=evidence_refs,
+                    registry_evidence_refs=tuple(
+                        str(ref).strip() for ref in (data.get("registry_evidence_refs") or ())
+                        if str(ref or "").strip()
+                    ) if isinstance(data.get("registry_evidence_refs"), (tuple, list, set)) else (),
                     reasoning_refs=reasoning_refs,
                     verification_refs=verification_refs,
                     materiality=materiality,
                     decision_impact=decision_impact,
                     generated_at=generated_at,
+                    provenance_type=str(data.get("provenance_type") or ("SOURCE_SUBMITTED" if data.get("source") == "IEC_SOURCE_REPORTED" or state == "SOURCE_REPORTED" else "ENGINE_OUTPUT" if data.get("source") in {"TPS", "DAS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"} else "UNCLASSIFIED")),
+                    owner_system=str(data.get("owner_system") or data.get("source") or "UNCLASSIFIED"),
+                    source_evidence_refs=tuple(str(x) for x in (data.get("source_evidence_refs") or ((data.get("evidence_id"),) if data.get("evidence_id") else ())) if str(x or "").strip()),
+                    measurement_period=data.get("measurement_period") if isinstance(data.get("measurement_period"), Mapping) else ({"start": data.get("measurement_period")[0], "end": data.get("measurement_period")[1]} if isinstance(data.get("measurement_period"), (tuple, list)) and len(data.get("measurement_period")) >= 2 else None),
+                    methodology=str(data.get("methodology") or "").strip() or None,
+                    methodology_version=str(data.get("methodology_version") or "").strip() or None,
+                    independently_verified=data.get("independently_verified") if isinstance(data.get("independently_verified"), bool) else None,
+                    output_domain=str(data.get("domain") or data.get("output_domain") or "").strip() or None,
+                    required_inputs=required_inputs,
+                    missing_inputs=missing_inputs,
+                    state_reason=explicit_state_reason or None,
+                    calculation_version=str(data.get("calculation_version") or data.get("analytics_version") or data.get("producer_version") or "").strip() or None,
                 )
             )
         return tuple(interpretations)
@@ -2282,32 +2591,86 @@ class ClaimIntelligenceRules:
                     break
             return "; ".join(parts)
 
-        is_trading_claim = str(getattr(profile, "claim_type", "")).upper() == "TRADING"
+        claim_type = str(getattr(profile, "claim_type", "")).upper()
+        is_trading_claim = claim_type == "TRADING"
+        is_identity_claim = claim_type == "IDENTITY"
 
         for dim in dimensions:
             snapshot = metric_snapshot(tuple(dim.analytic_refs))
             observed = ", ".join(dim.evidence_refs) if dim.evidence_refs else "no directly mapped evidence class"
-            expected = ", ".join(dim.expected_evidence_refs) if dim.expected_evidence_refs else "the authored evidence contract"
-            if dim.state == "SUPPORTED":
-                if not is_trading_claim:
-                    strengths.append(
-                        f"{dim.title}: supported by {observed}; {snapshot or 'the owning analytical outputs are materialized'}."
-                    )
+            expected_refs = tuple(str(item) for item in (dim.expected_evidence_refs or ()))
+            expected = ", ".join(expected_refs) if expected_refs else "the authored evidence contract"
+            expected_counts = [f"{item}={int(evidence_counts.get(item.upper(), 0) or 0)}" for item in expected_refs]
+            missing_expected = [item for item in expected_refs if int(evidence_counts.get(item.upper(), 0) or 0) <= 0]
+
+            if is_identity_claim:
+                if dim.state == "SUPPORTED":
+                    if dim.evidence_refs or snapshot:
+                        basis = f"evidence classes {observed}" if dim.evidence_refs else "no linked evidence class"
+                        detail = f"computed outputs: {snapshot}" if snapshot else "no numeric identity output was computed for this dimension"
+                        strengths.append(f"Identity support — {dim.title}: {basis}; {detail}.")
+                else:
+                    detail = str(dim.observation or "No claim-scoped identity observation was supplied.").strip()
+                    if expected_counts:
+                        detail += " Expected-class counts in this materialization: " + ", ".join(expected_counts) + "."
+                    if snapshot:
+                        detail += f" Computed analytical output: {snapshot}."
+                    else:
+                        detail += " No qualifying numeric analytical output is available for this dimension."
+                    detail += " This describes evidence coverage, not proof that the real-world identity is false."
+                    limitations.append(f"Identity evidence limitation — {dim.title}: {detail}")
+                    if dim.state == "CONFLICTED":
+                        risks.append(
+                            f"Observed identity conflict — {dim.title}: {dim.observation}; evidence references: {observed}."
+                        )
             else:
-                limitations.append(
-                    f"{dim.title}: {dim.observation} Current limitation: {', '.join(dim.limitations) if dim.limitations else 'support remains conditional on the observed evidence and verification state'}."
-                )
-                if dim.decision_impact == "MATERIAL":
-                    risks.append(
-                        f"{dim.title}: expected evidence is {expected}; observed support is {observed}; {snapshot or 'no qualifying analytical output is currently computed'}."
+                claim_label = claim_type.replace("_", " ").title() or "Institutional"
+                if dim.state == "SUPPORTED" and not is_trading_claim:
+                    # A label alone is not enough to call a dimension a strength.
+                    # Require a traceable evidence class or a computed analytical output.
+                    if dim.evidence_refs or snapshot:
+                        class_counts = ", ".join(expected_counts) if expected_counts else "no typed expected-class count declared"
+                        metric_detail = f"Computed outputs: {snapshot}." if snapshot else "No numeric analytical output was computed for this dimension."
+                        strengths.append(
+                            f"{claim_label} evidence support — {dim.title}: observed evidence classes: {observed}; "
+                            f"expected-class counts: {class_counts}. {metric_detail} "
+                            "This is a materialized support state, not independent proof of every institutional assertion."
+                        )
+                    else:
+                        limitations.append(
+                            f"{claim_label} support not substantiated — {dim.title}: the dimension is labelled SUPPORTED, "
+                            "but this snapshot contains no linked evidence class or computed metric to substantiate that label. "
+                            "Treat the state as requiring review rather than as an evidence-backed strength."
+                        )
+                elif dim.state != "SUPPORTED":
+                    description = str(dim.observation or "No claim-scoped observation was supplied.").strip()
+                    expected_detail = ", ".join(expected_counts) if expected_counts else expected
+                    limit_detail = ", ".join(str(item) for item in dim.limitations if str(item).strip())
+                    metric_detail = f"Computed output: {snapshot}." if snapshot else "No qualifying numeric analytical output is currently computed."
+                    limitations.append(
+                        f"{claim_label} evidence limitation — {dim.title}: {description} "
+                        f"Expected-class counts: {expected_detail}; observed classes: {observed}. "
+                        f"{('Specific limitations: ' + limit_detail + '. ') if limit_detail else ''}{metric_detail} "
+                        "This describes the current evidence and verification boundary; it does not by itself establish an adverse real-world event."
                     )
+                    if dim.state == "CONFLICTED" and dim.decision_impact == "MATERIAL":
+                        risks.append(
+                            f"Observed {claim_label.lower()} conflict — {dim.title}: {description} "
+                            f"Evidence references: {observed}; expected classes: {expected_detail}. "
+                            "This is a conflict signal for investigation, not a finding of misconduct or final adjudication."
+                        )
             if dim.recommendation:
                 recommendations.append(dim.recommendation)
             if dim.reliance_impact == "CONSTRAINED":
                 trigger_basis = observed if observed != "no directly mapped evidence class" else expected
-                revalidation.append(
-                    f"Revalidate {dim.title.lower()} after material change to {trigger_basis} or its claim-scoped analytical/verification state."
-                )
+                if is_identity_claim:
+                    revalidation.append(
+                        f"Identity reassessment impact — {dim.title}: reconsider this dimension if claim-scoped identity evidence, its source provenance, the declared scope, or the associated analytical/verification state changes. No change event is asserted by this recommendation. Current references: {trigger_basis}."
+                    )
+                else:
+                    revalidation.append(
+                        f"Revalidate {dim.title.lower()} after material change to {trigger_basis} or its claim-scoped analytical/verification state."
+                    )
 
             affected_metrics = tuple(dict.fromkeys(dim.analytic_refs))
             evidence_basis = tuple(dim.evidence_refs) + tuple(
@@ -2371,7 +2734,7 @@ class ClaimIntelligenceRules:
 
         if conflicts:
             risks.append(
-                f"Evidence Reasoning reports {conflicts} unresolved reconciliation conflict(s); representation and reconciliation reliance remain constrained until the affected population is resolved."
+                f"Evidence-reconciliation exposure: {conflicts} unresolved conflict(s) are reported by Evidence Reasoning; representation and reconciliation reliance remain constrained until the affected population is resolved. This reports a reconciliation state, not an independently adjudicated misconduct finding."
             )
         if verification_band in {"LIMITED", "INCONCLUSIVE", "INSUFFICIENT", "BLOCKED"}:
             limitations.append(f"TVS reports {verification_band}; higher-assurance reliance is constrained.")
@@ -2479,6 +2842,75 @@ class ClaimIntelligenceRules:
         # claim-level finding when an open requirement exists, regardless of
         # claim type. This is a state projection, not a browser-side inference.
         temporal_required = cls._read(temporal, "revalidation_required", default=None)
+        # Metric-driven findings use explicit, claim-specific rules and eligible
+        # IEC source metrics only. They remain source-reported review signals; no
+        # adverse or positive institutional conclusion is inferred from a raw
+        # metric without a rule and supporting lineage.
+        claim_type_for_metrics = getattr(intent, "claim_type", None) or getattr(profile, "claim_type", None)
+        metric_inventory = cls._read(analytics, "source_metric_inventory", default={})
+        for signal in build_source_metric_finding_candidates(
+            metric_inventory if isinstance(metric_inventory, Mapping) else None,
+            claim_type=claim_type_for_metrics,
+        ):
+            native_key = str(signal.get("native_key") or "source_metric")
+            refs = tuple(str(value) for value in (signal.get("evidence_refs") or ()) if str(value).strip())
+            observation = (
+                f"{signal.get('interpretation', '')} Source observations: "
+                f"{signal.get('observation_detail', 'eligible value not supplied')}"
+            ).strip()
+            finding = ClaimFinding(
+                finding_type="SOURCE_METRIC_SIGNAL",
+                title=str(signal.get("title") or native_key.replace("_", " ").title()),
+                observation=observation,
+                analytical_signal="SOURCE_REPORTED_RULE_MATCH",
+                evidence_basis=refs,
+                analytical_basis=(f"source_metric::{native_key}",),
+                reasoning_basis=(f"SOURCE_METRIC_RULE:{signal.get('rule_id')}",),
+                affected_metrics=(native_key,),
+                affected_evidence=refs,
+                materiality=str(signal.get("materiality") or "MODERATE"),
+                verification_impact=(
+                    "This source-reported signal is supporting context only. It does not independently establish the underlying condition or override required-evidence/TVS gates."
+                ),
+                trust_impact=(
+                    "Reliance remains limited to the scope, period, source definition and limitations of the reported metric."
+                ),
+                revalidation_impact=(
+                    f"Reassess {native_key} if its source value fingerprint, measurement period, source schema or methodology version changes."
+                ),
+                confidence="MODERATE",
+                status="MATERIALIZED",
+                recommendation=str(signal.get("recommendation") or "Inspect the supporting source records and metric definition."),
+                decision_dimension=str(signal.get("claim_type") or claim_type_for_metrics or "CLAIM"),
+                decision_impact=str(signal.get("impact") or "CONTEXTUAL"),
+                reliance_impact="CONSTRAINED",
+                interpretation=observation,
+                lineage=FindingLineage(
+                    rule_id=f"CIL.SOURCE_METRIC.{signal.get('rule_id')}",
+                    claim_id=claim_id,
+                    version_number=version_number,
+                    evidence_refs=refs,
+                    analytic_refs=(f"source_metric::{native_key}",),
+                    reasoning_refs=(f"SOURCE_METRIC_RULE:{signal.get('rule_id')}",),
+                    generated_at=generated_at,
+                    source_profile="SOURCE_METRIC_RULES_V1",
+                ),
+            )
+            findings.append(finding)
+            if str(signal.get("finding_category") or "RISK").upper() == "OBSERVED_CONTROL":
+                controls.append(
+                    f"Source-reported control indicator — {observation} This has not been independently verified."
+                )
+            else:
+                risks.append(f"Source-reported signal — {observation}")
+            limitations.append(
+                f"{native_key}: source-reported metric rule matched; independent confirmation and source-case detail remain required."
+            )
+            recommendations.append(str(signal.get("recommendation") or "Inspect the source evidence and methodology."))
+            revalidation.append(
+                f"Re-evaluate source metric {native_key} after a material change to its value, period, source schema or methodology."
+            )
+
         if temporal_required is True and not any(
             str(item.finding_type).upper() == "REVALIDATION_REQUIREMENT" for item in findings
         ):

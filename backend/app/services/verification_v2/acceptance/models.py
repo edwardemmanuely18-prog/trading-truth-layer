@@ -14,6 +14,7 @@ class AcceptanceCase:
     expected_score: float | None = None
     expected_statuses: Mapping[str, str] = field(default_factory=dict)
     max_total_seconds: float = 1.0
+    claim: Any | None = None
 
 
 @dataclass(slots=True, frozen=True)

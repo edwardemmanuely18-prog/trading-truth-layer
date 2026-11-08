@@ -47,6 +47,15 @@ class EvidenceRegistryModel(Base):
             text("registered_at DESC"),
             text("canonical_evidence_id DESC"),
         ),
+        # The same raw-content hash may legitimately occur in different
+        # workspaces. It must be idempotent only inside its own workspace.
+        # A direct Neon SQL index script is supplied for existing databases.
+        Index(
+            "uq_v2_evidence_registry_workspace_hash",
+            "workspace_id",
+            "evidence_hash",
+            unique=True,
+        ),
     )
 
     # ========================================================

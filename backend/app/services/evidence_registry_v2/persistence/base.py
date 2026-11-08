@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
@@ -87,6 +88,8 @@ class BaseEvidenceRegistryPersistence(ABC):
         evidence_types: list[str] | tuple[str, ...] | None = None,
         include_payload: bool = False,
         preserve_order: bool = True,
+        registered_at_start: datetime | None = None,
+        registered_at_end: datetime | None = None,
     ) -> list[EvidenceRegistryRecord]:
         """Return durable records belonging to a workspace."""
         raise NotImplementedError

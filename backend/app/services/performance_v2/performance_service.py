@@ -25,7 +25,7 @@ class TPSService:
     TPS computes claim- and workspace-level performance metrics.
     """
 
-    VERSION = "2.8"
+    VERSION = "2.9"
 
     def __init__(
         self,

@@ -9,9 +9,23 @@ source-originated Governance audit-event obligations. It never acquires,
 registers, reconciles, or computes financial/trading/verification truth.
 """
 
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta, timezone
+import calendar
+import hashlib
+import math
 from typing import Any, Mapping, Sequence
+
+from app.services.source_native_contract_v2 import (
+    CONTRACT_VERSION,
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    MappingRule,
+    SourceNativeMappingCatalog,
+    describe_source_metric,
+    describe_source_native_record,
+    resolve_mapping,
+)
+from app.services.source_environment import normalize_source_environment
 
 from .evidence_taxonomy import (
     canonical_evidence_type,
@@ -22,15 +36,28 @@ from .evidence_taxonomy import (
 
 from .models import (
     CLAIM_EVIDENCE_MATRIX,
+    AuthorityRequirement,
     ClaimScope,
     ClaimType,
     EvidenceOrigin,
     EvidenceRequirement,
     EvidenceRequirementLevel,
+    EvidenceRequirementProfile,
     EvidenceRole,
+    normalize_lifecycle_requirement_profile,
+    is_lifecycle_required_requirement,
+)
+from .requirement_metric_alternative_policy import (
+    catalog_rule_matches_candidate,
+    resolve_requirement_metric_keys,
+)
+from .source_metric_intelligence import (
+    _metric_period_covered,
+    source_metric_keys_for_claim,
 )
 
-CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-4"
+CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-7"
+TEMPORAL_SCOPE_SEMANTICS_VERSION = "TTL-TEMPORAL-SCOPE-SEMANTICS-V1"
 
 
 
@@ -296,8 +323,8 @@ CUSTOM_SURFACE_FIELD_CONTRACTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...
 }
 
 FIELD_SCOPE_DIMENSIONS: dict[str, str] = {
-    "entity_id": "entity", "user_id": "entity",
-    "account_id": "account", "account_number": "account",
+    "entity_id": "entity", "user_id": "entity", "fund_id": "entity",
+    "portfolio_id": "account", "account_id": "account", "account_number": "account",
     "provider_account_id": "account", "provider_account_key": "account",
     "account_scope": "account",
     "symbol": "symbol", "symbol_id": "symbol", "symbol_scope": "symbol",
@@ -366,6 +393,22 @@ EVIDENCE_FIELD_CONTRACTS.update({
 })
 
 
+EVIDENCE_FIELD_CONTRACTS.update({
+    "INSTITUTIONAL_SOURCE_RECORD": (
+        ("Identity", ("institutional_source_record_id", "institutional_source_record_type", "institutional_source_system_id", "institutional_source_connection_id")),
+        ("Institutional scope", ("entity_id", "fund_id", "strategy_id", "portfolio_id", "account_id", "currency", "institutional_source_scope")),
+        ("Risk / source-native fields", ("risk_limit_id", "breach_id", "exposure", "gross_exposure", "net_exposure", "var_99_1d", "stress_loss", "limit_value", "breach_value")),
+        ("Provenance", ("psc_id", "source_node_id", "institutional_profile_id", "source_schema_version", "raw_payload_hash", "institutional_source_fields")),
+    ),
+    "SOURCE_METRIC": (
+        ("Metric identity", ("source_metric_key", "source_metric_id", "source_metric_producer", "source_metric_producer_version")),
+        ("Value and measurement", ("source_metric_value", "source_metric_unit", "source_metric_currency", "source_metric_precision", "source_metric_granularity", "source_metric_period_start", "source_metric_period_end", "source_metric_reported_at")),
+        ("Method and inputs", ("source_metric_methodology_name", "source_metric_methodology_version", "source_metric_methodology_reference", "source_metric_input_basis", "source_metric_input_evidence_refs", "source_metric_source_input_refs", "source_metric_limitations")),
+        ("Provenance", ("psc_id", "source_node_id", "institutional_profile_id", "institutional_source_system_id", "institutional_source_connection_id", "source_schema_version", "source_native_payload_hash")),
+    ),
+})
+
+
 class EvidenceEligibilityError(ValueError):
     """Raised when eligibility cannot be evaluated safely."""
 
@@ -400,15 +443,18 @@ class ClaimEvidenceEligibilityResult:
 
     @property
     def eligible_count(self) -> int:
-        return sum(len(items) for items in self.eligible_evidence.values())
+        # ``eligible_evidence`` also exposes semantic aliases such as the DD
+        # EVIDENCE_RECORD reference. Those aliases are requirement views of an
+        # existing Registry object, not additional evidence objects.
+        return int(self.counts.get("eligible", sum(len(items) for items in self.eligible_evidence.values())))
 
     @property
     def excluded_count(self) -> int:
-        return sum(len(items) for items in self.excluded_evidence.values())
+        return int(self.counts.get("mapped_excluded", sum(len(items) for items in self.excluded_evidence.values())))
 
     @property
     def mapped_count(self) -> int:
-        return sum(len(items) for items in self.claim_evidence.values())
+        return int(self.counts.get("mapped", sum(len(items) for items in self.claim_evidence.values())))
 
 
 class ClaimEvidenceEligibilityResolver:
@@ -418,8 +464,15 @@ class ClaimEvidenceEligibilityResolver:
         self,
         *,
         evidence_matrix: Mapping[ClaimType, Sequence[EvidenceRequirement]] | None = None,
+        source_native_mapping_rules: Sequence[MappingRule] = (),
+        source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
     ) -> None:
         self._matrix = evidence_matrix or CLAIM_EVIDENCE_MATRIX
+        self.source_native_mapping_catalog = source_native_mapping_catalog or (
+            SourceNativeMappingCatalog(rules=tuple(source_native_mapping_rules))
+            if source_native_mapping_rules else DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
+        )
+        self._source_native_mapping_rules = self.source_native_mapping_catalog.rules
 
     def resolve(
         self,
@@ -427,6 +480,8 @@ class ClaimEvidenceEligibilityResolver:
         claim_type: ClaimType,
         scope: ClaimScope,
         registry_context: Any,
+        requirement_profile: Any | None = None,
+        temporal_scope: Mapping[str, Any] | None = None,
     ) -> ClaimEvidenceEligibilityResult:
         """Resolve already-registered evidence to a claim and its detail contract.
 
@@ -435,7 +490,13 @@ class ClaimEvidenceEligibilityResolver:
         operations: semantic normalization, claim/scope matching, field-detail
         mapping, and availability/limitation reporting.
         """
-        requirements = tuple(self._matrix.get(claim_type, ()))
+        requirements, active_source_native_rules, requirement_profile_id = (
+            self._requirements_for_claim_scope(
+                claim_type=claim_type,
+                scope=scope,
+                requirement_profile=requirement_profile,
+            )
+        )
         if not requirements:
             raise EvidenceEligibilityError(
                 f"No canonical evidence requirements exist for {claim_type.value}."
@@ -443,6 +504,13 @@ class ClaimEvidenceEligibilityResolver:
 
         envelope = self._normalize_registry_context(registry_context)
         evidence_map = envelope["evidence"]
+        normalized_temporal_scope = (
+            dict(temporal_scope) if isinstance(temporal_scope, Mapping) else None
+        )
+        temporal_scope_summary = self._temporal_scope_summary(
+            scope=scope,
+            temporal_scope=normalized_temporal_scope,
+        )
 
         eligible: dict[str, list[Any]] = {}
         excluded: dict[str, list[Any]] = {}
@@ -457,8 +525,97 @@ class ClaimEvidenceEligibilityResolver:
         conflict_count = 0
         seen_registry_objects: set[tuple[str, str]] = set()
 
+        # Due Diligence exposes a generic EVIDENCE_RECORD requirement alongside
+        # the native semantic class of each Registry object. The generic row is
+        # a requirement-level alias of the same canonical Registry object; it
+        # must not be independently re-evaluated with weaker/different temporal
+        # or source rules. Its eligibility may be inherited only from the exact
+        # native Registry object after that object independently passed the
+        # existing claim requirement, scope, source and conflict checks.
+        dd_evidence_record_requirement = None
+        if claim_type is ClaimType.DUE_DILIGENCE:
+            dd_evidence_record_requirement = next(
+                (
+                    requirement for requirement in requirements
+                    if self._requirement_key(requirement) == canonical_evidence_type("EVIDENCE_RECORD")
+                    and self._normalize_token(
+                        getattr(
+                            getattr(requirement, "origin", None),
+                            "value",
+                            getattr(requirement, "origin", ""),
+                        )
+                    ) == "REGISTRY_DERIVED"
+                    and is_lifecycle_required_requirement(requirement)
+                ),
+                None,
+            )
+
+        # Key native objects by both workspace and canonical Registry identity.
+        # Registry IDs are stable within a workspace; workspace binding prevents
+        # an identically named ID in another tenant from ever being reused.
+        eligible_native_registry_objects: dict[tuple[str, str], dict[str, Any]] = {}
+        eligible_native_workspaces_by_identity: dict[str, set[str]] = {}
+        projection_alias_diagnostics: dict[str, Any] = {
+            "enabled": dd_evidence_record_requirement is not None,
+            "projection_wrappers_seen": 0,
+            "eligible_native_registry_objects_seen": 0,
+            "eligible_native_registry_objects_indexed": 0,
+            "eligible_aliases_created": 0,
+            "wrappers_without_eligible_native_match": 0,
+            "workspace_mismatch_rejections": 0,
+            "registry_type_mismatch_rejections": 0,
+            "identity_unresolved_rejections": 0,
+            "eligible_native_registry_objects_without_identity": 0,
+            "eligible_native_registry_objects_without_workspace": 0,
+            "eligible_native_registry_objects_without_projection": 0,
+            "projection_native_identity_intersections": 0,
+            "eligible_non_registry_objects_ignored": 0,
+            "ambiguous_identity_matches": 0,
+            "native_registry_identity_field_counts": {},
+            "projection_identity_field_counts": {},
+            "identity_match_field_pairs": {},
+            "native_identity_fingerprint_samples": [],
+            "projection_identity_fingerprint_samples": [],
+            "identity_fingerprint_intersections": [],
+            "native_registry_origin_counts": {},
+            "native_registry_source_engine_counts": {},
+            "eligibility_basis": "EXACT_CANONICAL_REGISTRY_ID_WORKSPACE_AND_TYPE_AFTER_NATIVE_ELIGIBILITY",
+        }
+
+        # Index every explicit canonical Registry identity exposed by the
+        # projection. A native object may carry both canonical_evidence_id and
+        # a legacy registry_evidence_id; do not let one non-canonical alias hide
+        # the shared canonical ID. Generic evidence_id/id are fallbacks only
+        # when neither canonical Registry field is available.
+        projection_wrapper_ids: set[str] = set()
+        projection_identity_field_counts = projection_alias_diagnostics["projection_identity_field_counts"]
+        evidence_items: list[tuple[str, Any, bool]] = []
         for collection_key, objects in evidence_map.items():
             for obj in objects:
+                is_projection_wrapper = self._is_due_diligence_registry_projection(
+                    obj, claim_type=claim_type
+                )
+                if is_projection_wrapper:
+                    projection_alias_diagnostics["projection_wrappers_seen"] += 1
+                    for identity_field, projection_identity in self._registry_identity_candidates_for_alias(obj):
+                        projection_wrapper_ids.add(projection_identity)
+                        projection_identity_field_counts[identity_field] = (
+                            projection_identity_field_counts.get(identity_field, 0) + 1
+                        )
+                        if len(projection_alias_diagnostics["projection_identity_fingerprint_samples"]) < 5:
+                            projection_alias_diagnostics["projection_identity_fingerprint_samples"].append({
+                                "field": identity_field,
+                                "fingerprint": hashlib.sha256(projection_identity.encode("utf-8")).hexdigest()[:12],
+                                "length": len(projection_identity),
+                            })
+                evidence_items.append((collection_key, obj, is_projection_wrapper))
+        # Stable sort ensures native Registry objects are assessed before their
+        # generic EVIDENCE_RECORD aliases, regardless of input mapping order.
+        evidence_items.sort(key=lambda item: item[2])
+
+        indexed_native_registry_object_ids: set[str] = set()
+
+        for collection_key, obj, is_projection_wrapper in evidence_items:
                 raw_type = self._evidence_type(obj)
                 raw_type_key = self._normalize_token(raw_type)
                 if raw_type_key:
@@ -476,19 +633,219 @@ class ClaimEvidenceEligibilityResolver:
                     continue
                 seen_registry_objects.add(dedupe_key)
 
-                matches = self._match_requirements(
-                    obj,
-                    requirements,
-                    claim_type=claim_type,
+                wrapper_identity_candidates = (
+                    self._registry_identity_candidates_for_alias(obj)
+                    if is_projection_wrapper else ()
                 )
-                record = self._evaluate_object(
-                    obj=obj,
-                    collection_key=collection_key,
-                    scope=scope,
-                    matches=matches,
-                    claim_type=claim_type,
+                registry_identity = (
+                    wrapper_identity_candidates[0][1]
+                    if wrapper_identity_candidates else None
                 )
+                alias_source = None
+                if is_projection_wrapper and not wrapper_identity_candidates:
+                    projection_alias_diagnostics["identity_unresolved_rejections"] += 1
+                if is_projection_wrapper and wrapper_identity_candidates:
+                    wrapper_workspace = self._first_value(obj, "workspace_id")
+                    if wrapper_workspace is None:
+                        projection_alias_diagnostics["workspace_mismatch_rejections"] += 1
+                    else:
+                        matched_sources: dict[str, dict[str, Any]] = {}
+                        matched_fields: set[str] = set()
+                        for wrapper_identity_field, wrapper_identity in wrapper_identity_candidates:
+                            candidate_source = eligible_native_registry_objects.get(
+                                (str(wrapper_workspace), wrapper_identity)
+                            )
+                            if candidate_source is not None:
+                                matched_sources[str(candidate_source.get("evidence_id"))] = candidate_source
+                                matched_fields.add(wrapper_identity_field)
+                        if len(matched_sources) == 1:
+                            alias_source = next(iter(matched_sources.values()))
+                            for wrapper_identity_field in matched_fields:
+                                native_identity_field = str(alias_source.get("identity_field") or "UNKNOWN")
+                                pair_key = f"{native_identity_field}->{wrapper_identity_field}"
+                                pair_counts = projection_alias_diagnostics["identity_match_field_pairs"]
+                                pair_counts[pair_key] = pair_counts.get(pair_key, 0) + 1
+                        elif len(matched_sources) > 1:
+                            # A wrapper which resolves to multiple native records
+                            # is ambiguous and must not inherit eligibility.
+                            projection_alias_diagnostics["ambiguous_identity_matches"] += 1
+                        elif any(
+                            eligible_native_workspaces_by_identity.get(identity)
+                            for _field, identity in wrapper_identity_candidates
+                        ):
+                            if not any(
+                                str(wrapper_workspace) in eligible_native_workspaces_by_identity.get(identity, set())
+                                for _field, identity in wrapper_identity_candidates
+                            ):
+                                projection_alias_diagnostics["workspace_mismatch_rejections"] += 1
+                    if alias_source is not None:
+                        wrapper_registry_type = self._normalize_token(
+                            self._first_value(obj, "registry_evidence_type")
+                        )
+                        native_registry_type = self._normalize_token(
+                            alias_source.get("registry_evidence_type")
+                        )
+                        if (
+                            not wrapper_registry_type
+                            or not native_registry_type
+                            or wrapper_registry_type != native_registry_type
+                        ):
+                            projection_alias_diagnostics["registry_type_mismatch_rejections"] += 1
+                            alias_source = None
+
+                if is_projection_wrapper and alias_source is not None and dd_evidence_record_requirement is not None:
+                    # This is a semantic pointer to an already eligible native
+                    # Registry object, not a second evidence assertion. It can
+                    # satisfy only the generic EVIDENCE_RECORD requirement.
+                    matches = (dd_evidence_record_requirement,)
+                    base_record = self._evaluate_object(
+                        obj=obj,
+                        collection_key=collection_key,
+                        scope=scope,
+                        matches=matches,
+                        claim_type=claim_type,
+                        source_native_mapping_rules=active_source_native_rules,
+                        temporal_scope=normalized_temporal_scope,
+                    )
+                    alias_metadata = dict(base_record.metadata)
+                    alias_metadata.update({
+                        "registry_projection_wrapper": True,
+                        "registry_projection_alias": True,
+                        "registry_projection_alias_basis": "NATIVE_REGISTRY_OBJECT_PASSED_EXISTING_ELIGIBILITY",
+                        "registry_evidence_id": registry_identity,
+                        "native_evidence_id": alias_source["evidence_id"],
+                        "native_evidence_type": alias_source["evidence_type"],
+                        "native_evidence_origin": alias_source["origin"],
+                        "native_matched_requirements": alias_source["matched_requirements"],
+                        "native_eligibility_state": "ELIGIBLE",
+                        "native_source_engine": alias_source.get("source_engine"),
+                        "native_conflict_state": alias_source.get("conflict_state"),
+                        "conflict_state": alias_source.get("conflict_state") or alias_metadata.get("conflict_state"),
+                        "limitations": tuple(alias_source.get("limitations") or ()),
+                    })
+                    record = replace(
+                        base_record,
+                        eligible=True,
+                        matched_requirements=(self._requirement_key(dd_evidence_record_requirement),),
+                        excluded_reasons=(),
+                        requirement_levels=(self._level(dd_evidence_record_requirement),),
+                        roles=(self._role(dd_evidence_record_requirement),),
+                        metadata=alias_metadata,
+                    )
+                    projection_alias_diagnostics["eligible_aliases_created"] += 1
+                else:
+                    matches = self._match_requirements(
+                        obj,
+                        requirements,
+                        claim_type=claim_type,
+                        claim_scope=scope,
+                        source_native_mapping_rules=active_source_native_rules,
+                        temporal_scope=normalized_temporal_scope,
+                    )
+                    record = self._evaluate_object(
+                        obj=obj,
+                        collection_key=collection_key,
+                        scope=scope,
+                        matches=matches,
+                        claim_type=claim_type,
+                        source_native_mapping_rules=active_source_native_rules,
+                        temporal_scope=normalized_temporal_scope,
+                    )
+                    if is_projection_wrapper:
+                        wrapper_metadata = dict(record.metadata)
+                        wrapper_metadata.update({
+                            "registry_projection_wrapper": True,
+                            "registry_projection_alias": False,
+                            "registry_evidence_id": registry_identity,
+                        })
+                        record = replace(record, metadata=wrapper_metadata)
+                        if dd_evidence_record_requirement is not None:
+                            projection_alias_diagnostics["wrappers_without_eligible_native_match"] += 1
+
                 records.append(record)
+
+                if (
+                    claim_type is ClaimType.DUE_DILIGENCE
+                    and not is_projection_wrapper
+                    and record.eligible
+                    and self._normalize_token(self._evidence_type(obj)) != "EVIDENCE_RECORD"
+                ):
+                    # Only source/Registry-native records can back the generic
+                    # Registry EVIDENCE_RECORD requirement. CROSS_PILLAR claims
+                    # and SUBSYSTEM_DERIVED outputs may also be eligible, but are
+                    # not Registry objects and must never enter this identity map.
+                    native_origin = self._normalize_token(self._origin(obj)) or "UNKNOWN"
+                    if native_origin not in {"ACQUISITION", "REGISTRY_DERIVED"}:
+                        projection_alias_diagnostics["eligible_non_registry_objects_ignored"] += 1
+                    else:
+                        native_registry_type_value = self._first_value(obj, "registry_evidence_type") or self._evidence_type(obj)
+                        native_registry_type = self._normalize_token(native_registry_type_value)
+                        native_identity_candidates = self._registry_identity_candidates_for_alias(obj)
+                        native_workspace_id = self._first_value(obj, "workspace_id")
+                        native_source_engine = self._source_engine(obj) or "UNKNOWN"
+                        projection_alias_diagnostics["eligible_native_registry_objects_seen"] += 1
+                        origin_counts = projection_alias_diagnostics["native_registry_origin_counts"]
+                        origin_counts[native_origin] = origin_counts.get(native_origin, 0) + 1
+                        source_engine_counts = projection_alias_diagnostics["native_registry_source_engine_counts"]
+                        source_engine_counts[native_source_engine] = source_engine_counts.get(native_source_engine, 0) + 1
+                        native_field_counts = projection_alias_diagnostics["native_registry_identity_field_counts"]
+                        for identity_field, identity in native_identity_candidates:
+                            native_field_counts[identity_field] = native_field_counts.get(identity_field, 0) + 1
+                            if len(projection_alias_diagnostics["native_identity_fingerprint_samples"]) < 5:
+                                projection_alias_diagnostics["native_identity_fingerprint_samples"].append({
+                                    "field": identity_field,
+                                    "fingerprint": hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12],
+                                    "length": len(identity),
+                                })
+
+                        if not native_identity_candidates:
+                            projection_alias_diagnostics["eligible_native_registry_objects_without_identity"] += 1
+                        elif native_workspace_id is None:
+                            projection_alias_diagnostics["eligible_native_registry_objects_without_workspace"] += 1
+                        else:
+                            native_workspace = str(native_workspace_id)
+                            candidate_intersections = [
+                                (identity_field, identity)
+                                for identity_field, identity in native_identity_candidates
+                                if identity in projection_wrapper_ids
+                            ]
+                            for _identity_field, identity in native_identity_candidates:
+                                eligible_native_workspaces_by_identity.setdefault(identity, set()).add(native_workspace)
+
+                            if candidate_intersections and native_registry_type:
+                                projection_alias_diagnostics["projection_native_identity_intersections"] += 1
+                                if len(projection_alias_diagnostics["identity_fingerprint_intersections"]) < 5:
+                                    for identity_field, identity in candidate_intersections[:5]:
+                                        projection_alias_diagnostics["identity_fingerprint_intersections"].append({
+                                            "field": identity_field,
+                                            "fingerprint": hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12],
+                                            "length": len(identity),
+                                        })
+                                indexed_native_registry_object_ids.add(str(record.evidence_id))
+                                native_payload = {
+                                    "evidence_id": record.evidence_id,
+                                    "evidence_type": record.evidence_type,
+                                    "registry_evidence_type": native_registry_type,
+                                    "origin": record.origin,
+                                    "matched_requirements": record.matched_requirements,
+                                    "workspace_id": native_workspace_id,
+                                    "source_engine": record.source_engine,
+                                    "conflict_state": record.metadata.get("conflict_state"),
+                                    "limitations": tuple(record.metadata.get("limitations", ()) or ()),
+                                }
+                                # Index every explicit identity candidate which
+                                # intersects the loader's wrapper population.
+                                # This handles native records that expose a
+                                # canonical ID plus a legacy Registry-ID alias.
+                                for identity_field, identity in candidate_intersections:
+                                    native_payload_for_identity = {
+                                        **native_payload,
+                                        "identity_field": identity_field,
+                                    }
+                                    eligible_native_registry_objects.setdefault(
+                                        (native_workspace, identity),
+                                        native_payload_for_identity,
+                                    )
 
                 for semantic_type in self._semantic_types(obj):
                     semantic_key = str(semantic_type).upper()
@@ -524,10 +881,11 @@ class ClaimEvidenceEligibilityResolver:
                             continue
                         aggregate[key] += int(detail_summary.get(key, 0) or 0)
 
-                for limitation in record.metadata.get("limitations", ()) or ():
-                    limitation_counts[str(limitation)] = limitation_counts.get(str(limitation), 0) + 1
-                if str(record.metadata.get("conflict_state", "")).upper() == "CONFLICT":
-                    conflict_count += 1
+                if not is_projection_wrapper:
+                    for limitation in record.metadata.get("limitations", ()) or ():
+                        limitation_counts[str(limitation)] = limitation_counts.get(str(limitation), 0) + 1
+                    if str(record.metadata.get("conflict_state", "")).upper() == "CONFLICT":
+                        conflict_count += 1
 
                 if matches:
                     semantic_key = self._semantic_collection_key(
@@ -561,7 +919,7 @@ class ClaimEvidenceEligibilityResolver:
         conditional_active_keys: set[str] = set()
         for requirement in requirements:
             if (
-                self._level(requirement) == "REQUIRED"
+                is_lifecycle_required_requirement(requirement)
                 and bool(getattr(requirement, "conditional_required", False))
                 and self._conditional_requirement_active(
                     requirement=requirement,
@@ -574,7 +932,7 @@ class ClaimEvidenceEligibilityResolver:
             self._requirement_key(req)
             for req in requirements
             if (
-                self._level(req) == "REQUIRED"
+                is_lifecycle_required_requirement(req)
                 and (
                     not bool(getattr(req, "conditional_required", False))
                     or self._requirement_key(req) in conditional_active_keys
@@ -620,7 +978,7 @@ class ClaimEvidenceEligibilityResolver:
             )
             is_conditional = bool(getattr(requirement, "conditional_required", False))
             is_active_required = (
-                self._level(requirement) == "REQUIRED"
+                is_lifecycle_required_requirement(requirement)
                 and (not is_conditional or key in conditional_active_keys)
             )
             requirement_status[key] = {
@@ -661,8 +1019,137 @@ class ClaimEvidenceEligibilityResolver:
                 ),
             }
 
+        # Class coverage is requirement-semantic, not a raw Registry type-name
+        # intersection. A provider may represent a required concept as a raw
+        # record or a source metric with a different native name; the governed
+        # resolver has already recorded that relationship in requirement_status.
+        status_by_requirement = {
+            canonical_evidence_type(key): value
+            for key, value in requirement_status.items()
+            if isinstance(value, Mapping)
+        }
+        observed_required_class_keys = {
+            key for key in required
+            if int(status_by_requirement.get(key, {}).get("mapped_count", 0) or 0) > 0
+        }
+        eligible_required_class_keys = {
+            key for key in required
+            if int(status_by_requirement.get(key, {}).get("eligible_count", 0) or 0) > 0
+        }
+        required_class_count = len(required)
+        observed_required_class_count = len(observed_required_class_keys)
+        eligible_required_class_count = len(eligible_required_class_keys)
+        requirement_mapping_coverage_ratio = (
+            len(mapped_matched_keys & required) / required_class_count
+            if required_class_count else None
+        )
+        required_evidence_coverage_ratio = (
+            len(eligible_matched_keys & required) / required_class_count
+            if required_class_count else None
+        )
+        observed_required_class_coverage_ratio = (
+            observed_required_class_count / required_class_count
+            if required_class_count else None
+        )
+        eligible_required_class_coverage_ratio = (
+            eligible_required_class_count / required_class_count
+            if required_class_count else None
+        )
+
+        source_native_decisions = []
+        for record in records:
+            descriptor = record.metadata.get("source_native_descriptor") if isinstance(record.metadata, Mapping) else None
+            if not isinstance(descriptor, Mapping):
+                continue
+            source_native_decisions.append({
+                "evidence_id": record.evidence_id,
+                "object_kind": descriptor.get("object_kind"),
+                "native_key": descriptor.get("native_key"),
+                "mapping_status": descriptor.get("mapping_status"),
+                "mapping_reason": descriptor.get("mapping_reason"),
+                "mapping_version": descriptor.get("mapping_version"),
+                "mapping_fingerprint": descriptor.get("mapping_fingerprint"),
+                "claim_requirement_match_basis": descriptor.get("claim_requirement_match_basis"),
+                "eligible": record.eligible,
+                "excluded_reasons": tuple(record.excluded_reasons),
+            })
+
+        if dd_evidence_record_requirement is not None:
+            projection_alias_diagnostics["eligible_native_registry_objects_indexed"] = len(
+                indexed_native_registry_object_ids
+            )
+            projection_alias_diagnostics["eligible_native_registry_objects_without_projection"] = max(
+                0,
+                projection_alias_diagnostics["eligible_native_registry_objects_seen"]
+                - projection_alias_diagnostics["projection_native_identity_intersections"],
+            )
+
+        temporal_reason_codes = {
+            "AFTER_AS_OF_DATE",
+            "REGISTERED_AFTER_AS_OF_DATE",
+            "REGISTRY_AVAILABILITY_TIME_UNRESOLVED",
+            "TIMESTAMP_REQUIRED_FOR_AS_OF_SCOPE",
+            "VALIDITY_INTERVAL_UNRESOLVED",
+            "NOT_YET_EFFECTIVE_AS_OF_DATE",
+            "EXPIRED_BEFORE_AS_OF_DATE",
+            "EVIDENCE_PERIOD_UNRESOLVED",
+            "EVIDENCE_PERIOD_INVALID_ORDER",
+            "EVIDENCE_PERIOD_AFTER_AS_OF_DATE",
+            "EVIDENCE_PERIOD_EXTENDS_BEYOND_AS_OF_DATE",
+            "LOOKBACK_WINDOW_UNRESOLVED",
+            "SOURCE_METRIC_PERIOD_UNRESOLVED",
+            "SOURCE_METRIC_PERIOD_START_OUTSIDE_SCOPE",
+            "SOURCE_METRIC_PERIOD_END_OUTSIDE_SCOPE",
+            "SOURCE_METRIC_PERIOD_NOT_ESTABLISHED_FOR_AS_OF",
+            "SOURCE_METRIC_PERIOD_AFTER_AS_OF_DATE",
+            "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE",
+            "OUTSIDE_TEMPORAL_SCOPE",
+            "UNSUPPORTED_TEMPORAL_SCOPE_MODE",
+        }
+        temporal_exclusion_counts: dict[str, int] = {}
+        temporal_exclusion_samples: list[dict[str, Any]] = []
+        for record in records:
+            if bool(record.metadata.get("registry_projection_wrapper", False)):
+                continue
+            for reason in record.excluded_reasons:
+                if reason in temporal_reason_codes:
+                    temporal_exclusion_counts[reason] = temporal_exclusion_counts.get(reason, 0) + 1
+                    if len(temporal_exclusion_samples) < 8:
+                        temporal_exclusion_samples.append({
+                            "evidence_id": record.evidence_id,
+                            "evidence_type": record.evidence_type,
+                            "reason": reason,
+                        })
+
+        # Generic DD EVIDENCE_RECORD wrappers are one-to-one requirement views
+        # of Registry rows. Keep them in per-requirement ledgers above, but do
+        # not count them again as registered/mapped/eligible evidence objects.
+        population_records = [
+            record for record in records
+            if not bool(record.metadata.get("registry_projection_wrapper", False))
+        ]
+        population_mapped_records = [record for record in population_records if record.matched_requirements]
+        population_eligible_records = [record for record in population_records if record.eligible]
+        population_registered_count = len(population_records)
+        population_mapped_count = len(population_mapped_records)
+        population_eligible_count = len(population_eligible_records)
+        population_mapped_excluded_count = max(0, population_mapped_count - population_eligible_count)
+        population_unmapped_count = max(0, population_registered_count - population_mapped_count)
+
         metadata = {
             "claim_type": claim_type.value,
+            "registry_projection_alias_diagnostics": dict(projection_alias_diagnostics),
+            "temporal_scope": temporal_scope_summary,
+            "temporal_scope_diagnostics": {
+                "evaluated_evidence_objects": population_registered_count,
+                "evaluated_evidence_representations": len(records),
+                "temporal_exclusion_counts": dict(sorted(temporal_exclusion_counts.items())),
+                "exclusion_samples": tuple(temporal_exclusion_samples),
+            },
+            "requirement_profile_id": requirement_profile_id,
+            "source_native_contract_version": CONTRACT_VERSION,
+            "source_native_mapping_catalog": self.source_native_mapping_catalog.describe(),
+            "source_native_mapping_decisions": tuple(source_native_decisions),
             "scope": self._scope_metadata(scope),
             "registry_snapshot_id": (
                 envelope.get("metadata", {}).get("registry_snapshot_id")
@@ -677,7 +1164,7 @@ class ClaimEvidenceEligibilityResolver:
                     canonical_evidence_type(self._requirement_key(req))
                     for req in requirements
                     if (
-                        self._level(req) == "REQUIRED"
+                        is_lifecycle_required_requirement(req)
                         and bool(getattr(req, "conditional_required", False))
                     )
                 )
@@ -699,20 +1186,13 @@ class ClaimEvidenceEligibilityResolver:
             },
             "raw_evidence_type_counts": raw_type_counts,
             "semantic_evidence_type_counts": semantic_type_counts,
-            "mapped_evidence_count": sum(len(v) for v in claim_evidence.values()),
-            "mapped_excluded_evidence_count": max(
-                0,
-                sum(len(v) for v in claim_evidence.values()) - sum(len(v) for v in eligible.values()),
-            ),
-            "unmapped_evidence_count": max(
-                0,
-                len(records) - sum(len(v) for v in claim_evidence.values()),
-            ),
-            "excluded_evidence_count": sum(len(v) for v in excluded.values()),
-            "eligible_evidence_count": sum(len(v) for v in eligible.values()),
+            "mapped_evidence_count": population_mapped_count,
+            "mapped_excluded_evidence_count": population_mapped_excluded_count,
+            "unmapped_evidence_count": population_unmapped_count,
+            "excluded_evidence_count": population_mapped_excluded_count,
+            "eligible_evidence_count": population_eligible_count,
             "non_eligible_or_unmapped_evidence_count": (
-                max(0, sum(len(v) for v in claim_evidence.values()) - sum(len(v) for v in eligible.values()))
-                + max(0, len(records) - sum(len(v) for v in claim_evidence.values()))
+                population_mapped_excluded_count + population_unmapped_count
             ),
             "field_mapping": {
                 "contract_version": CANONICAL_EVIDENCE_CONTRACT_VERSION,
@@ -729,51 +1209,32 @@ class ClaimEvidenceEligibilityResolver:
             "independent_source_count": self._explicit_independent_source_count(envelope),
             "coverage": {
                 "object_coverage_ratio": (
-                    sum(len(v) for v in eligible.values()) / len(records)
-                    if records else None
+                    population_eligible_count / population_registered_count
+                    if population_registered_count else None
                 ),
                 "eligible_object_coverage_ratio": (
-                    sum(len(v) for v in eligible.values()) / len(records)
-                    if records else None
+                    population_eligible_count / population_registered_count
+                    if population_registered_count else None
                 ),
-                # Class coverage answers whether required evidence classes are
-                # represented in the claim-mapped population. Strict eligibility
-                # is tracked separately so an observed class is not reported as
-                # missing merely because one or more object-level conditions
-                # prevented downstream eligibility.
-                "evidence_class_coverage_ratio": (
-                    len({canonical_evidence_type(k) for k in claim_evidence.keys()}
-                        & {canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)})
-                    / len({canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)})
-                    if requirements else None
-                ),
-                "eligible_evidence_class_coverage_ratio": (
-                    len({canonical_evidence_type(k) for k in eligible.keys()}
-                        & {canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)})
-                    / len({canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)})
-                    if requirements else None
-                ),
-                "observed_required_evidence_class_count": len(
-                    {canonical_evidence_type(k) for k in claim_evidence.keys()}
-                    & {canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)}
-                ),
-                "eligible_required_evidence_class_count": len(
-                    {canonical_evidence_type(k) for k in eligible.keys()}
-                    & {canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)}
-                ),
-                "required_evidence_class_count": len(
-                    {canonical_evidence_type(req.evidence_type) for req in requirements if getattr(req, "evidence_type", None)}
-                ),
-                "required_evidence_coverage_ratio": (
-                    (len(required) - len(missing_required)) / len(required)
-                    if required else None
-                ),
+                # Mapping and eligibility are separate layers. Observed class
+                # coverage counts required semantic concepts with a governed
+                # record match; eligible class coverage counts those with at
+                # least one object that passed the full downstream boundary.
+                "requirement_mapping_coverage_ratio": requirement_mapping_coverage_ratio,
+                "evidence_class_coverage_ratio": observed_required_class_coverage_ratio,
+                "eligible_evidence_class_coverage_ratio": eligible_required_class_coverage_ratio,
+                "observed_required_evidence_class_count": observed_required_class_count,
+                "eligible_required_evidence_class_count": eligible_required_class_count,
+                "required_evidence_class_count": required_class_count,
+                "required_evidence_coverage_ratio": required_evidence_coverage_ratio,
                 "detail_field_coverage_ratio": (
                     sum(v.get("field_present", 0) for v in detail_summary_by_type.values())
                     / max(sum(v.get("field_total", 0) for v in detail_summary_by_type.values()), 1)
                     if detail_summary_by_type else None
                 ),
-                "basis": "CLAIM_SCOPED_REGISTRY_RECONCILIATION",
+                "basis": (
+                    "Canonical requirement resolution: mapping coverage = required concepts with at least one mapped Registry representation / active required concepts; required evidence coverage = required concepts with at least one eligible claim-scoped representation / active required concepts; class coverage uses governed requirement match status rather than equality between provider Registry class names and canonical concept names. Object coverage = eligible Registry objects / registered objects."
+                ),
             },
         }
 
@@ -787,21 +1248,14 @@ class ClaimEvidenceEligibilityResolver:
             matched_requirement_keys=tuple(sorted(eligible_matched_keys)),
             missing_required_requirements=missing_required,
             counts={
-                "registered": len(records),
-                "mapped": sum(len(v) for v in claim_evidence.values()),
-                "eligible": sum(len(v) for v in eligible.values()),
-                "mapped_excluded": max(
-                    0,
-                    sum(len(v) for v in claim_evidence.values()) - sum(len(v) for v in eligible.values()),
-                ),
-                "unmapped": max(
-                    0,
-                    len(records) - sum(len(v) for v in claim_evidence.values()),
-                ),
-                "excluded": sum(len(v) for v in excluded.values()),
+                "registered": population_registered_count,
+                "mapped": population_mapped_count,
+                "eligible": population_eligible_count,
+                "mapped_excluded": population_mapped_excluded_count,
+                "unmapped": population_unmapped_count,
+                "excluded": population_mapped_excluded_count,
                 "non_eligible_or_unmapped": (
-                    max(0, sum(len(v) for v in claim_evidence.values()) - sum(len(v) for v in eligible.values()))
-                    + max(0, len(records) - sum(len(v) for v in claim_evidence.values()))
+                    population_mapped_excluded_count + population_unmapped_count
                 ),
                 "required_requirements": len(required),
                 "missing_required_requirements": len(missing_required),
@@ -864,24 +1318,584 @@ class ClaimEvidenceEligibilityResolver:
             return True
         return False
 
+    @classmethod
+    def _has_required_institutional_source_connection_scope(cls, scope: ClaimScope) -> bool:
+        """Identify explicitly source-bound institutional claims, not generic claims.
+
+        The profile switch is intentionally driven only by a required INCLUDE
+        institutional-source-connection boundary with non-empty resolved values.
+        Legacy broker/provider scopes without that boundary continue to use the
+        original canonical matrix unchanged.
+        """
+        for boundary in getattr(scope, "boundaries", ()) or ():
+            boundary_type = cls._normalize_token(
+                getattr(boundary.boundary_type, "value", boundary.boundary_type)
+            )
+            mode = cls._normalize_token(
+                getattr(boundary.mode, "value", boundary.mode)
+            )
+            values = tuple(getattr(boundary, "values", ()) or ())
+            if (
+                boundary_type == "INSTITUTIONAL_SOURCE_CONNECTION"
+                and mode == "INCLUDE"
+                and bool(getattr(boundary, "required", False))
+                and any(str(value or "").strip() for value in values)
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _profile_field(cls, profile: Any, name: str, default: Any = None) -> Any:
+        if isinstance(profile, Mapping):
+            return profile.get(name, default)
+        return getattr(profile, name, default)
+
+    @classmethod
+    def _coerce_saved_requirement_profile(
+        cls,
+        profile: Any,
+        claim_type: ClaimType,
+    ) -> tuple[EvidenceRequirement, ...]:
+        """Read a saved claim's requirement contract without mutating Plane A.
+
+        Older persisted profiles may predate ``source_adapter_families``. Those
+        empty fields are retained as legacy contract data; an exact, approved
+        server-owned IEC MappingRule can still provide the route when the claim
+        explicitly scopes institutional source connections. This does not grant
+        a requirement credit by itself and does not promote SUPPORTING mappings.
+        """
+        if profile is None:
+            return ()
+        raw_claim_type = cls._profile_field(profile, "claim_type", None)
+        raw_claim_type = getattr(raw_claim_type, "value", raw_claim_type)
+        if cls._normalize_token(raw_claim_type) != cls._normalize_token(claim_type.value):
+            return ()
+        raw_requirements = cls._profile_field(profile, "requirements", ())
+        if not isinstance(raw_requirements, (tuple, list)) or not raw_requirements:
+            return ()
+
+        def values(value: Any) -> tuple[Any, ...]:
+            if value is None:
+                return ()
+            if isinstance(value, str):
+                return (value,) if value.strip() else ()
+            if isinstance(value, (tuple, list, set, frozenset)):
+                return tuple(value)
+            return ()
+
+        def enum_value(enum_type: Any, raw: Any, default: Any) -> Any:
+            raw = getattr(raw, "value", raw)
+            if raw is None or not str(raw).strip():
+                return default
+            try:
+                return enum_type(str(raw).strip().upper())
+            except (TypeError, ValueError):
+                return None
+
+        result: list[EvidenceRequirement] = []
+        for raw in raw_requirements:
+            if isinstance(raw, EvidenceRequirement):
+                result.append(raw)
+                continue
+            evidence_type = cls._profile_field(raw, "evidence_type", None)
+            level = enum_value(
+                EvidenceRequirementLevel,
+                cls._profile_field(raw, "level", None),
+                EvidenceRequirementLevel.SUPPORTING,
+            )
+            role = enum_value(
+                EvidenceRole,
+                cls._profile_field(raw, "role", None),
+                EvidenceRole.SUPPORTING,
+            )
+            origin = enum_value(
+                EvidenceOrigin,
+                cls._profile_field(raw, "origin", None),
+                EvidenceOrigin.ACQUISITION,
+            )
+            authority = enum_value(
+                AuthorityRequirement,
+                cls._profile_field(raw, "authority", None),
+                AuthorityRequirement.NOT_REQUIRED,
+            )
+            if not str(evidence_type or "").strip() or None in (level, role, origin, authority):
+                # Do not silently use a partially parsed profile. The caller
+                # falls back to the canonical matrix as a compatibility path.
+                return ()
+            try:
+                min_sources = int(cls._profile_field(raw, "min_independent_sources", 0) or 0)
+            except (TypeError, ValueError):
+                return ()
+            result.append(EvidenceRequirement(
+                evidence_type=str(getattr(evidence_type, "value", evidence_type)).strip(),
+                level=level,
+                role=role,
+                origin=origin,
+                source_engines=tuple(str(v).strip() for v in values(cls._profile_field(raw, "source_engines", ())) if str(v).strip()),
+                authority=authority,
+                min_independent_sources=max(0, min_sources),
+                coverage_required=bool(cls._profile_field(raw, "coverage_required", True)),
+                freshness_required=bool(cls._profile_field(raw, "freshness_required", False)),
+                reconciliation_required=bool(cls._profile_field(raw, "reconciliation_required", False)),
+                conditional_required=bool(cls._profile_field(raw, "conditional_required", False)),
+                notes=cls._profile_field(raw, "notes", None),
+                source_adapter_families=tuple(str(v).strip() for v in values(cls._profile_field(raw, "source_adapter_families", ())) if str(v).strip()),
+                source_metric_keys=tuple(str(v).strip() for v in values(cls._profile_field(raw, "source_metric_keys", ())) if str(v).strip()),
+                source_metric_alternatives_mode=str(cls._profile_field(raw, "source_metric_alternatives_mode", "GOVERNED_MAPPING") or "GOVERNED_MAPPING"),
+                lifecycle_enforcement=str(cls._profile_field(raw, "lifecycle_enforcement", "AUTO") or "AUTO"),
+            ))
+        return tuple(result)
+
+    def _requirements_for_claim_scope(
+        self,
+        *,
+        claim_type: ClaimType,
+        scope: ClaimScope,
+        requirement_profile: Any | None = None,
+    ) -> tuple[tuple[EvidenceRequirement, ...], tuple[MappingRule, ...], str]:
+        """Resolve the same saved requirement contract used by alternatives and the gate.
+
+        The resolver previously used CLAIM_EVIDENCE_MATRIX while the metric
+        alternative producer used the claim's persisted EvidenceRequirementProfile.
+        That split let Plane B raw-evidence matching and alternative resolution
+        operate on different contracts. Prefer a valid saved profile, preserving
+        the static matrix as a fallback for callers that do not have claim context.
+
+        For explicit IEC source-connection scopes, legacy profiles with no adapter
+        allow-list can use an exact server-approved INSTITUTIONAL_SOURCE_ADAPTER
+        mapping. The mapping must still match claim type, target semantic, source
+        identity/schema/native key and role; REQUIRED obligations still require a
+        REQUIRED rule. TRUST_INTELLIGENCE remains a cross-pillar consumer.
+        """
+        saved_requirements = self._coerce_saved_requirement_profile(requirement_profile, claim_type)
+        using_saved_profile = bool(saved_requirements)
+        raw_requirements = saved_requirements or tuple(self._matrix.get(claim_type, ()))
+        normalized_profile = normalize_lifecycle_requirement_profile(
+            EvidenceRequirementProfile(claim_type=claim_type, requirements=tuple(raw_requirements))
+        )
+        canonical_requirements = tuple(normalized_profile.requirements if normalized_profile else raw_requirements)
+        base_profile_id = "SAVED_CLAIM_REQUIREMENT_PROFILE_V2" if using_saved_profile else "CANONICAL_MATRIX_V2"
+        if not self._has_required_institutional_source_connection_scope(scope):
+            return canonical_requirements, self._source_native_mapping_rules, base_profile_id
+
+        if claim_type is ClaimType.TRUST_INTELLIGENCE:
+            # Trust Intelligence consumes lower-pillar claim states rather than
+            # direct Registry observations or source metrics.
+            return canonical_requirements, self._source_native_mapping_rules, "TRUST_INTELLIGENCE_CROSS_PILLAR_V1"
+
+        institutional_requirements = tuple(
+            requirement
+            for requirement in canonical_requirements
+            if "INSTITUTIONAL_SOURCE_ADAPTER" in {
+                self._normalize_token(value)
+                for value in (getattr(requirement, "source_adapter_families", ()) or ())
+            }
+        )
+
+        if claim_type is not ClaimType.IDENTITY:
+            # Shared direct-claim policy: do not invent or promote primary
+            # mappings. Existing saved semantics remain the denominator, and
+            # only an exact approved mapping with the appropriate role can match.
+            return canonical_requirements, self._source_native_mapping_rules, "IEC_GOVERNED_SAVED_PROFILE_V1"
+
+        # Preserve the existing narrow IEC Identity compatibility behavior for
+        # exact LEGAL_ENTITY mappings. Older claim definitions may not contain the
+        # newer adapter-family field, so locate the requirement by canonical
+        # semantic + acquisition origin, not by that newly introduced field.
+        legal_entity_requirement = next(
+            (
+                requirement for requirement in canonical_requirements
+                if self._normalize_token(getattr(requirement, "evidence_type", "")) == "LEGAL_ENTITY"
+                and self._normalize_token(getattr(getattr(requirement, "origin", None), "value", getattr(requirement, "origin", ""))) == "ACQUISITION"
+            ),
+            None,
+        )
+        if legal_entity_requirement is None:
+            if institutional_requirements:
+                raise EvidenceEligibilityError(
+                    "IEC-scoped IDENTITY is missing its institutional LEGAL_ENTITY requirement."
+                )
+            return canonical_requirements, self._source_native_mapping_rules, "IEC_GOVERNED_SAVED_PROFILE_V1"
+
+        scoped_requirements: list[EvidenceRequirement] = []
+        for requirement in canonical_requirements:
+            if requirement is legal_entity_requirement:
+                scoped_requirements.append(replace(
+                    requirement,
+                    level=EvidenceRequirementLevel.REQUIRED,
+                    lifecycle_enforcement="REQUIRED",
+                    role=EvidenceRole.PRIMARY,
+                    coverage_required=True,
+                    conditional_required=False,
+                    notes=(
+                        "IEC-scoped institutional Identity requires an exact, approved source-native LEGAL_ENTITY "
+                        "assertion. It must pass the declared source-connection and temporal scope; supporting "
+                        "records or metrics cannot substitute for this primary requirement."
+                    ),
+                ))
+            elif requirement in institutional_requirements:
+                # Preserve the prior Identity rule: only the exact legal-entity
+                # assertion is primary; the remaining IEC-specific inputs stay
+                # supporting/corroborating. Other legacy requirements remain as
+                # declared rather than being silently demoted.
+                scoped_requirements.append(replace(
+                    requirement,
+                    level=EvidenceRequirementLevel.SUPPORTING,
+                    role=(
+                        EvidenceRole.SUPPORTING
+                        if self._normalize_token(getattr(requirement, "role", "")) != "CORROBORATING"
+                        else EvidenceRole.CORROBORATING
+                    ),
+                    conditional_required=False,
+                ))
+            else:
+                scoped_requirements.append(requirement)
+
+        exact_identity_sources = {
+            ("MERIDIAN_CROWN_IDENTITY_API", "mcc-identity-v1"),
+            ("TTL_IEC_LAB_IDENTITY_API", "identity-source-v1"),
+        }
+        active_rules: list[MappingRule] = []
+        promoted_legal_entity_rules = 0
+        for rule in self._source_native_mapping_rules:
+            source_identity = (
+                self._normalize_token(getattr(rule, "source_system_id", None)),
+                str(getattr(rule, "source_schema_version", "") or "").strip(),
+            )
+            is_exact_legal_entity = (
+                bool(getattr(rule, "approved", False))
+                and self._normalize_token(getattr(rule, "source_adapter_family", "")) == "INSTITUTIONAL_SOURCE_ADAPTER"
+                and self._normalize_token(getattr(rule, "native_object_kind", "")) == "INSTITUTIONAL_SOURCE_RECORD"
+                and self._normalize_token(getattr(rule, "native_key", "")) == "LEGAL_ENTITY"
+                and self._normalize_token(getattr(rule, "target_semantic_type", "")) == "LEGAL_ENTITY"
+                and "IDENTITY" in {
+                    self._normalize_token(value)
+                    for value in (getattr(rule, "claim_types", ()) or ())
+                }
+                and source_identity in exact_identity_sources
+                and "TEST" in {
+                    self._normalize_token(value)
+                    for value in (getattr(rule, "allowed_environments", ()) or ())
+                }
+            )
+            if is_exact_legal_entity:
+                active_rules.append(replace(
+                    rule,
+                    evidence_role="REQUIRED",
+                    mapping_version="TTL_IEC_SCOPED_IDENTITY_PRIMARY_V1",
+                ))
+                promoted_legal_entity_rules += 1
+            else:
+                active_rules.append(rule)
+
+        if promoted_legal_entity_rules:
+            return tuple(scoped_requirements), tuple(active_rules), "IEC_IDENTITY_SCOPED_V1"
+        # If this older claim profile includes LEGAL_ENTITY but the approved
+        # source-specific mapping is absent, leave the requirement in place and
+        # fail closed. Never replace it with a different native record/metric.
+        return tuple(scoped_requirements), tuple(active_rules), "IEC_IDENTITY_EXACT_MAPPING_REQUIRED_V1"
+
+    @staticmethod
+    def _metric_value_is_finite(value: Any) -> bool:
+        if value is None or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    def _catalogued_source_metric_alternative_matches(
+        self,
+        obj: Any,
+        requirement: EvidenceRequirement,
+        *,
+        claim_type: ClaimType,
+        claim_scope: ClaimScope | None,
+        source_native_mapping: Mapping[str, Any],
+        source_native_mapping_rules: Sequence[MappingRule],
+        temporal_scope: Mapping[str, Any] | None = None,
+    ) -> tuple[bool, str]:
+        """Resolve a SOURCE_METRIC against a required semantic obligation.
+
+        New V3 path: an exact, server-approved MappingRule may explicitly declare
+        ``approved_requirement_targets``. That binding is part of the mapping
+        fingerprint, and is scoped by exact source system/schema/native key and
+        claim type. It avoids a global list of metric names while preserving
+        governed semantic intent. The legacy catalog path remains available for
+        existing explicitly catalogued alternatives.
+        """
+        claim_name = self._normalize_token(getattr(claim_type, "value", claim_type))
+        target = self._normalize_token(getattr(requirement, "evidence_type", ""))
+        if claim_name == "TRUST_INTELLIGENCE":
+            return False, "DIRECT_SOURCE_METRIC_SUBSTITUTION_NOT_APPLICABLE_TO_TRUST_INTELLIGENCE"
+        if not target or target == "SOURCE_METRIC":
+            return False, "NOT_A_CROSS_CLASS_REQUIREMENT"
+        if claim_scope is None:
+            return False, "CLAIM_SCOPE_NOT_SUPPLIED"
+        if self._normalize_token(source_native_mapping.get("mapping_status")) != "APPROVED":
+            return False, "SOURCE_NATIVE_MAPPING_NOT_APPROVED"
+        if not source_native_mapping.get("mapping_version") or not source_native_mapping.get("mapping_fingerprint"):
+            return False, "SOURCE_NATIVE_MAPPING_VERSION_OR_FINGERPRINT_MISSING"
+        if self._normalize_token(source_native_mapping.get("target_semantic_type")) != "SOURCE_METRIC":
+            return False, "MAPPING_IS_NOT_A_SOURCE_METRIC_MAPPING"
+
+        mapping_claim_types = {
+            self._normalize_token(value)
+            for value in (source_native_mapping.get("claim_types") or ())
+            if self._normalize_token(value)
+        }
+        if claim_name not in mapping_claim_types:
+            return False, "SOURCE_NATIVE_MAPPING_NOT_APPROVED_FOR_CLAIM_TYPE"
+
+        descriptor = describe_source_metric(obj, mapping_rules=source_native_mapping_rules)
+        canonical_key = str(
+            source_native_mapping.get("canonical_metric_key")
+            or descriptor.get("canonical_metric_key")
+            or descriptor.get("source_metric_key")
+            or descriptor.get("native_key")
+            or ""
+        ).strip().lower()
+        if not canonical_key:
+            return False, "CANONICAL_OR_NATIVE_METRIC_IDENTITY_MISSING"
+
+        declared_targets = {
+            self._normalize_token(value)
+            for value in (source_native_mapping.get("approved_requirement_targets") or ())
+            if self._normalize_token(value)
+        }
+        explicitly_target_bound = target in declared_targets
+        mapping_role = self._normalize_token(source_native_mapping.get("evidence_role"))
+        profile_mode = self._normalize_token(
+            getattr(requirement, "source_metric_alternatives_mode", "GOVERNED_MAPPING")
+            or "GOVERNED_MAPPING"
+        )
+        disabled_modes = {"DISABLED", "DENY", "NONE", "NO_ALTERNATIVES", "METRIC_ALTERNATIVES_DISABLED"}
+        strict_modes = {"REQUIRE_EXPLICIT_ALLOWLIST", "STRICT_EXPLICIT"}
+        allowed_modes = {
+            "GOVERNED_MAPPING", "CATALOG_DEFAULTS", "INHERIT_CATALOG", "CATALOG_POLICY",
+            "MAPPING_BOUND", *strict_modes,
+        }
+        if profile_mode in disabled_modes:
+            return False, "SOURCE_METRIC_ALTERNATIVES_EXPLICITLY_DISABLED_BY_REQUIREMENT_PROFILE"
+        if profile_mode not in allowed_modes:
+            return False, "SOURCE_METRIC_ALTERNATIVE_PROFILE_MODE_UNRECOGNIZED"
+        if explicitly_target_bound:
+            if mapping_role not in {"REQUIRED", "REQUIREMENT_ALTERNATIVE"}:
+                return False, "TARGET_BOUND_MAPPING_REQUIRES_REQUIRED_OR_REQUIREMENT_ALTERNATIVE_ROLE"
+            if profile_mode in strict_modes:
+                explicit_keys = {
+                    str(value).strip().lower()
+                    for value in (getattr(requirement, "source_metric_keys", ()) or ())
+                    if str(value).strip()
+                }
+                if not explicit_keys:
+                    return False, "EXPLICIT_PROFILE_METRIC_ALLOWLIST_REQUIRED_BUT_EMPTY"
+                if canonical_key not in explicit_keys:
+                    return False, "SOURCE_METRIC_KEY_OUTSIDE_EXPLICIT_PROFILE_ALLOWLIST"
+        elif mapping_role in {"", "DISPLAY_ONLY", "SUPPORTING_ONLY_DEFAULT"}:
+            return False, "SOURCE_METRIC_MAPPING_ROLE_NOT_ELIGIBLE_FOR_REQUIREMENT_ALTERNATIVE"
+
+        adapter_family = self._normalize_token(
+            self._first_value(obj, "source_adapter_family", "dispatch_family")
+        )
+        permitted_families = {
+            self._normalize_token(value)
+            for value in (getattr(requirement, "source_adapter_families", ()) or ())
+            if self._normalize_token(value)
+        }
+        # Backward-compatibility for a legacy saved requirement whose adapter
+        # allow-list is empty: permit the generic IEC adapter only when the
+        # claim explicitly binds one or more institutional source connections.
+        # The scope check below still verifies that this actual object's
+        # connection ID is inside the claim's included connection boundary.
+        explicit_iec_scope_compatibility = (
+            not permitted_families
+            and adapter_family == "INSTITUTIONAL_SOURCE_ADAPTER"
+            and self._has_required_institutional_source_connection_scope(claim_scope)
+        )
+        if not adapter_family or (
+            adapter_family not in permitted_families
+            and not explicit_iec_scope_compatibility
+        ):
+            return False, "SOURCE_ADAPTER_FAMILY_NOT_PERMITTED_BY_REQUIREMENT"
+
+        catalog_rule = None
+        if not explicitly_target_bound:
+            allowed_keys, catalog_rule, permission_source = resolve_requirement_metric_keys(
+                claim_name,
+                target,
+                (requirement,),
+                claim_metric_keys=source_metric_keys_for_claim(claim_name),
+            )
+            if not isinstance(catalog_rule, Mapping):
+                return False, "NO_EXPLICIT_TARGET_BINDING_OR_CATALOG_RULE_FOR_REQUIREMENT"
+            if not allowed_keys:
+                return False, f"NO_EFFECTIVE_METRIC_PERMISSION:{permission_source}"
+            if canonical_key not in {str(value).strip().lower() for value in allowed_keys}:
+                return False, "CANONICAL_METRIC_KEY_NOT_EXACTLY_PERMITTED_FOR_TARGET"
+            dimension = self._normalize_token(descriptor.get("quantity_dimension"))
+            dimension = {"MONETARY": "CURRENCY_AMOUNT", "MONEY": "CURRENCY_AMOUNT", "CURRENCY": "CURRENCY_AMOUNT"}.get(dimension, dimension)
+            catalog_candidate = {
+                "catalog_version": catalog_rule.get("catalog_version"),
+                "catalog_rule_id": catalog_rule.get("rule_id"),
+                "catalog_rule_fingerprint": catalog_rule.get("catalog_fingerprint"),
+                "catalog_target_requirement": catalog_rule.get("target_requirement"),
+                "catalog_semantic_relation": catalog_rule.get("semantic_relation"),
+                "quantity_dimension": dimension,
+            }
+            catalog_ok, catalog_reason = catalog_rule_matches_candidate(
+                rule=dict(catalog_rule),
+                candidate=catalog_candidate,
+                claim_type=claim_name,
+                target_requirement=target,
+                metric_key=canonical_key,
+            )
+            if not catalog_ok:
+                return False, f"CATALOG_CANDIDATE_REJECTED:{catalog_reason}"
+
+        if descriptor.get("quantity_dimension_conflict") is True:
+            return False, "SOURCE_METRIC_DIMENSION_CONFLICT"
+        if not str(descriptor.get("evidence_id") or "").strip():
+            return False, "REGISTRY_EVIDENCE_ID_MISSING"
+        if not str(descriptor.get("source_system_id") or "").strip():
+            return False, "SOURCE_SYSTEM_ID_MISSING"
+        if not str(descriptor.get("source_schema_version") or "").strip():
+            return False, "SOURCE_SCHEMA_VERSION_MISSING"
+        if not str(descriptor.get("metric_definition_id") or descriptor.get("quantity_dimension") or "").strip():
+            return False, "METRIC_DEFINITION_OR_DIMENSION_MISSING"
+        if not self._metric_value_is_finite(descriptor.get("source_reported_value")):
+            return False, "SOURCE_REPORTED_NUMERIC_VALUE_NOT_ESTABLISHED"
+
+        scope_reason = self._scope_exclusion_reason(
+            obj, claim_scope, temporal_scope=temporal_scope
+        )
+        if scope_reason:
+            return False, f"CLAIM_SCOPE_NOT_SATISFIED:{scope_reason}"
+        period_semantics = self._normalize_token(
+            source_native_mapping.get("period_semantics") or descriptor.get("period_semantics")
+        )
+        point_semantics = "POINT" in period_semantics or "POINT_IN_TIME" in period_semantics
+        temporal_mode = self._normalize_token((temporal_scope or {}).get("mode"))
+        if temporal_mode == "AS_OF":
+            period_ok, period_basis = self._as_of_metric_period_covered(
+                descriptor, temporal_scope
+            )
+        else:
+            metric_scope = self._effective_metric_scope(
+                claim_scope, temporal_scope=temporal_scope
+            )
+            period_ok, period_basis = _metric_period_covered(
+                descriptor,
+                metric_scope,
+                allow_point_measurement=point_semantics or (
+                    isinstance(catalog_rule, Mapping)
+                    and "POINT_MEASUREMENT" in self._normalize_token(catalog_rule.get("semantic_relation"))
+                ),
+            )
+        if not period_ok:
+            return False, f"CLAIM_PERIOD_NOT_COVERED:{period_basis}"
+
+        freshness = self._normalize_token(self._first_value(
+            obj, "freshness_status", "source_metric_freshness_status", "evidence_freshness_status"
+        ))
+        if freshness in {"STALE", "EXPIRED", "INVALID", "OUT_OF_PERIOD", "REVOKED"}:
+            return False, f"SOURCE_METRIC_FRESHNESS_{freshness}"
+        if bool(getattr(requirement, "freshness_required", False)) and freshness not in {
+            "FRESH", "CURRENT", "VALID", "IN_PERIOD", "NOT_STALE"
+        }:
+            return False, "REQUIRED_FRESHNESS_NOT_ESTABLISHED"
+
+        authority_value = getattr(getattr(requirement, "authority", None), "value", getattr(requirement, "authority", "NOT_REQUIRED"))
+        if self._normalize_token(authority_value) == "REQUIRED":
+            authority_status = self._normalize_token(self._first_value(obj, "source_authority_status", "authority_status"))
+            authority_basis = self._first_value(obj, "source_authority_basis_id", "authority_basis_id")
+            if authority_status not in {"ESTABLISHED", "VERIFIED", "AUTHORIZED", "QUALIFIED", "CANONICAL_SUPPLIED"} or not str(authority_basis or "").strip():
+                return False, "REQUIRED_SOURCE_AUTHORITY_NOT_ESTABLISHED"
+
+        if bool(getattr(requirement, "reconciliation_required", False)):
+            reconciliation = self._normalize_token(self._first_value(obj, "reconciliation_status", "source_reconciliation_status"))
+            if reconciliation not in {"RECONCILED", "MATCHED", "RESOLVED", "PASSED", "NOT_REQUIRED", "CANONICAL_SUPPLIED"}:
+                return False, "REQUIRED_RECONCILIATION_NOT_SATISFIED"
+
+        conflict_status = self._normalize_token(self._first_value(obj, "conflict_status", "source_metric_conflict_status"))
+        if conflict_status in {"CONFLICT", "CONFLICTED", "UNRESOLVED", "AMBIGUOUS"} or self._conflict_state(obj) == "CONFLICT":
+            return False, "UNRESOLVED_METRIC_CONFLICT"
+
+        minimum_sources = int(getattr(requirement, "min_independent_sources", 0) or 0)
+        if minimum_sources:
+            try:
+                independent_count = int(self._first_value(obj, "independent_source_count", "source_independent_count") or 0)
+            except (TypeError, ValueError):
+                independent_count = 0
+            if independent_count < minimum_sources:
+                return False, f"INDEPENDENT_SOURCE_COUNT_{independent_count}_BELOW_{minimum_sources}"
+
+        return True, (
+            "APPROVED_MAPPING_EXPLICITLY_BINDS_METRIC_TO_REQUIRED_TARGET"
+            if explicitly_target_bound else "APPROVED_CATALOGUED_SOURCE_METRIC_ALTERNATIVE"
+        )
+
     def _match_requirements(
         self,
         obj: Any,
         requirements: Sequence[EvidenceRequirement],
         *,
         claim_type: ClaimType,
+        claim_scope: ClaimScope | None = None,
+        source_native_mapping_rules: Sequence[MappingRule] | None = None,
+        temporal_scope: Mapping[str, Any] | None = None,
     ) -> tuple[EvidenceRequirement, ...]:
         evidence_type = self._normalize_token(self._evidence_type(obj))
         origin = self._normalize_token(self._origin(obj))
         source_engine = self._source_engine(obj)
+        source_adapter_family = self._normalize_token(
+            self._first_value(obj, "source_adapter_family", "dispatch_family")
+        )
+        institutional_record_type = self._first_value(
+            obj, "institutional_source_record_type", "source_record_type", "record_type", "native_type", "native_key"
+        )
+        source_metric_key = self._first_value(
+            obj, "source_metric_key", "metric_key", "source_metric_id", "metric_id", "native_key"
+        )
         custom_surface = self._custom_surface(obj) if evidence_type == "CUSTOM" else None
         semantic_types = {
             self._normalize_token(value)
             for value in semantic_types_for_evidence_type(
                 evidence_type,
                 custom_surface=custom_surface,
+                institutional_source_record_type=institutional_record_type,
+                source_metric_key=source_metric_key,
             )
         }
+        is_institutional_source = evidence_type in {
+            "INSTITUTIONAL_SOURCE_RECORD", "SOURCE_METRIC"
+        }
+        source_native_mapping: dict[str, Any] = {}
+        mapped_semantics: set[str] = set()
+        active_mapping_rules = (
+            self._source_native_mapping_rules
+            if source_native_mapping_rules is None
+            else tuple(source_native_mapping_rules)
+        )
+        if is_institutional_source:
+            source_native_mapping = resolve_mapping(
+                obj,
+                active_mapping_rules,
+                object_kind=evidence_type,
+            )
+            if source_native_mapping.get("mapping_status") == "APPROVED":
+                mapped_claim_types = {
+                    self._normalize_token(value)
+                    for value in source_native_mapping.get("claim_types", ())
+                }
+                if claim_type.value in mapped_claim_types:
+                    mapped_target = source_native_mapping.get("target_semantic_type")
+                    if mapped_target:
+                        mapped_semantics.add(self._normalize_token(mapped_target))
+                        mapped_semantics.update(
+                            self._normalize_token(value)
+                            for value in semantic_types_for_evidence_type(mapped_target)
+                        )
         matched: list[EvidenceRequirement] = []
 
         for requirement in requirements:
@@ -904,12 +1918,133 @@ class ClaimEvidenceEligibilityResolver:
                 for value in (getattr(requirement, "source_engines", ()) or ())
                 if str(value).strip()
             )
-
-            type_match = bool(required_semantics.intersection(semantic_types))
-            origin_match = not required_origin or required_origin == origin
-            source_match = (not source_engines) or (
-                bool(source_engine) and source_engine in source_engines
+            source_adapter_families = tuple(
+                self._normalize_token(value)
+                for value in (getattr(requirement, "source_adapter_families", ()) or ())
+                if self._normalize_token(value)
             )
+            # An empty adapter allow-list in a legacy saved claim is not a
+            # semantic prohibition against IEC. In an explicitly bounded IEC
+            # scope, an exact server-owned mapping can provide this acquisition
+            # route. Later checks still require matching claim type, target
+            # semantic, source/schema/native identity and the appropriate role.
+            # Out-of-scope / non-IEC objects cannot use this compatibility path.
+
+            allowed_metric_keys = {
+                self._normalize_token(value)
+                for value in (getattr(requirement, "source_metric_keys", ()) or ())
+                if self._normalize_token(value)
+            }
+
+            # Taxonomy class names are not the only acquisition route. For IEC,
+            # the canonical requirement is matched through the exact server-owned
+            # source-native mapping (claim type + source/schema/native identity +
+            # semantic target + evidence role). The mapping must still be approved.
+            type_match = (
+                False
+                if is_institutional_source
+                else bool(required_semantics.intersection(semantic_types))
+            )
+            mapped_type_match = bool(mapped_semantics and required_semantics.intersection(mapped_semantics))
+            origin_match = not required_origin or required_origin == origin
+            mapped_claim_types_for_source = {
+                self._normalize_token(value)
+                for value in (source_native_mapping.get("claim_types") or ())
+                if self._normalize_token(value)
+            }
+            mapping_claim_approved = (
+                is_institutional_source
+                and source_native_mapping.get("mapping_status") == "APPROVED"
+                and claim_type.value in mapped_claim_types_for_source
+            )
+            # The exact approved IEC source mapping is the acquisition route;
+            # legacy source-engine labels remain applicable to legacy engine rows.
+            source_match = mapping_claim_approved if is_institutional_source else (
+                (not source_engines) or (bool(source_engine) and source_engine in source_engines)
+            )
+            adapter_match = (not source_adapter_families) or (
+                bool(source_adapter_family) and source_adapter_family in source_adapter_families
+            )
+            resolved_metric_key = self._normalize_token(
+                source_native_mapping.get("canonical_metric_key") or source_metric_key
+            ) if evidence_type == "SOURCE_METRIC" else ""
+            # source_metric_keys is the metric-key allow-list for a metric-class
+            # requirement and the catalog's cross-class alternative path. Raw IEC
+            # records are not filtered by this field. The alternative helper below
+            # remains authoritative for every SOURCE_METRIC -> other-class transition.
+            metric_match = (
+                bool(resolved_metric_key)
+                and bool(allowed_metric_keys)
+                and resolved_metric_key in allowed_metric_keys
+            ) if evidence_type == "SOURCE_METRIC" and required_type == "SOURCE_METRIC" else True
+
+            catalogued_metric_alternative_match = False
+            if evidence_type == "SOURCE_METRIC" and is_lifecycle_required_requirement(requirement) and required_type != "SOURCE_METRIC":
+                catalogued_metric_alternative_match, _alternative_reason = self._catalogued_source_metric_alternative_matches(
+                    obj, requirement, claim_type=claim_type, claim_scope=claim_scope,
+                    source_native_mapping=source_native_mapping,
+                    source_native_mapping_rules=active_mapping_rules,
+                    temporal_scope=temporal_scope,
+                )
+
+            # A metric directly satisfying a SOURCE_METRIC requirement must have
+            # mapping role REQUIRED. A cross-class alternative follows a different,
+            # exact catalog permission and does not promote the metric globally.
+            if evidence_type == "SOURCE_METRIC" and is_lifecycle_required_requirement(requirement):
+                if required_type == "SOURCE_METRIC":
+                    if (
+                        source_native_mapping.get("mapping_status") != "APPROVED"
+                        or self._normalize_token(source_native_mapping.get("evidence_role")) != "REQUIRED"
+                        or claim_type.value not in mapped_claim_types_for_source
+                        or not source_adapter_family
+                        or source_adapter_family not in source_adapter_families
+                        or not metric_match
+                    ):
+                        continue
+                elif not catalogued_metric_alternative_match:
+                    # The helper also validates an exact target-semantic MappingRule
+                    # with REQUIRED role; it does not treat a source-metric class as
+                    # an alternative unless the catalog authorizes that exact pair.
+                    continue
+
+            if is_institutional_source and mapped_type_match:
+                declared_family = self._normalize_token(source_native_mapping.get("source_adapter_family") or source_adapter_family)
+                declared_claims = {
+                    self._normalize_token(value)
+                    for value in source_native_mapping.get("claim_types", ())
+                }
+                mapping_role = self._normalize_token(source_native_mapping.get("evidence_role"))
+                requirement_level = self._normalize_token(self._level(requirement))
+                role_match = mapping_role != "DISPLAY_ONLY" and (
+                    (not is_lifecycle_required_requirement(requirement)) or mapping_role in {"REQUIRED", "REQUIREMENT_ALTERNATIVE"}
+                )
+                mapped_type_match = (
+                    source_native_mapping.get("mapping_status") == "APPROVED"
+                    and claim_type.value in declared_claims
+                    and bool(source_adapter_family)
+                    and source_adapter_family == declared_family
+                    and (
+                        source_adapter_family in source_adapter_families
+                        if source_adapter_families
+                        else (
+                            source_adapter_family == "INSTITUTIONAL_SOURCE_ADAPTER"
+                            and self._has_required_institutional_source_connection_scope(claim_scope)
+                        )
+                    )
+                    and (evidence_type != "SOURCE_METRIC" or metric_match)
+                    and role_match
+                )
+            elif catalogued_metric_alternative_match:
+                # Only the exact catalogued requirement may interpret a SUPPORTING
+                # source metric as an alternative to a different required class.
+                mapped_type_match = True
+            else:
+                mapped_type_match = False
+            # A source-native mapping may extend semantic compatibility only
+            # when the exact approved map and governed requirement agree; cross-class
+            # metric alternatives have additionally passed the catalog qualification above.
+            if not type_match and mapped_type_match:
+                type_match = True
 
             if evidence_type == "CUSTOM" and required_type in {"PROVIDER_REPORT"}:
                 if not self._custom_surface_supports_claim(
@@ -918,7 +2053,7 @@ class ClaimEvidenceEligibilityResolver:
                 ):
                     type_match = False
 
-            if type_match and origin_match and source_match:
+            if type_match and origin_match and source_match and adapter_match and metric_match:
                 matched.append(requirement)
 
         return tuple(matched)
@@ -931,6 +2066,8 @@ class ClaimEvidenceEligibilityResolver:
         scope: ClaimScope,
         matches: Sequence[EvidenceRequirement],
         claim_type: ClaimType,
+        source_native_mapping_rules: Sequence[MappingRule] | None = None,
+        temporal_scope: Mapping[str, Any] | None = None,
     ) -> EvidenceEligibilityRecord:
         evidence_id = self._evidence_id(obj, collection_key)
         evidence_type = self._evidence_type(obj)
@@ -943,10 +2080,11 @@ class ClaimEvidenceEligibilityResolver:
         if not matches:
             reasons.append("CLAIM_TYPE_EVIDENCE_MAPPING_MISMATCH")
         else:
+            normalized_object_kind = self._normalize_token(evidence_type)
             needs_source = any(
                 bool(getattr(req, "source_engines", ()))
                 for req in matches
-            )
+            ) and normalized_object_kind not in {"INSTITUTIONAL_SOURCE_RECORD", "SOURCE_METRIC"}
             if needs_source and not source_engine:
                 reasons.append("SOURCE_ENGINE_UNRESOLVED")
 
@@ -962,7 +2100,7 @@ class ClaimEvidenceEligibilityResolver:
                 == canonical_evidence_type("verification_result")
                 for req in matches
             )
-            and any(self._level(req) == "REQUIRED" for req in matches)
+            and any(is_lifecycle_required_requirement(req) for req in matches)
         )
         is_registry_snapshot = (
             self._normalize_token(self._evidence_type(obj))
@@ -1026,7 +2164,9 @@ class ClaimEvidenceEligibilityResolver:
             and not is_cross_pillar_claim_projection
             and not is_claim_integrity_scan
         ):
-            scope_reason = self._scope_exclusion_reason(obj, scope)
+            scope_reason = self._scope_exclusion_reason(
+                obj, scope, temporal_scope=temporal_scope
+            )
             if scope_reason:
                 reasons.append(scope_reason)
 
@@ -1073,6 +2213,28 @@ class ClaimEvidenceEligibilityResolver:
         levels = tuple(sorted({self._level(req) for req in matches}))
         roles = tuple(sorted({self._role(req) for req in matches}))
 
+        source_native_descriptor = None
+        normalized_evidence_type = self._normalize_token(evidence_type)
+        active_mapping_rules = (
+            self._source_native_mapping_rules
+            if source_native_mapping_rules is None
+            else tuple(source_native_mapping_rules)
+        )
+        if normalized_evidence_type == "SOURCE_METRIC":
+            source_native_descriptor = describe_source_metric(obj, mapping_rules=active_mapping_rules)
+            source_native_descriptor["claim_requirement_match_basis"] = (
+                "EXPLICIT_EXISTING_CLAIM_REQUIREMENT" if matches else "NO_EXACT_CLAIM_REQUIREMENT_MATCH"
+            )
+            source_native_descriptor["claim_requirement_match_keys"] = tuple(sorted(set(matched_keys)))
+        elif normalized_evidence_type == "INSTITUTIONAL_SOURCE_RECORD":
+            source_native_descriptor = describe_source_native_record(obj, mapping_rules=active_mapping_rules)
+            source_native_descriptor["claim_requirement_match_basis"] = (
+                "EXPLICIT_EXISTING_CLAIM_REQUIREMENT" if matches else "NO_EXACT_CLAIM_REQUIREMENT_MATCH"
+            )
+            source_native_descriptor["claim_requirement_match_keys"] = tuple(sorted(set(matched_keys)))
+        # Descriptor mapping and UCS requirement matching are distinct. An
+        # exact existing requirement match does not itself approve a source map.
+
         return EvidenceEligibilityRecord(
             evidence_id=evidence_id,
             eligible=eligible,
@@ -1086,17 +2248,22 @@ class ClaimEvidenceEligibilityResolver:
             metadata={
                 "collection": collection_key,
                 "source_engine_resolved": bool(source_engine),
-                "semantic_types": tuple(
-                    semantic_types_for_evidence_type(
-                        evidence_type,
-                        custom_surface=custom_surface,
-                    )
-                ),
-                "primary_semantic_type": primary_semantic_evidence_type(
-                    evidence_type,
-                    custom_surface=custom_surface,
-                ),
+                "semantic_types": self._semantic_types(obj),
+                "primary_semantic_type": (self._semantic_types(obj) or ("",))[0],
                 "custom_surface": custom_surface,
+                "source_adapter_family": self._normalize_token(self._first_value(obj, "source_adapter_family", "dispatch_family")) or None,
+                "institutional_source_record_type": self._first_value(obj, "institutional_source_record_type", "source_record_type", "record_type"),
+                "source_metric_key": self._first_value(
+                    obj, "source_metric_key", "metric_key", "source_metric_id", "metric_id", "native_key"
+                ),
+                "source_native_contract_version": CONTRACT_VERSION if source_native_descriptor is not None else None,
+                "source_native_descriptor": source_native_descriptor,
+                "source_native_metric_descriptor": source_native_descriptor if normalized_evidence_type == "SOURCE_METRIC" else None,
+                # Scope is independent from UCS requirement matching. A metric may be
+                # in the account/source/time boundary even when no canonical requirement
+                # matches it; that must not be misreported as an out-of-scope observation.
+                "source_metric_scope_eligible": (scope_reason is None) if normalized_evidence_type == "SOURCE_METRIC" else None,
+                "source_metric_scope_exclusion_reason": scope_reason if normalized_evidence_type == "SOURCE_METRIC" else None,
                 "claim_type": claim_type.value,
                 "scope_evaluation": (
                     "CANONICAL_CROSS_PILLAR_CLAIM_STATE"
@@ -1134,6 +2301,12 @@ class ClaimEvidenceEligibilityResolver:
         return semantic_types_for_evidence_type(
             evidence_type,
             custom_surface=surface,
+            institutional_source_record_type=cls._first_value(
+                obj, "institutional_source_record_type", "source_record_type", "record_type", "native_type", "native_key"
+            ),
+            source_metric_key=cls._first_value(
+                obj, "source_metric_key", "metric_key", "source_metric_id", "metric_id", "native_key"
+            ),
         )
 
     @classmethod
@@ -1428,43 +2601,443 @@ class ClaimEvidenceEligibilityResolver:
         return "UNKNOWN"
 
 
-    def _scope_exclusion_reason(self, obj: Any, scope: ClaimScope) -> str | None:
-        # External/IEAN evidence can be submitted after the governed claim
-        # period while explicitly describing the historical evidence period it
-        # covers. A submission timestamp is therefore not the evidence-period
-        # timestamp when a governed coverage interval is present.
-        evidence_period_start, evidence_period_end, has_explicit_period = (
-            self._evidence_coverage_interval(obj)
+    @classmethod
+    def _is_institutional_source_object(cls, obj: Any) -> bool:
+        evidence_type = cls._normalize_token(cls._evidence_type(obj))
+        registry_evidence_type = cls._normalize_token(
+            cls._first_value(obj, "registry_evidence_type")
         )
+        adapter_family = cls._normalize_token(
+            cls._first_value(obj, "source_adapter_family", "dispatch_family")
+        )
+        acquisition_type = cls._normalize_token(
+            cls._first_value(obj, "acquisition_type")
+        )
+        if adapter_family == "INSTITUTIONAL_SOURCE_ADAPTER":
+            return True
+        if acquisition_type == "INSTITUTIONAL_SOURCE":
+            return True
+        if evidence_type == "INSTITUTIONAL_SOURCE_RECORD" or registry_evidence_type == "INSTITUTIONAL_SOURCE_RECORD":
+            return True
+        if evidence_type == "SOURCE_METRIC" or registry_evidence_type == "SOURCE_METRIC":
+            return bool(
+                cls._first_value(
+                    obj,
+                    "institutional_source_connection_id",
+                    "institutional_profile_id",
+                    "source_node_id",
+                    "institutional_source_environment",
+                )
+            )
+        return False
 
-        if has_explicit_period:
-            if scope.period_start is not None and evidence_period_end is not None:
-                comparison = self._compare_time(evidence_period_end, scope.period_start)
-                if comparison is None:
-                    return "EVIDENCE_PERIOD_UNRESOLVED"
-                if comparison < 0:
-                    return "OUTSIDE_TEMPORAL_SCOPE"
-
-            if scope.period_end is not None and evidence_period_start is not None:
-                comparison = self._compare_time(evidence_period_start, scope.period_end)
-                if comparison is None:
-                    return "EVIDENCE_PERIOD_UNRESOLVED"
-                if comparison > 0:
-                    return "OUTSIDE_TEMPORAL_SCOPE"
+    @classmethod
+    def _temporal_scope_summary(
+        cls,
+        *,
+        scope: ClaimScope,
+        temporal_scope: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Return a bounded, explicit temporal interpretation for diagnostics."""
+        mode = cls._normalize_token((temporal_scope or {}).get("mode")) or "LEGACY_INTERVAL"
+        as_of = (temporal_scope or {}).get("as_of_date") or scope.period_end or scope.period_start
+        summary: dict[str, Any] = {
+            "mode": mode,
+            "semantics_version": TEMPORAL_SCOPE_SEMANTICS_VERSION,
+            "as_of_date": str(as_of) if as_of is not None else None,
+            "period_start": scope.period_start,
+            "period_end": scope.period_end,
+        }
+        if mode == "LOOKBACK":
+            bounds = cls._lookback_bounds(scope=scope, temporal_scope=temporal_scope)
+            if bounds is None:
+                summary["resolution"] = "UNRESOLVED"
+            else:
+                summary["effective_period_start"], summary["effective_period_end"] = bounds
+                summary["resolution"] = "RESOLVED"
+        elif mode == "AS_OF":
+            parsed_as_of = cls._parse_temporal_value(as_of)
+            summary["effective_period_start"] = None
+            summary["effective_period_end"] = parsed_as_of.date().isoformat() if parsed_as_of else None
+            summary["semantic_basis"] = "VALID_AT_OR_AVAILABLE_ON_AS_OF_DATE"
+            summary["resolution"] = "RESOLVED" if parsed_as_of is not None else "UNRESOLVED"
+        elif mode in {"PERIOD", "ONGOING", "LEGACY_INTERVAL"}:
+            summary["resolution"] = "RESOLVED"
         else:
-            timestamp = self._timestamp(obj)
-            if scope.period_start is not None:
-                comparison = self._compare_time(timestamp, scope.period_start)
-                if comparison is None:
-                    return "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE"
-                if comparison < 0:
+            summary["resolution"] = "UNSUPPORTED_MODE"
+        return summary
+
+    @classmethod
+    def _lookback_bounds(
+        cls,
+        *,
+        scope: ClaimScope,
+        temporal_scope: Mapping[str, Any] | None,
+    ) -> tuple[str, str] | None:
+        """Resolve LOOKBACK to a concrete inclusive interval using its authored amount/unit."""
+        payload = temporal_scope or {}
+        as_of_value = payload.get("as_of_date") or scope.period_end
+        as_of = cls._parse_temporal_value(as_of_value)
+        amount_raw = payload.get("lookback_value")
+        unit = cls._normalize_token(payload.get("lookback_unit"))
+        try:
+            amount_float = float(amount_raw)
+            amount = int(amount_float)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if as_of is None or amount <= 0 or amount_float != amount:
+            return None
+        day = as_of.date()
+        if unit in {"DAY", "DAYS"}:
+            start = day - timedelta(days=amount)
+        elif unit in {"WEEK", "WEEKS"}:
+            start = day - timedelta(days=7 * amount)
+        elif unit in {"MONTH", "MONTHS"}:
+            total_month = day.year * 12 + (day.month - 1) - amount
+            year, month_zero = divmod(total_month, 12)
+            month = month_zero + 1
+            start = date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+        elif unit in {"YEAR", "YEARS"}:
+            year = day.year - amount
+            start = date(year, day.month, min(day.day, calendar.monthrange(year, day.month)[1]))
+        else:
+            return None
+        return start.isoformat(), day.isoformat()
+
+    @classmethod
+    def _as_of_metric_period_covered(
+        cls,
+        descriptor: Mapping[str, Any],
+        temporal_scope: Mapping[str, Any] | None,
+    ) -> tuple[bool, str]:
+        """Validate that a source metric represents a completed period by AS_OF.
+
+        A point-in-time assessment is not a one-day reporting window. Its metric
+        period must be explicit and must have ended on or before the as-of date;
+        freshness and source-authority rules remain independently enforced.
+        """
+        payload = temporal_scope or {}
+        as_of_value = payload.get("as_of_date")
+        if as_of_value is None or cls._parse_temporal_value(as_of_value) is None:
+            return False, "AS_OF_DATE_UNRESOLVED"
+        start_value = descriptor.get("period_start")
+        end_value = descriptor.get("period_end")
+        if start_value is None and end_value is None:
+            return False, "SOURCE_METRIC_PERIOD_NOT_ESTABLISHED_FOR_AS_OF"
+        start = cls._parse_temporal_value(start_value)
+        end = cls._parse_temporal_value(end_value)
+        if start is None or end is None:
+            return False, "SOURCE_METRIC_PERIOD_UNRESOLVED"
+        order = cls._compare_time(start, end)
+        if order is None or order > 0:
+            return False, "SOURCE_METRIC_PERIOD_UNRESOLVED"
+        end_comparison = cls._as_of_date_compare(end, as_of_value)
+        if end_comparison is None:
+            return False, "SOURCE_METRIC_PERIOD_UNRESOLVED"
+        if end_comparison > 0:
+            return False, "SOURCE_METRIC_PERIOD_AFTER_AS_OF_DATE"
+        return True, "SOURCE_METRIC_PERIOD_ENDS_ON_OR_BEFORE_AS_OF_DATE"
+
+    @classmethod
+    def _effective_metric_scope(
+        cls,
+        scope: ClaimScope | None,
+        *,
+        temporal_scope: Mapping[str, Any] | None,
+    ) -> ClaimScope | None:
+        """Give source-metric period checks the authored AS_OF/LOOKBACK boundaries."""
+        if scope is None or not isinstance(temporal_scope, Mapping):
+            return scope
+        mode = cls._normalize_token(temporal_scope.get("mode"))
+        if mode == "AS_OF":
+            as_of = temporal_scope.get("as_of_date") or scope.period_end or scope.period_start
+            return replace(scope, period_start=None, period_end=str(as_of) if as_of is not None else None)
+        if mode == "LOOKBACK":
+            bounds = cls._lookback_bounds(scope=scope, temporal_scope=temporal_scope)
+            if bounds is None:
+                return replace(scope, period_start="__UNRESOLVED_LOOKBACK__")
+            return replace(scope, period_start=bounds[0], period_end=bounds[1])
+        return scope
+
+    @classmethod
+    def _as_of_date_compare(cls, actual: datetime | None, as_of_value: Any) -> int | None:
+        """Compare a source timestamp to the inclusive AS_OF calendar date."""
+        if actual is None:
+            return None
+        as_of = cls._parse_temporal_value(as_of_value)
+        if as_of is None:
+            return None
+        date_only = (
+            isinstance(as_of_value, date) and not isinstance(as_of_value, datetime)
+        ) or (isinstance(as_of_value, str) and len(as_of_value.strip()) == 10)
+        if date_only:
+            return (actual.date() > as_of.date()) - (actual.date() < as_of.date())
+        return cls._compare_time(actual, as_of)
+
+    @classmethod
+    def _compare_as_of_to_boundary(cls, as_of_value: Any, boundary: datetime | None) -> int | None:
+        """Compare the assessment date to a validity/reporting boundary."""
+        as_of = cls._parse_temporal_value(as_of_value)
+        if as_of is None or boundary is None:
+            return None
+        date_only = (
+            isinstance(as_of_value, date) and not isinstance(as_of_value, datetime)
+        ) or (isinstance(as_of_value, str) and len(as_of_value.strip()) == 10)
+        if date_only:
+            return (as_of.date() > boundary.date()) - (as_of.date() < boundary.date())
+        return cls._compare_time(as_of, boundary)
+
+    def _scope_exclusion_reason(
+        self,
+        obj: Any,
+        scope: ClaimScope,
+        *,
+        temporal_scope: Mapping[str, Any] | None = None,
+    ) -> str | None:
+        # Temporal scope semantics are claim-authoring semantics, not ordinary
+        # interval aliases. AS_OF asks what was in force / available on one date;
+        # historical reporting periods ending before that date remain admissible.
+        temporal_mode = self._normalize_token((temporal_scope or {}).get("mode")) or "LEGACY_INTERVAL"
+        allowed_modes = {"AS_OF", "PERIOD", "LOOKBACK", "ONGOING", "LEGACY_INTERVAL"}
+        if temporal_mode not in allowed_modes:
+            return "UNSUPPORTED_TEMPORAL_SCOPE_MODE"
+
+        as_of_value = (temporal_scope or {}).get("as_of_date") or scope.period_end or scope.period_start
+        if temporal_mode == "AS_OF":
+            evidence_period_start, evidence_period_end, has_explicit_period = (
+                self._evidence_reporting_period_interval(obj)
+            )
+        else:
+            evidence_period_start, evidence_period_end, has_explicit_period = (
+                self._evidence_coverage_interval(obj)
+            )
+
+        if temporal_mode == "AS_OF":
+            if as_of_value is None or self._parse_temporal_value(as_of_value) is None:
+                return "AS_OF_DATE_UNRESOLVED"
+
+            # First evaluate explicit valid-time bounds. These must contain the
+            # assessment date; partial or malformed validity declarations fail closed.
+            validity_start, validity_end, has_validity = self._evidence_validity_interval(obj)
+            if has_validity:
+                if validity_start is None or validity_end is None:
+                    return "VALIDITY_INTERVAL_UNRESOLVED"
+                start_cmp = self._compare_as_of_to_boundary(as_of_value, validity_start)
+                end_cmp = self._compare_as_of_to_boundary(as_of_value, validity_end)
+                if start_cmp is None or end_cmp is None:
+                    return "VALIDITY_INTERVAL_UNRESOLVED"
+                if start_cmp < 0:
+                    return "NOT_YET_EFFECTIVE_AS_OF_DATE"
+                if end_cmp > 0:
+                    return "EXPIRED_BEFORE_AS_OF_DATE"
+
+            # A reporting/coverage period is not a validity interval. It may
+            # end before the as-of date, but it must not describe a future period.
+            # This allows historical statements, reviews and metric periods to
+            # support a current institutional readiness assessment.
+            if has_explicit_period:
+                if evidence_period_start is None or evidence_period_end is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                order_cmp = self._compare_time(evidence_period_start, evidence_period_end)
+                if order_cmp is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                if order_cmp > 0:
+                    return "EVIDENCE_PERIOD_INVALID_ORDER"
+                start_cmp = self._compare_as_of_to_boundary(as_of_value, evidence_period_start)
+                end_cmp = self._compare_as_of_to_boundary(as_of_value, evidence_period_end)
+                if start_cmp is None or end_cmp is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                if start_cmp < 0:
+                    return "EVIDENCE_PERIOD_AFTER_AS_OF_DATE"
+                if end_cmp < 0:
+                    return "EVIDENCE_PERIOD_EXTENDS_BEYOND_AS_OF_DATE"
+            source_timestamp = self._timestamp(obj)
+            if not has_explicit_period and not has_validity and source_timestamp is None:
+                return "TIMESTAMP_REQUIRED_FOR_AS_OF_SCOPE"
+            if source_timestamp is not None:
+                source_comparison = self._as_of_date_compare(source_timestamp, as_of_value)
+                if source_comparison is None:
+                    return "TIMESTAMP_REQUIRED_FOR_AS_OF_SCOPE"
+                if source_comparison > 0:
+                    return "AFTER_AS_OF_DATE"
+
+            registry_available_at = self._registry_availability_timestamp(obj)
+            if registry_available_at is not None:
+                availability_comparison = self._as_of_date_compare(registry_available_at, as_of_value)
+                if availability_comparison is None:
+                    return "REGISTRY_AVAILABILITY_TIME_UNRESOLVED"
+                if availability_comparison > 0:
+                    return "REGISTERED_AFTER_AS_OF_DATE"
+
+        elif temporal_mode == "LOOKBACK":
+            lookback_bounds = self._lookback_bounds(scope=scope, temporal_scope=temporal_scope)
+            if lookback_bounds is None:
+                return "LOOKBACK_WINDOW_UNRESOLVED"
+            effective_period_start, effective_period_end = lookback_bounds
+
+            # Source metrics are period-bearing measurements: their entire
+            # measurement period must fit inside the authored lookback window.
+            metric_period_start_raw = self._temporal_first_value(obj, "source_metric_period_start", "sourceMetricPeriodStart")
+            metric_period_end_raw = self._temporal_first_value(obj, "source_metric_period_end", "sourceMetricPeriodEnd")
+            if metric_period_start_raw is not None or metric_period_end_raw is not None:
+                metric_period_start = self._parse_temporal_value(metric_period_start_raw)
+                metric_period_end = self._parse_temporal_value(metric_period_end_raw)
+                if metric_period_start is None or metric_period_end is None:
+                    return "SOURCE_METRIC_PERIOD_UNRESOLVED"
+                start_cmp = self._compare_time(metric_period_start, effective_period_start)
+                end_cmp = self._compare_time(metric_period_end, effective_period_end)
+                if start_cmp is None or end_cmp is None:
+                    return "SOURCE_METRIC_PERIOD_UNRESOLVED"
+                if start_cmp < 0:
+                    return "SOURCE_METRIC_PERIOD_START_OUTSIDE_SCOPE"
+                if end_cmp > 0:
+                    return "SOURCE_METRIC_PERIOD_END_OUTSIDE_SCOPE"
+
+            if has_explicit_period:
+                if evidence_period_start is None or evidence_period_end is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                order_cmp = self._compare_time(evidence_period_start, evidence_period_end)
+                if order_cmp is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                if order_cmp > 0:
+                    return "EVIDENCE_PERIOD_INVALID_ORDER"
+                overlap_before = self._compare_time(evidence_period_end, effective_period_start)
+                overlap_after = self._compare_time(evidence_period_start, effective_period_end)
+                if overlap_before is None or overlap_after is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                if overlap_before < 0 or overlap_after > 0:
                     return "OUTSIDE_TEMPORAL_SCOPE"
-            if scope.period_end is not None:
-                comparison = self._compare_time(timestamp, scope.period_end)
-                if comparison is None:
+            else:
+                timestamp = self._timestamp(obj)
+                start_cmp = self._compare_time(timestamp, effective_period_start)
+                end_cmp = self._compare_time(timestamp, effective_period_end)
+                if start_cmp is None or end_cmp is None:
                     return "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE"
-                if comparison > 0:
+                if start_cmp < 0 or end_cmp > 0:
                     return "OUTSIDE_TEMPORAL_SCOPE"
+
+        else:
+            # PERIOD retains the established strict overlap semantics.
+            # LEGACY_INTERVAL is intentionally unchanged for claims that predate
+            # the temporal-scope authoring contract. ONGOING normally has no
+            # date bounds, but preserves any explicit server-owned boundaries.
+            effective_period_start, effective_period_end = scope.period_start, scope.period_end
+
+            metric_period_start_raw = self._temporal_first_value(obj, "source_metric_period_start", "sourceMetricPeriodStart")
+            metric_period_end_raw = self._temporal_first_value(obj, "source_metric_period_end", "sourceMetricPeriodEnd")
+            if metric_period_start_raw is not None or metric_period_end_raw is not None:
+                metric_period_start = self._parse_temporal_value(metric_period_start_raw)
+                metric_period_end = self._parse_temporal_value(metric_period_end_raw)
+                if metric_period_start is None or metric_period_end is None:
+                    return "SOURCE_METRIC_PERIOD_UNRESOLVED"
+                if effective_period_start is not None:
+                    comparison = self._compare_time(metric_period_start, effective_period_start)
+                    if comparison is None:
+                        return "SOURCE_METRIC_PERIOD_UNRESOLVED"
+                    if comparison < 0:
+                        return "SOURCE_METRIC_PERIOD_START_OUTSIDE_SCOPE"
+                if effective_period_end is not None:
+                    comparison = self._compare_time(metric_period_end, effective_period_end)
+                    if comparison is None:
+                        return "SOURCE_METRIC_PERIOD_UNRESOLVED"
+                    if comparison > 0:
+                        return "SOURCE_METRIC_PERIOD_END_OUTSIDE_SCOPE"
+
+            if has_explicit_period:
+                if evidence_period_start is None or evidence_period_end is None:
+                    return "EVIDENCE_PERIOD_UNRESOLVED"
+                if effective_period_start is not None:
+                    comparison = self._compare_time(evidence_period_end, effective_period_start)
+                    if comparison is None:
+                        return "EVIDENCE_PERIOD_UNRESOLVED"
+                    if comparison < 0:
+                        return "OUTSIDE_TEMPORAL_SCOPE"
+                if effective_period_end is not None:
+                    comparison = self._compare_time(evidence_period_start, effective_period_end)
+                    if comparison is None:
+                        return "EVIDENCE_PERIOD_UNRESOLVED"
+                    if comparison > 0:
+                        return "OUTSIDE_TEMPORAL_SCOPE"
+            else:
+                timestamp = self._timestamp(obj)
+                if effective_period_start is not None:
+                    comparison = self._compare_time(timestamp, effective_period_start)
+                    if comparison is None:
+                        return "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE"
+                    if comparison < 0:
+                        return "OUTSIDE_TEMPORAL_SCOPE"
+                if effective_period_end is not None:
+                    comparison = self._compare_time(timestamp, effective_period_end)
+                    if comparison is None:
+                        return "TIMESTAMP_REQUIRED_FOR_CLAIM_SCOPE"
+                    if comparison > 0:
+                        return "OUTSIDE_TEMPORAL_SCOPE"
+
+        is_institutional_source = self._is_institutional_source_object(obj)
+        institutional_connection_boundaries = tuple(
+            boundary
+            for boundary in scope.boundaries
+            if getattr(boundary.boundary_type, "value", boundary.boundary_type)
+            == "INSTITUTIONAL_SOURCE_CONNECTION"
+        )
+        if institutional_connection_boundaries and is_institutional_source:
+            boundary = institutional_connection_boundaries[0]
+            source_connection_id = self._first_value(
+                obj,
+                "institutional_source_connection_id",
+                "source_connection_id",
+                "system_connection_id",
+            )
+            if source_connection_id is None or not str(source_connection_id).strip():
+                return "INSTITUTIONAL_SOURCE_CONNECTION_UNRESOLVED"
+
+            normalized_source_connection_id = self._normalize_scope_token(source_connection_id)
+            allowed_source_connections = {
+                self._normalize_scope_token(value)
+                for value in (boundary.values or ())
+            }
+            mode = self._normalize_token(
+                getattr(boundary.mode, "value", boundary.mode)
+            )
+            if (
+                mode == "INCLUDE"
+                and normalized_source_connection_id not in allowed_source_connections
+            ):
+                return "OUTSIDE_INSTITUTIONAL_SOURCE_CONNECTION_SCOPE"
+            if (
+                mode == "EXCLUDE"
+                and normalized_source_connection_id in allowed_source_connections
+            ):
+                return "EXCLUDED_INSTITUTIONAL_SOURCE_CONNECTION_SCOPE"
+
+        # SOURCE_ENVIRONMENT is a hard claim-scope boundary for institutional
+        # source records/metrics. It must not be inferred from an unrelated
+        # broker account's account_environment field.
+        environment_boundaries = tuple(
+            boundary
+            for boundary in scope.boundaries
+            if getattr(boundary.boundary_type, "value", boundary.boundary_type)
+            == "SOURCE_ENVIRONMENT"
+        )
+        if environment_boundaries and self._is_institutional_source_object(obj):
+            boundary = environment_boundaries[0]  # duplicates are rejected by validate_claim_scope
+            raw_environment = self._first_value(
+                obj, "institutional_source_environment", "source_environment"
+            )
+            canonical_environment, _ = normalize_source_environment(raw_environment)
+            boundary_values = {
+                normalize_source_environment(value)[0]
+                for value in (boundary.values or ())
+            }
+            mode = self._normalize_token(
+                getattr(boundary.mode, "value", boundary.mode)
+            )
+            if canonical_environment == "UNKNOWN" and "UNKNOWN" not in boundary_values:
+                return "SOURCE_ENVIRONMENT_UNRESOLVED"
+            if mode == "INCLUDE" and canonical_environment not in boundary_values:
+                return "OUTSIDE_SOURCE_ENVIRONMENT_SCOPE"
+            if mode == "EXCLUDE" and canonical_environment in boundary_values:
+                return "EXCLUDED_SOURCE_ENVIRONMENT"
 
         scoped_values = (
             ("member_ids", ("member_id",), "OUTSIDE_MEMBER_SCOPE"),
@@ -1487,6 +3060,28 @@ class ClaimEvidenceEligibilityResolver:
         for scope_name, names, outside_reason in scoped_values:
             allowed = tuple(getattr(scope, scope_name, ()) or ())
             if not allowed:
+                continue
+            # Account scope applies to provider-account evidence. When the
+            # claim explicitly scopes IEC parent connections as a separate
+            # source family, those institutional records are governed by the
+            # connection boundary above rather than being rejected for not
+            # carrying a broker/provider account identifier. Non-IEC records
+            # continue to obey account_ids exactly as before.
+            include_connection_scope = bool(
+                institutional_connection_boundaries
+                and self._normalize_token(
+                    getattr(
+                        institutional_connection_boundaries[0].mode,
+                        "value",
+                        institutional_connection_boundaries[0].mode,
+                    )
+                ) == "INCLUDE"
+            )
+            if (
+                scope_name == "account_ids"
+                and include_connection_scope
+                and is_institutional_source
+            ):
                 continue
             value = self._first_value(obj, *names)
             if value is None:
@@ -1534,14 +3129,51 @@ class ClaimEvidenceEligibilityResolver:
 
     @classmethod
     def _first_value(cls, obj: Any, *names: str) -> Any:
-        # Direct object/mapping fields first.
+        # Direct object fields first.
         for name in names:
             value = cls._field(obj, name)
             if value is not None:
                 return value
 
-        # Canonical nested containers used by Registry evidence objects.
-        containers = ["identity", "provenance", "metadata", "provider", "canonical_payload", "provenance_payload", "raw_payload"]
+        # Inspect direct Registry metadata and the server-normalized canonical
+        # acquisition wrapper before considering generic/source payloads. This
+        # makes connection identity, source environment, and canonical event
+        # timing readable without rewriting historical Registry records.
+        for container_name in ("identity", "provenance", "metadata"):
+            container = cls._field(obj, container_name)
+            if not isinstance(container, Mapping):
+                continue
+            for name in names:
+                value = container.get(name)
+                if value is not None:
+                    return value
+
+        metadata = cls._field(obj, "metadata")
+        canonical_payload = metadata.get("__ttl_canonical_payload") if isinstance(metadata, Mapping) else None
+        canonical_metadata = canonical_payload.get("metadata") if isinstance(canonical_payload, Mapping) else None
+        if isinstance(canonical_metadata, Mapping):
+            for name in names:
+                value = canonical_metadata.get(name)
+                if value is not None:
+                    return value
+            # These are the named structured subcontracts within canonical
+            # acquisition metadata. We do not traverse a source-native descriptor
+            # or infer any mapping approval from raw_payload.
+            for nested_name in ("source_metric", "institutional_source_fields", "institutional_source_scope"):
+                nested = canonical_metadata.get(nested_name)
+                if isinstance(nested, Mapping):
+                    for name in names:
+                        value = nested.get(name)
+                        if value is not None:
+                            return value
+
+        # Remaining explicit one-level containers support legacy provider/detail
+        # values. Source-native mapping approval is independently gated by the
+        # exact server-owned contract in source_native_contract_v2.
+        containers = [
+            "provider", "canonical_payload", "provenance_payload", "raw_payload", "custom_fields",
+            "institutional_source_fields", "institutional_source_scope", "source_metric",
+        ]
         for container_name in containers:
             container = cls._field(obj, container_name)
             if container is None:
@@ -1550,6 +3182,41 @@ class ClaimEvidenceEligibilityResolver:
                 value = cls._field(container, name)
                 if value is not None:
                     return value
+
+        # A server-produced source-native descriptor can be exposed directly or
+        # nested inside metadata/provenance. Resolve only these named shapes so
+        # eligibility and semantic mapping use the same identity. Never inspect
+        # a nested descriptor inside raw_payload: source content cannot grant
+        # itself a server-owned mapping.
+        descriptor_names = (
+            "source_native_metric_descriptor",
+            "source_native_descriptor",
+            "source_metric_descriptor",
+            "native_metric_descriptor",
+        )
+        for descriptor_name in descriptor_names:
+            descriptor = cls._field(obj, descriptor_name)
+            if isinstance(descriptor, Mapping):
+                for name in names:
+                    value = descriptor.get(name)
+                    if value is not None:
+                        return value
+        trusted_containers = (
+            "identity", "provenance", "metadata", "provider",
+            "canonical_payload", "provenance_payload", "custom_fields",
+        )
+        for container_name in trusted_containers:
+            container = cls._field(obj, container_name)
+            if not isinstance(container, Mapping):
+                continue
+            for descriptor_name in descriptor_names:
+                descriptor = container.get(descriptor_name)
+                if not isinstance(descriptor, Mapping):
+                    continue
+                for name in names:
+                    value = descriptor.get(name)
+                    if value is not None:
+                        return value
         return None
 
     @staticmethod
@@ -1557,6 +3224,69 @@ class ClaimEvidenceEligibilityResolver:
         if isinstance(obj, Mapping):
             return obj.get(name, default)
         return getattr(obj, name, default)
+
+    @classmethod
+    def _is_due_diligence_registry_projection(cls, obj: Any, *, claim_type: ClaimType) -> bool:
+        """Identify the bounded DD-only generic Registry alias, not native records."""
+        if claim_type is not ClaimType.DUE_DILIGENCE:
+            return False
+        if cls._normalize_token(cls._evidence_type(obj)) != "EVIDENCE_RECORD":
+            return False
+        registry_type = cls._first_value(obj, "registry_evidence_type")
+        registry_candidates = cls._registry_identity_candidates_for_alias(obj)
+        workspace_id = cls._first_value(obj, "workspace_id")
+        # The materializer sets this private marker on the bounded projection.
+        # It is direct-only: a source payload or nested metadata value cannot
+        # self-declare as a server-generated Due Diligence projection.
+        if cls._field(obj, "_ttl_dd_registry_projection") is True:
+            return bool(registry_type and registry_candidates and workspace_id is not None)
+        # Compatibility for pre-marker/caller-supplied contexts.
+        if cls._normalize_token(cls._origin(obj)) != "REGISTRY_DERIVED":
+            return False
+        if cls._source_engine(obj) != "EVIDENCE_REGISTRY_V2":
+            return False
+        return bool(registry_type and registry_candidates and workspace_id is not None)
+
+    @classmethod
+    def _registry_identity_candidates_for_alias(cls, obj: Any) -> tuple[tuple[str, str], ...]:
+        """Return explicit Registry-ID candidates in canonical-first order.
+
+        `canonical_evidence_id` is the durable Registry primary identity. Some
+        normalized native rows also expose a `registry_evidence_id` alias; retain
+        both candidates so a stale/legacy alias cannot mask the canonical ID.
+        Generic local IDs are considered only when neither Registry identity is
+        available. Prefix removal is limited to the known semantic wrapper prefix.
+        """
+        candidates: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for field_name in ("canonical_evidence_id", "registry_evidence_id"):
+            value = cls._first_value(obj, field_name)
+            if value is None:
+                continue
+            identity = str(value).strip()
+            if identity.lower().startswith("evidence-record:"):
+                identity = identity[len("evidence-record:"):].strip()
+            if identity and identity not in seen:
+                candidates.append((field_name, identity))
+                seen.add(identity)
+        if not candidates:
+            for field_name in ("evidence_id", "id", "object_id"):
+                value = cls._first_value(obj, field_name)
+                if value is None:
+                    continue
+                identity = str(value).strip()
+                if identity.lower().startswith("evidence-record:"):
+                    identity = identity[len("evidence-record:"):].strip()
+                if identity and identity not in seen:
+                    candidates.append((field_name, identity))
+                    seen.add(identity)
+        return tuple(candidates)
+
+    @classmethod
+    def _registry_identity_for_alias(cls, obj: Any) -> str | None:
+        """Return the canonical-first explicit Registry identity, never a synthetic fallback."""
+        candidates = cls._registry_identity_candidates_for_alias(obj)
+        return candidates[0][1] if candidates else None
 
     @classmethod
     def _evidence_id(cls, obj: Any, collection_key: str) -> str:
@@ -1584,6 +3314,154 @@ class ClaimEvidenceEligibilityResolver:
         return cls._normalize_token(value)
 
     @classmethod
+    def _temporal_first_value(cls, obj: Any, *names: str) -> Any:
+        """Find explicitly named source temporal fields in known structured containers.
+
+        The ordinary ``_first_value`` contract remains the first choice. This
+        bounded second pass handles common adapter shapes such as
+        ``raw_payload.fields.event_time`` and
+        ``raw_payload.source_record.fields.period_start`` without recursively
+        scanning arbitrary objects or treating Registry lifecycle timestamps as
+        evidence time. Only the supplied temporal field names can be returned.
+        """
+        value = cls._first_value(obj, *names)
+        if value is not None:
+            return value
+
+        nested_container_names = (
+            "fields", "field_values", "attributes", "data", "record",
+            "source_record", "source_record_data", "source_data", "source_fields",
+            "measurement", "temporal", "period", "coverage", "validity",
+            "effective_period", "payload", "details", "values", "metadata",
+        )
+        root_container_names = (
+            "identity", "provenance", "metadata", "provider", "canonical_payload",
+            "provenance_payload", "raw_payload", "custom_fields",
+            "institutional_source_fields", "institutional_source_scope", "source_metric",
+            "source_record", "source_record_payload", "source_data", "source_payload",
+        )
+
+        queue: list[tuple[Any, int]] = [(obj, 0)]
+        for root_name in root_container_names:
+            root = cls._field(obj, root_name)
+            if isinstance(root, Mapping):
+                queue.append((root, 1))
+
+        nodes: list[Mapping[str, Any]] = []
+        seen: set[int] = set()
+        cursor = 0
+        max_depth = 4
+        max_containers = 128
+        while cursor < len(queue) and len(nodes) < max_containers:
+            container, depth = queue[cursor]
+            cursor += 1
+            if not isinstance(container, Mapping):
+                continue
+            identity = id(container)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            nodes.append(container)
+            if depth >= max_depth:
+                continue
+            for child_name in nested_container_names:
+                child = container.get(child_name)
+                if isinstance(child, Mapping) and id(child) not in seen:
+                    queue.append((child, depth + 1))
+
+        # Candidate-name precedence is deterministic, while each candidate is
+        # checked against the bounded container traversal order.
+        for name in names:
+            wanted = str(name).casefold()
+            for container in nodes:
+                for key, candidate in container.items():
+                    if str(key).casefold() == wanted and candidate is not None:
+                        return candidate
+        return None
+
+    @classmethod
+    def _registry_availability_timestamp(cls, obj: Any) -> datetime | None:
+        """Read Registry-owned availability time without treating source payload dates as ingestion time."""
+        candidate_names = (
+            "registered_at", "registered_at_utc", "registry_registered_at",
+            "ingested_at", "received_at", "imported_at",
+        )
+        value = cls._first_value(obj, *candidate_names)
+        if value is None:
+            metadata = cls._field(obj, "metadata")
+            if isinstance(metadata, Mapping):
+                for name in candidate_names:
+                    if metadata.get(name) is not None:
+                        value = metadata.get(name)
+                        break
+        return cls._parse_temporal_value(value)
+
+    @classmethod
+    def _evidence_validity_interval(
+        cls,
+        obj: Any,
+    ) -> tuple[datetime | None, datetime | None, bool]:
+        """Return an explicitly declared valid-time interval for AS_OF claims.
+
+        Valid-time answers whether an artifact was in force on the assessment
+        date. This is deliberately distinct from a reporting/coverage period,
+        which may legitimately end before the assessment date.
+        """
+        start_value = cls._temporal_first_value(
+            obj,
+            "validity_period_start", "valid_from", "effective_from",
+            "effective_period_start", "valid_from_date", "effective_from_date",
+            "validity_start", "validity_start_date", "effective_start_date",
+            "validityPeriodStart", "validFrom", "effectiveFrom",
+            "effectivePeriodStart", "validFromDate", "effectiveFromDate",
+        )
+        end_value = cls._temporal_first_value(
+            obj,
+            "validity_period_end", "valid_to", "effective_to",
+            "effective_period_end", "valid_to_date", "effective_to_date",
+            "validity_end", "validity_end_date", "effective_end_date",
+            "expiry_date", "expires_at", "validityPeriodEnd", "validTo",
+            "effectiveTo", "effectivePeriodEnd", "validToDate", "effectiveToDate",
+        )
+        explicit = start_value is not None or end_value is not None
+        if not explicit:
+            return None, None, False
+        return (
+            cls._parse_temporal_value(start_value),
+            cls._parse_temporal_value(end_value),
+            True,
+        )
+
+    @classmethod
+    def _evidence_reporting_period_interval(
+        cls,
+        obj: Any,
+    ) -> tuple[datetime | None, datetime | None, bool]:
+        """Return a reporting/measurement interval, excluding valid-time bounds."""
+        start_value = cls._temporal_first_value(
+            obj,
+            "evidence_period_start", "iean_period_start", "source_metric_period_start",
+            "coverage_period_start", "period_start", "start_date",
+            "evidencePeriodStart", "ieanPeriodStart", "sourceMetricPeriodStart",
+            "coveragePeriodStart", "periodStart", "startDate",
+        )
+        end_value = cls._temporal_first_value(
+            obj,
+            "evidence_period_end", "iean_period_end", "source_metric_period_end",
+            "coverage_period_end", "period_end", "end_date",
+            "evidencePeriodEnd", "ieanPeriodEnd", "sourceMetricPeriodEnd",
+            "coveragePeriodEnd", "periodEnd", "endDate",
+        )
+        explicit = start_value is not None or end_value is not None
+        if not explicit:
+            return None, None, False
+        return (
+            cls._parse_temporal_value(start_value),
+            cls._parse_temporal_value(end_value),
+            True,
+        )
+
+    @classmethod
     def _evidence_coverage_interval(
         cls,
         obj: Any,
@@ -1596,19 +3474,49 @@ class ClaimEvidenceEligibilityResolver:
         ``iean_submitted_at`` describes acquisition/submission time instead.
         """
 
-        start_value = cls._first_value(
+        start_value = cls._temporal_first_value(
             obj,
             "evidence_period_start",
             "iean_period_start",
+            "source_metric_period_start",
             "coverage_period_start",
+            "effective_period_start",
             "period_start",
+            "validity_period_start",
+            "valid_from",
+            "effective_from",
+            "start_date",
+            "evidencePeriodStart",
+            "ieanPeriodStart",
+            "sourceMetricPeriodStart",
+            "coveragePeriodStart",
+            "effectivePeriodStart",
+            "periodStart",
+            "validFrom",
+            "effectiveFrom",
+            "startDate",
         )
-        end_value = cls._first_value(
+        end_value = cls._temporal_first_value(
             obj,
             "evidence_period_end",
             "iean_period_end",
+            "source_metric_period_end",
             "coverage_period_end",
+            "effective_period_end",
             "period_end",
+            "validity_period_end",
+            "valid_to",
+            "effective_to",
+            "end_date",
+            "evidencePeriodEnd",
+            "ieanPeriodEnd",
+            "sourceMetricPeriodEnd",
+            "coveragePeriodEnd",
+            "effectivePeriodEnd",
+            "periodEnd",
+            "validTo",
+            "effectiveTo",
+            "endDate",
         )
 
         explicit = start_value is not None or end_value is not None
@@ -1625,16 +3533,17 @@ class ClaimEvidenceEligibilityResolver:
     def _parse_temporal_value(value: Any) -> datetime | None:
         if isinstance(value, datetime):
             return value
+        if isinstance(value, date):
+            return datetime.combine(value, datetime.min.time())
         if isinstance(value, str):
             text = value.strip()
             if not text:
                 return None
             try:
                 if len(text) == 10:
-                    from datetime import date, time
                     return datetime.combine(
                         date.fromisoformat(text),
-                        time.min,
+                        datetime.min.time(),
                     )
                 return datetime.fromisoformat(text.replace("Z", "+00:00"))
             except ValueError:
@@ -1643,20 +3552,34 @@ class ClaimEvidenceEligibilityResolver:
 
     @classmethod
     def _timestamp(cls, obj: Any) -> datetime | None:
-        value = cls._first_value(
-            obj,
-            "timestamp", "event_time", "trade_time", "execution_time", "deal_time",
-            "opened_at", "closed_at", "created_at", "occurred_at", "snapshot_time",
-            "recorded_at", "updated_at", "as_of", "synchronized_at", "captured_at",
+        """Return a source/event timestamp, never a Registry lifecycle timestamp.
+
+        Claim-period eligibility must not be decided from ``created_at``,
+        ``updated_at``, ``synchronized_at`` or ``captured_at``: those describe
+        ingestion/handling, not necessarily the event or measurement asserted.
+        Candidate fields are examined in order and invalid values do not mask a
+        later valid source timestamp. A missing temporal basis fails closed in
+        ``_scope_exclusion_reason``.
+        """
+        names = (
+            "effective_at", "event_time", "timestamp", "occurred_at",
+            "recorded_at", "trade_time", "execution_time", "executed_at", "deal_time",
+            "opened_at", "closed_at", "measurement_time",
+            "source_metric_reported_at", "reported_at", "observed_at",
+            "snapshot_time", "as_of_period", "as_of",
+            # Explicit source/event aliases used by structured provider records.
+            # Deliberately omit ingestion/lifecycle fields such as created_at,
+            # updated_at, synchronized_at, captured_at, received_at, and imported_at.
+            "event_timestamp", "source_event_timestamp", "source_timestamp",
+            "source_event_time", "measurement_timestamp", "event_at",
+            "reported_date", "observed_date", "as_of_date", "business_date",
+            "effective_date", "eventTime", "eventTimestamp", "sourceEventTimestamp",
+            "sourceTimestamp", "sourceEventTime", "measurementTimestamp",
+            "eventAt", "reportedAt", "observedAt", "asOfDate", "businessDate",
+            "effectiveDate", "occurredAt", "recordedAt", "snapshotTime",
         )
-        if isinstance(value, datetime):
-            return value
-        if isinstance(value, str):
-            try:
-                return datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError:
-                return None
-        return None
+        value = cls._temporal_first_value(obj, *names)
+        return cls._parse_temporal_value(value)
 
     @staticmethod
     def _compare_time(actual: datetime | None, boundary: Any) -> int | None:
@@ -1724,7 +3647,7 @@ class ClaimEvidenceEligibilityResolver:
         raw_candidates: list[Any] = []
         if evidence_type:
             raw_candidates.append(evidence_type)
-        if obj is not None:
+        if obj is not None and cls._normalize_token(evidence_type or cls._evidence_type(obj)) == "CUSTOM":
             surface = cls._custom_surface(obj)
             if surface:
                 raw_candidates.append(surface)
@@ -1739,10 +3662,22 @@ class ClaimEvidenceEligibilityResolver:
 
             normalized_lower = normalized.lower()
             direct_collection = SEMANTIC_COLLECTION_ALIASES.get(normalized_lower)
+            if normalized == "INSTITUTIONAL_SOURCE_RECORD" and obj is not None:
+                institution_semantics = cls._semantic_types(obj)
+                if institution_semantics:
+                    institution_semantic = str(institution_semantics[0]).strip().lower()
+                    return SEMANTIC_COLLECTION_ALIASES.get(
+                        institution_semantic,
+                        storage_collection_key(institution_semantic),
+                    )
             if normalized_lower in {"deposit", "deposits", "withdrawal", "withdrawals"}:
                 return direct_collection or normalized_lower
 
-            semantic_candidates = semantic_types_for_evidence_type(normalized)
+            semantic_candidates = (
+                cls._semantic_types(obj)
+                if obj is not None and normalized == cls._normalize_token(cls._evidence_type(obj))
+                else semantic_types_for_evidence_type(normalized)
+            )
             for semantic in semantic_candidates:
                 semantic_key = str(getattr(semantic, "value", semantic)).strip().lower()
                 if semantic_key in {"deposit", "deposits", "withdrawal", "withdrawals"}:
@@ -1785,6 +3720,33 @@ class ClaimEvidenceEligibilityResolver:
             elif isinstance(value, tuple):
                 value = list(value)
             values[name] = value
+        values["boundaries"] = [
+            {
+                "boundary_type": str(getattr(boundary.boundary_type, "value", boundary.boundary_type)),
+                "values": [str(value) for value in (boundary.values or ())],
+                "mode": str(getattr(boundary.mode, "value", boundary.mode)),
+                "source": boundary.source,
+                "required": bool(boundary.required),
+                "notes": boundary.notes,
+            }
+            for boundary in (scope.boundaries or ())
+        ]
+        values["source_environment_scope"] = next(
+            (
+                boundary
+                for boundary in values["boundaries"]
+                if boundary["boundary_type"] == "SOURCE_ENVIRONMENT"
+            ),
+            None,
+        )
+        values["institutional_source_connection_scope"] = next(
+            (
+                boundary
+                for boundary in values["boundaries"]
+                if boundary["boundary_type"] == "INSTITUTIONAL_SOURCE_CONNECTION"
+            ),
+            None,
+        )
         return values
 
 

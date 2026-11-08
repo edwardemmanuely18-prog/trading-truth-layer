@@ -11,7 +11,7 @@ Used for development and controlled testing.
 from __future__ import annotations
 
 from dataclasses import replace, is_dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from typing import Any
 
@@ -23,6 +23,14 @@ from .base import (
     BaseEvidenceRegistryPersistence,
     EvidenceRegistryPersistenceItem,
 )
+
+
+def _as_utc_registry_timestamp(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class MemoryEvidenceRegistryPersistence(
@@ -172,6 +180,8 @@ class MemoryEvidenceRegistryPersistence(
         evidence_types: list[str] | tuple[str, ...] | None = None,
         include_payload: bool = False,
         preserve_order: bool = True,
+        registered_at_start: datetime | None = None,
+        registered_at_end: datetime | None = None,
     ) -> list[EvidenceRegistryRecord]:
 
         records = [
@@ -207,6 +217,30 @@ class MemoryEvidenceRegistryPersistence(
                     else str(record.evidence_type)
                 ).upper() == normalized_type
             ]
+
+        registered_at_start = _as_utc_registry_timestamp(registered_at_start)
+        registered_at_end = _as_utc_registry_timestamp(registered_at_end)
+        if (
+            registered_at_start is not None
+            and registered_at_end is not None
+            and registered_at_start > registered_at_end
+        ):
+            raise ValueError("registered_at_start must not be later than registered_at_end.")
+
+        if registered_at_start is not None or registered_at_end is not None:
+            bounded_records: list[EvidenceRegistryRecord] = []
+            for record in records:
+                registered_at = _as_utc_registry_timestamp(record.registered_at)
+                # A record with no registration timestamp cannot be proven to
+                # fall inside a bounded claim period, so fail closed for it.
+                if registered_at is None:
+                    continue
+                if registered_at_start is not None and registered_at < registered_at_start:
+                    continue
+                if registered_at_end is not None and registered_at > registered_at_end:
+                    continue
+                bounded_records.append(record)
+            records = bounded_records
 
         # ``include_payload`` is already represented in the record metadata by
         # _item_record(). Keep the argument for parity with durable persistence.

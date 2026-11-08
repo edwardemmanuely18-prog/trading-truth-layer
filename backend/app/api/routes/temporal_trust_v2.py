@@ -125,6 +125,7 @@ def get_claim_temporal_trust(
                 "request_id": item.request_id,
                 "event_id": item.event_id,
                 "scope": item.scope,
+                "scope_key": item.scope_key,
                 "status": item.status,
                 "reasons": list(item.reasons),
                 "created_at": item.created_at,
@@ -158,6 +159,7 @@ def get_revalidation_queue(
                 "claim_id": item.claim_id,
                 "version_number": item.version_number,
                 "scope": item.scope,
+                "scope_key": item.scope_key,
                 "status": item.status,
                 "reasons": list(item.reasons),
                 "created_at": item.created_at,
@@ -180,13 +182,18 @@ def complete_claim_revalidation(
     _: Any = Depends(require_ucs_workspace_access),
     db=Depends(get_db),
 ):
-    actor_id = (payload.actor_id if payload else None) or str(current_user.id)
-    state = TemporalTrustService(db).complete_revalidation(
-        workspace_id=workspace_id,
-        claim_id=claim_id,
-        version_number=version_number,
-        actor_id=actor_id,
-    )
+    # The authenticated server identity is authoritative; caller-supplied
+    # actor_id is ignored to prevent forged completion attribution.
+    actor_id = str(current_user.id)
+    try:
+        state = TemporalTrustService(db).complete_revalidation(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            actor_id=actor_id,
+        )
+    except TemporalTrustError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "workspace_id": workspace_id,
         "claim_id": claim_id,

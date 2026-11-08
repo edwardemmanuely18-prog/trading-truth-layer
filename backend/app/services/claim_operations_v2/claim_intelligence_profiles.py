@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from .claim_intelligence_contract import DecisionDimensionSpec
+from .claim_type_questions import CANONICAL_QUESTIONS_BY_CLAIM_TYPE
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,7 @@ class ClaimIntelligenceContract:
     interpretation_rules: tuple[str, ...]
     decision_dimensions: tuple[DecisionDimensionSpec, ...] = ()
     reliance_signals: tuple[str, ...] = ()
+    canonical_question: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +57,10 @@ class ClaimIntelligenceProfile:
     reliance_signals: tuple[str, ...] = ()
 
     @property
+    def canonical_question(self) -> str:
+        return CANONICAL_QUESTIONS_BY_CLAIM_TYPE.get(self.claim_type, "")
+
+    @property
     def relationship_types(self) -> tuple[str, ...]:
         """Canonical relationship-family names exposed to the shared engine."""
         return self.elite_relationships
@@ -62,7 +68,7 @@ class ClaimIntelligenceProfile:
     @property
     def contract(self) -> ClaimIntelligenceContract:
         return ClaimIntelligenceContract(
-            contract_version="4.3",
+            contract_version="4.4",
             claim_type=self.claim_type,
             analytics_families=self.analytics_families,
             relationship_families=self.elite_relationships,
@@ -86,7 +92,9 @@ class ClaimIntelligenceProfile:
             interpretation_rules=self.finding_signals,
             decision_dimensions=self.decision_dimensions,
             reliance_signals=self.reliance_signals,
+            canonical_question=self.canonical_question,
         )
+
 
 
 PROFILES: dict[str, ClaimIntelligenceProfile] = {
@@ -876,8 +884,8 @@ _DECISION_DIMENSIONS: dict[str, tuple[DecisionDimensionSpec, ...]] = {
         _d("EXCEPTION_MANAGEMENT", "Exception / remediation", intent_terms=("exception", "remediation", "breach", "issue"), evidence_types=("ACTIVITY", "DISPUTE", "WORKFLOW_RECORD"), analytics_terms=("exception", "remediation"), core=False),
     ),
     "DUE_DILIGENCE": (
-        _d("CLAIM_COVERAGE", "Claim coverage", intent_terms=("coverage", "evidence", "screening", "diligence"), evidence_types=("CLAIM", "EVIDENCE_RECORD", "VERIFICATION_RESULT"), analytics_terms=("coverage", "readiness"), core=True),
-        _d("DEPENDENCY_REVIEW", "Dependency / cross-pillar review", intent_terms=("dependency", "cross-pillar", "related claim", "corroboration"), evidence_types=("CLAIM", "VERIFICATION_RESULT"), analytics_terms=("dependency", "corroboration"), core=True),
+        _d("CLAIM_COVERAGE", "Claim coverage", intent_terms=("coverage", "evidence", "screening", "diligence"), evidence_types=("IDENTITY_CLAIM", "FINANCIAL_CLAIM", "TRADING_CLAIM", "RISK_CLAIM", "GOVERNANCE_CLAIM", "EVIDENCE_RECORD", "VERIFICATION_RESULT"), analytics_terms=("coverage", "readiness"), core=True),
+        _d("DEPENDENCY_REVIEW", "Dependency / cross-pillar review", intent_terms=("dependency", "cross-pillar", "related claim", "corroboration"), evidence_types=("IDENTITY_CLAIM", "FINANCIAL_CLAIM", "TRADING_CLAIM", "RISK_CLAIM", "GOVERNANCE_CLAIM", "VERIFICATION_RESULT"), analytics_terms=("dependency", "corroboration"), core=True),
         _d("READINESS", "Institutional readiness", intent_terms=("readiness", "ready", "institutional review", "screening"), evidence_types=("AUDIT_EVENT", "REVIEW", "VERIFICATION_ARTIFACT"), analytics_terms=("readiness", "verification"), core=False),
     ),
     "TRANSPARENCY": (
@@ -934,7 +942,7 @@ _DECISION_DIMENSIONS: dict[str, tuple[DecisionDimensionSpec, ...]] = {
     "TRUST_INTELLIGENCE": (
         _d("CROSS_PILLAR_COHERENCE", "Cross-pillar coherence", intent_terms=("trust", "coherence", "cross-pillar", "institutional trust"), evidence_types=("IDENTITY_CLAIM", "TRADING_CLAIM", "RISK_CLAIM", "FINANCIAL_CLAIM"), analytics_terms=("cross_pillar", "coherence", "trust_stability"), core=True, requires_analytics=False),
         _d("TEMPORAL_STABILITY", "Temporal stability", intent_terms=("stability", "trend", "history", "recurring", "change"), evidence_types=("HISTORY",), analytics_terms=("trend", "stability"), core=True, requires_analytics=False),
-        _d("RELIANCE_CONSISTENCY", "Reliance consistency", intent_terms=("reliance", "confidence", "capital allocation", "institutional confidence"), evidence_types=("VERIFICATION_RESULT", "CLAIM"), analytics_terms=("confidence", "reliance"), core=False, requires_analytics=False),
+        _d("RELIANCE_CONSISTENCY", "Reliance consistency", intent_terms=("reliance", "confidence", "capital allocation", "institutional confidence"), evidence_types=("VERIFICATION_RESULT", "IDENTITY_CLAIM", "INFRASTRUCTURE_CLAIM", "FINANCIAL_CLAIM", "TRADING_CLAIM", "RISK_CLAIM", "GOVERNANCE_CLAIM", "DUE_DILIGENCE_CLAIM", "TRANSPARENCY_CLAIM", "INTEGRITY_CLAIM", "COMPLIANCE_CLAIM", "REPUTATION_CLAIM"), analytics_terms=("confidence", "reliance"), core=False, requires_analytics=False),
         _d("VERIFICATION_CONSISTENCY", "Verification consistency", intent_terms=("verification", "verified", "verification state"), evidence_types=("VERIFICATION_RESULT",), analytics_terms=("verification"), core=True, requires_analytics=False),
     ),
 }
@@ -971,6 +979,7 @@ def get_claim_intelligence_profile(claim_type: Any) -> ClaimIntelligenceProfile:
 __all__ = [
     "ClaimIntelligenceContract",
     "ClaimIntelligenceProfile",
+    "CANONICAL_QUESTIONS_BY_CLAIM_TYPE",
     "PROFILES",
     "get_claim_intelligence_profile",
 ]

@@ -49,10 +49,11 @@ CREATE TABLE IF NOT EXISTS ttl_revalidation_request (
     reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    completed_at TIMESTAMPTZ
+    completed_at TIMESTAMPTZ,
+    scope_key TEXT NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX IF NOT EXISTS uq_ttl_revalidation_event_claim
-    ON ttl_revalidation_request (event_id, claim_id, version_number);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ttl_revalidation_event_claim_scope
+    ON ttl_revalidation_request (event_id, claim_id, version_number, scope_key);
 CREATE INDEX IF NOT EXISTS idx_ttl_revalidation_open
     ON ttl_revalidation_request (workspace_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ttl_revalidation_claim

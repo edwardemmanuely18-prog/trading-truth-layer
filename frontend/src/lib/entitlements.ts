@@ -10,4 +10,10 @@ export interface WorkspaceEntitlements {
 
     limits: Record<string, number>;
 
+    navigation_items?: Record<string, boolean | undefined>;
+
+    navigation_domains?: Record<string, boolean | undefined>;
+
+    pages?: Record<string, boolean | undefined>;
+
 }

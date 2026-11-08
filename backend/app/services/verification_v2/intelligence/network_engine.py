@@ -363,74 +363,44 @@ class NetworkAssessmentEngine:
     def _public_score(
         context: VerificationContext,
     ) -> float:
-        claim = context.claim
+        """Read public/lifecycle signals from the canonical claim boundary.
 
-        transparency = (
-            context.metadata.get(
-                "transparency_context"
-            )
+        The retired metadata boolean bundle was a V1 parity shortcut. V2 reads
+        the typed transparency artifacts and nested CanonicalClaim fields.
+        """
+        claim = context.claim
+        transparency = getattr(context, "transparency_context", None)
+        artifacts = (
+            transparency.get("artifacts", {})
+            if isinstance(transparency, Mapping)
+            else {}
         )
 
-        def flag(
-            *keys: str,
-        ) -> bool:
-            if isinstance(
-                transparency,
-                Mapping,
-            ):
-                for key in keys:
-                    if key in transparency:
-                        return bool(
-                            transparency[key]
-                        )
+        def artifact_present(name: str) -> bool:
+            value = artifacts.get(name) if isinstance(artifacts, Mapping) else None
+            return isinstance(value, Mapping) and str(value.get("status", "")).upper() == "PRESENT"
 
-            if claim is None:
-                return False
+        def read(obj: Any, name: str) -> Any:
+            if obj is None:
+                return None
+            if isinstance(obj, Mapping):
+                return obj.get(name)
+            return getattr(obj, name, None)
 
-            for key in keys:
-                if isinstance(
-                    claim,
-                    Mapping,
-                ):
-                    value = claim.get(
-                        key
-                    )
-                else:
-                    value = getattr(
-                        claim,
-                        key,
-                        None,
-                    )
-
-                if value:
-                    return True
-
-            return False
+        specification = read(claim, "specification")
+        lineage = read(claim, "lineage") or read(specification, "lineage")
 
         score = 0.0
-
-        if flag(
-            "claim_hash",
+        if artifact_present("claim_lineage") or read(lineage, "claim_hash") or read(claim, "claim_hash"):
+            score += 0.5
+        if artifact_present("verification_attestation") or (
+            read(claim, "verified_at") is not None and read(claim, "verified_by") is not None
         ):
             score += 0.5
-
-        if flag(
-            "verified_at",
-            "verification",
-            "verification_hash",
-        ):
+        if read(claim, "published_at") is not None:
             score += 0.5
-
-        if flag(
-            "published_at",
-        ):
+        if read(claim, "locked_at") is not None:
             score += 0.5
-
-        if flag(
-            "locked_at",
-        ):
-            score += 0.5
-
         return score
 
 

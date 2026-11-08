@@ -233,7 +233,8 @@ class IEANUEABridge:
             )
 
             existing = database_evidence_registry_persistence.get_by_evidence_hash(
-                content_hash
+                content_hash,
+                workspace_id=request.workspace_id,
             )
             if existing is None:
                 raise CanonicalizationUnavailable(

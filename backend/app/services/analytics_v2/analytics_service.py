@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .analytics_context import AnalyticsContext
@@ -35,6 +35,62 @@ class DASService:
     ) -> DomainAnalyticsResult:
         return self._engine.compute(context, domains=domains)
 
+    @staticmethod
+    def _preserve_reporting_currency(
+        registry_context: Any,
+        fallback_reporting_currency: Any,
+    ) -> dict[str, Any]:
+        """Carry CNS reporting currency into the DAS registry projection.
+
+        TPS already performs this hand-off before constructing its calculation
+        context. DAS must do the same because domain measurement contracts read
+        ``context.metadata.reporting_currency``; the normalized calculation
+        context remains the authority when the projected registry metadata omits
+        that field. No currency is inferred from values or broker labels.
+        """
+        if isinstance(registry_context, Mapping):
+            envelope = dict(registry_context)
+        else:
+            envelope = {
+                "evidence": getattr(registry_context, "evidence", {}),
+                "metadata": getattr(registry_context, "metadata", {}),
+                "reporting_currency": getattr(registry_context, "reporting_currency", None),
+            }
+
+        metadata = envelope.get("metadata")
+        metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
+        currency_normalization = metadata.get("currency_normalization")
+        currency_normalization = (
+            dict(currency_normalization)
+            if isinstance(currency_normalization, Mapping)
+            else {}
+        )
+        candidates = (
+            metadata.get("reporting_currency"),
+            currency_normalization.get("reporting_currency"),
+            envelope.get("reporting_currency"),
+            fallback_reporting_currency,
+        )
+        reporting_currency = next(
+            (
+                value.strip().upper()
+                for value in candidates
+                if isinstance(value, str) and value.strip()
+            ),
+            None,
+        )
+        if reporting_currency is None:
+            # Preserve the existing non-monetary/unavailable analytics behavior
+            # when CNS has no usable reporting denomination to expose.
+            return envelope
+
+        metadata["reporting_currency"] = reporting_currency
+        currency_normalization["reporting_currency"] = reporting_currency
+        metadata["currency_normalization"] = currency_normalization
+        envelope["metadata"] = metadata
+        envelope["reporting_currency"] = reporting_currency
+        return envelope
+
     def compute_from_calculation_context(
         self,
         *,
@@ -56,6 +112,10 @@ class DASService:
                 projected = dict(projected or {})
             except Exception as exc:
                 raise ValueError("NormalizedCalculationContext must contain projected_registry_context.") from exc
+        projected = self._preserve_reporting_currency(
+            projected,
+            getattr(normalized_calculation_context, "reporting_currency", None),
+        )
         context = self._registry_adapter.build_context(
             scope=scope,
             registry_context=projected,

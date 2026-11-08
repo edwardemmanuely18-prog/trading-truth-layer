@@ -169,8 +169,25 @@ function displayValue(value: unknown) {
   return String(value);
 }
 
+function humanizeEnumLabel(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  const token = String(value).trim();
+  if (!/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(token)) {
+    // Common single-token registry states should read like labels, not constants.
+    if (/^[A-Z]{4,}$/.test(token) && ["INSTITUTIONAL", "REGISTERED", "VERIFIED", "DRAFT", "LOCKED", "PUBLISHED", "REVOKED", "ACTIVE", "EXPIRED", "FAILED", "PARTIAL"].includes(token)) {
+      return token.charAt(0) + token.slice(1).toLowerCase();
+    }
+    return token;
+  }
+
+  const acronyms = new Set(["API", "HTTP", "HTTPS", "JSON", "XML", "URL", "UTC", "FX", "OMS", "EMS", "TTL", "UCS", "UEA", "TVS", "VAR", "MT4", "MT5", "IBKR", "PNL"]);
+  return token.split("_").map((part) =>
+    acronyms.has(part) ? part : part.charAt(0) + part.slice(1).toLowerCase(),
+  ).join(" ");
+}
+
 function lifecycleLabel(value: string) {
-  return value.replace(/_/g, " ");
+  return humanizeEnumLabel(value);
 }
 
 function evidenceType(record: RegistryRecord) {
@@ -179,6 +196,40 @@ function evidenceType(record: RegistryRecord) {
   }
 
   return record.evidence_type;
+}
+
+function readMetadataPath(root: unknown, path: string): unknown {
+  let current = root;
+  for (const part of path.split(".")) {
+    if (current === null || current === undefined || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function evidenceEnvironmentLabel(record: RegistryRecord): string {
+  const paths = [
+    "institutional_source_environment_label",
+    "institutional_source_environment",
+    "source_environment_label",
+    "source_environment",
+    "source_native_payload.source_identity.environment",
+    "institutional_source_raw_payload.source_identity.environment",
+    "source_native_payload.environment",
+    "institutional_source_raw_payload.environment",
+    "environment",
+  ];
+
+  for (const path of paths) {
+    const candidate = readMetadataPath(record.metadata, path);
+    if (candidate === null || candidate === undefined || candidate === "") continue;
+    const normalized = String(candidate).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (["TEST", "TESTING", "DEMO", "PAPER", "PAPER_TRADING", "SANDBOX", "STAGING", "STAGE", "DEVELOPMENT", "DEV", "SIMULATED", "SIMULATION"].includes(normalized)) return "DEMO";
+    if (["LIVE", "PRODUCTION", "PROD", "REAL", "PROD_LIVE"].includes(normalized)) return "LIVE";
+    if (!['INSTITUTIONAL', 'UNKNOWN', 'UNSPECIFIED'].includes(normalized)) return humanizeEnumLabel(candidate);
+  }
+
+  return humanizeEnumLabel(record.provider.account_state);
 }
 
 export default function EvidenceExplorerPage() {
@@ -569,7 +620,7 @@ export default function EvidenceExplorerPage() {
                     )
                     .map((type) => (
                       <option key={type} value={type}>
-                        {type}
+                        {humanizeEnumLabel(type)}
                         {summary?.evidence_type_counts?.[type] !== undefined
                           ? ` (${summary.evidence_type_counts[type]})`
                           : ""}
@@ -584,7 +635,7 @@ export default function EvidenceExplorerPage() {
 
                     return (
                       <option key={type} value={type}>
-                        {type} ({count})
+                        {humanizeEnumLabel(type)} ({count})
                       </option>
                     );
                   })}
@@ -608,7 +659,7 @@ export default function EvidenceExplorerPage() {
                 <option value="ALL">All Evidence Classes</option>
                 {EVIDENCE_CLASS_OPTIONS.map((classification) => (
                   <option key={classification} value={classification}>
-                    {classification.replace(/_/g, " ")}
+                    {humanizeEnumLabel(classification)}
                   </option>
                 ))}
               </select>
@@ -651,142 +702,220 @@ export default function EvidenceExplorerPage() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200">
-                <thead className="bg-slate-50">
-                  <tr>
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Evidence
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Type
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Provider
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Evidence Class
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Account
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Environment
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Lifecycle
-                    </th>
-
-                    <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Registered At
-                    </th>
-
-                    <th className="w-10 px-3" />
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-slate-200">
-                  {filteredRecords.map((record) => (
-                    <tr
-                      key={record.canonical_evidence_id}
-                      className="transition hover:bg-slate-50"
-                    >
-                      <td className="px-5 py-4">
-                        <div className="font-mono text-xs font-semibold text-slate-900">
-                          {record.canonical_evidence_id}
-                        </div>
-
-                        <div className="mt-1 max-w-[220px] truncate font-mono text-[10px] text-slate-400">
-                          {record.evidence_hash}
-                        </div>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          {evidenceType(record)}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <div className="text-sm font-semibold text-slate-900">
-                          {record.provider.provider_name}
-                        </div>
-
-                        <div className="mt-1 text-xs text-slate-500">
-                          {record.provider.provider_platform}
-                        </div>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <span className="inline-flex rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          {evidenceClass(record).replace(/_/g, " ")}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <div className="font-mono text-xs text-slate-800">
-                          {displayValue(
-                            record.provider.broker_account_id
-                          )}
-                        </div>
-
-                        {record.provider.broker_account_name && (
-                          <div className="mt-1 text-xs text-slate-500">
-                            {record.provider.broker_account_name}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <span className="text-xs font-semibold text-slate-700">
-                          {displayValue(
-                            record.provider.account_state
-                          )}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <span className="inline-flex rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          {lifecycleLabel(record.lifecycle)}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4">
-                        <div className="whitespace-nowrap text-xs font-semibold text-slate-700">
-                          {formatLocalDate(record.registered_at_utc)}
-                        </div>
-
-                        <div className="mt-1 whitespace-nowrap text-[11px] text-slate-400">
-                          Local · {localTimezoneLabel()}
-                        </div>
-
-                        <div className="mt-1 whitespace-nowrap text-[11px] text-slate-400">
-                          UTC · {formatUtcDate(record.registered_at_utc)}
-                        </div>
-                      </td>
-
-                      <td className="px-3 py-4 text-right">
-                        <a
-                          href={`/workspace/${workspaceId}/evidence-explorer/${encodeURIComponent(
-                            record.canonical_evidence_id
-                          )}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-                          aria-label={`Open ${record.canonical_evidence_id}`}
+            <>
+              <div className="hidden w-full overflow-hidden md:block">
+                <table className="w-full table-fixed divide-y divide-slate-200">
+                  <colgroup>
+                    <col style={{ width: "16%" }} />
+                    <col style={{ width: "10%" }} />
+                    <col style={{ width: "15%" }} />
+                    <col style={{ width: "10%" }} />
+                    <col style={{ width: "12%" }} />
+                    <col style={{ width: "7%" }} />
+                    <col style={{ width: "8%" }} />
+                    <col style={{ width: "18%" }} />
+                    <col style={{ width: "4%" }} />
+                  </colgroup>
+                  <thead className="bg-slate-50">
+                    <tr>
+                      {[
+                        "Evidence",
+                        "Type",
+                        "Provider",
+                        "Evidence Class",
+                        "Account",
+                        "Environment",
+                        "Lifecycle",
+                        "Registered At",
+                        "",
+                      ].map((heading, index) => (
+                        <th
+                          key={`${heading || "open"}-${index}`}
+                          className={`px-2.5 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500 ${index === 8 ? "text-right" : ""}`}
                         >
-                          <ChevronRight className="h-4 w-4" />
-                        </a>
-                      </td>
+                          {heading}
+                        </th>
+                      ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredRecords.map((record) => (
+                      <tr
+                        key={record.canonical_evidence_id}
+                        className="transition hover:bg-slate-50"
+                      >
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <div
+                            className="max-w-full truncate font-mono text-[11px] font-semibold text-slate-900"
+                            title={record.canonical_evidence_id}
+                          >
+                            {record.canonical_evidence_id}
+                          </div>
+                          <div
+                            className="mt-1 max-w-full truncate font-mono text-[10px] text-slate-400"
+                            title={record.evidence_hash}
+                          >
+                            {record.evidence_hash}
+                          </div>
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <span
+                            className="inline-flex max-w-full whitespace-normal break-words rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-semibold leading-4 text-slate-700"
+                            title={record.evidence_type}
+                          >
+                            {humanizeEnumLabel(evidenceType(record))}
+                          </span>
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <div
+                            className="break-words text-xs font-semibold leading-4 text-slate-900"
+                            title={record.provider.provider_name}
+                          >
+                            {record.provider.provider_name}
+                          </div>
+                          <div
+                            className="mt-1 break-words text-[10px] leading-4 text-slate-500"
+                            title={record.provider.provider_platform}
+                          >
+                            {humanizeEnumLabel(record.provider.provider_platform)}
+                          </div>
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <span
+                            className="inline-flex max-w-full whitespace-normal break-words rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold leading-4 text-slate-700"
+                            title={evidenceClass(record)}
+                          >
+                            {humanizeEnumLabel(evidenceClass(record))}
+                          </span>
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <div
+                            className="max-w-full truncate font-mono text-[10px] leading-4 text-slate-800"
+                            title={displayValue(record.provider.broker_account_id)}
+                          >
+                            {displayValue(record.provider.broker_account_id)}
+                          </div>
+                          {record.provider.broker_account_name && (
+                            <div
+                              className="mt-1 max-w-full truncate text-[10px] leading-4 text-slate-500"
+                              title={record.provider.broker_account_name}
+                            >
+                              {record.provider.broker_account_name}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <span
+                            className="break-words text-[10px] font-semibold leading-4 text-slate-700"
+                            title={evidenceEnvironmentLabel(record)}
+                          >
+                            {evidenceEnvironmentLabel(record)}
+                          </span>
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <span className="inline-flex max-w-full whitespace-normal break-words rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold leading-4 text-slate-700">
+                            {lifecycleLabel(record.lifecycle)}
+                          </span>
+                        </td>
+
+                        <td className="min-w-0 px-2.5 py-3 align-top">
+                          <div
+                            className="break-words text-[10px] font-semibold leading-4 text-slate-700"
+                            title={formatLocalDate(record.registered_at_utc)}
+                          >
+                            {formatLocalDate(record.registered_at_utc)}
+                          </div>
+                          <div className="mt-1 break-words text-[10px] leading-4 text-slate-500">
+                            Local · {localTimezoneLabel()}
+                          </div>
+                          <div
+                            className="mt-1 break-words text-[10px] leading-4 text-slate-400"
+                            title={formatUtcDate(record.registered_at_utc)}
+                          >
+                            UTC · {formatUtcDate(record.registered_at_utc)}
+                          </div>
+                        </td>
+
+                        <td className="px-2 py-3 text-right align-top">
+                          <a
+                            href={`/workspace/${workspaceId}/evidence-explorer/${encodeURIComponent(record.canonical_evidence_id)}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                            aria-label={`Open ${record.canonical_evidence_id}`}
+                            title="Open evidence details"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3 p-3 md:hidden">
+                {filteredRecords.map((record) => (
+                  <article
+                    key={`mobile-${record.canonical_evidence_id}`}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Evidence ID</div>
+                        <div className="mt-1 break-all font-mono text-xs font-semibold text-slate-900">{record.canonical_evidence_id}</div>
+                      </div>
+                      <a
+                        href={`/workspace/${workspaceId}/evidence-explorer/${encodeURIComponent(record.canonical_evidence_id)}`}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                        aria-label={`Open ${record.canonical_evidence_id}`}
+                        title="Open evidence details"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </a>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Type</div>
+                        <div className="mt-1 break-words text-xs text-slate-800">{humanizeEnumLabel(evidenceType(record))}</div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Provider</div>
+                        <div className="mt-1 break-words text-xs font-semibold text-slate-800">{record.provider.provider_name}</div>
+                        <div className="mt-1 break-words text-[10px] text-slate-500">{humanizeEnumLabel(record.provider.provider_platform)}</div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Evidence class</div>
+                        <div className="mt-1 break-words text-xs text-slate-800">{humanizeEnumLabel(evidenceClass(record))}</div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Environment</div>
+                        <div className="mt-1 break-words text-xs text-slate-800">{evidenceEnvironmentLabel(record)}</div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Account</div>
+                        <div className="mt-1 break-words font-mono text-xs text-slate-800">{displayValue(record.provider.broker_account_id)}</div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Lifecycle</div>
+                        <div className="mt-1 break-words text-xs text-slate-800">{lifecycleLabel(record.lifecycle)}</div>
+                      </div>
+                    </div>
+                    <div className="mt-3 border-t border-slate-100 pt-3">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Registered at</div>
+                      <div className="mt-1 break-words text-xs font-semibold text-slate-700">{formatLocalDate(record.registered_at_utc)}</div>
+                      <div className="mt-1 break-words text-[10px] text-slate-500">Local · {localTimezoneLabel()}</div>
+                      <div className="mt-1 break-words text-[10px] text-slate-400">UTC · {formatUtcDate(record.registered_at_utc)}</div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
           )}
         </section>
 

@@ -127,4 +127,44 @@ __all__ = [
     "IEANSubmission",
     "IEANSubmissionSession",
     "AuthorizationV2Grant",
+    "IECInstitutionalProfileModel",
+    "IECSourceNodeModel",
+    "IECSourceRelationshipModel",
+    "IECAuthorizationGrantModel",
+    "IECConnectionEventModel",
+    "IECCoverageSnapshotModel",
+    "IECInstitutionalSystemConnectionModel",
+    "IECEventDeliveryOutboxModel",
+    "IECInstitutionalAcquisitionCheckpointModel",
 ]
+
+from app.models.institutional_evidence_connectivity import (
+    IECInstitutionalProfileModel,
+    IECSourceNodeModel,
+    IECSourceRelationshipModel,
+    IECAuthorizationGrantModel,
+    IECConnectionEventModel,
+    IECEventDeliveryOutboxModel,
+    IECCoverageSnapshotModel,
+)
+
+# IEC institutional-system connection profile ORM registration.
+from app.models.institutional_evidence_connectivity import (
+    IECInstitutionalSystemConnectionModel,
+    IECInstitutionalAcquisitionCheckpointModel,
+)
+
+# BEGIN MARKET ENVIRONMENT V2 ORM REGISTRATION
+from app.services.market_environment.models import (
+    MarketEnvironmentSource, MarketEnvironmentConnector, MarketEnvironmentDataset,
+    MarketEnvironmentSeries, MarketEnvironmentObservation, MarketEnvironmentRelease,
+    MarketEnvironmentDimension, MarketEnvironmentIndicator, MarketEnvironmentState,
+    MarketEnvironmentClaimContextSnapshot, MarketEnvironmentAcquisitionRun, MarketEnvironmentAuditEvent,
+)
+__all__ += [
+    "MarketEnvironmentSource", "MarketEnvironmentConnector", "MarketEnvironmentDataset",
+    "MarketEnvironmentSeries", "MarketEnvironmentObservation", "MarketEnvironmentRelease",
+    "MarketEnvironmentDimension", "MarketEnvironmentIndicator", "MarketEnvironmentState",
+    "MarketEnvironmentClaimContextSnapshot", "MarketEnvironmentAcquisitionRun", "MarketEnvironmentAuditEvent",
+]
+# END MARKET ENVIRONMENT V2 ORM REGISTRATION

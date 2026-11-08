@@ -19,7 +19,7 @@ It only exposes registered V2 evidence to API consumers.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from math import ceil
 from time import perf_counter
 from typing import Any, Mapping
@@ -61,6 +61,77 @@ def _serialize_utc_timestamp(
             "Z",
         )
     )
+
+
+def _scope_period_value(scope: Any, name: str) -> Any:
+    if isinstance(scope, Mapping):
+        return scope.get(name)
+    return getattr(scope, name, None) if scope is not None else None
+
+
+def _parse_registered_at_bound(value: Any, *, upper: bool, field_name: str) -> datetime | None:
+    """Normalize a ClaimScope period boundary to an inclusive UTC instant.
+
+    Date-only boundaries cover the complete UTC calendar day. Explicit ISO-8601
+    offsets are respected. Naive datetime boundaries are interpreted as UTC,
+    matching the Evidence Registry's canonical ``registered_at`` contract.
+    Invalid non-empty values raise instead of silently widening the query.
+    """
+    if value is None:
+        return None
+
+    calendar_date: date | None = None
+    parsed: datetime | None = None
+
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        calendar_date = value
+    else:
+        rendered = str(value).strip()
+        if not rendered:
+            return None
+        if len(rendered) == 10:
+            try:
+                calendar_date = date.fromisoformat(rendered)
+            except ValueError:
+                calendar_date = None
+        if calendar_date is None:
+            try:
+                parsed = datetime.fromisoformat(rendered.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(
+                    f"Claim scope {field_name} must be a valid ISO-8601 date or timestamp."
+                ) from exc
+
+    if calendar_date is not None:
+        return datetime.combine(
+            calendar_date,
+            time.max if upper else time.min,
+            tzinfo=timezone.utc,
+        )
+
+    assert parsed is not None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _registered_at_scope_bounds(scope: Any) -> tuple[datetime | None, datetime | None]:
+    """Return inclusive UTC registration-time bounds from a canonical ClaimScope."""
+    start = _parse_registered_at_bound(
+        _scope_period_value(scope, "period_start"),
+        upper=False,
+        field_name="period_start",
+    )
+    end = _parse_registered_at_bound(
+        _scope_period_value(scope, "period_end"),
+        upper=True,
+        field_name="period_end",
+    )
+    if start is not None and end is not None and start > end:
+        raise ValueError("Claim scope period_start must not be later than period_end.")
+    return start, end
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -141,6 +212,16 @@ def _build_observed_scope(records: list[dict[str, Any]]) -> dict[str, Any]:
         "provider_platforms": [],
         "broker_servers": [],
         "evidence_types": [],
+        "institutional_source_environments": [],
+        "institutional_source_environment_labels": [],
+        "institutional_source_environment_counts": {},
+        "institutional_source_environment_unknown_count": 0,
+        "institutional_source_object_count": 0,
+        "institutional_source_evidence_count": 0,
+        "institutional_source_raw_evidence_count": 0,
+        "institutional_source_metric_count": 0,
+        "mixed_institutional_source_environments": False,
+        "institutional_source_environment_state": "NOT_OBSERVED",
         "evidence_count": len(records),
         "source_count": 0,
         "resolution_status": "UNSET",
@@ -185,6 +266,65 @@ def _build_observed_scope(records: list[dict[str, Any]]) -> dict[str, Any]:
             observed["evidence_types"]
             + [canonical_evidence_type(record.get("evidence_type"))]
         )
+
+        record_metadata = record.get("metadata")
+        record_metadata = record_metadata if isinstance(record_metadata, Mapping) else {}
+        adapter_family = str(
+            record.get("source_adapter_family")
+            or record_metadata.get("source_adapter_family")
+            or record.get("dispatch_family")
+            or record_metadata.get("dispatch_family")
+            or ""
+        ).strip().upper()
+        acquisition_type = str(
+            record.get("acquisition_type") or record_metadata.get("acquisition_type") or ""
+        ).strip().upper()
+        is_institutional_source = (
+            adapter_family == "INSTITUTIONAL_SOURCE_ADAPTER"
+            or acquisition_type == "INSTITUTIONAL_SOURCE"
+        )
+        if is_institutional_source:
+            observed["institutional_source_object_count"] += 1
+            evidence_kind = str(
+                record.get("evidence_kind") or record_metadata.get("evidence_kind") or ""
+            ).strip().upper()
+            source_type = canonical_evidence_type(record.get("evidence_type"))
+            if evidence_kind == "SOURCE_METRIC" or source_type == "SOURCE_METRIC":
+                observed["institutional_source_metric_count"] += 1
+            elif evidence_kind == "RAW_EVIDENCE" or source_type == "INSTITUTIONAL_SOURCE_RECORD":
+                observed["institutional_source_evidence_count"] += 1
+                observed["institutional_source_raw_evidence_count"] += 1
+            environment = str(
+                record.get("institutional_source_environment")
+                or record_metadata.get("institutional_source_environment")
+                or "UNKNOWN"
+            ).strip().upper() or "UNKNOWN"
+            label = (
+                record.get("institutional_source_environment_label")
+                or record_metadata.get("institutional_source_environment_label")
+            )
+            observed["institutional_source_environments"] = _unique_values(
+                observed["institutional_source_environments"] + [environment]
+            )
+            if _non_empty(label):
+                observed["institutional_source_environment_labels"] = _unique_values(
+                    observed["institutional_source_environment_labels"] + [str(label).strip()]
+                )
+            counts = observed["institutional_source_environment_counts"]
+            counts[environment] = int(counts.get(environment, 0)) + 1
+            if environment == "UNKNOWN":
+                observed["institutional_source_environment_unknown_count"] += 1
+
+    observed_environments = observed["institutional_source_environments"]
+    observed["mixed_institutional_source_environments"] = len(observed_environments) > 1
+    if not observed["institutional_source_evidence_count"]:
+        observed["institutional_source_environment_state"] = "NOT_OBSERVED"
+    elif observed["mixed_institutional_source_environments"]:
+        observed["institutional_source_environment_state"] = "MIXED"
+    elif observed["institutional_source_environment_unknown_count"]:
+        observed["institutional_source_environment_state"] = "UNKNOWN"
+    else:
+        observed["institutional_source_environment_state"] = "CONSISTENT"
 
     source_keys: set[str] = set()
     for record in records:
@@ -533,6 +673,81 @@ def _serialize_record(record: Any) -> dict[str, Any]:
         "provenance_payload": provenance_payload,
     }
 
+    # Promote institutional-source classification/lineage into the stable
+    # claim-scoped projection. Keep the complete raw payload nested and never
+    # recursively flatten arbitrary source values.
+    adapter_family = str(
+        metadata.get("source_adapter_family") or metadata.get("dispatch_family") or ""
+    ).strip().upper()
+    if adapter_family == "INSTITUTIONAL_SOURCE_ADAPTER" or str(metadata.get("acquisition_type") or "").upper() == "INSTITUTIONAL_SOURCE":
+        for key in (
+            "institutional_source_environment",
+            "institutional_source_environment_label",
+            "institutional_source_environment_classification_version",
+            "institutional_profile_id",
+            "source_node_id",
+            "psc_id",
+            "institutional_source_connection_id",
+            "institutional_source_system_id",
+            "institutional_source_record_id",
+            "institutional_source_record_type",
+            "institutional_source_schema_version",
+            "source_metric_key",
+            "source_metric_id",
+            "source_metric_value",
+            "source_metric_unit",
+            "source_metric_currency",
+            "source_metric_period_start",
+            "source_metric_period_end",
+            "source_metric_reported_at",
+            "source_metric_producer",
+            "source_metric_producer_version",
+            "source_metric_methodology_name",
+            "source_metric_methodology_version",
+            "source_metric_methodology_reference",
+            "source_metric_input_basis",
+            "source_metric_input_evidence_refs",
+            "source_metric_source_input_refs",
+            "source_metric_limitations",
+            "source_schema_version",
+            "raw_payload_hash",
+            "source_native_payload_hash",
+        ):
+            if serialized.get(key) is None and metadata.get(key) is not None:
+                serialized[key] = metadata[key]
+
+        institutional_fields = metadata.get("institutional_source_fields")
+        if isinstance(institutional_fields, Mapping):
+            for key in (
+                "entity_id", "fund_id", "vehicle_id", "strategy_id", "portfolio_id",
+                "account_id", "instrument_id", "currency", "exposure", "position_exposure",
+                "gross_exposure", "net_exposure", "var_99_1d", "stress_loss",
+                "risk_limit_id", "limit_value", "breach_id", "breach_value",
+                "risk_position_id", "risk_snapshot_id", "observed_at", "effective_at",
+            ):
+                if serialized.get(key) is None and institutional_fields.get(key) is not None:
+                    serialized[key] = institutional_fields[key]
+
+        metric_doc = canonical_custom_fields.get("source_metric")
+        if isinstance(metric_doc, Mapping):
+            metric_projection = {
+                "source_metric_key": "metric_key",
+                "source_metric_id": "source_metric_id",
+                "source_metric_value": "value",
+                "source_metric_unit": "unit",
+                "source_metric_currency": "currency",
+                "source_metric_producer": "producer",
+                "source_metric_producer_version": "producer_version",
+                "source_metric_methodology_name": "methodology_name",
+                "source_metric_methodology_version": "methodology_version",
+                "source_metric_period_start": "period_start",
+                "source_metric_period_end": "period_end",
+                "source_metric_reported_at": "reported_at",
+            }
+            for target, source in metric_projection.items():
+                if serialized.get(target) is None and metric_doc.get(source) is not None:
+                    serialized[target] = metric_doc[source]
+
     # Canonical identity
     serialized["canonical_evidence_id"] = (
         canonical_identity.get("canonical_evidence_id")
@@ -589,6 +804,13 @@ def _serialize_record(record: Any) -> dict[str, Any]:
             "benchmark_price", "reference_price", "expected_price",
             "benchmark_return", "benchmark_period_return", "benchmark_symbol",
             "benchmark", "reference_symbol", "entry_timing_score", "timing_score",
+            "source_metric_key", "source_metric_id", "source_metric_value", "source_metric_unit",
+            "source_metric_currency", "source_metric_producer", "source_metric_producer_version",
+            "source_metric_methodology_name", "source_metric_methodology_version",
+            "source_metric_period_start", "source_metric_period_end", "source_metric_reported_at",
+            "source_environment", "institutional_source_environment", "institutional_source_environment_label",
+            "entity_id", "fund_id", "vehicle_id", "portfolio_id", "account_id",
+            "gross_exposure", "net_exposure", "var_99_1d", "stress_loss", "limit_value", "breach_value",
             "spread_at_execution", "execution_spread", "spread",
             "slippage", "execution_latency_ms", "latency_ms", "execution_latency",
             "execution_cost", "cost", "commission", "fees", "fee",
@@ -811,6 +1033,8 @@ def _claim_workspace_records(
     workspace_id: int,
     *,
     required_evidence_types: list[str] | tuple[str, ...] | None = None,
+    registered_at_start: datetime | None = None,
+    registered_at_end: datetime | None = None,
     preserve_order: bool = True,
 ) -> list[Any]:
     """
@@ -852,6 +1076,25 @@ def _claim_workspace_records(
     if "preserve_order" in parameters:
         kwargs["preserve_order"] = preserve_order
 
+    # A defined claim period is a mandatory retrieval boundary. Do not silently
+    # fall back to a workspace-wide temporal scan if a persistence adapter has
+    # not implemented the bounded query contract.
+    accepts_var_kwargs = any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+    for name, bound in (
+        ("registered_at_start", registered_at_start),
+        ("registered_at_end", registered_at_end),
+    ):
+        if bound is None:
+            continue
+        if name not in parameters and not accepts_var_kwargs:
+            raise RuntimeError(
+                f"Evidence Registry persistence does not support required claim-scope filter: {name}."
+            )
+        kwargs[name] = bound
+
     started = perf_counter()
     records = loader(
         workspace_id,
@@ -866,6 +1109,8 @@ def _claim_workspace_records(
             "query_variant_count": len(query_types),
             "returned_record_count": len(records),
             "include_payload": kwargs.get("include_payload", False),
+            "registered_at_start": (registered_at_start.isoformat() if registered_at_start else None),
+            "registered_at_end": (registered_at_end.isoformat() if registered_at_end else None),
             "preserve_order": preserve_order,
             "elapsed_seconds": round(elapsed, 6),
         },
@@ -911,8 +1156,10 @@ def get_v2_claim_registry_context(
     The registry remains read-only and does not perform claim eligibility,
     TPS calculation, or TVS verification. It does, however, enforce the
     *query boundary* for materialization by retrieving only the evidence
-    classes required by the requested claim. Fine-grained scope and
-    requirement matching remains downstream in ``evidence_eligibility``.
+    classes required by the requested claim. The canonical ClaimScope
+    registration period is also enforced by persistence before rows are
+    hydrated; remaining account/entity/source requirement matching stays
+    downstream in ``evidence_eligibility``.
 
     ``required_evidence_types`` is the canonical argument. ``evidence_types``
     is accepted as a compatibility alias for older callers.
@@ -942,9 +1189,13 @@ def get_v2_claim_registry_context(
             "required_evidence_type."
         )
 
+    registered_at_start, registered_at_end = _registered_at_scope_bounds(scope)
+
     records = _claim_workspace_records(
         workspace_id,
         required_evidence_types=normalized_types,
+        registered_at_start=registered_at_start,
+        registered_at_end=registered_at_end,
         preserve_order=preserve_order,
     )
 
@@ -1115,7 +1366,11 @@ def get_v2_claim_registry_context(
             "claim_type": claim_type_value,
             "required_evidence_types": tuple(normalized_types),
             "declared_scope": scope_metadata,
-            "query_mode": "CLAIM_SCOPED_EVIDENCE_TYPES",
+            "query_mode": (
+                "CLAIM_SCOPED_EVIDENCE_TYPES_AND_REGISTERED_AT_PERIOD"
+                if registered_at_start is not None or registered_at_end is not None
+                else "CLAIM_SCOPED_EVIDENCE_TYPES"
+            ),
             "observed_scope_source": "MATERIALIZED_REGISTRY_RECORDS",
             "reconciliation_status": explicit_reconciliation_status,
         },

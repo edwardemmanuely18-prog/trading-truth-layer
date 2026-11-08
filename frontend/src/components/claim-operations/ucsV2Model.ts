@@ -29,8 +29,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Identity",
     pillarNumber: 1,
     layer: "I — Foundational Trust",
-    institutionalQuestion:
-      "Who are you and can your environment be trusted?",
+    institutionalQuestion: "Does the available evidence establish the subject's identity, relevant account ownership, provider relationship, and authority within the defined scope and period?",
     purpose:
       "Establish the identity of the trading participant.",
     representativeOutputs: [
@@ -57,8 +56,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Infrastructure",
     pillarNumber: 2,
     layer: "I — Foundational Trust",
-    institutionalQuestion:
-      "Who are you and can your environment be trusted?",
+    institutionalQuestion: "Does evidence establish that the declared trading environment, connectivity, configuration, and operating controls performed as required throughout the defined scope and period?",
     purpose:
       "Establish trust in the operating environment.",
     representativeOutputs: [
@@ -85,8 +83,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Financial",
     pillarNumber: 3,
     layer: "I — Foundational Trust",
-    institutionalQuestion:
-      "Who are you and can your environment be trusted?",
+    institutionalQuestion: "Do authoritative records substantiate the reported financial position, funding, cash flows, valuations, and settlements for the declared subject and period?",
     purpose:
       "Establish financial legitimacy.",
     representativeOutputs: [
@@ -111,7 +108,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Trading",
     pillarNumber: 4,
     layer: "II — Operational Trust",
-    institutionalQuestion: "How do you actually operate?",
+    institutionalQuestion: "Do source records establish that reported trading activity and derived performance correspond to the specified account, strategy, instruments, and period under the declared calculation methodology?",
     purpose: "Measure trading operations.",
     representativeOutputs: [
       "Trading Performance",
@@ -138,7 +135,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Risk",
     pillarNumber: 5,
     layer: "II — Operational Trust",
-    institutionalQuestion: "How do you actually operate?",
+    institutionalQuestion: "Does available exposure and activity evidence establish whether the specified risk limits and controls were met during the claim period?",
     purpose:
       "Measure institutional risk discipline.",
     representativeOutputs: [
@@ -168,7 +165,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Governance",
     pillarNumber: 6,
     layer: "II — Operational Trust",
-    institutionalQuestion: "How do you actually operate?",
+    institutionalQuestion: "Do records establish that the required governance authority, approvals, oversight decisions, and follow-up actions operated within the defined scope and period?",
     purpose:
       "Measure operational governance.",
     representativeOutputs: [
@@ -192,8 +189,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Due Diligence",
     pillarNumber: 7,
     layer: "III — Verification Trust",
-    institutionalQuestion:
-      "Can independent institutions verify everything?",
+    institutionalQuestion: "Are the manager's material representations supported by relevant primary evidence, independent corroboration, and traceable responses within the defined diligence scope?",
     purpose:
       "Establish institutional review readiness.",
     representativeOutputs: [
@@ -220,8 +216,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Transparency",
     pillarNumber: 8,
     layer: "III — Verification Trust",
-    institutionalQuestion:
-      "Can independent institutions verify everything?",
+    institutionalQuestion: "Do records establish that material activity, performance, risk, and governance information was disclosed with appropriate completeness, consistency, timeliness, and traceability?",
     purpose:
       "Establish evidence visibility.",
     representativeOutputs: [
@@ -244,8 +239,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Integrity",
     pillarNumber: 9,
     layer: "III — Verification Trust",
-    institutionalQuestion:
-      "Can independent institutions verify everything?",
+    institutionalQuestion: "Do provenance, integrity, transformation, and audit records support the authenticity, completeness, and traceability of evidence used to support the claim?",
     purpose:
       "Establish evidence authenticity.",
     representativeOutputs: [
@@ -271,8 +265,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Compliance",
     pillarNumber: 10,
     layer: "IV — Market Trust",
-    institutionalQuestion:
-      "Should institutions trust you?",
+    institutionalQuestion: "Does available evidence support that specified obligations and controls were met within the applicable jurisdiction, entity scope, and period, and what remains unverified?",
     purpose:
       "Establish regulatory trust.",
     representativeOutputs: [
@@ -296,8 +289,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Reputation",
     pillarNumber: 11,
     layer: "IV — Market Trust",
-    institutionalQuestion:
-      "Should institutions trust you?",
+    institutionalQuestion: "What reliable and corroborated evidence establishes the subject's relevant reputation, disciplinary history, and institutional references, distinguishing allegations from established outcomes?",
     purpose:
       "Establish market confidence.",
     representativeOutputs: [
@@ -321,8 +313,7 @@ export const CLAIM_PROFILES: readonly ClaimProfile[] = [
     label: "Trust Intelligence",
     pillarNumber: 12,
     layer: "IV — Market Trust",
-    institutionalQuestion:
-      "Should institutions trust you?",
+    institutionalQuestion: "What level and scope of reliance are justified by the current lower-pillar findings, evidence sufficiency, contradictions, limitations, temporal state, and unresolved dependencies?",
     purpose:
       "Synthesize institutional trust across the lower pillars.",
     representativeOutputs: [

@@ -15,6 +15,26 @@ EVIDENCE_TYPE_SPECS: dict[str, dict[str, Any]] = {'ACCOUNT': {'canonical_type': 
 }
 CLAIM_ANALYTICAL_CONTRACTS: dict[str, dict[str, Any]] = {'IDENTITY': {'primary': ('ACCOUNT', 'AUTHENTICATION'), 'supporting': ('USER', 'BROKER', 'CUSTODY_HOLDING'), 'corroborating': ('HISTORY', 'ACTIVITY'), 'tps': (), 'das': ('IDENTITY',), 'tvs': ('identity', 'authority', 'coverage', 'integrity', 'reconciliation'), 'tps_outputs': (), 'das_outputs': ('subjects', 'accounts', 'ownership', 'authority', 'account_scope', 'account_operating_state')}, 'INFRASTRUCTURE': {'primary': ('GATEWAY', 'CONNECTION', 'SESSION', 'AUTHENTICATION', 'TERMINAL', 'SERVER'), 'supporting': ('ENDPOINT', 'ACCOUNT', 'ACTIVITY', 'HISTORY'), 'corroborating': ('PRICE', 'MARKET_DATA'), 'tps': (), 'das': ('INFRASTRUCTURE',), 'tvs': ('infrastructure', 'integrity', 'coverage', 'reconciliation', 'freshness'), 'tps_outputs': (), 'das_outputs': ('gateway_status', 'session_count', 'authentication_state', 'sync_state', 'environment_score')}, 'FINANCIAL': {'primary': ('BALANCE', 'DEPOSIT', 'WITHDRAWAL', 'HISTORY'), 'supporting': ('MARGIN', 'BUYING_POWER', 'POSITION', 'DIVIDEND_INCOME', 'FEE_COMMISSION', 'ADJUSTMENT'), 'corroborating': ('HISTORY', 'ACTIVITY'), 'tps': (), 'das': ('FINANCIAL',), 'tvs': ('financial_authority', 'coverage', 'reconciliation', 'freshness', 'integrity'), 'tps_outputs': (), 'das_outputs': ('accounts', 'account_scope', 'account_operating_state', 'account_context', 'cash_balance', 'balance_observation_count', 'latest_balance', 'balance_change', 'balance_series', 'cash_balance_observation_count', 'cash_balance_series', 'assets', 'liabilities', 'cash_flow', 'deposit_count', 'withdrawal_count', 'gross_deposits', 'gross_withdrawals', 'net_funding_flow', 'funding_activity_count', 'funding_flow_series', 'financial_evidence_coverage', 'funding_evidence_coverage', 'capital_return_basis', 'reconciliation_coverage')}, 'TRADING': {'primary': ('ORDER', 'EXECUTION', 'TRADE', 'DEAL'), 'supporting': ('POSITION', 'SYMBOL', 'INSTRUMENT', 'HISTORY'), 'corroborating': ('PRICE', 'QUOTE', 'MARKET_DATA'), 'tps': ('ORDER', 'EXECUTION', 'TRADE', 'DEAL', 'POSITION', 'PRICE', 'QUOTE', 'MARKET_DATA'), 'das': ('TRADING',), 'tvs': ('evidence', 'integrity', 'reconciliation', 'authority', 'coverage', 'representation', 'sufficiency'), 'tps_outputs': ('net_profit', 'gross_profit', 'gross_loss', 'profit_factor', 'expectancy', 'trade_count', 'win_rate', 'average_win', 'average_loss', 'payoff_ratio', 'max_drawdown', 'recovery_factor', 'volatility', 'sharpe', 'sortino', 'execution_count', 'deal_count', 'attribution', 'equity_growth', 'return_stability'), 'das_outputs': ()}, 'RISK': {'primary': ('POSITION', 'EQUITY', 'MARGIN', 'BUYING_POWER'), 'supporting': ('BALANCE', 'COLLATERAL', 'ORDER', 'TRADE', 'INSTRUMENT'), 'corroborating': ('PRICE', 'QUOTE', 'MARKET_DATA', 'ACTIVITY', 'HISTORY'), 'tps': ('TRADE', 'POSITION', 'EQUITY', 'MARGIN', 'PRICE', 'MARKET_DATA'), 'das': ('RISK',), 'tvs': ('risk_state', 'coverage', 'freshness', 'reconciliation', 'representation'), 'tps_outputs': ('max_drawdown', 'recovery_factor', 'volatility', 'sharpe', 'sortino', 'capital_efficiency', 'position_turnover'), 'das_outputs': ()}, 'GOVERNANCE': {'primary': ('ACTIVITY', 'HISTORY', 'AUTHENTICATION', 'SESSION', 'CONNECTION'), 'supporting': ('ACCOUNT', 'ENDPOINT', 'GATEWAY', 'TERMINAL'), 'corroborating': ('ORDER', 'EXECUTION', 'TRADE', 'DEAL', 'POSITION'), 'tps': (), 'das': ('GOVERNANCE',), 'tvs': ('governance', 'integrity', 'coverage', 'reconciliation', 'authority'), 'tps_outputs': (), 'das_outputs': ('evidence_class_coverage', 'control_perimeter_coverage', 'access_authority_coverage', 'operational_environment_coverage', 'governance_record_coverage', 'activity_consistency', 'control_consistency', 'governance_reconciliation_state')}, 'DUE_DILIGENCE': {'primary': ('ACCOUNT', 'BALANCE', 'TRADE', 'POSITION', 'ORDER', 'EXECUTION', 'HISTORY'), 'supporting': ('MARGIN', 'BUYING_POWER', 'ACTIVITY'), 'corroborating': ('DEPOSIT', 'WITHDRAWAL', 'DIVIDEND_INCOME', 'FEE_COMMISSION', 'ADJUSTMENT'), 'tps': ('TRADE', 'ORDER', 'EXECUTION', 'POSITION'), 'das': ('DUE_DILIGENCE',), 'tvs': ('coverage', 'sufficiency', 'authority', 'integrity', 'reconciliation', 'independence'), 'tps_outputs': ('net_profit', 'trade_count', 'max_drawdown', 'execution_count'), 'das_outputs': ('required_pillar_coverage', 'supporting_pillar_coverage', 'cross_pillar_coverage', 'analytical_coverage', 'verification_coverage', 'evidence_coverage', 'material_gap_count', 'diligence_completeness_state')}, 'TRANSPARENCY': {'primary': ('HISTORY', 'ACTIVITY'), 'supporting': ('ACCOUNT', 'TRADE', 'ORDER', 'EXECUTION', 'POSITION', 'BALANCE'), 'corroborating': ('DEPOSIT', 'WITHDRAWAL', 'DIVIDEND_INCOME', 'FEE_COMMISSION', 'ADJUSTMENT'), 'tps': ('TRADE', 'ORDER', 'EXECUTION'), 'das': ('TRANSPARENCY',), 'tvs': ('coverage', 'traceability', 'provenance', 'freshness'), 'tps_outputs': (), 'das_outputs': ('evidence_availability', 'disclosure_completeness', 'audit_coverage', 'traceability', 'provenance_coverage')}, 'INTEGRITY': {'primary': ('HISTORY', 'ACTIVITY', 'TRADE', 'ORDER', 'EXECUTION', 'POSITION'), 'supporting': ('ACCOUNT', 'GATEWAY', 'SESSION', 'CONNECTION'), 'corroborating': ('DEAL', 'DEPOSIT', 'WITHDRAWAL', 'ADJUSTMENT'), 'tps': ('TRADE', 'EXECUTION', 'DEAL'), 'das': ('INTEGRITY',), 'tvs': ('integrity', 'provenance', 'consistency', 'reconciliation', 'independence'), 'tps_outputs': ('execution_count', 'deal_count'), 'das_outputs': ('evidence_record_count', 'provenance_coverage', 'hash_coverage', 'evidence_integrity_coverage', 'consistency')}, 'COMPLIANCE': {'primary': ('ACCOUNT', 'AUTHENTICATION', 'BROKER'), 'supporting': ('SESSION', 'CONNECTION', 'ENDPOINT', 'GATEWAY', 'ACTIVITY', 'HISTORY'), 'corroborating': ('TRADE', 'ORDER', 'POSITION', 'EXECUTION', 'DEAL', 'BALANCE', 'EQUITY', 'MARGIN'), 'tps': (), 'das': ('COMPLIANCE',), 'tvs': ('authority', 'coverage', 'limitations', 'integrity', 'freshness'), 'tps_outputs': (), 'das_outputs': ('account_identity_evidence_coverage', 'authentication_access_coverage', 'broker_provider_verification_coverage', 'operational_activity_monitoring_coverage', 'account_control_coverage', 'system_control_evidence_coverage', 'compliance_evidence_completeness')}, 'REPUTATION': {'primary': ('REVIEW', 'REFERENCE', 'COUNTERPARTY_RECORD', 'EXTERNAL_VALIDATION'), 'supporting': ('HISTORY', 'ACTIVITY'), 'corroborating': ('TRADE', 'POSITION'), 'tps': (), 'das': ('REPUTATION',), 'tvs': ('independent_review', 'network', 'authority', 'limitations'), 'tps_outputs': (), 'das_outputs': ('counterparty_score', 'review_count', 'reference_count', 'external_validation', 'external_validation_count', 'reputation_evidence_coverage_profile', 'reputation_signal_composition_profile', 'reputation_source_profile', 'reputation_source_diversity_count', 'reputation_independent_source_count', 'reputation_independence_state', 'reputation_review_requirement_state', 'reputation_temporal_profile', 'reputation_relationship_graph')}, 'TRUST_INTELLIGENCE': {'primary': ('IDENTITY_CLAIM', 'INFRASTRUCTURE_CLAIM', 'FINANCIAL_CLAIM', 'TRADING_CLAIM', 'RISK_CLAIM', 'GOVERNANCE_CLAIM', 'DUE_DILIGENCE_CLAIM', 'TRANSPARENCY_CLAIM', 'INTEGRITY_CLAIM', 'COMPLIANCE_CLAIM', 'REPUTATION_CLAIM'), 'supporting': (), 'corroborating': (), 'tps': (), 'das': (), 'tvs': ('cross_pillar_state', 'current_state', 'limitations', 'revalidation'), 'tps_outputs': (), 'das_outputs': ()}}
 
+# IEC-native record classes that may contribute to semantic supporting coverage.
+# Kept separate from `primary`/`supporting`/`corroborating` because those groups
+# are also consumed by downstream engines and define mandatory obligations.
+# SOURCE_METRIC is deliberately excluded: it uses the separate approved-mapping
+# bonus and never replaces a raw evidence requirement. Keep aligned with the
+# institutional source evidence matrix in claim_operations_v2/models.py.
+INSTITUTIONAL_SUPPORTING_RECORD_TYPES: dict[str, tuple[str, ...]] = {
+    "IDENTITY": ("account_identity", "legal_entity", "ownership_record"),
+    "INFRASTRUCTURE": ("system_asset", "incident_record", "recovery_test"),
+    "FINANCIAL": ("financial_statement", "ledger_entry", "bank_statement", "custody_holding"),
+    "TRADING": ("order", "execution", "position", "trade"),
+    "RISK": ("risk_position", "risk_snapshot", "risk_limit", "risk_limit_breach", "risk_override_event", "stress_test"),
+    "GOVERNANCE": ("policy_record", "approval_record", "board_record", "exception_record", "remediation_record"),
+    "DUE_DILIGENCE": ("questionnaire_response", "supporting_document", "diligence_open_item"),
+    "TRANSPARENCY": ("disclosure_document", "publication_event", "version_record"),
+    "INTEGRITY": ("content_hash", "digital_signature", "correction_event", "reconciliation_item"),
+    "COMPLIANCE": ("license_record", "filing_receipt", "regulatory_notice", "control_test"),
+    "REPUTATION": ("public_case", "litigation_docket", "regulatory_finding", "dispute_resolution"),
+}
+
 def canonical_evidence_type(value: object) -> str:
     raw = str(getattr(value, "value", value) or "").strip().upper().replace("-", "_").replace(" ", "_")
     mapped = SOURCE_TO_CANONICAL_UI.get(raw)
@@ -34,9 +54,35 @@ def evidence_type_spec(value: object) -> Mapping[str, Any]:
     key = canonical_evidence_type(value)
     return deepcopy(EVIDENCE_TYPE_SPECS.get(key, {"canonical_type": key, "fields": ()}))
 
+def institutional_supporting_record_types(claim_type: object) -> tuple[str, ...]:
+    """Return IEC record classes that add supporting coverage for this claim.
+
+    Classes already represented in the established primary/supporting/
+    corroborating groups are omitted here; their coverage is already counted by
+    the established semantic contract. This avoids double-counting standard
+    classes such as ORDER/TRADE or CUSTODY_HOLDING as new IEC-only categories.
+    """
+    key = str(getattr(claim_type, "value", claim_type) or "").strip().upper()
+    contract = CLAIM_ANALYTICAL_CONTRACTS.get(key, {})
+    established = {
+        str(canonical_evidence_type(value) or "").strip().lower()
+        for role in ("primary", "supporting", "corroborating")
+        for value in (contract.get(role, ()) or ())
+    }
+    return tuple(
+        value
+        for value in INSTITUTIONAL_SUPPORTING_RECORD_TYPES.get(key, ())
+        if str(canonical_evidence_type(value) or "").strip().lower() not in established
+    )
+
+
 def claim_analytical_contract(claim_type: object) -> Mapping[str, Any]:
     key = str(getattr(claim_type, "value", claim_type) or "").strip().upper()
-    return deepcopy(CLAIM_ANALYTICAL_CONTRACTS.get(key, {}))
+    contract = deepcopy(CLAIM_ANALYTICAL_CONTRACTS.get(key, {}))
+    # TVS gets a separately-labelled support group, not merged into the legacy
+    # requirement groups used for engine consumption and mandatory evidence.
+    contract["institutional_supporting"] = institutional_supporting_record_types(key)
+    return contract
 
 def contract_evidence_types(claim_type: object, *, include_supporting: bool = True, include_corroborating: bool = True) -> tuple[str, ...]:
     contract = claim_analytical_contract(claim_type)

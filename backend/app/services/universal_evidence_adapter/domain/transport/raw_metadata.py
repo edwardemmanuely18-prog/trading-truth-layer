@@ -233,11 +233,12 @@ class RawMetadata:
         if not self.provider.provider_platform:
             issues.append("Provider platform is required.")
 
-        if (
-            self.acquisition_type != "IEAN_EXTERNAL"
-            and not self.account.broker_account_id
-        ):
-            issues.append("Broker account ID is required for non-IEAN acquisitions.")
+        # IEAN external submissions and institution-owned sources do not have a
+        # broker account identity. Keep both cases explicit; do not reinterpret
+        # institutional records as IEAN or weaken broker-backed validation.
+        broker_independent_types = {"IEAN_EXTERNAL", "INSTITUTIONAL_SOURCE"}
+        if self.acquisition_type not in broker_independent_types and not self.account.broker_account_id:
+            issues.append("Broker account ID is required for broker-backed acquisitions.")
 
         if not self.synchronization.synchronization_id:
             issues.append("Synchronization ID is required.")
@@ -273,3 +274,4 @@ class RawMetadata:
             "overall_quality_score": self.quality.overall_score,
             "received_at": self.received_at.isoformat(),
         }
+        

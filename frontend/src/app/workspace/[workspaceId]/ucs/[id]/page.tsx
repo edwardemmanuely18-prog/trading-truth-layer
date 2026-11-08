@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -13,6 +13,7 @@ import {
   type UCSClaimType,
   type UCSRequirementStatus,
 } from "@/lib/api";
+import { resolveV2WorkspaceTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
 
 import ClaimOperationsPageShell, {
   Badge,
@@ -27,13 +28,17 @@ import {
   type V2AnalyticalOutput,
 } from "@/components/claim-operations/V2AnalyticalVisualizations";
 import PublicVerificationLaunchButton from "@/components/claim-operations/PublicVerificationLaunchButton";
+import SourceMetricInventoryPanel from "@/components/claim-operations/SourceMetricInventoryPanel";
+import SourceMetricDiagnosticGraph from "@/components/claim-operations/SourceMetricDiagnosticGraph";
+import IntentAwareRelationshipState from "@/components/claim-operations/IntentAwareRelationshipState";
 import {
-  FindingRecordCard,
+  ClaimEvidenceIntelligencePanel,
   PublicDisclosurePanel,
   RelationshipEdgeCard,
   RevalidationPanel,
   TrustContributionPanel,
 } from "../../../../../components/claim-operations/ClaimIntelligencePrimitives";
+import { CLAIM_PROFILES } from "../../../../../components/claim-operations/ucsV2Model";
 
 type LoadState =
   | "loading"
@@ -68,13 +73,50 @@ function getAuthoringContractQuestion(
 function displayClaimInstitutionalQuestion(
   definition: UCSClaimDefinition,
 ): string {
-  // Plane A institutional question is canonical and must never fall back to
-  // the workspace-authored claim-specific question. The authored question is
-  // preserved separately and rendered as interpretation context.
+  // The canonical question is a claim-type definition, not workspace input.
+  // This fallback also corrects the display of already materialized claims
+  // whose historical specification accidentally contains the authored value.
+  const profile = CLAIM_PROFILES.find((item) => item.type === definition.claim_type);
   return (
+    String(profile?.institutionalQuestion ?? "").trim() ||
     String(definition.institutional_question ?? "").trim() ||
     "Question not supplied"
   );
+}
+
+function displayRelianceLimitations(definition: UCSClaimDefinition): string {
+  const authoringContract = (definition as UCSClaimDefinition & {
+    authoring_contract?: Record<string, unknown> | null;
+  }).authoring_contract;
+  const authored = authoringContract?.reliance_limitations ?? authoringContract?.reliance_limits;
+  if (typeof authored === "string" && authored.trim()) return authored.trim();
+  const items = Array.isArray(authored)
+    ? authored.map((item) => String(item).trim()).filter(Boolean)
+    : (definition.consumers?.reliance_limitations ?? []).map((item) => String(item).trim()).filter(Boolean);
+  // Legacy versions split text at commas. Rejoining with comma-space restores
+  // ordinary prose without turning sentence fragments into pseudo-tags.
+  return items.join(", ");
+}
+
+function displayRelianceLimitationItems(definition: UCSClaimDefinition): string[] {
+  const authoringContract = (definition as UCSClaimDefinition & {
+    authoring_contract?: Record<string, unknown> | null;
+  }).authoring_contract;
+  const authored = authoringContract?.reliance_limitations ?? authoringContract?.reliance_limits;
+  const source = Array.isArray(authored)
+    ? authored
+    : typeof authored === "string"
+      ? authored.split(/\r?\n/)
+      : definition.consumers?.reliance_limitations ?? [];
+  const seen = new Set<string>();
+  return source
+    .map((item) => String(item ?? "").replace(/\s+/g, " ").trim())
+    .filter((item) => {
+      const key = item.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 const EVIDENCE_CONTRACT_ORIGINS = new Set([
@@ -87,55 +129,7 @@ const DOWNSTREAM_DEPENDENCY_ORIGINS = new Set([
   "SUBSYSTEM_DERIVED",
 ]);
 
-const SEMANTIC_REGISTRY_CLASSES: Record<string, readonly string[]> = {
-  terminal: ["TERMINAL"],
-  user: ["USER"],
-  broker: ["BROKER"],
-  server: ["SERVER"],
-  gateway: ["GATEWAY"],
-  session: ["SESSION"],
-  authentication: ["AUTHENTICATION"],
-  endpoint: ["ENDPOINT"],
-  connection: ["CONNECTION"],
-  instrument: ["INSTRUMENT"],
-  trade: ["TRADE"],
-  order: ["ORDER"],
-  execution: ["EXECUTION", "DEAL"],
-  position: ["POSITION"],
-  account: ["ACCOUNT"],
-  balance: ["BALANCE"],
-  equity: ["EQUITY"],
-  margin: ["MARGIN"],
-  buying_power: ["BUYING_POWER"],
-  symbol: ["SYMBOL"],
-  price: ["PRICE"],
-  quote: ["QUOTE"],
-  market_data: ["MARKET_DATA"],
-  history: ["HISTORY"],
-  activity: ["ACTIVITY"],
-  review: ["REVIEW"],
-  reviews: ["REVIEW"],
-  reference: ["REFERENCE"],
-  references: ["REFERENCE"],
-  counterparty: ["COUNTERPARTY_RECORD"],
-  counterparty_record: ["COUNTERPARTY_RECORD"],
-  counterparty_records: ["COUNTERPARTY_RECORD"],
-  external_validation: ["EXTERNAL_VALIDATION"],
-  external_validations: ["EXTERNAL_VALIDATION"],
-  cash_balance: ["CASH_BALANCE"],
-  cash_transfer: ["DEPOSIT", "WITHDRAWAL"],
-  funding_event: ["DEPOSIT", "WITHDRAWAL"],
-  settlement_instruction: ["SETTLEMENT_INSTRUCTION"],
-  settlement_confirmation: ["SETTLEMENT_CONFIRMATION"],
-  custody_holding: ["CUSTODY_HOLDING"],
-  corporate_action: ["DIVIDEND_INCOME"],
-  bank_statement: ["BANK_STATEMENT"],
-  collateral: ["COLLATERAL"],
-  payment: ["PAYMENT"],
-  trade_cost: ["FEE_COMMISSION"],
-  balance_adjustment: ["ADJUSTMENT"],
-  provider_report: ["CUSTOM · APPROVED REPORT SURFACE"],
-};
+
 
 const TRANSPARENCY_PROFILE_KEYS = new Set([
   "transparency_traceability_profile",
@@ -203,6 +197,74 @@ function requirementOrigin(
   return String(requirement.origin ?? "").trim().toUpperCase();
 }
 
+type ContractSourceTreatment = {
+  label: string;
+  detail: string;
+  tone: "neutral" | "info" | "success" | "warning";
+};
+
+/**
+ * Attribute each canonical contract entry to the subsystem/source boundary
+ * responsible for providing or resolving it. This is presentation metadata;
+ * it does not change the canonical obligation or evidence eligibility.
+ */
+function contractSourceTreatment(
+  requirement: NonNullable<
+    UCSClaimDefinition["evidence_requirements"]
+  >["requirements"][number],
+): ContractSourceTreatment {
+  const origin = requirementOrigin(requirement);
+  const evidenceType = String(requirement.evidence_type ?? "")
+    .trim()
+    .toLowerCase();
+
+  switch (origin) {
+    case "ACQUISITION":
+      return {
+        label: "FROM IEC",
+        detail: "IEC mapping target · resolved through the acquisition boundary",
+        tone: "info",
+      };
+    case "REGISTRY_DERIVED":
+      return {
+        label: "FROM REGISTRY",
+        detail: "Registry-derived evidence representation",
+        tone: "success",
+      };
+    case "CROSS_PILLAR":
+      return {
+        label: "FROM CLAIM OPERATIONS",
+        detail: "Cross-pillar claim-state dependency",
+        tone: "neutral",
+      };
+    case "SUBSYSTEM_DERIVED": {
+      const owner = DOWNSTREAM_OWNER_BY_TYPE[evidenceType];
+      const source = evidenceType === "integrity_scan"
+        ? "INTEGRITY"
+        : evidenceType === "evidence_graph"
+          ? "EVIDENCE REASONING"
+          : owner;
+      return {
+        label: source ? `FROM ${source.toUpperCase()}` : "FROM SUBSYSTEM",
+        detail: owner ? `Materialized by ${owner}` : "Subsystem-derived materialized state",
+        tone: "neutral",
+      };
+    }
+    default:
+      return origin
+        ? {
+            label: `FROM ${origin.replace(/_/g, " ")}`,
+            detail: "Declared evidence source boundary",
+            tone: "neutral",
+          }
+        : {
+            label: displayValue(requirement.level),
+            detail: "Contract obligation level",
+            tone: requirement.level === "REQUIRED" ? "warning" : "neutral",
+          };
+  }
+}
+
 function displayableEvidenceRequirements(
   requirements: NonNullable<
     UCSClaimDefinition["evidence_requirements"]
@@ -234,47 +296,6 @@ function displayableEvidenceRecords<T extends { evidence_type: string }>(
         canonicalEvidenceType(item.evidence_type),
       ),
   );
-}
-
-function registrySourcesForRequirement(
-  requirement: NonNullable<
-    UCSClaimDefinition["evidence_requirements"]
-  >["requirements"][number],
-): readonly string[] {
-  const semantic = String(requirement.evidence_type ?? "")
-    .trim()
-    .toLowerCase();
-
-  const mapped = SEMANTIC_REGISTRY_CLASSES[semantic];
-  if (mapped?.length) {
-    return mapped;
-  }
-
-  const origin = requirementOrigin(requirement);
-
-  if (origin === "CROSS_PILLAR") {
-    return ["CANONICAL CLAIM STATE"];
-  }
-
-  if (origin === "SUBSYSTEM_DERIVED") {
-    return [
-      DOWNSTREAM_OWNER_BY_TYPE[semantic] ??
-        "DOWNSTREAM SUBSYSTEM OUTPUT",
-    ];
-  }
-
-  // AUDIT_EVENT has a dedicated Transparency source surface even though the
-  // canonical evidence origin is REGISTRY_DERIVED at the Plane B projection
-  // boundary. Keep the UI explicit about the actual audit producer.
-  if (semantic === "audit_event") {
-    return ["SOURCE AUDIT EVENT"];
-  }
-
-  if (origin === "REGISTRY_DERIVED") {
-    return ["REGISTRY-DERIVED RECORD"];
-  }
-
-  return ["REGISTERED SOURCE RECORD"];
 }
 
 function requirementPolicyLabels(
@@ -733,6 +754,13 @@ export default function InternalClaimViewPage() {
     useState<UCSClaimMaterializationResponse | null>(null);
   const [planeBLoading, setPlaneBLoading] = useState(false);
   const [planeBError, setPlaneBError] = useState("");
+  // V2 display time is owned by the V2 materialized claim snapshot. Do not
+  // read the legacy V1 workspace-settings endpoint here: its preference can
+  // override the V2 timeline contract and does not configure V2.
+  const workspaceTimezone = useMemo(
+    () => resolveV2WorkspaceTimezone(response?.state?.claim_intelligence?.claim_evidence_intelligence),
+    [response],
+  );
   const router = useRouter();
 
   const loadClaim = useCallback(async () => {
@@ -1090,7 +1118,6 @@ export default function InternalClaimViewPage() {
           ) : null}
 
           <PlaneSummary
-            claimType={definition.claim_type}
             definitionReadiness={definitionReadiness}
             state={state}
             materialized={materialized}
@@ -1123,6 +1150,7 @@ export default function InternalClaimViewPage() {
             versionNumber={claim.version_number}
             planeBLoading={planeBLoading}
             planeBError={planeBError}
+            workspaceTimezone={workspaceTimezone}
           />
         </div>
       ) : null}
@@ -1329,7 +1357,7 @@ function ClaimHero({
                 ? "Refresh Evidence"
                 : "Materialize Evidence"}
           </button>
-          
+
           <Link href={`/workspace/${workspaceId}/claim-operations/library`} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100">Claim Library</Link>
           {verification?.certificate_id ? (
             claim.lifecycle === "LOCKED" ? (
@@ -1527,26 +1555,15 @@ function LifecycleController({
             normalizedStatus === "COMPLETED" ||
             normalizedStatus === "COMPLETED_WITH_WARNINGS"
           ) {
-            const completed = {
-              ...status,
-              status:
-                normalizedStatus === "COMPLETED_WITH_WARNINGS"
-                  ? "COMPLETED_WITH_WARNINGS"
-                  : "COMPLETED",
-              progress_percent: 100,
-              stage_index: 5,
-              stage_count: 5,
-              stage: status.stage || `${lifecycleActionLabel(action)} complete`,
-              message:
-                status.message || `${lifecycleActionLabel(action)} lifecycle action completed.`,
-            } as import("@/lib/api").UCSClaimLifecycleProgressResponse;
-
-            setProgress(completed);
-            setBusy(null);
-
-            // Refresh the large UCS read model only after authoritative
-            // lifecycle completion. This cannot delay the button acknowledgement.
-            void onCompleted().catch((refreshError) => {
+            // The lifecycle API has confirmed authoritative completion. Remove
+            // its transient progress card immediately; the read-model refresh
+            // continues while action controls remain busy to prevent duplicate
+            // transitions. A refresh failure is surfaced as feedback, not as a
+            // permanently retained 100% progress panel.
+            setProgress(null);
+            try {
+              await onCompleted();
+            } catch (refreshError) {
               const message =
                 refreshError instanceof Error
                   ? refreshError.message
@@ -1554,7 +1571,9 @@ function LifecycleController({
               setError(
                 `Lifecycle completed, but the UCS read-model refresh failed: ${message}`,
               );
-            });
+            } finally {
+              setBusy(null);
+            }
             return;
           }
 
@@ -1633,11 +1652,19 @@ function LifecycleController({
           onAction={(action) => void run(action)}
           tone="success"
           enabled={publishEnabled}
-          status={publishEnabled ? "CONTROL AVAILABLE" : "REQUIRES VERIFIED"}
-          disabledReason={
+          status={
             publishEnabled
-              ? undefined
-              : "Publication control requires VERIFIED."
+              ? "CONTROL AVAILABLE"
+              : claim.lifecycle === "PUBLISHED" || claim.lifecycle === "LOCKED"
+                ? "PUBLISHED"
+                : "REQUIRES VERIFIED"
+          }
+          disabledReason={
+            claim.lifecycle === "PUBLISHED" || claim.lifecycle === "LOCKED"
+              ? "Publication already completed for this claim version."
+              : publishEnabled
+                ? undefined
+                : "Publication control requires VERIFIED."
           }
         />
 
@@ -1648,11 +1675,19 @@ function LifecycleController({
           onAction={(action) => void run(action)}
           tone="danger"
           enabled={lockEnabled}
-          status={lockEnabled ? "CONTROL AVAILABLE" : "REQUIRES PUBLISHED"}
-          disabledReason={
+          status={
             lockEnabled
-              ? undefined
-              : "Lock control requires PUBLISHED."
+              ? "CONTROL AVAILABLE"
+              : claim.lifecycle === "LOCKED"
+                ? "LOCKED"
+                : "REQUIRES PUBLISHED"
+          }
+          disabledReason={
+            claim.lifecycle === "LOCKED"
+              ? "Lock already completed for this claim version."
+              : lockEnabled
+                ? undefined
+                : "Lock control requires PUBLISHED."
           }
         />
       </div>
@@ -1782,7 +1817,6 @@ function HeroFact({
 }
 
 function PlaneSummary({
-  claimType,
   definitionReadiness,
   state,
   materialized,
@@ -1791,7 +1825,6 @@ function PlaneSummary({
   performance,
   analytics,
 }: {
-  claimType: UCSClaimType;
   definitionReadiness: Record<string, string>;
   state: UCSClaimResponse["state"] | null;
   materialized: boolean;
@@ -1800,9 +1833,6 @@ function PlaneSummary({
   performance: UCSClaimResponse["state"]["performance"] | undefined;
   analytics: UCSClaimResponse["state"]["analytics"] | undefined;
 }) {
-  const capabilities = readCapabilityRecords(evidence);
-  const inventory = readEvidenceInventory(evidence, capabilities);
-  const observedTypes = inventory.filter((item) => item.observed);
   const requiredCount = definitionReadiness.requirements || "Not available";
 
   return (
@@ -1911,7 +1941,7 @@ function PlaneSummary({
               <SummaryMetric
                 label="Registered Objects"
                 value={formatValue(evidence?.evidence_count)}
-                detail="All observed claim-scoped Registry objects used as the denominator for object coverage."
+                detail="Distinct Registry candidates evaluated for this claim before mapping and downstream eligibility; these are not all eligible evidence."
               />
               <SummaryMetric
                 label="Mapped Objects"
@@ -1924,28 +1954,14 @@ function PlaneSummary({
                 detail="Mapped objects crossing the downstream eligibility boundary."
               />
               <SummaryMetric
-                label="Required Coverage"
-                value={formatRatio(evidence?.required_evidence_coverage_ratio ?? evidence?.coverage_ratio)}
-                detail="Matched required-evidence requirements divided by required requirements."
-              />
-              <SummaryMetric
                 label="Eligible Object Coverage"
                 value={formatRatio(evidence?.eligible_object_coverage_ratio ?? evidence?.object_coverage_ratio)}
                 detail="Eligible objects divided by registered objects; separate from required-evidence coverage."
               />
               <SummaryMetric
-                label="Observed Evidence Classes"
+                label="Registry Evidence Types"
                 value={formatValue(evidence?.evidence_type_count)}
-                detail="Distinct evidence classes exposed by the current claim-scoped snapshot."
-              />
-              <SummaryMetric
-                label="Required Class Coverage"
-                value={formatRatio(evidence?.evidence_class_coverage_ratio)}
-                detail={
-                  evidence?.evidence_class_coverage_ratio != null
-                    ? "Observed required evidence classes divided by the claim-required evidence-class population. This is separate from the total observed evidence-class count."
-                    : "Canonical required evidence-class coverage was not supplied by the materialized evidence state."
-                }
+                detail="Distinct source-side evidence classes in the claim-scoped Registry population, including objects that may not pass downstream eligibility."
               />
               <SummaryMetric
                 label="Analytical Coverage"
@@ -2004,20 +2020,6 @@ function PlaneSummary({
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500">
-                  Evidence Inventory
-                </div>
-                <div className="mt-2 text-sm font-semibold text-slate-950">
-                  {observedTypes.length || inventory.length
-                    ? `${observedTypes.length || inventory.length} evidence classes exposed`
-                    : "No class inventory exposed"}
-                </div>
-                <div className="mt-1 text-xs leading-5 text-slate-600">
-                  The detailed evidence matrix below resolves availability,
-                  contribution and downstream processing.
-                </div>
-              </div>
             </div>
 
             {!materialized ? (
@@ -2080,14 +2082,6 @@ function PlaneASection({
   const visibleEvidenceCapabilities = displayableEvidenceRecords(
     evidenceCapabilities,
   );
-  const visibleEvidenceInventory = displayableEvidenceRecords(
-    readEvidenceInventory(
-      evidence,
-      evidenceCapabilities,
-      state?.analytics?.domain_outputs,
-    ),
-  );
-
   return (
     <>
       <Chapter number="1" title="Claim Identity">
@@ -2166,7 +2160,7 @@ function PlaneASection({
                     Canonical Plane A · system-defined
                   </div>
                   <p className="mt-3 break-words text-[15px] font-semibold leading-7 text-slate-950">
-                    {String(definition.institutional_question ?? "Question not supplied").trim() || "Question not supplied"}
+                    {displayClaimInstitutionalQuestion(definition)}
                   </p>
                 </div>
 
@@ -2240,7 +2234,7 @@ function PlaneASection({
                   ],
                   [
                     "Pillar Question",
-                    definition.institutional_question,
+                    displayClaimInstitutionalQuestion(definition),
                   ],
                   [
                     "Pillar Purpose",
@@ -2275,28 +2269,21 @@ function PlaneASection({
       <Chapter number="4" title="Evidence Requirement Profile">
         <Panel
           title="Claim Evidence Contract, Observation & Analytical Coverage"
-          description="The claim definition specifies the semantic evidence contract. The materialized state records what has actually been observed, what remains unavailable, which analytics each evidence class can support, which engine consumes it, and what downstream verification can establish. Capability, acquisition availability, observed evidence and claim sufficiency remain distinct."
+          description="The claim definition specifies canonical semantic obligations and policy. IEC resolves heterogeneous raw records and source-reported or computed metric aliases to those obligations through governed mappings. The materialized state reports mapped representations, eligibility, analytical contribution and current evidence coverage separately; none of these alone is a verification verdict."
 
         >
           <EvidenceRequirementTable
             requirements={definition.evidence_requirements?.requirements ?? []}
-            inventory={visibleEvidenceInventory}
             requirementStatus={evidence?.requirement_status ?? {}}
-          />
-
-          <EvidenceContractSummary
-            requirements={definition.evidence_requirements?.requirements ?? []}
-            inventory={visibleEvidenceInventory}
-            capabilities={evidenceCapabilities}
-            evidence={evidence}
           />
 
           <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Metric
-              label="Minimum Sufficiency"
+              label="Contract Sufficiency Standard"
               value={displayValue(
                 definition.evidence_requirements?.minimum_sufficiency ?? "Not available",
               )}
+              detail="Definition-level threshold; this is not the claim's achieved evidence-sufficiency state."
             />
             <Metric
               label="Verification Depth"
@@ -2309,18 +2296,19 @@ function PlaneASection({
               value={UI_SYSTEM_VERSION}
             />
             <Metric
-              label="Revalidation Required"
+              label="Contract Revalidation Rule"
               value={
                 definition.evidence_requirements?.revalidation_required
-                  ? "YES"
-                  : "NO"
+                  ? "REQUIRED BY CONTRACT"
+                  : "NOT REQUIRED BY CONTRACT"
               }
+              detail="Definition-level policy; current staleness and revalidation status are reported by the materialized temporal/lifecycle state."
             />
           </div>
 
-          <div className="mt-7">
-            <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-              <div>
+          <details className="group mt-7 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3 [&::-webkit-details-marker]:hidden">
+              <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-semibold text-slate-950">
                   Evidence Processing & Analytical Contribution
                 </h3>
@@ -2330,41 +2318,26 @@ function PlaneASection({
                   that depend on it; it is not silently converted into zero.
                 </p>
               </div>
-              <Badge
-                value={`${visibleEvidenceCapabilities.length} CAPABILITY RECORDS`}
-                tone={visibleEvidenceCapabilities.length ? "info" : "warning"}
-              />
-            </div>
-
-            {visibleEvidenceCapabilities.length ? (
-              <EvidenceCapabilityTable capabilities={visibleEvidenceCapabilities} />
-            ) : (
-              <UnavailableNotice
-                title="Evidence processing map not materialized"
-                detail="The claim definition is available, but the current canonical snapshot does not yet expose the evidence processing projection."
-              />
-            )}
-
-            <div className="mt-6">
-              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-950">
-                    Observed Evidence Inventory
-                  </h3>
-                  <p className="mt-1 text-xs leading-5 text-slate-600">
-                    Registry-backed evidence classes currently exposed to this claim.
-                    Per-class counts are shown only when supplied by the materialized
-                    snapshot or capability projection.
-                  </p>
-                </div>
+              <div className="flex shrink-0 items-center gap-2">
                 <Badge
-                  value={`${visibleEvidenceInventory.filter((item) => item.observed).length} OBSERVED CLASSES`}
-                  tone="success"
+                  value={`${visibleEvidenceCapabilities.length} CAPABILITY RECORDS`}
+                  tone={visibleEvidenceCapabilities.length ? "info" : "warning"}
                 />
+                <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">Expand / collapse</span>
+                <span aria-hidden="true" className="text-sm text-slate-500 transition-transform group-open:rotate-180">⌄</span>
               </div>
-              <EvidenceInventoryTable rows={visibleEvidenceInventory} />
+            </summary>
+            <div className="border-t border-slate-200 p-4">
+              {visibleEvidenceCapabilities.length ? (
+                <EvidenceCapabilityTable capabilities={visibleEvidenceCapabilities} />
+              ) : (
+                <UnavailableNotice
+                  title="Evidence processing map not materialized"
+                  detail="The claim definition is available, but the current canonical snapshot does not yet expose the evidence processing projection."
+                />
+              )}
             </div>
-          </div>
+          </details>
         </Panel>
       </Chapter>
 
@@ -2478,13 +2451,38 @@ function PlaneASection({
                           authorityScope ?? "CLAIM_SCOPED",
                         ],
                         ["Status", displayValue(authorityStatus)],
-                      ].map(([label, value]) => (
-                        <AuthorityFieldCard
-                          key={label}
-                          label={label}
-                          value={value}
-                        />
-                      ))}
+                      
+                      ].map((entry) => {
+                        // Keep the display label strictly typed as a string.
+                        const label = String(entry[0] ?? "");
+
+                        // Scope may be a structured object or a legacy string.
+                        const value: unknown = entry[1];
+
+                        if (label === "Scope") {
+                          return (
+                            <div key={label} className="min-w-0 xl:col-span-2">
+                              <AuthorityScopeFieldCard value={value} />
+                            </div>
+                          );
+                        }
+
+                        const fieldValue =
+                          value == null
+                            ? "Not available"
+                            : typeof value === "string"
+                              ? value
+                              : displayValue(value);
+
+                        return (
+                          <AuthorityFieldCard
+                            key={label}
+                            label={label}
+                            value={fieldValue}
+                          />
+                        );
+                      })}
+
                     </div>
                     <div className="mt-5 rounded-3xl border border-slate-200 bg-white/70 p-3 sm:p-4">
                       <div className="grid gap-4 md:grid-cols-2">
@@ -2535,7 +2533,7 @@ function PlaneASection({
                                   <div className="min-w-0">
                                     <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Authority basis {index + 1}</div>
                                     <div className="mt-1 text-base font-semibold text-slate-950">
-                                      {basis.authority_type ?? "Authority basis"}
+                                      {displayValue(basis.authority_type ?? "Authority basis")}
                                     </div>
                                     <div className="mt-1 break-words text-xs leading-5 text-slate-600">
                                       {basis.source_name ?? basis.source_id ?? "Source not available"}
@@ -2600,15 +2598,18 @@ function PlaneASection({
                                   />
                                 </div>
 
-                                <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                                  <AuthorityFieldCard
-                                    label="Scope"
-                                    value={basis.scope_description ?? "Not available"}
-                                  />
-                                  <AuthorityFieldCard
-                                    label="Limitations"
-                                    value={joinValues(basis.limitations)}
-                                  />
+                                <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-3">
+                                  <div className="min-w-0 lg:col-span-2">
+                                    <AuthorityScopeFieldCard
+                                      value={basis.scope_description ?? "Not available"}
+                                    />
+                                  </div>
+                                  <div className="min-w-0 lg:col-span-1">
+                                    <AuthorityFieldCard
+                                      label="Limitations"
+                                      value={joinValues(basis.limitations)}
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             </details>
@@ -2646,7 +2647,7 @@ function PlaneASection({
           description="The scope defines the universe from which evidence may establish the claim. The temporal boundary is part of the evidence contract, not merely a page filter."
         >
           {state?.observed_scope ? (
-            <ObservedScopeSummary observed={state.observed_scope} />
+            <ObservedScopeSummary observed={state.observed_scope} declaredScope={definition.scope} />
           ) : (
             <UnavailableNotice
               title="Observed scope not materialized"
@@ -2997,19 +2998,12 @@ function PlaneASection({
                 "Portability",
                 definition.consumers?.portability ?? "Not available",
               ],
-              [
-                "Reliance Limitations",
-                joinValues(definition.consumers?.reliance_limitations),
-              ],
             ]}
           />
+          <RelianceLimitationsCard definition={definition} />
           <TagList
             title="Intended Consumers"
             values={definition.consumers?.intended_consumers ?? []}
-          />
-          <TagList
-            title="Reliance Limitations"
-            values={definition.consumers?.reliance_limitations ?? []}
           />
         </Panel>
       </Chapter>
@@ -3088,6 +3082,7 @@ function PlaneBSection({
   versionNumber,
   planeBLoading,
   planeBError,
+  workspaceTimezone,
 }: {
   state: UCSClaimResponse["state"] | null;
   materialized: boolean;
@@ -3102,10 +3097,10 @@ function PlaneBSection({
   versionNumber: number;
   planeBLoading: boolean;
   planeBError: string;
+  workspaceTimezone: string;
 }) {
   const evidenceCapabilities = readCapabilityRecords(evidence);
   const claimIntelligence = state?.claim_intelligence ?? null;
-  const findings = readRecord(state?.findings);
   const trustIntelligence = readRecord(state?.trust_intelligence);
   const relationships = readRecord(state?.relationships);
   const publicTrust = readRecord(state?.public_trust);
@@ -3160,7 +3155,9 @@ function PlaneBSection({
         if (value === null || value === undefined) continue;
         outputs.push({
           key,
-          label: labelize(key),
+          label: canonicalCalculatedOutputKey(key) === "pnl_distribution"
+            ? "P&L Distribution"
+            : labelize(key),
           value,
           source_system: "TPS",
           domain: "TRADING_PERFORMANCE",
@@ -3219,6 +3216,115 @@ function PlaneBSection({
           visualization: measurement?.visualization ?? null,
         });
       }
+    }
+
+    // IEC source-reported metrics are visualized only when the materialized
+    // claim inventory explicitly exposes an eligible value. The chart layer
+    // does not calculate, normalize, aggregate, or infer the metric itself.
+    const inventory = analytics?.source_metric_inventory;
+    const inventoryItems = inventory && typeof inventory === "object" && Array.isArray((inventory as Record<string, unknown>).items)
+      ? ((inventory as Record<string, unknown>).items as unknown[])
+      : [];
+    const metricGroups = new Map<string, Array<Record<string, unknown>>>();
+    const normalizedClaimType = String(definition.claim_type ?? "").trim().toUpperCase();
+    for (const rawItem of inventoryItems) {
+      if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) continue;
+      const item = rawItem as Record<string, unknown>;
+      if (item.eligible_for_claim !== true || item.value_disclosed !== true || item.claim_disposition !== "ELIGIBLE_SUPPORTING") continue;
+      if (String(item.mapping_status ?? "").trim().toUpperCase() !== "APPROVED") continue;
+      const mappedClaims = Array.isArray(item.approved_claim_types)
+        ? item.approved_claim_types.map((value) => String(value ?? "").trim().toUpperCase())
+        : [];
+      if (!normalizedClaimType || !mappedClaims.includes(normalizedClaimType)) continue;
+      if (typeof item.native_key !== "string" || !item.native_key.trim()) continue;
+      if (typeof item.source_reported_value !== "number" || !Number.isFinite(item.source_reported_value)) continue;
+      if (item.quantity_dimension_conflict === true) continue;
+      const unit = String(item.source_reported_unit ?? "").trim();
+      const currency = String(item.source_reported_currency ?? "").trim();
+      const definitionId = String(item.metric_definition_id ?? item.native_key).trim();
+      const methodologyVersion = String(item.methodology_version ?? "").trim();
+      const sourceSystemId = String(item.source_system_id ?? "UNKNOWN_SOURCE").trim();
+      const sourceAdapterFamily = String(item.source_adapter_family ?? "UNKNOWN_ADAPTER").trim();
+      const producer = String(item.producer ?? "UNKNOWN_PRODUCER").trim();
+      const producerVersion = String(item.producer_version ?? "UNKNOWN_PRODUCER_VERSION").trim();
+      const sourceSchemaVersion = String(item.source_schema_version ?? "UNKNOWN_SCHEMA").trim();
+      const sourceEnvironment = String(item.source_environment ?? "UNKNOWN_ENVIRONMENT").trim();
+      const mappingVersion = String(item.mapping_version ?? "UNKNOWN_MAPPING_VERSION").trim();
+      const mappingFingerprint = String(item.mapping_fingerprint ?? "UNKNOWN_MAPPING_FINGERPRINT").trim();
+      const quantityDimension = String(item.quantity_dimension ?? "UNKNOWN_DIMENSION").trim();
+      const inputBasis = String(item.input_basis ?? "UNKNOWN_INPUT_BASIS").trim();
+      const granularity = String(item.granularity ?? "UNKNOWN_GRANULARITY").trim();
+      const periodSemantics = String(item.period_semantics ?? "UNKNOWN_PERIOD_SEMANTICS").trim();
+      const rawScope = item.scope && typeof item.scope === "object" && !Array.isArray(item.scope)
+        ? item.scope as Record<string, unknown>
+        : {};
+      const scopeKey = JSON.stringify(Object.fromEntries(Object.keys(rawScope).sort().map((key) => [key, rawScope[key]])));
+      const groupKey = [String(item.native_key).trim().toLowerCase(), definitionId, unit, currency, quantityDimension, methodologyVersion, mappingVersion, mappingFingerprint, sourceSystemId, sourceAdapterFamily, producer, producerVersion, sourceSchemaVersion, sourceEnvironment, inputBasis, granularity, periodSemantics, scopeKey].join("|");
+      const current = metricGroups.get(groupKey) ?? [];
+      current.push(item);
+      metricGroups.set(groupKey, current);
+    }
+
+    for (const [groupKey, items] of metricGroups.entries()) {
+      const first = items[0];
+      const nativeKey = String(first.native_key);
+      const unit = String(first.source_reported_unit ?? "").trim() || undefined;
+      const currency = String(first.source_reported_currency ?? "").trim() || undefined;
+      const keyedRows = items.map((item, index) => {
+        const periodEnd = String(item.period_end ?? "").trim();
+        const periodStart = String(item.period_start ?? "").trim();
+        const reportedAt = String(item.reported_at ?? "").trim();
+        const baseLabel = periodEnd || reportedAt || periodStart || String(item.source_system_id ?? item.producer ?? `Observation ${index + 1}`);
+        const scope = item.scope && typeof item.scope === "object" ? item.scope as Record<string, unknown> : {};
+        const scopeLabel = [scope.strategy_name, scope.strategy_id, scope.portfolio_id, scope.account_id]
+          .find((value) => typeof value === "string" && value.trim());
+        const label = scopeLabel ? `${baseLabel} · ${String(scopeLabel)}` : baseLabel;
+        const parsedTime = Date.parse(periodEnd || reportedAt || periodStart);
+        return { label, value: item.source_reported_value as number, parsedTime, item };
+      }).sort((a, b) => {
+        if (Number.isFinite(a.parsedTime) && Number.isFinite(b.parsedTime)) return a.parsedTime - b.parsedTime;
+        return a.label.localeCompare(b.label);
+      });
+      const uniquePeriods = new Set(keyedRows.map((row) => row.label));
+      const uniqueTimestamps = new Set(keyedRows.map((row) => row.parsedTime));
+      const timeSeries = keyedRows.length >= 2
+        && uniquePeriods.size === keyedRows.length
+        && uniqueTimestamps.size === keyedRows.length
+        && keyedRows.every((row) => Number.isFinite(row.parsedTime));
+      const keySuffix = groupKey.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+      outputs.push({
+        key: `source_metric_${keySuffix}`,
+        label: `${labelize(nativeKey)} · Source-reported`,
+        value: keyedRows.map((row) => ({
+          label: row.label,
+          value: row.value,
+          timestamp: Number.isFinite(row.parsedTime) ? new Date(row.parsedTime).toISOString() : undefined,
+          period_start: row.item.period_start,
+          period_end: row.item.period_end,
+          source_system_id: row.item.source_system_id,
+          evidence_id: row.item.evidence_id,
+          mapping_status: row.item.mapping_status,
+        })),
+        source_system: "IEC_SOURCE_REPORTED",
+        domain: "SOURCE_METRIC",
+        methodology: String(first.methodology_name ?? first.methodology_version ?? "Source methodology not supplied"),
+        measurement: {
+          unit,
+          display_unit: unit,
+          currency,
+        },
+        visualization: {
+          kind: timeSeries ? "TIME_SERIES" : "CATEGORY_VALUE",
+          x_field: "label",
+          label_field: "label",
+          y_field: "value",
+          value_field: "value",
+          unit,
+          display_unit: unit,
+          currency,
+          source_system: "IEC source-reported metric",
+        },
+      });
     }
 
     return outputs;
@@ -3312,9 +3418,10 @@ function PlaneBSection({
       ),
     ]);
 
-    if (!excludedKeys.size) return visualizationOutputs;
-
     return visualizationOutputs.filter((output) => {
+      if (String(output.source_system ?? "").trim().toUpperCase() === "IEC_SOURCE_REPORTED" || String(output.domain ?? "").trim().toUpperCase() === "SOURCE_METRIC") {
+        return false;
+      }
       const key = String(output.key ?? "").trim().toLowerCase();
       // Dedicated Reputation outputs belong exclusively to the Reputation
       // profile deck. Keeping this explicit prevents the same graph/profile
@@ -3330,6 +3437,65 @@ function PlaneBSection({
     transparencyProfileOutputs,
     visualizationOutputs,
   ]);
+
+  // One internal gallery consumes every claim-type-specific, already-materialized
+  // visualization surface. Source-reported IEC observations remain in their own
+  // diagnostic view; this gallery does not reinterpret or recalculate them.
+  const claimAnalyticalVisualizationOutputs = useMemo(() => {
+    const candidates = [
+      ...standardVisualizationOutputs,
+      ...transparencyProfileOutputs,
+      ...reputationProfileOutputs,
+      ...complianceVisualizationOutputs,
+    ];
+    const seen = new Set<string>();
+    return candidates.filter((output) => {
+      const source = String(output.source_system ?? "UNKNOWN_SOURCE")
+        .trim()
+        .toUpperCase();
+      const rawKey = String(output.key ?? "").trim();
+      const canonicalKey = canonicalCalculatedOutputKey(rawKey);
+      const identity = `${source}:${canonicalKey || normalizeOutputKey(rawKey)}`;
+      if (!rawKey || seen.has(identity)) return false;
+      seen.add(identity);
+      return true;
+    });
+  }, [
+    standardVisualizationOutputs,
+    transparencyProfileOutputs,
+    reputationProfileOutputs,
+    complianceVisualizationOutputs,
+  ]);
+
+  const calculatedOutputCardOutputs = useMemo(() => {
+    const claimType = String(definition.claim_type ?? "").trim().toUpperCase();
+    const dedicatedDetailKeys = new Set([
+      "accounts", "ownership", "account_scope", "subjects", "authority",
+      "account_operating_state", "identity_evidence_coverage", "identity_consistency",
+      "authentication_account_concordance", "identity_relationship_graph",
+      "institutional_diligence_verdict", "institutional_diligence_interpretation",
+      "verdict_blocking_conditions", "compliance_evidence_breadth",
+      "provider_attribution_coverage", "compliance_source_diversity",
+      "compliance_control_surface_coverage", "account_context_completeness",
+    ]);
+
+    // Keep Reputation's temporal/profile cards and its four compact primary
+    // metrics together inside the dedicated Reputation analytical surface.
+    if (claimType === "REPUTATION") {
+      ["review_count", "reference_count", "external_validation_count", "counterparty_score", "external_validation"]
+        .forEach((key) => dedicatedDetailKeys.add(key));
+    }
+
+    const eligible = [...standardVisualizationOutputs, ...complianceVisualizationOutputs]
+      .filter((output) => !dedicatedDetailKeys.has(normalizeOutputKey(String(output.key ?? ""))));
+    const seen = new Set<string>();
+    return eligible.filter((output) => {
+      const key = canonicalCalculatedOutputKey(String(output.key ?? ""));
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [standardVisualizationOutputs, complianceVisualizationOutputs, definition.claim_type]);
 
   const planeBNotice = planeBLoading ? (
     <UnavailableNotice
@@ -3386,7 +3552,7 @@ function PlaneBSection({
       <Chapter number="A" title="Evidence Provenance · Evidence Registry">
         <Panel
           title="Actual Evidence Provenance"
-          description="Evidence Registry-owned source records, synchronization context, coverage, quality, missing evidence and confidence."
+          description="Evidence Registry-owned source records, synchronization context, coverage, quality and source provenance."
         >
           {planeBNotice}
           {materialized && evidence ? (
@@ -3399,29 +3565,23 @@ function PlaneBSection({
                     "Evidence Type Count",
                     formatValue(evidence.evidence_type_count),
                   ],
-                  ["Required-Evidence Coverage", evidence.required_evidence_coverage_ratio == null ? (evidence.coverage_ratio == null ? "Not available" : formatRatio(evidence.coverage_ratio)) : formatRatio(evidence.required_evidence_coverage_ratio)],
+                  ["Required Evidence Coverage", requiredEvidenceCoverageLabel(evidence)],
                   ["Eligible Object Coverage", evidence.eligible_object_coverage_ratio == null ? (evidence.object_coverage_ratio == null ? "Not available" : formatRatio(evidence.object_coverage_ratio)) : formatRatio(evidence.eligible_object_coverage_ratio)],
-                  [
-                    "Evidence-Class Coverage",
-                    claimType === "TRUST_INTELLIGENCE"
-                      ? trustIntelligenceRequiredCoverage(evidence)
-                      : evidence.evidence_class_coverage_ratio == null
-                        ? "Not available"
-                        : formatRatio(evidence.evidence_class_coverage_ratio),
-                  ],
-                  ["Coverage Basis", evidence.coverage_basis ?? "Not available"],
+                  ["Coverage Basis", "Required evidence coverage is based on eligible matches to active canonical requirements; object coverage is eligible objects divided by registered objects. Mapping coverage is not shown as evidence coverage."],
                   ["Evidence Quality", evidence.evidence_quality ?? "Not available"],
                   ["Source Provenance", evidence.source_count_state ?? "Not available"],
                   [
                     "Registry Snapshot",
                     evidence.registry_snapshot_id ?? "Not available",
                   ],
-                  ["Generated At", formatDateTime(evidence.generated_at)],
+                  ["Evidence Projection Generated At", formatDateTime(evidence.generated_at)],
+                  [
+                    "Registry Source Snapshot Generated At",
+                    evidence.registry_generated_at
+                      ? formatDateTime(evidence.registry_generated_at)
+                      : "Not supplied by Evidence Registry",
+                  ],
                 ]}
-              />
-              <TagList
-                title="Missing Required Evidence"
-                values={evidence.missing_required ?? []}
               />
               <TagList
                 title="Conflicts"
@@ -3441,7 +3601,6 @@ function PlaneBSection({
           {materialized && evidence ? (
             <EvidenceStateMatrix
               evidence={evidence}
-              domainOutputs={analytics?.domain_outputs ?? null}
               claimType={claimType}
               materialized={materialized}
             />
@@ -3493,6 +3652,8 @@ function PlaneBSection({
             <ClaimIntelligenceExecutiveSection
               value={claimIntelligence}
               claimType={definition.claim_type}
+              definition={definition}
+              workspaceTimezone={workspaceTimezone}
             />
           ) : (
             <ClaimIntelligencePreMaterialization definition={definition} />
@@ -3500,21 +3661,7 @@ function PlaneBSection({
         </Panel>
       </Chapter>
 
-      <Chapter number="F" title="Claim Findings · Detailed Records">
-        <Panel
-          title="Detailed Institutional Findings & Lineage"
-          description="The detailed record layer preserves observations, interpretation, evidence/analytic/reasoning/verification bases and lineage produced by Claim Intelligence."
-        >
-          {planeBNotice}
-          {materialized ? (
-            <>
-              <ClaimFindingsIntelligence value={findings} />
-            </>
-          ) : null}
-        </Panel>
-      </Chapter>
-
-      <Chapter number="G" title="Trust Intelligence">
+      <Chapter number="F" title="Trust Intelligence">
         <Panel
           title="Trust Contribution State"
           description="This view consumes only canonical cross-pillar Trust Intelligence state already materialized by the backend. It does not create a browser-side trust score or substitute Trust Intelligence for TVS, Evidence Reasoning, IIS or Temporal Trust."
@@ -3525,23 +3672,54 @@ function PlaneBSection({
               claimType={definition.claim_type}
               value={trustIntelligence}
               claimIntelligence={claimIntelligence}
+              definition={definition}
             />
           ) : null}
         </Panel>
       </Chapter>
 
-      <Chapter number="H" title="Analytics">
+      <Chapter number="G" title="Analytics">
         <Panel
-          title="Canonical Analytics State"
-          description="Analytics are shown from the materialized outputs of TPS and DAS. A missing or non-computable output is represented by its state rather than a synthetic value."
+          title="Analytics intelligence and canonical measurement state"
+          description="One claim-scoped workspace separates calculated TPS/DAS output cards from source-submitted IEC observations, preserves each owning engine's canonical state and value, and keeps source diagnostics separate. A missing or non-computable output remains in its reported state."
         >
           {planeBNotice}
           {materialized ? (
             <>
+              <AnalyticsIntelligenceSection
+                value={claimIntelligence as unknown as Record<string, unknown> | null}
+                analytics={analytics as unknown as Record<string, unknown> | null}
+                workspaceTimezone={workspaceTimezone}
+              />
               <ClaimAnalyticsIntelligence
                 value={analytics as unknown as Record<string, unknown>}
                 evidence={evidence as unknown as Record<string, unknown> | undefined}
               />
+              {claimAnalyticalVisualizationOutputs.length ? (
+                <div className="mt-5">
+                  <V2AnalyticalVisualizationGallery
+                    outputs={claimAnalyticalVisualizationOutputs}
+                    intelligence={(claimIntelligence as unknown as Record<string, unknown> | null) ?? null}
+                    workspaceTimezone={workspaceTimezone}
+                    title={`${displayValue(definition.claim_type)} · Analytical graphs`}
+                    description="Read-only visualizations of already-materialized, claim-scoped TPS and DAS analytical outputs. The internal view uses the same canonical visualization layer as public verification; it does not recalculate measurements or infer missing observations."
+                    layout={
+                      definition.claim_type === "COMPLIANCE"
+                        ? "compliance_deck"
+                        : String(definition.claim_type).toUpperCase() === "TRANSPARENCY"
+                          ? "transparency_deck"
+                          : ["REPUTATION", "TRUST_INTELLIGENCE"].includes(String(definition.claim_type).toUpperCase())
+                            ? "profile_deck"
+                            : "standard"
+                    }
+                  />
+                </div>
+              ) : null}
+              <SourceMetricInventoryPanel inventory={analytics?.source_metric_inventory} claimType={definition.claim_type} workspaceTimezone={workspaceTimezone} />
+              <details className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <summary className="cursor-pointer list-none bg-slate-50 px-4 py-3"><div className="text-sm font-semibold text-slate-900">Source metric diagnostic plot</div><div className="mt-1 text-xs leading-5 text-slate-600">Related reports are grouped by compatible metric identity. Scope and environment remain separate contexts; points are never averaged or connected into an inferred trend.</div></summary>
+                <div className="border-t border-slate-200 p-4"><SourceMetricDiagnosticGraph inventory={analytics?.source_metric_inventory} claimType={definition.claim_type} workspaceTimezone={workspaceTimezone} /></div>
+              </details>
               {definition.claim_type === "TRUST_INTELLIGENCE" ? (
                 <>
                   <TrustIntelligenceEliteAnalytics
@@ -3549,52 +3727,30 @@ function PlaneBSection({
                     analytics={analytics}
                   />
                   {trustIntelligenceEliteVisualizationOutputs.length ? (
-                    <V2AnalyticalVisualizationGallery
-                      outputs={trustIntelligenceEliteVisualizationOutputs}
-                      intelligence={(claimIntelligence as unknown as Record<string, unknown> | null) ?? null}
-                      title="Trust Intelligence · Elite analytical graphs"
-                      description="Read-only visualization of canonical lower-pillar state already materialized for Trust Intelligence. The browser does not calculate or infer a new trust score."
-                      layout="profile_deck"
-                    />
+                    <details className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                      <summary className="cursor-pointer list-none bg-slate-50 px-4 py-3"><div className="text-sm font-semibold text-slate-900">Trust Intelligence visualization set</div><div className="mt-1 text-xs text-slate-600">{trustIntelligenceEliteVisualizationOutputs.length} canonical visualization outputs · expand on demand.</div></summary>
+                      <div className="border-t border-slate-200 p-4"><V2AnalyticalVisualizationGallery outputs={trustIntelligenceEliteVisualizationOutputs} intelligence={(claimIntelligence as unknown as Record<string, unknown> | null) ?? null} workspaceTimezone={workspaceTimezone} title="Trust Intelligence · Elite analytical graphs" description="Read-only visualization of canonical lower-pillar state already materialized for Trust Intelligence. The browser does not calculate or infer a new trust score." layout="profile_deck" /></div>
+                    </details>
                   ) : null}
                 </>
               ) : null}
-              {standardVisualizationOutputs.length ? (
-                <V2AnalyticalVisualizationGallery
-                  outputs={standardVisualizationOutputs}
-                  intelligence={(claimIntelligence as unknown as Record<string, unknown> | null) ?? null}
-                  layout="standard"
-                />
-              ) : null}
-
-              {transparencyProfileOutputs.length ? (
-                <V2AnalyticalVisualizationGallery
-                  outputs={transparencyProfileOutputs}
-                  intelligence={(claimIntelligence as unknown as Record<string, unknown> | null) ?? null}
-                  title="Transparency evidence profiles"
-                  description="Dedicated transparency profiles are presented as a compact institutional comparison surface. Each profile preserves canonical observations, source ownership and analytical context without recalculation."
-                  layout="profile_deck"
-                />
-              ) : null}
-
-              {reputationProfileOutputs.length ? (
-                <V2AnalyticalVisualizationGallery
-                  outputs={reputationProfileOutputs}
-                  intelligence={(claimIntelligence as unknown as Record<string, unknown> | null) ?? null}
-                  title="Reputation evidence intelligence"
-                  description="Dedicated Reputation analytics expose evidence-class coverage, signal composition, source diversity, temporal observations and only explicitly represented relationships. Source diversity is never treated as proof of independence."
-                  layout="profile_deck"
-                />
-              ) : null}
-
-              {definition.claim_type === "RISK" && performance?.available ? (
-                <div className="mt-10 border-t-2 border-slate-200 pt-8">
-                  <RiskPerformanceAnalytics performance={performance} />
-                </div>
-              ) : null}
-
-              {analytics?.domain_outputs && Object.keys(analytics.domain_outputs).length ? (
-                <div className="mt-5">
+              {(calculatedOutputCardOutputs.length > 0 || Boolean(analytics?.domain_outputs && Object.keys(analytics.domain_outputs).length)) ? (
+                <DASCalculatedOutputCards
+                  outputs={calculatedOutputCardOutputs}
+                  analytics={analytics}
+                  performance={performance}
+                  claimType={definition.claim_type}
+                >
+                                {analytics?.domain_outputs && Object.keys(analytics.domain_outputs).length ? (
+                <details className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <summary className="cursor-pointer list-none bg-slate-50 px-4 py-3 [&::-webkit-details-marker]:hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-700">Expand remaining outputs</span>
+                      <MiniTag value={`${Object.keys(analytics.domain_outputs).length} canonical records`} tone="info" />
+                    </div>
+                    <div className="mt-1 text-xs leading-5 text-slate-600">Inspect remaining structured observations, unavailable states and specialized claim detail. Outputs already shown in the cards above are not repeated.</div>
+                  </summary>
+                  <div className="space-y-4 border-t border-slate-200 p-4">
                   <div className="mb-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm">
                     <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-900">
                       Claim Analytics Scope
@@ -3605,11 +3761,18 @@ function PlaneBSection({
                       DAS does not substitute analytics from another claim type.
                     </div>
                   </div>
-                  <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                    Claim-Specific DAS Outputs
+                  <div className="mb-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                    Additional canonical outputs
                   </div>
                   {(() => {
-                    const outputEntries = Object.entries(analytics.domain_outputs);
+                    const calculatedCardOutputKeys = new Set(
+                      calculatedOutputCardOutputs.map((output) =>
+                        normalizeOutputKey(String(output.key ?? "")),
+                      ),
+                    );
+                    const outputEntries = Object.entries(analytics.domain_outputs).filter(
+                      ([key]) => !calculatedCardOutputKeys.has(normalizeOutputKey(key)),
+                    );
                     const complianceEliteKeyOrder = [
                       "compliance_evidence_breadth",
                       "provider_attribution_coverage",
@@ -4469,8 +4632,19 @@ function PlaneBSection({
                       </div>
                     );
                   })()}
-                </div>
+                  </div>
+                </details>
               ) : null}
+                </DASCalculatedOutputCards>
+              ) : null}
+              {definition.claim_type === "RISK" && performance?.available ? (
+                <details className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                  <summary className="cursor-pointer list-none bg-slate-50 px-4 py-3"><div className="text-sm font-semibold text-slate-900">Risk-specific performance analytics</div><div className="mt-1 text-xs text-slate-600">Expand the claim-specific Risk series and supporting details.</div></summary>
+                  <div className="border-t border-slate-200 p-4"><RiskPerformanceAnalytics performance={performance} /></div>
+                </details>
+              ) : null}
+
+
 
               {!performance?.available && !(analytics?.domain_outputs && Object.keys(analytics.domain_outputs).length) ? (
                 <UnavailableNotice
@@ -4478,45 +4652,6 @@ function PlaneBSection({
                   detail="The current claim-scoped evidence does not expose a materialized TPS or DAS analytic output for this version."
                 />
               ) : null}
-
-              <div className="mt-5 grid gap-3 md:grid-cols-3">
-                <Metric
-                  label="Analytical Coverage"
-                  value={analytics?.analytical_coverage_ratio == null ? "Not available" : formatRatio(analytics.analytical_coverage_ratio)}
-                  detail="Computed DAS outputs divided by materialized DAS output states."
-                />
-                <Metric
-                  label="Computed Outputs"
-                  value={formatValue(
-                    Object.values(analytics?.domain_output_states ?? {}).filter(
-                      (state) => String(state).toUpperCase() === "COMPUTED",
-                    ).length,
-                  )}
-                  detail="DAS states whose canonical state is COMPUTED."
-                />
-                <Metric
-                  label="Unavailable Outputs"
-                  value={formatValue(analytics?.domain_unavailable_count)}
-                  detail="DAS states reported as UNAVAILABLE."
-                />
-              </div>
-              <div className="mt-3 grid gap-3 md:grid-cols-3">
-                <Metric
-                  label="Insufficient Outputs"
-                  value={formatValue(analytics?.domain_insufficient_count)}
-                  detail="DAS states reported as INSUFFICIENT."
-                />
-                <Metric
-                  label="Not Applicable"
-                  value={formatValue(analytics?.domain_not_applicable_count)}
-                  detail="DAS states reported as NOT APPLICABLE."
-                />
-                <Metric
-                  label="Unknown Outputs"
-                  value={formatValue(analytics?.domain_unknown_count)}
-                  detail="DAS states whose canonical state is unresolved."
-                />
-              </div>
 
               <div className="mt-5 rounded-2xl border border-slate-300 bg-slate-100 p-4 shadow-sm">
                 <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
@@ -4536,7 +4671,7 @@ function PlaneBSection({
         </Panel>
       </Chapter>
 
-      <Chapter number="I" title="Governance">
+      <Chapter number="H" title="Governance">
         <Panel
           title="Lifecycle, Lineage and Publication"
           description="Governance facts are claim-owned; additional governance state is shown only when materialized."
@@ -4563,7 +4698,7 @@ function PlaneBSection({
         </Panel>
       </Chapter>
 
-      <Chapter number="J" title="Relationships">
+      <Chapter number="I" title="Relationships">
         <Panel
           title="Relationship Intelligence"
           description="How this claim connects evidence, analytical systems, institutional decisions and downstream consumers. The semantic relationship state is canonical; this view translates it into an institutional reading without changing the underlying graph."
@@ -4965,8 +5100,7 @@ function PlaneBSection({
                           Expand exact materialized relationship record
                         </div>
                         <div className="mt-1 text-xs leading-5 text-slate-500">
-                          For auditors and forensic reviewers. The canonical edge and
-                          node records below are not reinterpreted by the browser.
+                          For auditors and forensic reviewers. Canonical edge values and node IDs remain intact; family grouping and readable labels are presentation-only and do not modify the underlying graph.
                         </div>
                       </div>
                       <span className="shrink-0 rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-600">
@@ -4984,7 +5118,7 @@ function PlaneBSection({
         </Panel>
       </Chapter>
 
-      <Chapter number="K" title="Public Trust">
+      <Chapter number="J" title="Public Trust">
         <Panel
           title="Public Trust Posture"
           description="Public exposure remains governed by lifecycle, visibility, disclosure class, reliance class and materialized public-trust state."
@@ -5015,7 +5149,7 @@ function PlaneBSection({
         </Panel>
       </Chapter>
 
-      <Chapter number="L" title="Governance History">
+      <Chapter number="K" title="Governance History">
         <Panel
           title="Audit Timeline, Reviews, Challenges and Approvals"
           description="This chapter never fabricates history. Only materialized governance-history records are rendered."
@@ -5248,20 +5382,33 @@ function readTPSDerivedOutputs(
   return result;
 }
 
-function readTPSOutputState(
+function readExplicitTPSOutputState(
   performance: TPSPerformanceState,
   key: string,
-): string {
+): string | null {
   const source = performance as unknown as Record<string, unknown>;
   const normalized = normalizeOutputKey(key);
+  const canonical = canonicalCalculatedOutputKey(key);
+  const lookupKeys = Array.from(new Set([
+    key,
+    normalized,
+    canonical,
+    ...(canonical === "pnl_distribution" ? ["p_and_l_distribution"] : []),
+  ].filter((item) => Boolean(item))));
+  const readState = (candidate: unknown): string | null => {
+    if (!isRecord(candidate)) return null;
+    for (const lookupKey of lookupKeys) {
+      const value = candidate[lookupKey];
+      if (typeof value === "string" && value.trim()) {
+        return value.trim().toUpperCase();
+      }
+    }
+    return null;
+  };
 
   const states = source.derived_output_states ?? source.output_states;
-  if (isRecord(states)) {
-    const direct = states[key] ?? states[normalized];
-    if (typeof direct === "string" && direct.trim()) {
-      return direct.trim().toUpperCase();
-    }
-  }
+  const directState = readState(states);
+  if (directState) return directState;
 
   const claimMetrics = source.claim_metrics;
   const claimMetricsMetadata =
@@ -5279,11 +5426,8 @@ function readTPSOutputState(
   ];
 
   for (const candidate of claimMetricStateCandidates) {
-    if (!candidate) continue;
-    const direct = candidate[key] ?? candidate[normalized];
-    if (typeof direct === "string" && direct.trim()) {
-      return direct.trim().toUpperCase();
-    }
+    const state = readState(candidate);
+    if (state) return state;
   }
 
   const metadataCandidates = [
@@ -5297,22 +5441,28 @@ function readTPSOutputState(
 
   for (const candidate of metadataCandidates) {
     if (!isRecord(candidate)) continue;
-    const direct = candidate[key] ?? candidate[normalized];
-    if (isRecord(direct)) {
-      const state = direct.state;
-      if (typeof state === "string" && state.trim()) {
-        return state.trim().toUpperCase();
+    for (const lookupKey of lookupKeys) {
+      const direct = candidate[lookupKey];
+      if (isRecord(direct)) {
+        const state = direct.state;
+        if (typeof state === "string" && state.trim()) {
+          return state.trim().toUpperCase();
+        }
       }
     }
   }
 
-  const outputs = readTPSDerivedOutputs(performance);
-  const value = outputs[normalized] ?? outputs[key];
-  return value !== null && value !== undefined && value !== ""
-    ? "COMPUTED"
-    : "UNKNOWN";
+  return null;
 }
 
+function readTPSOutputState(
+  performance: TPSPerformanceState,
+  key: string,
+): string {
+  // A non-null TPS value is not proof that the owner declared it COMPUTED.
+  // Missing state remains UNKNOWN until the canonical state is materialized.
+  return readExplicitTPSOutputState(performance, key) ?? "UNKNOWN";
+}
 
 const TRADING_DATA_SUFFICIENCY_EXCLUDED_KEYS = new Set([
   "balances",
@@ -5729,13 +5879,89 @@ function TradingPerformanceInstitutionalFlow({
   );
 }
 
+type RequirementResolutionView = {
+  availability_state?: string;
+  mapped_count?: number | null;
+  eligible_count?: number | null;
+  excluded_count?: number | null;
+  active_required?: boolean;
+  required_missing?: boolean;
+};
+
+function requirementResolutionView(
+  requirement: NonNullable<UCSClaimDefinition["evidence_requirements"]>["requirements"][number],
+  requirementStatus: Record<string, UCSRequirementStatus> | undefined,
+): RequirementResolutionView | null {
+  const key = canonicalEvidenceType(requirement.evidence_type);
+  const status = requirementStatus?.[key] as unknown as RequirementResolutionView | undefined;
+  return status ?? null;
+}
+
+function requirementResolutionLabel(
+  requirement: NonNullable<UCSClaimDefinition["evidence_requirements"]>["requirements"][number],
+  status: RequirementResolutionView | null,
+): { label: string; tone: "neutral" | "info" | "success" | "warning" } {
+  if (!status) return { label: "RESOLUTION NOT REPORTED", tone: "neutral" };
+  if (requirement.conditional_required && status.active_required === false) {
+    return { label: "CONDITIONAL · NOT ACTIVE", tone: "neutral" };
+  }
+  const mapped = Number(status.mapped_count ?? 0);
+  const eligible = Number(status.eligible_count ?? 0);
+  if (eligible > 0) return { label: "ELIGIBLE EVIDENCE OBSERVED", tone: "success" };
+  if (mapped > 0) return { label: "MAPPED · NOT ELIGIBLE", tone: "warning" };
+  if (status.required_missing || requirement.level === "REQUIRED") {
+    return requirementOrigin(requirement) === "ACQUISITION"
+      ? { label: "NO QUALIFYING IEC REPRESENTATION", tone: "warning" }
+      : { label: "NO QUALIFYING EVIDENCE", tone: "warning" };
+  }
+  return { label: "NO MATCH OBSERVED", tone: "neutral" };
+}
+
+function requiredEvidenceCoverageLabel(
+  evidence: UCSClaimResponse["state"]["evidence"] | undefined,
+): string {
+  const source = evidence as unknown as Record<string, unknown> | undefined;
+  const numberValue = (...keys: string[]): number | null => {
+    for (const key of keys) {
+      const value = source?.[key];
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+    }
+    return null;
+  };
+
+  const required = numberValue("required_requirement_count", "required_evidence_class_count");
+  const missingCount = numberValue("missing_required_requirement_count", "missing_required_count");
+  const missingListCount = Array.isArray(source?.missing_required)
+    ? source.missing_required.filter((item) => typeof item === "string" && item.trim().length > 0).length
+    : null;
+  const missingCandidates = [missingCount, missingListCount].filter(
+    (value): value is number => value != null,
+  );
+  // Reconcile disagreeing counters conservatively: never let a stale zero
+  // override a non-empty canonical missing-required list.
+  const missing = missingCandidates.length ? Math.max(...missingCandidates) : null;
+  const matched = numberValue("matched_required_requirement_count", "eligible_required_requirement_count");
+
+  if (required != null && required > 0 && missing != null) {
+    const satisfied = Math.max(0, Math.min(required, required - Math.max(0, missing)));
+    return formatRatio(satisfied / required);
+  }
+  if (required != null && required > 0 && matched != null) {
+    return formatRatio(Math.max(0, Math.min(required, matched)) / required);
+  }
+
+  const ratio = numberValue("required_evidence_coverage_ratio", "coverage_ratio");
+  return ratio == null ? "Not available" : formatRatio(ratio);
+}
+
 function EvidenceRequirementTable({
   requirements,
+  requirementStatus = {},
 }: {
   requirements: NonNullable<
     UCSClaimDefinition["evidence_requirements"]
   >["requirements"];
-  inventory?: EvidenceInventoryRow[];
   requirementStatus?: Record<string, UCSRequirementStatus>;
 }) {
   const evidenceRequirements = displayableEvidenceRequirements(
@@ -5765,56 +5991,52 @@ function EvidenceRequirementTable({
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-300 bg-slate-950 px-5 py-4 text-white">
           <div>
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-              Canonical evidence object contract
+              Canonical semantic evidence contract
             </div>
             <div className="mt-1 text-sm font-semibold">
               {isCrossPillarOnlyContract
                 ? "Canonical claim-state dependency contract"
-                : "Evidence classes and accepted Registry representations"}
+                : "Canonical concepts and IEC resolution"}
             </div>
             <p className="mt-2 max-w-4xl text-xs leading-5 text-slate-300">
-              Plane A defines whole evidence objects. Individual fields inside
-              TRADE, ORDER, EXECUTION, POSITION and the other registered classes
-              remain internal details consumed downstream by CNS, TPS, DAS,
-              Evidence Reasoning and TVS.
+              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Contract Treatment identifies the responsible source boundary (IEC, Registry, Claim Operations or a downstream engine). IEC may resolve acquisition-origin concepts through governed raw records or source-reported/computed metric aliases when meaning, claim scope, period, provenance and eligibility qualify. A mapping alone is not eligible evidence or proof of sufficiency; the claim lifecycle gate remains authoritative.
             </p>
           </div>
 
           <div className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-200">
-            {contractTableRequirements.length} {isCrossPillarOnlyContract ? "canonical dependencies" : "source evidence classes"}
+            {contractTableRequirements.length} {isCrossPillarOnlyContract ? "canonical dependencies" : "canonical contract entries"}
           </div>
         </div>
 
         {!evidenceRequirements.length && downstreamRequirements.length ? (
           <div className="border-b border-blue-200 bg-blue-50 px-5 py-3 text-xs leading-5 text-blue-950">
-            This claim has no direct Registry evidence classes. Its canonical contract is represented by the downstream cross-pillar claim-state dependencies shown in the table below.
+            This claim has no direct Registry evidence requirements. Its canonical contract is represented by downstream cross-pillar claim-state dependencies shown below.
           </div>
         ) : null}
-
         <div className="overflow-x-auto">
           <table className="min-w-[980px] w-full table-fixed text-sm">
             <colgroup>
               <col className="w-[190px]" />
-              <col className="w-[125px]" />
-              <col className="w-[135px]" />
               <col className="w-[145px]" />
-              <col className="w-[300px]" />
+              <col className="w-[145px]" />
+              <col className="w-[160px]" />
+              <col className="w-[285px]" />
               <col className="w-[245px]" />
             </colgroup>
 
             <thead className="bg-slate-100">
               <tr className="border-b border-slate-300">
                 {[
-                  "Evidence Class",
-                  "Requirement",
-                  "Role",
-                  "Origin",
-                  "Registry Source Classes",
+                  "Canonical Concept",
+                  "Contract Treatment",
+                  "Evidence Role",
+                  "Evidence Origin",
+                  "IEC Resolution State",
                   "Contract Policies",
                 ].map((heading) => (
                   <th
                     key={heading}
-                    className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500"
+                    className={`px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 ${heading === "Evidence Origin" ? "whitespace-nowrap" : ""}`}
                   >
                     {heading}
                   </th>
@@ -5825,10 +6047,16 @@ function EvidenceRequirementTable({
             <tbody className="divide-y divide-slate-100">
               {contractTableRequirements.map((item, index) => {
                 const policies = requirementPolicyLabels(item);
+                const treatment = contractSourceTreatment(item);
+                const resolution = requirementResolutionView(item, requirementStatus);
+                const resolutionLabel = requirementResolutionLabel(item, resolution);
+                const mappedCount = resolution?.mapped_count ?? null;
+                const eligibleCount = resolution?.eligible_count ?? null;
+                const excludedCount = resolution?.excluded_count ?? null;
 
                 return (
                   <tr
-                    key={`${item.evidence_type}-${item.level}-${item.role}-${item.origin}`}
+                    key={`${item.evidence_type}-${item.level}-${item.role}-${item.origin}-${index}`}
                     className={`align-top ${
                       index % 2 === 0
                         ? "bg-white"
@@ -5840,40 +6068,60 @@ function EvidenceRequirementTable({
                         {displayValue(item.evidence_type)}
                       </div>
                       <div className="mt-1 text-[10px] font-medium uppercase tracking-[0.1em] text-slate-500">
-                        canonical semantic class
+                        {requirementOrigin(item) === "ACQUISITION"
+                          ? "IEC semantic mapping target"
+                          : "canonical contract dependency"}
                       </div>
                     </td>
 
                     <td className="px-4 py-4">
-                      <Badge
-                        value={displayValue(item.level)}
-                        tone={
-                          item.level === "REQUIRED"
-                            ? "danger"
-                            : "neutral"
-                        }
-                      />
+                      <div className="space-y-2">
+                        <Badge value={treatment.label} tone={treatment.tone} />
+                        <div className="text-[11px] leading-4 text-slate-600">
+                          {treatment.detail}
+                        </div>
+                      </div>
                     </td>
 
-                    <td className="px-4 py-4 text-slate-700">
-                      {displayValue(item.role)}
+                    <td className="min-w-0 px-3 py-3">
+                      <div className="min-h-[76px] w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm">
+                        <div className="text-[9px] font-semibold uppercase leading-3 tracking-[0.13em] text-slate-500">
+                          Evidence Role
+                        </div>
+                        <div className="mt-2 inline-flex w-fit min-w-0 max-w-full whitespace-nowrap break-normal rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-3 tracking-[0.02em] text-slate-800">
+                          {displayValue(item.role)}
+                        </div>
+                        <div className="mt-2 text-[10px] leading-4 text-slate-500">
+                          Canonical role declared by the claim definition.
+                        </div>
+                      </div>
                     </td>
 
-                    <td className="px-4 py-4 text-slate-700">
-                      {displayValue(item.origin)}
+                    <td className="min-w-0 px-3 py-3">
+                      <div className="min-h-[76px] w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm">
+                        <div className="text-[9px] font-semibold uppercase leading-3 tracking-[0.13em] text-slate-500">
+                          Evidence Origin
+                        </div>
+                        <div className="mt-2 inline-flex w-fit min-w-0 max-w-full whitespace-nowrap break-normal rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-3 tracking-[0.02em] text-blue-900">
+                          {displayValue(item.origin)}
+                        </div>
+                        <div className="mt-2 text-[10px] leading-4 text-slate-500">
+                          Declared evidence-source boundary.
+                        </div>
+                      </div>
                     </td>
 
                     <td className="px-4 py-4">
-                      <div className="flex flex-wrap gap-1.5">
-                        {registrySourcesForRequirement(item).map(
-                          (source) => (
-                            <span
-                              key={source}
-                              className="rounded-md border border-slate-300 bg-slate-100 px-2 py-1 text-[11px] font-medium leading-4 text-slate-700"
-                            >
-                              {source}
-                            </span>
-                          ),
+                      <div className="space-y-2">
+                        <Badge value={resolutionLabel.label} tone={resolutionLabel.tone} />
+                        {resolution ? (
+                          <div className="text-[11px] leading-4 text-slate-600">
+                            Mapped {mappedCount ?? "—"} · Eligible {eligibleCount ?? "—"} · Excluded {excludedCount ?? "—"}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] leading-4 text-slate-500">
+                            No requirement-level resolution state was supplied for this canonical concept.
+                          </div>
                         )}
                       </div>
                     </td>
@@ -5947,12 +6195,13 @@ function EvidenceRequirementTable({
               </thead>
 
               <tbody className="divide-y divide-violet-100">
-                {downstreamRequirements.map((item) => {
+                {downstreamRequirements.map((item, index) => {
                   const semantic = String(
                     item.evidence_type ?? "",
                   )
                     .trim()
                     .toLowerCase();
+                  const sourceTreatment = contractSourceTreatment(item);
 
                   const owner =
                     requirementOrigin(item) === "CROSS_PILLAR"
@@ -5962,14 +6211,19 @@ function EvidenceRequirementTable({
 
                   return (
                     <tr
-                      key={`${item.evidence_type}-${item.level}-${item.role}-${item.origin}`}
+                      key={`${item.evidence_type}-${item.level}-${item.role}-${item.origin}-${index}`}
                       className="bg-white/70"
                     >
                       <td className="px-4 py-3 font-semibold text-slate-950">
                         {displayValue(item.evidence_type)}
                       </td>
-                      <td className="px-4 py-3 text-slate-700">
-                        {displayValue(item.origin)}
+                      <td className="px-4 py-3">
+                        <div className="space-y-1.5">
+                          <Badge value={sourceTreatment.label} tone={sourceTreatment.tone} />
+                          <div className="text-[10px] uppercase tracking-[0.08em] text-slate-500">
+                            {displayValue(item.origin)}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <Badge
@@ -6023,18 +6277,13 @@ function RequirementFlag({
 
 function EvidenceStateMatrix({
   evidence,
-  domainOutputs,
   claimType,
   materialized,
 }: {
   evidence: NonNullable<UCSClaimResponse["state"]["evidence"]>;
-  domainOutputs?: Record<string, unknown> | null;
   claimType: UCSClaimType;
   materialized: boolean;
 }) {
-  const capabilities = readCapabilityRecords(evidence);
-  const inventory = readEvidenceInventory(evidence, capabilities, domainOutputs);
-  const observedTypes = inventory.filter((item) => item.observed);
   const evidenceRecord = evidence as unknown as V2ContextRecord;
   const requiredEvidenceClassCount = readV2Number(
     evidenceRecord,
@@ -6047,35 +6296,8 @@ function EvidenceStateMatrix({
       <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Metric
           label="Required Evidence Coverage"
-          value={evidence.required_evidence_coverage_ratio == null ? (evidence.coverage_ratio == null ? "Not available" : formatRatio(evidence.coverage_ratio)) : formatRatio(evidence.required_evidence_coverage_ratio)}
-          detail={evidence.coverage_basis ?? "Matched required-evidence requirements divided by required requirements."}
-        />
-        <Metric
-          label="Observed Evidence Classes"
-          value={formatValue(evidence.evidence_type_count)}
-          detail="Distinct evidence classes exposed by the current claim-scoped Registry state."
-        />
-        <Metric
-          label="Required Evidence Class Coverage"
-          value={
-            claimType === "TRUST_INTELLIGENCE"
-              ? trustIntelligenceRequiredCoverage(evidence)
-              : evidence.evidence_class_coverage_ratio == null
-                ? "Not available"
-                : formatRatio(evidence.evidence_class_coverage_ratio)
-          }
-          detail={
-            claimType === "TRUST_INTELLIGENCE"
-              ? "For Trust Intelligence, required-class coverage is reconciled against the canonical lower-pillar dependencies rather than raw Registry evidence classes."
-              : evidence.evidence_class_coverage_ratio == null
-                ? "Canonical required evidence-class coverage was not supplied by the materialized evidence state."
-                : "Observed required evidence classes divided by the claim-required evidence-class population. This is separate from the total observed evidence-class count."
-          }
-        />
-        <Metric
-          label="Eligible Object Coverage"
-          value={evidence.object_coverage_ratio == null ? "Not available" : formatRatio(evidence.object_coverage_ratio)}
-          detail="Eligible objects divided by the registered/observed object population."
+          value={requiredEvidenceCoverageLabel(evidence)}
+          detail="Computed from claim-scoped required and missing counts when supplied; it is separate from mapping coverage and is not a verification verdict."
         />
         <Metric
           label="Observed Objects"
@@ -6098,23 +6320,9 @@ function EvidenceStateMatrix({
           detail="Mapped Registry objects that did not cross strict downstream eligibility."
         />
         <Metric
-          label="Mapped + Unmapped Check"
-          value={
-            evidence.evidence_count != null && evidence.mapped_count != null && evidence.unmapped_count != null
-              ? `${formatValue(evidence.mapped_count)} + ${formatValue(evidence.unmapped_count)} = ${formatValue(evidence.evidence_count)}`
-              : "Not established"
-          }
-          detail="Canonical invariant: registered = mapped + unmapped."
-        />
-        <Metric
           label="Unmapped Objects"
           value={formatValue(evidence.unmapped_count)}
           detail="Registered objects that did not map to any canonical claim requirement."
-        />
-        <Metric
-          label="Evidence Types"
-          value={formatValue(evidence.evidence_type_count)}
-          detail="Distinct canonical evidence classes observed."
         />
         <Metric
           label="Sources"
@@ -6127,67 +6335,34 @@ function EvidenceStateMatrix({
           detail="Evidence quality state."
         />
       </div>
-      <div className="mt-6">
-        {claimType === "TRUST_INTELLIGENCE" ? (
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-800">
-                  Materialized Cross-Pillar Boundary
-                </div>
-                <div className="mt-1 text-sm font-semibold text-blue-950">
-                  Trust Intelligence consumes the canonical lower-pillar states already materialized for this workspace.
-                </div>
+      {claimType === "TRUST_INTELLIGENCE" ? (
+        <div className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/60 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-800">
+                Materialized Cross-Pillar Boundary
               </div>
-              <Badge
-                value={materialized ? "MATERIALIZED" : "NOT MATERIALIZED"}
-                tone={materialized ? "success" : "warning"}
-              />
-            </div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              <SummaryMetric
-                label="Canonical Dependencies"
-                value={formatValue(requiredEvidenceClassCount)}
-                detail="The Trust Intelligence contract is defined over lower-pillar claim-state dependencies rather than raw Registry classes."
-              />
-              <SummaryMetric
-                label="Required Coverage"
-                value={trustIntelligenceRequiredCoverage(evidence)}
-                detail="Matched canonical lower-pillar dependencies divided by required dependencies."
-              />
-              <SummaryMetric
-                label="Observed Classes"
-                value={formatValue(observedTypes.length)}
-                detail="Detailed cross-pillar evidence is presented once in the Plane A inventory; no duplicate inventory is rendered here."
-              />
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="mb-3">
-              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Materialized Evidence Inventory
-              </div>
-              <div className="mt-1 text-sm text-slate-600">
-                Evidence classes actually exposed by the current claim snapshot.
+              <div className="mt-1 text-sm font-semibold text-blue-950">
+                Trust Intelligence consumes the canonical lower-pillar states already materialized for this workspace.
               </div>
             </div>
-            <EvidenceInventoryCards
-              rows={readEvidenceInventory(evidence, capabilities, domainOutputs)}
+            <Badge
+              value={materialized ? "MATERIALIZED" : "NOT MATERIALIZED"}
+              tone={materialized ? "success" : "warning"}
             />
-          </>
-        )}
-      </div>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <SummaryMetric
+              label="Canonical Dependencies"
+              value={formatValue(requiredEvidenceClassCount)}
+              detail="The Trust Intelligence contract is defined over lower-pillar claim-state dependencies rather than raw Registry classes."
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
-
-type EvidenceInventoryRow = {
-  evidence_type: string;
-  observed: boolean;
-  count: number | null;
-  state: string;
-};
 
 function canonicalEvidenceType(value: unknown): string {
   // The authoritative evidence taxonomy/alias layer lives upstream. The
@@ -6217,6 +6392,11 @@ function canonicalEvidenceType(value: unknown): string {
     COUNTERPARTIES: "COUNTERPARTY_RECORD",
     EXTERNAL_VALIDATION: "EXTERNAL_VALIDATION",
     EXTERNAL_VALIDATIONS: "EXTERNAL_VALIDATION",
+    ACCOUNT_IDENTITIES: "ACCOUNT_IDENTITY",
+    LEGAL_ENTITIES: "LEGAL_ENTITY",
+    OWNERSHIP_RECORDS: "OWNERSHIP_RECORD",
+    SOURCE_METRICS: "SOURCE_METRIC",
+    INSTITUTIONAL_SOURCE_RECORDS: "INSTITUTIONAL_SOURCE_RECORD",
     "IDENTITY_CLAIMS": "IDENTITY_CLAIM",
     "INFRASTRUCTURE_CLAIMS": "INFRASTRUCTURE_CLAIM",
     "FINANCIAL_CLAIMS": "FINANCIAL_CLAIM",
@@ -6230,242 +6410,6 @@ function canonicalEvidenceType(value: unknown): string {
     "REPUTATION_CLAIMS": "REPUTATION_CLAIM",
   };
   return aliases[token] ?? token;
-}
-
-function readEvidenceInventory(
-  evidence: UCSClaimResponse["state"]["evidence"] | undefined,
-  capabilities: EvidenceCapabilityRecord[] = [],
-  domainOutputs: Record<string, unknown> | null | undefined = undefined,
-): EvidenceInventoryRow[] {
-  const source = evidence as unknown as Record<string, unknown> | undefined;
-  const rows = new Map<string, EvidenceInventoryRow>();
-
-  const add = (
-    type: unknown,
-    count: unknown,
-    state: unknown = "OBSERVED",
-  ) => {
-    const key = canonicalEvidenceType(type);
-
-    if (!key) {
-      return;
-    }
-
-    const numericCount =
-      typeof count === "number" && Number.isFinite(count)
-        ? count
-        : typeof count === "string" && Number.isFinite(Number(count))
-          ? Number(count)
-          : null;
-
-    const normalizedState =
-      typeof state === "string" && state.trim()
-        ? state.trim().toUpperCase()
-        : numericCount !== null && numericCount > 0
-          ? "OBSERVED"
-          : "UNKNOWN";
-
-    const previous = rows.get(key);
-
-    rows.set(key, {
-      evidence_type: key,
-      observed:
-        (previous?.observed ?? false) ||
-        (numericCount !== null && numericCount > 0) ||
-        ["OBSERVED", "COMPUTABLE", "PARTIAL"].includes(normalizedState),
-      count:
-        numericCount !== null
-          ? numericCount
-          : previous?.count ?? null,
-      state:
-        previous?.state && previous.state !== "UNKNOWN"
-          ? previous.state
-          : normalizedState,
-    });
-  };
-
-  if (source) {
-    // Raw Registry type counts are the authoritative preservation layer for
-    // provider-visible classes such as DEPOSIT and WITHDRAWAL. Prefer these
-    // when available, while retaining the existing semantic/canonical counts.
-    for (const key of [
-      "raw_evidence_type_counts",
-      "evidence_type_counts",
-      "evidence_by_type_counts",
-      "type_counts",
-      "counts_by_type",
-    ]) {
-      const value = source[key];
-
-      if (isRecord(value)) {
-        Object.entries(value).forEach(([type, count]) =>
-          add(type, count, "OBSERVED"),
-        );
-      }
-    }
-
-    const rawEvidenceTypes = source["raw_evidence_types"];
-
-    if (Array.isArray(rawEvidenceTypes)) {
-      rawEvidenceTypes.forEach((type) => add(type, null, "OBSERVED"));
-    } else if (isRecord(rawEvidenceTypes)) {
-      Object.entries(rawEvidenceTypes).forEach(([type, count]) =>
-        add(type, count, "OBSERVED"),
-      );
-    }
-
-    const evidenceTypes = source["evidence_types"];
-
-    if (Array.isArray(evidenceTypes)) {
-      evidenceTypes.forEach((type) => add(type, null, "OBSERVED"));
-    } else if (isRecord(evidenceTypes)) {
-      Object.entries(evidenceTypes).forEach(([type, count]) =>
-        add(type, count, "OBSERVED"),
-      );
-    }
-  }
-
-  for (const capability of capabilities) {
-    add(
-      capability.evidence_type,
-      capability.observed_count > 0
-        ? capability.observed_count
-        : null,
-      capability.state,
-    );
-  }
-
-  // Financial DAS retains explicit directional funding analytics. Surface those
-  // canonical counts as raw DEPOSIT/WITHDRAWAL evidence classes when the Registry
-  // projection did not expose the raw names directly in its evidence summary.
-  if (isRecord(domainOutputs)) {
-    const depositRaw = domainOutputs.deposit_count;
-    const withdrawalRaw = domainOutputs.withdrawal_count;
-    const depositCount =
-      typeof depositRaw === "number"
-        ? depositRaw
-        : typeof depositRaw === "string" && Number.isFinite(Number(depositRaw))
-          ? Number(depositRaw)
-          : null;
-    const withdrawalCount =
-      typeof withdrawalRaw === "number"
-        ? withdrawalRaw
-        : typeof withdrawalRaw === "string" && Number.isFinite(Number(withdrawalRaw))
-          ? Number(withdrawalRaw)
-          : null;
-    if (depositCount !== null && depositCount > 0) {
-      add("DEPOSIT", depositCount, "OBSERVED");
-    }
-    if (withdrawalCount !== null && withdrawalCount > 0) {
-      add("WITHDRAWAL", withdrawalCount, "OBSERVED");
-    }
-  }
-
-  return Array.from(rows.values()).sort((left, right) =>
-    left.evidence_type.localeCompare(right.evidence_type),
-  );
-}
-
-function EvidenceInventoryTable({
-  rows,
-}: {
-  rows: EvidenceInventoryRow[];
-}) {
-  if (!rows.length) {
-    return (
-      <UnavailableNotice
-        title="Evidence inventory not exposed"
-        detail="The current materialized snapshot does not expose enough information to enumerate observed evidence classes."
-      />
-    );
-  }
-
-  return (
-    <div className="overflow-x-auto rounded-2xl border border-slate-300">
-      <table className="min-w-[720px] w-full text-left text-sm">
-        <thead className="bg-slate-100">
-          <tr className="border-b border-slate-300">
-            {["Evidence Class", "Observed State", "Available Objects"].map(
-              (heading) => (
-                <th
-                  key={heading}
-                  className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-600"
-                >
-                  {heading}
-                </th>
-              ),
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr
-              key={row.evidence_type}
-              className="border-b border-slate-100 last:border-b-0"
-            >
-              <td className="px-4 py-4 font-semibold text-slate-950 whitespace-nowrap">
-                {labelize(row.evidence_type)}
-              </td>
-              <td className="px-4 py-4">
-                <CapabilityStateBadge value={row.observed ? "OBSERVED" : row.state} />
-              </td>
-              <td className="px-4 py-4 text-slate-700">
-                {row.count === null
-                  ? "Count not supplied"
-                  : formatCount(row.count)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function EvidenceInventoryCards({
-  rows,
-}: {
-  rows: EvidenceInventoryRow[];
-}) {
-  if (!rows.length) {
-    return (
-      <UnavailableNotice
-        title="Evidence inventory not exposed"
-        detail="The current materialized snapshot does not expose enough information to enumerate observed evidence classes."
-      />
-    );
-  }
-
-  return (
-    <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      {rows.map((row) => (
-        <article
-          key={row.evidence_type}
-          className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Evidence Class
-              </div>
-              <div className="mt-1 break-words text-sm font-semibold text-slate-950">
-                {labelize(row.evidence_type)}
-              </div>
-            </div>
-            <CapabilityStateBadge value={row.observed ? "OBSERVED" : row.state} />
-          </div>
-          <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-              Available Objects
-            </div>
-            <div className="mt-1 text-lg font-semibold tabular-nums text-slate-950">
-              {row.count === null ? "Not supplied" : formatCount(row.count)}
-            </div>
-          </div>
-        </article>
-      ))}
-    </div>
-  );
 }
 
 function EvidenceCapabilityTable({
@@ -6854,6 +6798,13 @@ function normalizeOutputKey(value: string): string {
     .replace(/&/g, "and")
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
+}
+
+function canonicalCalculatedOutputKey(value: string): string {
+  const normalized = normalizeOutputKey(value);
+  // TPS retains this legacy alias for serialized-snapshot compatibility.
+  // CIL presents one canonical P&L distribution output, not two cards.
+  return normalized === "p_and_l_distribution" ? "pnl_distribution" : normalized;
 }
 
 type TPSMeasurementDescriptor = {
@@ -7373,26 +7324,6 @@ function InlineTagList({
   );
 }
 
-function CapabilityStateBadge({ value }: { value: string }) {
-  const normalized = value.toUpperCase();
-
-  let tone: "neutral" | "success" | "warning" | "danger" | "info" = "neutral";
-
-  if (normalized === "OBSERVED" || normalized === "COMPUTABLE") {
-    tone = "success";
-  } else if (normalized === "PARTIAL" || normalized === "UNKNOWN") {
-    tone = "warning";
-  } else if (normalized === "INSUFFICIENT") {
-    tone = "danger";
-  } else if (normalized === "UNAVAILABLE" || normalized === "NOT_REPORTED") {
-    tone = "neutral";
-  } else if (normalized === "NOT_APPLICABLE" || normalized === "STATE NOT MATERIALIZED") {
-    tone = "info";
-  }
-
-  return <Badge value={displayValue(normalized)} tone={tone} />;
-}
-
 type EvidenceCapabilityRecord = {
   evidence_type: string;
   state: string;
@@ -7607,6 +7538,7 @@ function TVSInstitutionalScorePanel({
         </div>
         <div className="p-5">
           <VerificationScoreGrid verification={verification} />
+          <EvidenceSourceMetricTrace verification={verification} />
           <GovernanceScoringBreakdown verification={verification} />
         </div>
       </section>
@@ -7845,6 +7777,65 @@ function GovernanceScoringBreakdown({
   );
 }
 
+function EvidenceSourceMetricTrace({
+  verification,
+}: {
+  verification: NonNullable<UCSClaimResponse["state"]["verification"]>;
+}) {
+  const source = verification as unknown as Record<string, unknown>;
+  const componentDetails = isRecord(source.component_details) ? source.component_details : {};
+  const evidenceDetail = isRecord(componentDetails.evidence) ? componentDetails.evidence : {};
+  const contribution = isRecord(evidenceDetail.source_metric_contribution)
+    ? evidenceDetail.source_metric_contribution
+    : null;
+  if (!contribution) return null;
+
+  const baseScore = evidenceDetail.pre_source_metric_bonus_score;
+  const bonus = contribution.bonus_points;
+  const bonusCap = contribution.bonus_cap_points;
+  const eligibleKeyCount = contribution.eligible_metric_key_count;
+  const scoringState = typeof contribution.scoring_state === "string"
+    ? labelize(contribution.scoring_state)
+    : "Not supplied";
+  const eligibleKeys = Array.isArray(contribution.eligible_metric_keys)
+    ? contribution.eligible_metric_keys.map(String)
+    : [];
+
+  return (
+    <details className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3 transition hover:bg-slate-100">
+        <span className="min-w-0">
+          <span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence scoring detail</span>
+          <span className="mt-1 block text-sm font-semibold text-slate-900">Source-metric support trace</span>
+          <span className="mt-1 block text-xs leading-5 text-slate-600">Optional, TVS-owned contribution; source metrics never replace mandatory raw-evidence requirements.</span>
+        </span>
+        <Badge value="TVS OWNED" tone="info" />
+      </summary>
+      <div className="grid gap-3 border-t border-slate-200 p-4 sm:grid-cols-2 xl:grid-cols-4">
+        {([
+          ["Base score before bonus", baseScore == null ? "Not supplied" : `${formatUnknownScalar(baseScore)} / 30`],
+          ["Optional supporting bonus", `${bonus == null ? "Not supplied" : formatUnknownScalar(bonus)} / ${bonusCap == null ? "2" : formatUnknownScalar(bonusCap)}`],
+          ["Eligible native metric keys", eligibleKeyCount == null ? "Not supplied" : formatUnknownScalar(eligibleKeyCount)],
+          ["Bonus state", scoringState],
+        ] as Array<[string, string]>).map(([label, value]) => (
+          <div key={label} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">{label}</div>
+            <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{value}</div>
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-slate-200 px-4 py-3 text-xs leading-5 text-slate-600">
+        {eligibleKeys.length ? (
+          <div className="break-words"><span className="font-semibold text-slate-700">Eligible keys: </span>{eligibleKeys.join(", ")}</div>
+        ) : (
+          <p>No source metric qualified for the supporting bonus in this snapshot. The bonus is positive-only; its absence does not reduce the base score. Qualification requires an approved source/schema/native-key mapping, explicit claim applicability, a usable numeric value, compatible dimension and in-scope period.</p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+
 function VerificationScoreGrid({
   verification,
 }: {
@@ -7885,7 +7876,7 @@ function VerificationScoreGrid({
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
       {rows.map(({ label, key, maximumKey, stateKey }) => {
         const rawDetail = componentDetails[stateKey];
-        const detailRecord = isRecord(rawDetail) ? rawDetail : {};
+        const detailRecord: Record<string, unknown> = isRecord(rawDetail) ? rawDetail : {};
         const canonicalScore = detailRecord.canonical_score;
         const canonicalMaximum = detailRecord.canonical_maximum;
         const score = source[key as string] ?? canonicalScore;
@@ -7896,7 +7887,6 @@ function VerificationScoreGrid({
             "",
         ).trim().toUpperCase();
         const reason = typeof detailRecord.reason === "string" ? detailRecord.reason : null;
-
         const hasScore = score !== null && score !== undefined;
         const hasMaximum = maximum !== null && maximum !== undefined;
         const aggregateAvailable =
@@ -7984,6 +7974,89 @@ function trustIntelligenceRequiredCoverage(
   return formatRatio(evidence?.evidence_class_coverage_ratio);
 }
 
+type TrustDecisionContextEntry = {
+  label: string;
+  items: string[];
+};
+
+function parseTrustDecisionContext(value: string): TrustDecisionContextEntry[] {
+  const normalized = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (!normalized || normalized.toLowerCase() === "not stated") return [];
+
+  const labels = [
+    "State Basis",
+    "Primary Drivers",
+    "Material Limitations",
+    "Affected Pillars",
+    "Revalidation Reasons",
+    "Diligence Delta Status",
+  ];
+  const labelPattern = labels.join("|");
+  const marker = new RegExp(`(?:^|[·•]\\s*)(${labelPattern})\\s*:`, "gi");
+  const matches = Array.from(normalized.matchAll(marker));
+
+  if (!matches.length) {
+    return [{ label: "Decision Context", items: [normalized] }];
+  }
+
+  return matches.map((match, index) => {
+    const matchStart = match.index ?? 0;
+    const valueStart = matchStart + match[0].length;
+    const nextStart = index + 1 < matches.length
+      ? (matches[index + 1].index ?? normalized.length)
+      : normalized.length;
+    const content = normalized
+      .slice(valueStart, nextStart)
+      .replace(/^[\s·•,;]+|[\s·•,;]+$/g, "")
+      .trim();
+    const items = content
+      .split(/\s*[·•]\s*/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return { label: String(match[1] ?? "Decision Context"), items: items.length ? items : ["Not supplied"] };
+  });
+}
+
+function TrustDecisionContextPanel({ value }: { value: string }) {
+  const entries = parseTrustDecisionContext(value);
+  return (
+    <div className="min-w-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-sm md:col-span-2">
+      <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+        Decision Context
+      </div>
+      {entries.length ? (
+        <div className="mt-3 grid min-w-0 gap-3 md:grid-cols-2">
+          {entries.map((entry, index) => (
+            <section
+              key={`${entry.label}-${index}`}
+              className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+            >
+              <div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-blue-800">
+                {entry.label}
+              </div>
+              {entry.items.length > 1 ? (
+                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-6 text-slate-800">
+                  {entry.items.map((item, itemIndex) => (
+                    <li key={`${entry.label}-${itemIndex}`} className="break-words">{item}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 break-words whitespace-pre-wrap text-sm leading-6 text-slate-800">
+                  {entry.items[0]}
+                </p>
+              )}
+            </section>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-2 break-words whitespace-pre-wrap text-sm leading-6 text-slate-700">
+          {value || "Not stated"}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function MetricGrid({
   values,
 }: {
@@ -8006,10 +8079,12 @@ function TrustIntelligenceSection({
   claimType,
   value,
   claimIntelligence,
+  definition,
 }: {
   claimType: UCSClaimType;
   value: Record<string, unknown> | null;
   claimIntelligence?: Record<string, unknown> | null;
+  definition: UCSClaimDefinition;
 }) {
   if (!value) {
     return (
@@ -8053,7 +8128,10 @@ function TrustIntelligenceSection({
   const trustDrivers = Array.isArray(value.trust_drivers) ? value.trust_drivers.map((item) => displayInstitutionalSystemValue(item)) : [];
   const revalidationTriggers = Array.isArray(value.revalidation_triggers) ? value.revalidation_triggers.map((item) => displayInstitutionalSystemValue(item)) : [];
   const eliteRelationships = Array.isArray(value.elite_relationships) ? value.elite_relationships.map((item) => displayInstitutionalSystemValue(item)) : [];
-  const claimQuestion = displayInstitutionalSystemValue(value.institutional_question ?? claimIntelligence?.institutional_question ?? "Not stated");
+  const hasCanonicalClaimEvidenceIntelligence = Boolean(
+    claimIntelligence && isRecord(claimIntelligence.claim_evidence_intelligence),
+  );
+  const claimQuestion = displayInstitutionalSystemValue(displayClaimInstitutionalQuestion(definition));
   const claimPurpose = displayInstitutionalSystemValue(value.purpose ?? claimIntelligence?.purpose ?? "Not stated");
   const decisionContext = displayInstitutionalSystemValue(value.decision_context ?? claimIntelligence?.decision_supported ?? claimIntelligence?.decision_context ?? "Not stated");
 
@@ -8061,14 +8139,15 @@ function TrustIntelligenceSection({
     <div className="mt-4 space-y-4">
       <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 shadow-sm">
         <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-blue-900">Claim-level contribution context</div>
-        <div className="mt-3 grid gap-4 md:grid-cols-3">
+        <div className="mt-3 grid min-w-0 gap-4 md:grid-cols-2">
           <DefinitionBlock label="Institutional Question" value={claimQuestion} />
           <DefinitionBlock label="Claim Purpose" value={claimPurpose} />
-          <DefinitionBlock label="Decision Context" value={decisionContext} />
+          <TrustDecisionContextPanel value={decisionContext} />
         </div>
         <div className="mt-4">
           <InstitutionalClaimSummaryPanel
             value={claimIntelligence ?? value}
+            canonicalQuestion={displayClaimInstitutionalQuestion(definition)}
             title="Claim assessment synthesis"
             tone="emerald"
           />
@@ -8130,29 +8209,67 @@ function TrustIntelligenceSection({
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <CILFindingCategory
-          title="Trust Drivers"
-          description="Positive evidence or analytical states that support reliance within the defined claim scope."
-          values={trustDrivers}
-          empty="No claim-specific trust drivers were materialized."
-          tone="success"
-        />
-        <CILFindingCategory
-          title="Revalidation Triggers"
-          description="Material changes or dependencies that would require the claim state to be reassessed."
-          values={revalidationTriggers}
-          empty="No claim-specific revalidation triggers were materialized."
-          tone="warning"
-        />
-        <CILFindingCategory
-          title="Relationship Dependencies"
-          description="Institutional dependencies linking this claim to evidence, reasoning, verification and downstream state."
-          values={eliteRelationships}
-          empty="No claim-specific relationship dependencies were materialized."
-          tone="info"
-        />
-      </div>
+      {hasCanonicalClaimEvidenceIntelligence ? (
+        <details className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-slate-900">Upstream Trust Intelligence diagnostics</div>
+              <div className="mt-1 text-xs leading-5 text-slate-600">Legacy contribution strings are retained for audit/debugging only. They are not the canonical claim-level Trust Drivers, Revalidation Triggers or Relationship Dependencies.</div>
+            </div>
+            <Badge value="DIAGNOSTIC ONLY" tone="warning" />
+          </summary>
+          <div className="border-t border-slate-200 p-4">
+            <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Aggregate Registry volume, evidence-class representation and composition counts are contextual metrics. They do not establish source authority, corroboration, control effectiveness or a real-world relationship by themselves.</div>
+            <div className="grid min-w-0 gap-4 md:grid-cols-3">
+              <CILFindingCategory
+                title="Upstream trust-driver candidates · diagnostic"
+                description="Unreconciled strings received from the existing Trust Intelligence contribution payload; not canonical claim findings."
+                values={trustDrivers}
+                empty="No upstream trust-driver candidate was supplied."
+                tone="success"
+              />
+              <CILFindingCategory
+                title="Upstream revalidation candidates · diagnostic"
+                description="Raw contribution context only. Configured trigger rules and observed Temporal Trust events are distinguished in Claim Evidence Intelligence."
+                values={revalidationTriggers}
+                empty="No upstream revalidation candidate was supplied."
+                tone="warning"
+              />
+              <CILFindingCategory
+                title="Upstream relationship candidates · diagnostic"
+                description="These are not established real-world dependency edges unless supported by the canonical evidence-linked relationship contract."
+                values={eliteRelationships}
+                empty="No upstream relationship candidate was supplied."
+                tone="info"
+              />
+            </div>
+          </div>
+        </details>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-3">
+          <CILFindingCategory
+            title="Trust Drivers"
+            description="Positive evidence or analytical states that support reliance within the defined claim scope."
+            values={trustDrivers}
+            empty="No claim-specific trust drivers were materialized."
+            tone="success"
+          />
+          <CILFindingCategory
+            title="Revalidation Triggers"
+            description="Material changes or dependencies that would require the claim state to be reassessed."
+            values={revalidationTriggers}
+            empty="No claim-specific revalidation triggers were materialized."
+            tone="warning"
+          />
+          <CILFindingCategory
+            title="Relationship Dependencies"
+            description="Institutional dependencies linking this claim to evidence, reasoning, verification and downstream state."
+            values={eliteRelationships}
+            empty="No claim-specific relationship dependencies were materialized."
+            tone="info"
+          />
+        </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
@@ -8944,6 +9061,299 @@ function V2CalculationReasoningSection({
   );
 }
 
+function relationshipEndpointDisplay(raw: unknown): string {
+  const value = String(raw ?? "").trim();
+  if (!value) return "Not supplied";
+  const separator = value.indexOf(":");
+  if (separator > 0) {
+    const type = value.slice(0, separator).trim().toUpperCase();
+    const detail = value.slice(separator + 1).trim();
+    const friendlyDetail = labelize(detail)
+      .replace(/\bApi\b/g, "API")
+      .replace(/\bCns\b/g, "CNS")
+      .replace(/\bTps\b/g, "TPS")
+      .replace(/\bDas\b/g, "DAS")
+      .replace(/\bTvs\b/g, "TVS")
+      .replace(/\bCil\b/g, "CIL")
+      .replace(/\bUcs\b/g, "UCS")
+      .replace(/\bJson\b/g, "JSON")
+      .replace(/\bHttps\b/g, "HTTPS");
+    if (type === "CLAIM") return `Claim ${detail}`;
+    if (type === "DECISION") return `Decision dimension · ${friendlyDetail}`;
+    if (type === "ANALYTIC" || type === "ANALYTICS") return `Analytical output · ${friendlyDetail}`;
+    if (type === "EVIDENCE") return `Evidence class · ${friendlyDetail}`;
+    if (type === "SOURCE_REFERENCE") return `Source reference · ${detail}`;
+    return `${labelize(type)} · ${friendlyDetail}`;
+  }
+  return labelize(value)
+    .replace(/\bApi\b/g, "API")
+    .replace(/\bCns\b/g, "CNS")
+    .replace(/\bTps\b/g, "TPS")
+    .replace(/\bDas\b/g, "DAS")
+    .replace(/\bTvs\b/g, "TVS")
+    .replace(/\bCil\b/g, "CIL")
+    .replace(/\bUcs\b/g, "UCS")
+    .replace(/\bJson\b/g, "JSON")
+    .replace(/\bHttps\b/g, "HTTPS");
+}
+
+function semanticRelationshipFamily(edge: Record<string, unknown>): string {
+  const relation = String(edge.relationship ?? edge.type ?? "").toUpperCase();
+  if (/DECISION|REQUIREMENT|SUPPORT|CONTRADICT|FINDING|CANDIDATE_ANALYTIC|DEPENDS_ON/.test(relation)) {
+    return "Decision & requirements";
+  }
+  if (/EVIDENCE|REGISTRY|SOURCE|CORROBORAT|MAPPING|REFERENCE/.test(relation)) {
+    return "Evidence & lineage";
+  }
+  if (/NORMALIZ|ANALYZ|REASON|VERIF|OWN|PROCESS|MATERIALIZ|CONTRIBUTE|COMPUT/.test(relation)) {
+    return "Processing & governance";
+  }
+  return "Other relationships";
+}
+
+function relationshipStateTone(raw: unknown): "neutral" | "success" | "warning" {
+  const state = String(raw ?? "").trim().toUpperCase();
+  if (["MATERIALIZED", "COMPUTED", "OBSERVED", "EXACT_OBJECT_LINEAGE"].includes(state)) return "success";
+  if (/NOT_|UNRESOLVED|CANDIDATE|CONFLICT|INCONCLUSIVE|INSUFFICIENT|FAILED|UNAVAILABLE/.test(state)) return "warning";
+  return "neutral";
+}
+
+function semanticRelationshipLabel(value: unknown): string {
+  return labelize(String(value ?? "RELATIONSHIP"))
+    .replace(/\bApi\b/g, "API")
+    .replace(/\bCns\b/g, "CNS")
+    .replace(/\bTps\b/g, "TPS")
+    .replace(/\bDas\b/g, "DAS")
+    .replace(/\bTvs\b/g, "TVS")
+    .replace(/\bCil\b/g, "CIL")
+    .replace(/\bUcs\b/g, "UCS")
+    .replace(/\bJson\b/g, "JSON")
+    .replace(/\bHttps\b/g, "HTTPS")
+    .replace(/\bId\b/g, "ID")
+    .replace(/\bApi\b/g, "API");
+}
+
+type RelationshipEndpointParts = { label: string; identifier: string | null; canonical: string };
+
+function relationshipEndpointParts(raw: unknown): RelationshipEndpointParts {
+  const canonical = String(raw ?? "").trim();
+  if (!canonical) return { label: "Not supplied", identifier: null, canonical };
+
+  const sourceReference = canonical.match(/^SOURCE_REFERENCE:(.+)$/i);
+  if (sourceReference) return { label: "Source reference", identifier: sourceReference[1].trim() || null, canonical };
+
+  const analytic = canonical.match(/^(ANALYTIC|ANALYTICS):(.+)$/i);
+  if (analytic) {
+    const detail = analytic[2];
+    const separator = detail.lastIndexOf("::");
+    const descriptivePart = separator >= 0 ? detail.slice(0, separator) : detail;
+    const identifier = separator >= 0 ? detail.slice(separator + 2).trim() || null : null;
+    const descriptor = descriptivePart.split(":").filter(Boolean).map((part) => semanticRelationshipLabel(part));
+    return {
+      label: `Analytical output${descriptor.length ? ` · ${descriptor.join(" · ")}` : ""}`,
+      identifier,
+      canonical,
+    };
+  }
+
+  const separator = canonical.indexOf(":");
+  if (separator > 0) {
+    const prefix = canonical.slice(0, separator).trim().toUpperCase();
+    const detail = canonical.slice(separator + 1).trim();
+    const labels: Record<string, string> = {
+      CLAIM: "Claim",
+      DECISION: "Decision dimension",
+      EVIDENCE: "Evidence class",
+      SOURCE_REFERENCE: "Source reference",
+    };
+    return {
+      label: `${labels[prefix] ?? semanticRelationshipLabel(prefix)} · ${semanticRelationshipLabel(detail)}`,
+      identifier: null,
+      canonical,
+    };
+  }
+
+  return { label: semanticRelationshipLabel(canonical), identifier: null, canonical };
+}
+
+function canonicalEdgeDetailDisplay(label: string, value: unknown): string {
+  if (label === "Generated at") return formatDateTime(String(value ?? ""));
+  if (label === "Canonical source" || label === "Canonical target") {
+    const endpoint = relationshipEndpointParts(value);
+    return endpoint.identifier ? `${endpoint.label} · ${endpoint.identifier}` : endpoint.label;
+  }
+  if (label === "Canonical relationship" || label === "Direction" || label === "Basis") {
+    return semanticRelationshipLabel(value);
+  }
+  if (Array.isArray(value)) return value.map((entry) => String(entry)).join(" · ");
+  const text = String(value ?? "");
+  if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(text)) return semanticRelationshipLabel(text);
+  return text;
+}
+
+function CanonicalSemanticRelationshipRegister({ edges }: { edges: Record<string, unknown>[] }) {
+  const [query, setQuery] = useState("");
+  const [familyFilter, setFamilyFilter] = useState("ALL");
+  const [stateFilter, setStateFilter] = useState("ALL");
+  const [page, setPage] = useState(0);
+  const pageSize = 20;
+  const familyNames = ["Decision & requirements", "Evidence & lineage", "Processing & governance", "Other relationships"];
+  const states = useMemo(
+    () => Array.from(new Set(edges.map((edge) => String(edge.state ?? edge.status ?? "NOT_STATED").trim().toUpperCase()))).sort(),
+    [edges],
+  );
+  const familyCounts = new Map<string, number>();
+  for (const family of familyNames) familyCounts.set(family, 0);
+  for (const edge of edges) {
+    const family = semanticRelationshipFamily(edge);
+    familyCounts.set(family, (familyCounts.get(family) ?? 0) + 1);
+  }
+  const filteredEdges = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return edges.filter((edge) => {
+      if (familyFilter !== "ALL" && semanticRelationshipFamily(edge) !== familyFilter) return false;
+      if (stateFilter !== "ALL" && String(edge.state ?? edge.status ?? "NOT_STATED").trim().toUpperCase() !== stateFilter) return false;
+      if (!normalizedQuery) return true;
+      const haystack = [
+        edge.id, edge.source, edge.from, edge.subject, edge.relationship, edge.type, edge.target, edge.to, edge.object,
+        edge.state, edge.status, edge.direction, edge.basis, edge.evidence_basis, edge.generated_at,
+      ].map((item) => typeof item === "string" || typeof item === "number" ? String(item) : Array.isArray(item) ? item.join(" ") : "")
+       .join(" ").toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [edges, query, familyFilter, stateFilter]);
+  const pageCount = Math.max(1, Math.ceil(filteredEdges.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const visibleEdges = filteredEdges.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const firstVisible = filteredEdges.length ? safePage * pageSize + 1 : 0;
+  const lastVisible = Math.min(filteredEdges.length, (safePage + 1) * pageSize);
+
+  return (
+    <div className="border-t border-slate-200 p-5">
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {familyNames.map((family) => (
+          <button key={family} type="button" onClick={() => { setFamilyFilter(familyFilter === family ? "ALL" : family); setPage(0); }}
+            aria-pressed={familyFilter === family}
+            className={`min-w-0 rounded-xl border px-3 py-3 text-left transition-colors ${familyFilter === family ? "border-indigo-300 bg-indigo-50 ring-1 ring-indigo-200" : "border-slate-200 bg-slate-50 hover:bg-white"}`}>
+            <div className="break-words text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">{family}</div>
+            <div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{familyCounts.get(family) ?? 0}</div>
+            <div className="mt-1 text-[10px] text-slate-500">Canonical edges</div>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_240px_200px]">
+        <label className="block min-w-0">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Search canonical relationships</span>
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="Source, target, relationship, basis, identifier…"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100" />
+        </label>
+        <label className="block min-w-0">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Relationship family</span>
+          <select value={familyFilter} onChange={(event) => { setFamilyFilter(event.target.value); setPage(0); }}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100">
+            <option value="ALL">All relationship families</option>
+            {familyNames.map((family) => <option key={family} value={family}>{family}</option>)}
+          </select>
+        </label>
+        <label className="block min-w-0">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Materialized state</span>
+          <select value={stateFilter} onChange={(event) => { setStateFilter(event.target.value); setPage(0); }}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100">
+            <option value="ALL">All states</option>
+            {states.map((state) => <option key={state} value={state}>{labelize(state)}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+        <div className="text-xs text-slate-600">Showing <strong className="text-slate-900">{firstVisible}–{lastVisible}</strong> of <strong className="text-slate-900">{filteredEdges.length}</strong> matching edges · {edges.length} canonical edges total.</div>
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={safePage === 0} onClick={() => setPage((current) => Math.max(0, current - 1))} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+          <span className="text-xs tabular-nums text-slate-500">{safePage + 1} / {pageCount}</span>
+          <button type="button" disabled={safePage >= pageCount - 1} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+        </div>
+      </div>
+
+      {visibleEdges.length ? (
+        <div className="mt-3 grid gap-3 xl:grid-cols-2">
+          {visibleEdges.map((edge, index) => {
+            const relationshipRaw = edge.relationship ?? edge.type ?? "RELATIONSHIP";
+            const sourceRaw = edge.source ?? edge.from ?? edge.subject ?? "Claim";
+            const targetRaw = edge.target ?? edge.to ?? edge.object ?? "State";
+            const state = String(edge.state ?? edge.status ?? "NOT_STATED").trim().toUpperCase();
+            const edgeKey = String(edge.id ?? `${String(sourceRaw)}:${String(relationshipRaw)}:${String(targetRaw)}:${safePage * pageSize + index}`);
+            const evidenceBasis = Array.isArray(edge.evidence_basis) ? edge.evidence_basis.map((entry) => String(entry)).join(" · ") : edge.evidence_basis == null ? "Not supplied" : String(edge.evidence_basis);
+            const sourceEndpoint = relationshipEndpointParts(sourceRaw);
+            const targetEndpoint = relationshipEndpointParts(targetRaw);
+            const relationshipLabel = semanticRelationshipLabel(relationshipRaw);
+            const detailRows: Array<[string, unknown]> = [
+              ["Canonical source", sourceRaw], ["Canonical relationship", relationshipRaw], ["Canonical target", targetRaw],
+              ["Direction", edge.direction], ["Basis", edge.basis], ["Evidence basis", evidenceBasis],
+              ["Generated at", edge.generated_at], ["Canonical edge ID", edge.id],
+            ].filter(([, item]) => item !== null && item !== undefined && String(item).trim() !== "") as Array<[string, unknown]>;
+            return (
+              <article key={edgeKey} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <header className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+                  <div className="min-w-0">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">{semanticRelationshipFamily(edge)}</div>
+                    <div className="mt-1 break-words text-xs font-semibold leading-5 text-slate-900">Edge {formatCount(safePage * pageSize + index + 1)} · {relationshipLabel}</div>
+                  </div>
+                  <Badge value={labelize(state)} tone={relationshipStateTone(state)} />
+                </header>
+                <div className="grid min-w-0 gap-2 p-3">
+                  <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                    <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                      <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Source</div>
+                      <div className="mt-1 min-w-0 break-words text-sm font-semibold leading-5 text-slate-950 [overflow-wrap:anywhere]">{sourceEndpoint.label}</div>
+                      {sourceEndpoint.identifier ? <code className="mt-2 block min-w-0 rounded-md bg-white px-2 py-1.5 text-[10px] leading-4 text-slate-600 [overflow-wrap:anywhere]">{sourceEndpoint.identifier}</code> : null}
+                    </div>
+                    <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-3">
+                      <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Target</div>
+                      <div className="mt-1 min-w-0 break-words text-sm font-semibold leading-5 text-slate-950 [overflow-wrap:anywhere]">{targetEndpoint.label}</div>
+                      {targetEndpoint.identifier ? <code className="mt-2 block min-w-0 rounded-md bg-slate-50 px-2 py-1.5 text-[10px] leading-4 text-slate-600 [overflow-wrap:anywhere]">{targetEndpoint.identifier}</code> : null}
+                    </div>
+                  </div>
+                  <div className="grid min-w-0 gap-1 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-3">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-indigo-700">Declared relationship</div>
+                    <div className="min-w-0 break-words text-xs font-semibold leading-5 text-indigo-950 [overflow-wrap:anywhere]">{relationshipLabel}</div>
+                  </div>
+                </div>
+                <div className="px-3 pb-3">
+                  <details className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                    <summary className="cursor-pointer text-xs font-semibold text-slate-700">Inspect canonical edge details</summary>
+                    <dl className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2">
+                      {detailRows.map(([label, item]) => (
+                        <div key={label} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2">
+                          <dt className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</dt>
+                          <dd className={`mt-1 min-w-0 break-words text-xs leading-5 text-slate-700 [overflow-wrap:anywhere] ${/Canonical edge ID/.test(label) ? "font-mono" : ""}`}>
+                            <div>{canonicalEdgeDetailDisplay(label, item)}</div>
+                            {typeof item === "string" && canonicalEdgeDetailDisplay(label, item) !== item ? (
+                              <details className="mt-2 rounded-md border border-slate-200 bg-white px-2 py-1.5">
+                                <summary className="cursor-pointer text-[9px] font-semibold text-slate-500">View exact canonical value</summary>
+                                <code className="mt-1 block break-all whitespace-pre-wrap font-mono text-[10px] leading-4 text-slate-600">{item}</code>
+                              </details>
+                            ) : null}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-8 text-center">
+          <div className="text-sm font-semibold text-slate-800">No matching canonical relationships</div>
+          <div className="mt-1 text-xs text-slate-500">Clear the search or select a different family/state filter.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RelationshipRecordSection({
   value,
 }: {
@@ -8974,33 +9384,16 @@ function RelationshipRecordSection({
     ? value.relationship_edges.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
     : [];
 
-  const grouped = new Map<string, { node: Record<string, unknown>; count: number; observed: number; sourceIds: number }>();
+  // Group acquisition/evidence nodes by semantic family, not by each label.
+  // Every canonical node remains visible inside its family card.
+  const grouped = new Map<string, { type: string; nodes: Record<string, unknown>[] }>();
   for (const node of sourceNodes) {
-    const type = String(node.type ?? "SOURCE_GROUP");
-    const label = String(node.label ?? node.id ?? "Source group");
-    const key = `${type}:${label}`;
-    const current = grouped.get(key);
-    if (current) {
-      current.count += 1;
-      current.observed += Number(node.observed_object_count ?? 0) || 0;
-      current.sourceIds += Number(node.source_id_count ?? 0) || 0;
-    } else {
-      grouped.set(key, {
-        node,
-        count: 1,
-        observed: Number(node.observed_object_count ?? 0) || 0,
-        sourceIds: Number(node.source_id_count ?? 0) || 0,
-      });
-    }
+    const type = String(node.type ?? "SOURCE_GROUP").trim().toUpperCase();
+    const current = grouped.get(type);
+    if (current) current.nodes.push(node);
+    else grouped.set(type, { type, nodes: [node] });
   }
-  const sourceGroups = Array.from(grouped.values()).slice(0, 10);
-
-  const edgeLabel = (edge: Record<string, unknown>) => {
-    const relationship = displayValue(edge.relationship ?? edge.type ?? "RELATIONSHIP");
-    const source = displayValue(edge.source ?? edge.from ?? edge.subject ?? "Claim");
-    const target = displayValue(edge.target ?? edge.to ?? edge.object ?? "State");
-    return `${source} → ${relationship} → ${target}`;
-  };
+  const sourceGroups = Array.from(grouped.values());
 
   const nodeTone = (raw: unknown): "neutral" | "success" | "warning" => {
     const normalized = String(raw ?? "").toUpperCase();
@@ -9021,7 +9414,7 @@ function RelationshipRecordSection({
           <Badge value={status} tone={status === "MATERIALIZED" ? "success" : "warning"} />
         </div>
         <div className="mt-5 grid gap-3 md:grid-cols-4">
-          <Metric label="Source Groups" value={String(sourceGroups.length)} detail="Grouped acquisition state." />
+          <Metric label="Source Families" value={String(sourceGroups.length)} detail={`${sourceNodes.length} canonical acquisition/evidence nodes grouped by family.`} />
           <Metric label="Processing Domains" value={String(processingNodes.length)} detail="Processing and verification ownership." />
           <Metric label="Relationship Edges" value={String(edges.length)} detail="Explicit semantic edges." />
           <Metric label="Consumers" value={String(institutionalConsumers.length)} detail="Declared institutional consumers." />
@@ -9032,7 +9425,7 @@ function RelationshipRecordSection({
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4">
           <div>
             <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence and processing</div>
-            <div className="mt-1 text-sm font-semibold text-slate-950">Source groups and processing owners</div>
+            <div className="mt-1 text-sm font-semibold text-slate-950">Source families and processing owners</div>
           </div>
           <Badge value={`${sourceNodes.length + processingNodes.length} nodes`} tone="neutral" />
         </summary>
@@ -9041,34 +9434,55 @@ function RelationshipRecordSection({
             <div className="flex min-w-0 items-center justify-between gap-3">
               <div>
                 <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Evidence / acquisition</div>
-                <div className="mt-1 text-sm font-semibold text-slate-950">Grouped source state</div>
+                <div className="mt-1 text-sm font-semibold text-slate-950">Acquisition and evidence families</div>
               </div>
               <Badge value={`${sourceNodes.length} backend nodes`} tone="neutral" />
             </div>
             <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2">
-              {sourceGroups.map(({ node, count, observed, sourceIds }, index) => (
-                <div key={`${String(node.id ?? "source")}-${index}`} className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <div className="flex min-w-0 items-start justify-between gap-3">
+              {sourceGroups.map((family) => (
+                <details key={family.type} className="group min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                  <summary className="flex min-w-0 cursor-pointer list-none items-start justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 marker:hidden [&::-webkit-details-marker]:hidden">
                     <div className="min-w-0">
-                      <div className="break-words text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">{displayValue(node.type ?? "SOURCE_GROUP")}</div>
-                      <div className="mt-1 break-words text-sm font-semibold text-slate-950">{displayValue(node.label ?? node.id ?? "Source group")}</div>
+                      <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Source family</div>
+                      <h5 className="mt-1 break-words text-sm font-semibold text-slate-950">{labelize(family.type)}</h5>
+                      <div className="mt-1 text-[10px] text-slate-500">Expand to inspect member records</div>
                     </div>
-                    {count > 1 ? <MiniTag value={`×${count}`} tone="neutral" /> : null}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <MiniTag value={`${family.nodes.length} ${family.nodes.length === 1 ? "node" : "nodes"}`} tone="info" />
+                      <span aria-hidden="true" className="text-sm text-slate-500 transition-transform group-open:rotate-180">⌄</span>
+                    </div>
+                  </summary>
+                  <div className="divide-y divide-slate-200">
+                    {family.nodes.map((node, nodeIndex) => {
+                      const name = String(node.label ?? node.id ?? "Source node");
+                      const countValue = node.object_count ?? node.observed_object_count;
+                      const id = node.id == null ? "" : String(node.id);
+                      return (
+                        <div key={`${id || name}-${nodeIndex}`} className="min-w-0 px-4 py-3">
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="break-words text-xs font-semibold leading-5 text-slate-900">{labelize(name).replace(/\bApi\b/g, "API").replace(/\bHttps\b/g, "HTTPS").replace(/\bJson\b/g, "JSON")}</div>
+                              {countValue !== null && countValue !== undefined ? <div className="mt-1 text-[10px] text-slate-500">Observed objects · <span className="font-semibold tabular-nums text-slate-700">{formatCount(Number(countValue) || 0)}</span></div> : null}
+                            </div>
+                            {node.state != null ? <Badge value={labelize(String(node.state))} tone={nodeTone(node.state)} /> : null}
+                          </div>
+                          {(id && id !== name) || node.source_id_count != null || node.observed_object_count != null ? (
+                            <details className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                              <summary className="cursor-pointer text-[10px] font-semibold text-slate-600">Technical node details</summary>
+                              <dl className="mt-2 grid min-w-0 gap-2 text-[10px] sm:grid-cols-2">
+                                {id ? <div className="min-w-0"><dt className="font-semibold uppercase tracking-[0.1em] text-slate-500">Canonical node ID</dt><dd className="mt-1 break-all font-mono text-slate-700">{id}</dd></div> : null}
+                                {node.source_id_count != null ? <div><dt className="font-semibold uppercase tracking-[0.1em] text-slate-500">Source IDs</dt><dd className="mt-1 tabular-nums text-slate-700">{formatCount(Number(node.source_id_count) || 0)}</dd></div> : null}
+                                {node.observed_object_count != null ? <div><dt className="font-semibold uppercase tracking-[0.1em] text-slate-500">Observed objects</dt><dd className="mt-1 tabular-nums text-slate-700">{formatCount(Number(node.observed_object_count) || 0)}</dd></div> : null}
+                              </dl>
+                            </details>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {(observed || sourceIds) ? (
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600">
-                      {observed ? <div>Observed · <strong>{formatCount(observed)}</strong></div> : null}
-                      {sourceIds ? <div>Source IDs · <strong>{formatCount(sourceIds)}</strong></div> : null}
-                    </div>
-                  ) : null}
-                </div>
+                </details>
               ))}
             </div>
-            {sourceNodes.length > 10 ? (
-              <div className="mt-4 rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-xs leading-5 text-indigo-900">
-                {sourceNodes.length - 10} additional backend relationship nodes remain represented in the canonical state and are intentionally grouped here to keep the Internal View bounded.
-              </div>
-            ) : null}
           </div>
 
           <div className="min-w-0 rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
@@ -9090,26 +9504,14 @@ function RelationshipRecordSection({
 
       <details open className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4">
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Relationship edges</div>
-            <div className="mt-1 text-sm font-semibold text-slate-950">Semantic claim topology</div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Canonical relationship edges</div>
+            <div className="mt-1 text-sm font-semibold text-slate-950">Semantic relationship register</div>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Each edge is presented as a source, an explicit relationship and a target. Filter the canonical set and inspect the exact materialized fields; no relationship is inferred or rewritten by this view.</p>
           </div>
-          <Badge value={`${edges.length} explicit edge${edges.length === 1 ? "" : "s"}`} tone="info" />
+          <Badge value={`${edges.length} edges`} tone="info" />
         </summary>
-        <div className="border-t border-slate-200 p-5">
-          <div className="grid gap-2 md:grid-cols-2">
-            {edges.slice(0, 12).map((edge, index) => (
-              <div key={`${String(edge.id ?? index)}-${index}`} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-700 break-words">
-                {edgeLabel(edge)}
-              </div>
-            ))}
-          </div>
-          {edges.length > 12 ? (
-            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs leading-5 text-indigo-900">
-              {edges.length - 12} additional semantic edges remain in canonical state and are intentionally omitted from the bounded preview.
-            </div>
-          ) : null}
-        </div>
+        <CanonicalSemanticRelationshipRegister edges={edges} />
       </details>
 
       <details className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
@@ -9992,10 +10394,12 @@ function institutionalNarrativeValue(value: unknown, fallback = "Not stated"): s
 
 function InstitutionalClaimSummaryPanel({
   value,
+  canonicalQuestion,
   title = "Institutional assessment summary",
   tone = "blue",
 }: {
   value: Record<string, unknown> | null;
+  canonicalQuestion?: string;
   title?: string;
   tone?: "blue" | "slate" | "emerald";
 }) {
@@ -10030,12 +10434,11 @@ function InstitutionalClaimSummaryPanel({
   const claimName = institutionalNarrativeValue(
     value.claim_name ?? contextRecord?.claim_name ?? "Institutional claim",
   );
-  const question = institutionalNarrativeValue(value.institutional_question ?? intent.institutional_question ?? intent.question);
+  const question = institutionalNarrativeValue(canonicalQuestion ?? value.institutional_question ?? intent.institutional_question ?? intent.question);
   const decision = institutionalNarrativeValue(value.decision_supported ?? value.decision_context ?? intent.decision_supported);
   const reliance = compactInstitutionalToken(reliancePosture.current_reliance_state ?? intent.reliance_class ?? value.reliance_class ?? "NOT_ESTABLISHED");
   const verification = compactInstitutionalToken(verificationPosture.state ?? verificationPosture.verification_state ?? "NOT_ESTABLISHED");
   const currentness = compactInstitutionalToken(temporalPosture.current_state ?? temporalPosture.currentness ?? "NOT_ESTABLISHED");
-  const summary = value.intelligence_summary ?? value.claim_intelligence_summary ?? value.summary;
 
   const palette = tone === "emerald"
     ? { border: "border-emerald-200", bg: "bg-emerald-50/70", text: "text-emerald-950", label: "text-emerald-800" }
@@ -10103,14 +10506,6 @@ function InstitutionalClaimSummaryPanel({
         </div>
       ) : null}
 
-      {summary ? (
-        <details className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-          <summary className="cursor-pointer list-none px-4 py-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Assessment narrative · canonical text</summary>
-          <div className={`border-t border-slate-200 px-4 py-3 text-xs leading-6 ${palette.text}`}>
-            {institutionalNarrativeValue(summary)}
-          </div>
-        </details>
-      ) : null}
     </section>
   );
 }
@@ -10182,9 +10577,13 @@ function ClaimIntelligencePreMaterialization({
 function ClaimIntelligenceExecutiveSection({
   value,
   claimType,
+  definition,
+  workspaceTimezone,
 }: {
   value: Record<string, unknown> | null;
   claimType: UCSClaimType;
+  definition: UCSClaimDefinition;
+  workspaceTimezone: string;
 }) {
   if (!value) {
     return (
@@ -10200,6 +10599,9 @@ function ClaimIntelligenceExecutiveSection({
     : isRecord(value.institutional_intent)
       ? value.institutional_intent
       : {};
+  const evidenceIntelligence = isRecord(value.claim_evidence_intelligence)
+    ? value.claim_evidence_intelligence
+    : null;
   const context = isRecord(value.context) ? value.context : {};
   const decisionModel = isRecord(value.decision_model) ? value.decision_model : {};
   const evidencePosture = isRecord(value.evidence_posture) ? value.evidence_posture : {};
@@ -10212,12 +10614,14 @@ function ClaimIntelligenceExecutiveSection({
   const trustContribution = isRecord(value.trust_contribution) ? value.trust_contribution : {};
   const publicTrust = isRecord(value.public_trust_posture) ? value.public_trust_posture : {};
 
-  const rawDimensions = Array.isArray(value.decision_dimensions)
-    ? value.decision_dimensions
-    : Array.isArray(value.dimensions)
-      ? value.dimensions
-      : Array.isArray(decisionModel.dimensions)
-        ? decisionModel.dimensions
+  // Prefer the richer decision-model projection, which includes class coverage,
+  // missing evidence classes and the exact already-materialized analytics used.
+  const rawDimensions = Array.isArray(decisionModel.dimensions)
+    ? decisionModel.dimensions
+    : Array.isArray(value.decision_dimensions)
+      ? value.decision_dimensions
+      : Array.isArray(value.dimensions)
+        ? value.dimensions
         : [];
   const dimensions = rawDimensions.filter(isRecord);
   const findings = Array.isArray(value.findings)
@@ -10238,6 +10642,34 @@ function ClaimIntelligenceExecutiveSection({
   const controls = readStringArray(value.observed_controls);
   const recommendations = readStringArray(value.recommendations);
   const revalidation = readStringArray(value.revalidation_implications);
+  const revalidationPlan = Array.isArray(value.revalidation_plan)
+    ? value.revalidation_plan.filter(isRecord)
+    : [];
+  const actionableRevalidationPlan = revalidationPlan.filter(
+    (item) => typeof item.required_action === "string" && item.required_action.trim().length > 0,
+  );
+  const evidenceIntelligenceSections = evidenceIntelligence && isRecord(evidenceIntelligence.sections)
+    ? evidenceIntelligence.sections
+    : {};
+  const evidenceIntelligenceRevalidationSection = isRecord(evidenceIntelligenceSections.revalidation_impact)
+    ? evidenceIntelligenceSections.revalidation_impact
+    : {};
+  const evidenceIntelligenceRevalidationItems = Array.isArray(evidenceIntelligenceRevalidationSection.items)
+    ? evidenceIntelligenceRevalidationSection.items.filter(isRecord)
+    : [];
+  const evidenceIntelligenceActions = evidenceIntelligence && Array.isArray(evidenceIntelligence.follow_up_actions)
+    ? evidenceIntelligence.follow_up_actions.filter(isRecord)
+    : [];
+  const authoredRelianceLimitations = readStringArray(value.reliance_limitations ?? intent.reliance_limitations)
+    .map((entry) => entry.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const relianceSeen = new Set<string>();
+  const relianceLimitationsDisplay = authoredRelianceLimitations.filter((entry) => {
+    const key = entry.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!key || relianceSeen.has(key)) return false;
+    relianceSeen.add(key);
+    return true;
+  });
   const trustContributionDisplay = isRecord(trustContribution)
     ? {
         ...trustContribution,
@@ -10297,6 +10729,7 @@ function ClaimIntelligenceExecutiveSection({
           <div className="mt-3">
             <InstitutionalClaimSummaryPanel
               value={value}
+              canonicalQuestion={displayClaimInstitutionalQuestion(definition)}
               title="Assessment summary"
               tone="blue"
             />
@@ -10320,6 +10753,18 @@ function ClaimIntelligenceExecutiveSection({
         </div>
       </section>
 
+      {evidenceIntelligence ? <ClaimEvidenceIntelligencePanel value={evidenceIntelligence} workspaceTimezone={workspaceTimezone} /> : null}
+
+      {evidenceIntelligence ? (
+        <details className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-slate-900">Claim purpose, consumers and reliance context</div>
+              <div className="mt-1 text-xs leading-5 text-slate-600">Background context retained for review. The canonical question-to-evidence contract above is the primary assessment surface.</div>
+            </div>
+            <Badge value="CLAIM CONTEXT" tone="neutral" />
+          </summary>
+          <div className="border-t border-slate-200 p-3">
       <section className="grid gap-5 xl:grid-cols-[1.3fr_0.7fr]">
         <div className="rounded-3xl border border-indigo-200 bg-indigo-50/80 p-6 shadow-sm">
           <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-700">Institutional intent</div>
@@ -10329,10 +10774,10 @@ function ClaimIntelligenceExecutiveSection({
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             <CILInfoBox label="Purpose" value={intent.purpose ?? value.purpose ?? "Not stated"} />
             <CILInfoBox label="Decision Supported" value={intent.decision_supported ?? value.decision_supported ?? value.decision_context ?? "Not stated"} />
-            <CILInfoBox label="Business Context" value={intent.business_context ?? value.business_context ?? "Not stated"} />
-            <CILInfoBox label="Scope" value={intent.scope_summary ?? value.scope_summary ?? context.scope_summary ?? "Claim-defined scope"} />
+            <div className="md:col-span-2"><CILInfoBox label="Business Context" value={intent.business_context ?? value.business_context ?? "Not stated"} /></div>
+            <div className="md:col-span-2"><CILClaimScopeCards definition={definition} scopeSummary={intent.scope_summary ?? value.scope_summary ?? context.scope_summary ?? ""} /></div>
           </div>
-          <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <div className="mt-4">
             <div className="rounded-2xl border border-indigo-200 bg-white/80 p-4">
               <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Intended Consumers</div>
               <div className="mt-2 flex flex-wrap gap-2">
@@ -10343,10 +10788,47 @@ function ClaimIntelligenceExecutiveSection({
                   : <span className="text-sm text-slate-600">Not stated</span>}
               </div>
             </div>
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-800">Reliance Limitations</div>
-              <div className="mt-2 text-sm leading-6 text-amber-950">
-                {readStringArray(value.reliance_limitations ?? intent.reliance_limitations).join(" · ") || "No authored reliance limitation was supplied."}
+          </div>
+        </div>
+
+        <div className="rounded-3xl border border-slate-300 bg-white p-6 shadow-sm">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Reliance posture</div>
+          <div className="mt-3 text-2xl font-semibold text-slate-950">{displayValue(reliancePosture.current_reliance_state ?? intent.reliance_class ?? "NOT_ESTABLISHED")}</div>
+          <div className="mt-2 text-sm leading-6 text-slate-700">{String(reliancePosture.interpretation ?? "Reliance interpretation has not been supplied.")}</div>
+          {relianceLimitationsDisplay.length ? (
+            <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+              <div className="font-semibold uppercase tracking-[0.12em]">Reliance limitations</div>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {relianceLimitationsDisplay.map((limitation, index) => <li key={`${limitation}-${index}`}>{limitation}</li>)}
+              </ul>
+            </div>
+          ) : <div className="mt-4 text-xs text-slate-500">No additional reliance limitation was supplied by the materialized contract.</div>}
+        </div>
+      </section>
+          </div>
+        </details>
+      ) : (
+      <section className="grid gap-5 xl:grid-cols-[1.3fr_0.7fr]">
+        <div className="rounded-3xl border border-indigo-200 bg-indigo-50/80 p-6 shadow-sm">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-700">Institutional intent</div>
+          <div className="mt-3 text-lg font-semibold text-slate-950">
+            {String(intent.institutional_question ?? intent.question ?? value.institutional_question ?? "Question not exposed")}
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <CILInfoBox label="Purpose" value={intent.purpose ?? value.purpose ?? "Not stated"} />
+            <CILInfoBox label="Decision Supported" value={intent.decision_supported ?? value.decision_supported ?? value.decision_context ?? "Not stated"} />
+            <div className="md:col-span-2"><CILInfoBox label="Business Context" value={intent.business_context ?? value.business_context ?? "Not stated"} /></div>
+            <div className="md:col-span-2"><CILClaimScopeCards definition={definition} scopeSummary={intent.scope_summary ?? value.scope_summary ?? context.scope_summary ?? ""} /></div>
+          </div>
+          <div className="mt-4">
+            <div className="rounded-2xl border border-indigo-200 bg-white/80 p-4">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Intended Consumers</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {readStringArray(value.intended_consumers ?? intent.intended_consumers).length
+                  ? readStringArray(value.intended_consumers ?? intent.intended_consumers).map((item, index) => (
+                      <MiniTag key={`cil-consumer-${item}-${index}`} value={item} tone="info" />
+                    ))
+                  : <span className="text-sm text-slate-600">Not stated</span>}
               </div>
             </div>
           </div>
@@ -10356,17 +10838,17 @@ function ClaimIntelligenceExecutiveSection({
           <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Reliance posture</div>
           <div className="mt-3 text-2xl font-semibold text-slate-950">{displayValue(reliancePosture.current_reliance_state ?? intent.reliance_class ?? "NOT_ESTABLISHED")}</div>
           <div className="mt-2 text-sm leading-6 text-slate-700">{String(reliancePosture.interpretation ?? "Reliance interpretation has not been supplied.")}</div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {readStringArray(reliancePosture.intended_consumers).map((item, index) => <MiniTag key={`${item}-${index}`} value={item} tone="info" />)}
-          </div>
-          {readStringArray(reliancePosture.limitations).length ? (
+          {relianceLimitationsDisplay.length ? (
             <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
               <div className="font-semibold uppercase tracking-[0.12em]">Reliance limitations</div>
-              <div className="mt-2">{readStringArray(reliancePosture.limitations).join(" · ")}</div>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {relianceLimitationsDisplay.map((limitation, index) => <li key={`${limitation}-${index}`}>{limitation}</li>)}
+              </ul>
             </div>
-          ) : null}
+          ) : <div className="mt-4 text-xs text-slate-500">No additional reliance limitation was supplied by the materialized contract.</div>}
         </div>
       </section>
+      )}
 
       <section className="overflow-hidden rounded-3xl border border-slate-300 bg-white shadow-sm">
         <details>
@@ -10374,7 +10856,7 @@ function ClaimIntelligenceExecutiveSection({
             <div className="min-w-0">
               <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Decision model</div>
               <h4 className="mt-1 break-words text-lg font-semibold text-slate-950">What this claim currently supports</h4>
-              <div className="mt-1 text-xs text-slate-500">Expand to inspect each claim-specific decision dimension.</div>
+              <div className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Inspect each decision dimension against its required evidence classes, represented claim-mapped classes, the exact TPS/DAS outputs associated with it, and the recorded limitation or next action. Class coverage is not the same as object-level sufficiency.</div>
             </div>
             <div className="flex flex-wrap gap-2">
               <MiniTag value={`${supported} supported`} tone="success" />
@@ -10382,14 +10864,14 @@ function ClaimIntelligenceExecutiveSection({
               <MiniTag value={`${unsupported} not supported`} />
             </div>
           </summary>
-          <div className="grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 gap-4 p-5 lg:grid-cols-2">
             {dimensions.length ? dimensions.map((item, index) => {
               const state = String(item.state ?? "NOT_ESTABLISHED").toUpperCase();
               return (
                 <CILDimensionCard key={`${String(item.dimension ?? "dimension")}-${index}`} item={item} state={state} />
               );
             }) : (
-              <div className="md:col-span-2 xl:col-span-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+              <div className="lg:col-span-2 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
                 No decision-dimension assessments were materialized.
               </div>
             )}
@@ -10405,7 +10887,6 @@ function ClaimIntelligenceExecutiveSection({
             ["Registered", evidencePosture.registered_objects],
             ["Mapped", evidencePosture.mapped_objects],
             ["Eligible", evidencePosture.eligible_objects],
-            ["Required Coverage", ratioLabel(evidencePosture.required_coverage)],
             ["Class Coverage", ratioLabel(evidencePosture.evidence_class_coverage)],
             ["Object Coverage", ratioLabel(evidencePosture.eligible_object_ratio)],
           ]}
@@ -10435,8 +10916,6 @@ function ClaimIntelligenceExecutiveSection({
         />
       </section>
 
-      {analytics.length ? <AnalyticsIntelligenceSection analytics={analytics} /> : null}
-
       <section className="grid gap-5 xl:grid-cols-[0.85fr_1.15fr]">
         <TrustContributionPanel value={trustContributionDisplay} />
         <PublicDisclosurePanel value={publicTrustDisplay} />
@@ -10453,12 +10932,8 @@ function ClaimIntelligenceExecutiveSection({
               </div>
               <Badge value={`${relationships.length} edges`} tone="info" />
             </summary>
-            <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
-              {relationships.length ? relationships.slice(0, 12).map((edge, index) => (
-                <RelationshipEdgeCard key={`${String(edge.source ?? "source")}-${String(edge.relationship ?? "edge")}-${String(edge.target ?? "target")}-${index}`} edge={cleanRelationshipForDisplay(edge)} />
-              )) : (
-                <div className="md:col-span-2 xl:col-span-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No Claim Intelligence relationship edges were materialized.</div>
-              )}
+            <div className="p-4 sm:p-5">
+              <IntentAwareRelationshipState relationships={relationships} workspaceTimezone={workspaceTimezone} />
             </div>
           </details>
         </div>
@@ -10512,21 +10987,46 @@ function ClaimIntelligenceExecutiveSection({
           <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-800">
             Revalidation implications
           </div>
-          <div className="mt-3 space-y-2">
-            {revalidation.length ? (
-              revalidation.slice(0, 5).map((item, index) => (
-                <div
-                  key={`${item}-${index}`}
-                  className="rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs leading-5 text-amber-950"
-                >
-                  {compactNarrative(item)}
+          <div className="mt-3 space-y-3">
+            {evidenceIntelligenceRevalidationItems.length ? evidenceIntelligenceRevalidationItems.slice(0, 8).map((item, index) => {
+              const findingContract = isRecord(item.finding_contract) ? item.finding_contract : {};
+              const impactContract = isRecord(findingContract.revalidation) ? findingContract.revalidation : {};
+              const impactState = String(impactContract.impact_state ?? item.impact_state ?? "NOT_EVALUATED").toUpperCase();
+              const eventRefs = readStringArray(impactContract.observed_event_refs ?? item.observed_temporal_event_refs);
+              const requirementIds = readStringArray(item.requirement_ids ?? item.affected_requirement_ids);
+              const affectedClaims = readStringArray(impactContract.affected_claim_refs ?? item.affected_claim_refs);
+              const affectedFindings = readStringArray(impactContract.affected_finding_ids ?? item.affected_finding_ids);
+              const impactText = typeof item.display_summary === "string" ? item.display_summary : typeof item.summary === "string" ? item.summary : typeof item.text === "string" ? item.text : "Revalidation impact details were not supplied by the current projection.";
+              const impactTone = impactState === "CONFIRMED_IMPACT" ? "warning" : impactState === "POTENTIAL_IMPACT" ? "warning" : "neutral";
+              return <article key={String(item.impact_id ?? item.item_id ?? `${item.title}-${index}`)} className="rounded-xl border border-amber-200 bg-white p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="text-sm font-semibold text-amber-950">{displayValue(item.title ?? item.affected_prior_conclusion ?? "Assessment impact")}</div>
+                  <MiniTag value={impactState.replace(/_/g, " ")} tone={impactTone} />
                 </div>
-              ))
-            ) : (
-              <div className="text-sm text-amber-900">
-                No additional revalidation implication was materialized.
-              </div>
-            )}
+                <p className="mt-2 text-xs leading-5 text-amber-950">{formatDisplayText(impactText)}</p>
+                {requirementIds.length ? <div className="mt-2 flex flex-wrap gap-1.5">{requirementIds.map((entry) => <MiniTag key={entry} value={`Requirement · ${labelize(entry.split(".").pop() ?? entry)}`} tone="info" />)}</div> : null}
+                <div className="mt-2 text-[11px] leading-5 text-amber-900">{eventRefs.length ? `Observed event reference(s) supplied: ${eventRefs.length}.` : "No event reference is supplied for this implication; a configured trigger or revalidation flag is not treated as proof that a change occurred."}</div>
+                <details className="mt-2 rounded-lg border border-amber-100 bg-amber-50/50 px-3 py-2">
+                  <summary className="cursor-pointer text-[11px] font-semibold text-amber-950">Impact basis, baseline and affected dependencies</summary>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-md border border-amber-100 bg-white p-2"><div className="text-[9px] font-semibold uppercase tracking-wide text-amber-800">Impact basis</div><div className="mt-1 break-words text-[11px] leading-4 text-amber-950">{displayValue(impactContract.impact_basis ?? item.impact_basis ?? "Not supplied")}</div></div>
+                    <div className="rounded-md border border-amber-100 bg-white p-2"><div className="text-[9px] font-semibold uppercase tracking-wide text-amber-800">Baseline snapshot</div><div className="mt-1 break-all text-[11px] leading-4 text-amber-950">{displayValue(impactContract.baseline_snapshot_id ?? item.baseline_snapshot_id ?? "Not supplied")}</div></div>
+                    <div className="rounded-md border border-amber-100 bg-white p-2"><div className="text-[9px] font-semibold uppercase tracking-wide text-amber-800">Effective / detected</div><div className="mt-1 break-words text-[11px] leading-4 text-amber-950">Effective: {displayValue(impactContract.effective_at ?? item.effective_at ?? "Not supplied")} · Detected: {displayValue(impactContract.detected_at ?? item.detected_at ?? "Not supplied")}</div></div>
+                    <div className="rounded-md border border-amber-100 bg-white p-2"><div className="text-[9px] font-semibold uppercase tracking-wide text-amber-800">Dependent records</div><div className="mt-1 break-words text-[11px] leading-4 text-amber-950">Claims: {affectedClaims.join(", ") || "None explicitly linked"}; Findings: {affectedFindings.join(", ") || "None explicitly linked"}</div></div>
+                  </div>
+                  {eventRefs.length ? <div className="mt-2 break-all text-[10px] leading-4 text-amber-800">Observed event references: {eventRefs.join(" · ")}</div> : null}
+                  <div className="mt-2 text-[10px] leading-4 text-amber-800">The prior snapshot is preserved. Impact does not by itself invalidate the claim or authorize a lifecycle transition.</div>
+                </details>
+              </article>;
+            }) : revalidationPlan.length ? revalidationPlan.slice(0, 8).map((item, index) => (
+              <article key={String(item.id ?? `${item.affected_dimension}-${index}`)} className="rounded-xl border border-amber-200 bg-white p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2"><div className="text-sm font-semibold text-amber-950">{displayValue(item.title ?? item.affected_dimension ?? "Decision dimension")}</div><MiniTag value="CONDITION-BASED GUIDANCE" tone="neutral" /></div>
+                <p className="mt-2 text-xs leading-5 text-amber-950">{formatDisplayText(typeof item.reason === "string" ? item.reason : "The current assessment has a recorded limitation; no detected change is inferred from this plan.")}</p>
+                {readStringArray(item.missing_evidence_classes).length ? <div className="mt-2 flex flex-wrap gap-1.5">{readStringArray(item.missing_evidence_classes).map((entry, entryIndex) => <MiniTag key={`${entry}-${entryIndex}`} value={labelize(entry)} tone="warning" />)}</div> : null}
+                <div className="mt-2 text-[11px] leading-5 text-amber-900"><span className="font-semibold">Configured condition:</span> {readStringArray(item.trigger_conditions).join(" · ") || "Review when material evidence or governed output state changes."}</div>
+                <div className="mt-2 text-[10px] text-amber-800">A configured condition is not an observed event or confirmed impact.</div>
+              </article>
+            )) : revalidation.length ? revalidation.slice(0, 5).map((item, index) => <div key={`${item}-${index}`} className="rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs leading-5 text-amber-950">{compactNarrative(item)}</div>) : <div className="text-sm text-amber-900">Revalidation impact was not evaluated or no structured impact was supplied. This does not establish that no material change occurred.</div>}
           </div>
         </div>
 
@@ -10534,21 +11034,22 @@ function ClaimIntelligenceExecutiveSection({
           <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-800">
             Next action
           </div>
-          <div className="mt-3 space-y-2">
-            {recommendations.length ? (
-              recommendations.slice(0, 5).map((item, index) => (
-                <div
-                  key={`${item}-${index}`}
-                  className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs leading-5 text-blue-950"
-                >
-                  {compactNarrative(item)}
-                </div>
-              ))
-            ) : (
-              <div className="text-sm text-blue-900">
-                No additional recommendation was materialized.
-              </div>
-            )}
+          <div className="mt-3 space-y-3">
+            {evidenceIntelligenceActions.length ? evidenceIntelligenceActions.slice(0, 8).map((item, index) => {
+              const linkedRequirements = readStringArray(item.target_requirement_ids ?? item.requirement_ids);
+              const actionText = typeof item.display_summary === "string" ? item.display_summary : typeof item.text === "string" ? item.text : "A structured action was supplied without a readable action description.";
+              const findingContract = isRecord(item.finding_contract) ? item.finding_contract : {};
+              const evidenceBasis = isRecord(findingContract.evidence_basis) ? findingContract.evidence_basis : {};
+              return <article key={String(item.action_id ?? item.item_id ?? index)} className="rounded-xl border border-blue-200 bg-white p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2"><div className="text-sm font-semibold text-blue-950">{displayValue(item.title ?? "Follow-up action")}</div><MiniTag value={String(item.linkage_state ?? item.status ?? "ACTION_CANDIDATE_REQUIRES_REVIEW").replace(/_/g, " ")} tone={item.linkage_state === "ACTION_LINKED_TO_REQUIREMENT" ? "info" : "warning"} /></div>
+                <p className="mt-2 text-xs font-medium leading-5 text-blue-950">{formatDisplayText(actionText)}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5"><MiniTag value={String(item.action_category ?? "ACTION_CATEGORY_NOT_CLASSIFIED").replace(/_/g, " ")} /><MiniTag value={String(item.governed_priority ?? "NOT_PRIORITIZED_BY_GOVERNED_POLICY").replace(/_/g, " ")} tone={String(item.governed_priority ?? "").toUpperCase() === "HIGH" || String(item.governed_priority ?? "").toUpperCase() === "CRITICAL" ? "warning" : "neutral"} /><MiniTag value={item.workflow_status ? `Workflow · ${String(item.workflow_status).replace(/_/g, " ")}` : "Workflow status not supplied"} /></div>
+                {linkedRequirements.length ? <div className="mt-2 flex flex-wrap gap-1.5">{linkedRequirements.map((entry) => <MiniTag key={entry} value={`Target · ${labelize(entry.split(".").pop() ?? entry)}`} tone="info" />)}</div> : <div className="mt-2 text-[10px] leading-4 text-amber-800">No exact requirement link is established; review this action's linkage before treating it as requirement-specific.</div>}
+                <details className="mt-2 rounded-lg border border-blue-100 bg-blue-50/40 px-3 py-2"><summary className="cursor-pointer text-[11px] font-semibold text-blue-950">Rationale, acceptance and ownership</summary><div className="mt-2 space-y-2 text-[11px] leading-5 text-blue-950"><div><span className="font-semibold">Expected outcome:</span> {displayValue(item.expected_outcome ?? "Not supplied")}</div><div><span className="font-semibold">Acceptance criteria:</span> {displayValue(item.acceptance_criteria ?? "Not supplied")}</div><div><span className="font-semibold">Priority basis:</span> {displayValue(item.priority_explanation ?? "Priority is not explained by supplied policy inputs.")}</div><div><span className="font-semibold">Priority policy:</span> {displayValue(item.priority_policy_version ?? "Not supplied")}</div><div><span className="font-semibold">Priority factors:</span> {displayValue(item.priority_factors ?? "Not supplied")}</div><div><span className="font-semibold">Responsible party:</span> {displayValue(item.responsible_party ?? "Unassigned / not supplied")}</div><div><span className="font-semibold">Due date:</span> {displayValue(item.due_at ?? "Not supplied")}</div><div><span className="font-semibold">Dependencies:</span> {readStringArray(item.dependency_ids).join(" · ") || "None explicitly supplied"}</div><div><span className="font-semibold">Evidence lineage:</span> {readStringArray(evidenceBasis.matched_registry_object_ids).join(" · ") || "No exact Registry object link supplied"}</div><div>{displayValue(item.action_boundary ?? "Guidance only; no action has been executed, marked complete, or treated as lifecycle authorization.")}</div></div></details>
+              </article>;
+            }) : actionableRevalidationPlan.length ? actionableRevalidationPlan.slice(0, 6).map((item, index) => (
+              <article key={`action-${String(item.id ?? index)}`} className="rounded-xl border border-blue-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-blue-700">{displayValue(item.affected_dimension ?? "Decision dimension")} · CONDITION-BASED GUIDANCE</div><div className="mt-1 text-xs font-semibold leading-5 text-blue-950">{formatDisplayText(typeof item.required_action === "string" ? item.required_action : "Review the affected decision dimension and its evidence basis.")}</div><div className="mt-2 text-[10px] leading-4 text-blue-800">Basis: {displayValue(item.basis ?? "Current materialized assessment")}. This is a recommendation, not an assigned workflow task, and does not change the historical snapshot.</div><details className="mt-2"><summary className="cursor-pointer text-[10px] font-semibold text-blue-800">Required outcome not yet specified</summary><p className="mt-1 text-[10px] leading-4 text-blue-800">The current plan does not provide a structured acceptance criterion, owner or verified closure state.</p></details></article>
+            )) : recommendations.length ? recommendations.slice(0, 5).map((item, index) => <div key={`${item}-${index}`} className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs leading-5 text-blue-950">{compactNarrative(item)}<div className="mt-1 text-[10px] text-blue-700">Unlinked recommendation · not an assigned task or lifecycle authorization</div></div>) : <div className="text-sm text-blue-900">No structured next action was supplied. CEI does not invent an owner, deadline, completion status or action outcome.</div>}
           </div>
         </div>
       </section>
@@ -10581,6 +11082,98 @@ function CILDarkMetric({ label, value, detail }: { label: string; value: string;
   );
 }
 
+function CILClaimScopeCards({
+  definition,
+  scopeSummary,
+}: {
+  definition: UCSClaimDefinition;
+  scopeSummary: unknown;
+}) {
+  const scope = isRecord(definition.scope) ? definition.scope : {};
+  // Scope payloads may include optional selector metadata and polymorphic
+  // boundary descriptors that are not present in every historical API type.
+  // Read those optional fields through a narrow record view rather than
+  // widening the shared UCSClaimDefinition contract or assuming one schema.
+  const scopeRecord = scope as unknown as Record<string, unknown>;
+  const accountIds = readStringArray(scopeRecord.account_ids);
+  const summaryText = typeof scopeSummary === "string" ? scopeSummary : "";
+  const resolvedAccountCount = summaryText.match(/\baccounts?\s*[:=]?\s*(\d+)\b/i)?.[1];
+  const accountSelectionMode = String(
+    scopeRecord.account_selection_mode ?? scopeRecord.account_scope_mode ?? scopeRecord.selection_mode ?? "",
+  ).trim().toUpperCase();
+  const accountScope = accountIds.length
+    ? `${accountIds.length} explicitly selected account${accountIds.length === 1 ? "" : "s"}`
+    : resolvedAccountCount
+      ? `${resolvedAccountCount} account${resolvedAccountCount === "1" ? "" : "s"} in the resolved scope`
+      : accountSelectionMode.includes("ALL")
+        ? "All eligible accounts"
+        : "No explicit account allowlist recorded";
+  const accountDetail = accountIds.length
+    ? "The claim is limited to its declared account allowlist."
+    : accountSelectionMode.includes("ALL") || resolvedAccountCount
+      ? "Account coverage follows the claim's resolved eligible-account scope."
+      : "The materialized definition does not expose an account allowlist; do not infer an account count.";
+  const boundaryValues = scopeRecord.boundaries;
+  const boundaries = Array.isArray(boundaryValues)
+    ? boundaryValues.filter(isRecord)
+    : [];
+  const sourceIds = readStringArray(scopeRecord.source_ids);
+  const boundaryRows = boundaries.map((boundary, index) => {
+    const boundaryRecord = boundary as Record<string, unknown>;
+    const rawType = String(boundaryRecord.boundary_type ?? boundaryRecord.type ?? "Scope boundary");
+    const typeLabel = rawType.toUpperCase() === "INSTITUTIONAL_SOURCE_CONNECTION"
+      ? "Registered source connections"
+      : labelize(rawType);
+    const values = readStringArray(boundaryRecord.values);
+    const mode = String(boundaryRecord.mode ?? "").trim();
+    return {
+      key: `${rawType}-${index}`,
+      label: typeLabel,
+      detail: `${values.length} registered value${values.length === 1 ? "" : "s"}${mode ? ` · ${labelize(mode)}` : ""}`,
+    };
+  });
+  if (!boundaryRows.length && sourceIds.length) {
+    boundaryRows.push({ key: "registered-source-ids", label: "Registered sources", detail: `${sourceIds.length} registered source${sourceIds.length === 1 ? "" : "s"}` });
+  }
+
+  return (
+    <section className="min-w-0 rounded-2xl border border-indigo-200 bg-white/80 p-4 md:col-span-2" aria-label="Claim scope">
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-indigo-700">Claim scope · declared period, accounts and boundaries</div>
+      <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Observation start</div>
+          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{formatDeclaredScopeBound(typeof scope.period_start === "string" ? scope.period_start : null)}</div>
+          <div className="mt-1 text-[11px] leading-4 text-slate-500">Declared claim-period boundary</div>
+        </div>
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Observation end</div>
+          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{formatDeclaredScopeBound(typeof scope.period_end === "string" ? scope.period_end : null)}</div>
+          <div className="mt-1 text-[11px] leading-4 text-slate-500">Declared claim-period boundary</div>
+        </div>
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Account scope</div>
+          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{accountScope}</div>
+          <div className="mt-1 whitespace-normal break-words text-[11px] leading-4 text-slate-600">{accountDetail}</div>
+        </div>
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Registered parent / source boundaries</div>
+          {boundaryRows.length ? (
+            <div className="mt-1 space-y-2">
+              {boundaryRows.map((row) => (
+                <div key={row.key} className="min-w-0">
+                  <div className="break-words text-sm font-semibold leading-5 text-slate-900">{row.label}</div>
+                  <div className="mt-0.5 text-[11px] leading-4 text-slate-600">{row.detail}</div>
+                </div>
+              ))}
+            </div>
+          ) : <div className="mt-1 text-sm leading-5 text-slate-600">No separate parent or source boundary is recorded.</div>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+
 function CILInfoBox({ label, value }: { label: string; value: unknown }) {
   return (
     <div className="rounded-2xl border border-indigo-200 bg-white/80 p-4">
@@ -10590,50 +11183,157 @@ function CILInfoBox({ label, value }: { label: string; value: unknown }) {
   );
 }
 
-function CILDimensionCard({ item, state }: { item: Record<string, unknown>; state: string }) {
-  const tone =
-    state === "SUPPORTED"
-      ? "success"
-      : state === "SUPPORTED_WITH_LIMITATIONS" || state === "PARTIALLY_SUPPORTED" || state === "CONFLICTED"
-        ? "warning"
-        : state === "NOT_SUPPORTED"
-          ? "warning"
-          : "neutral";
-  return (
-    <article className="rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="text-sm font-semibold text-slate-950">{displayValue(item.title ?? item.dimension ?? "Decision Dimension")}</div>
-          <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-500">{displayValue(item.dimension ?? "DIMENSION")}</div>
-        </div>
-        <Badge value={displayValue(state)} tone={tone} />
-      </div>
-      <div className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{formatValue(item.interpretation ?? "No interpretation supplied.")}</div>
-      <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <CILInfoBox label="Expected Evidence" value={readStringArray(item.expected_evidence_refs).join(", ") || "Claim-defined evidence contract"} />
-        <CILInfoBox label="Observed Evidence" value={readStringArray(item.evidence_refs).join(", ") || "None directly represented"} />
-      </div>
-      <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        <CILMicroStat label="Relevance" value={item.relevance ?? "Not established"} />
-        <CILMicroStat label="Materiality" value={item.materiality ?? "Not supplied"} />
-        <CILMicroStat label="Decision Impact" value={item.decision_impact ?? "Not supplied"} />
-        <CILMicroStat label="Reliance Impact" value={item.reliance_impact ?? "Not supplied"} />
-      </div>
-      <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs leading-5 text-slate-700">
-        <div className="font-semibold uppercase tracking-[0.12em] text-indigo-700">Analytical Inputs</div>
-        <div className="mt-1 break-words">{readStringArray(item.analytic_refs).map(labelize).join(", ") || "No qualifying analytical output"}</div>
-      </div>
-      {readStringArray(item.limitations).length ? (
-        <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-          <div className="font-semibold">Limitations</div>
-          <div className="mt-1">{readStringArray(item.limitations).join(" · ")}</div>
+function CILAnalyticalInputCard({ input }: { input: Record<string, unknown> }) {
+  const rawState = String(input.state ?? "NOT MATERIALIZED").trim();
+  const state = rawState.toUpperCase() || "NOT MATERIALIZED";
+  const isUnavailable = state === "UNAVAILABLE" || input.value == null;
+  const stateTone = state === "COMPUTED" ? "success" : state === "SOURCE_REPORTED" ? "info" : "neutral";
+  const title = displayValue(input.title ?? input.metric ?? "Analytical input");
+  const owner = displayValue(input.owner_system ?? input.source ?? "Not supplied");
+  const provenance = displayValue(input.provenance_type ?? "Not classified");
+  const association = displayValue(input.association_basis ?? "Explicit association not recorded");
+  const value = input.value == null
+    ? "Value not supplied"
+    : analyticalValueSummary(input.value, input.unit, null);
+
+  const supportingDetails = (
+    <>
+      {input.interpretation ? (
+        <p className="whitespace-normal break-words text-sm leading-6 tracking-normal text-slate-700 [word-spacing:normal]">
+          {formatDisplayText(String(input.interpretation))}
+        </p>
+      ) : null}
+      {input.registry_evidence_refs && Array.isArray(input.registry_evidence_refs) && input.registry_evidence_refs.length ? (
+        <div className="mt-2 break-all text-[10px] leading-4 text-slate-500">
+          Declared Registry object references · {readStringArray(input.registry_evidence_refs).join(" · ")} (resolution must be checked against Registry)
         </div>
       ) : null}
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {readStringArray(item.evidence_refs).map((x) => <MiniTag key={`e-${x}`} value={`Evidence · ${displayValue(x)}`} />)}
-        {readStringArray(item.analytic_refs).map((x) => <MiniTag key={`a-${x}`} value={`Analytics · ${displayValue(x)}`} tone="info" />)}
-        {readStringArray(item.reasoning_refs).map((x) => <MiniTag key={`r-${x}`} value={`Reasoning · ${displayValue(x)}`} tone="warning" />)}
-        {readStringArray(item.verification_refs).map((x) => <MiniTag key={`v-${x}`} value={`TVS · ${displayValue(x)}`} tone="success" />)}
+      {input.source_evidence_refs && Array.isArray(input.source_evidence_refs) && input.source_evidence_refs.length ? (
+        <div className="mt-2 break-all text-[10px] leading-4 text-slate-500">
+          Source-declared evidence references · {readStringArray(input.source_evidence_refs).join(" · ")}
+        </div>
+      ) : null}
+      {input.evidence_class_refs && Array.isArray(input.evidence_class_refs) && input.evidence_class_refs.length ? (
+        <div className="mt-2 break-words text-[10px] leading-4 text-slate-500">
+          Related evidence classes · {readStringArray(input.evidence_class_refs).map(labelize).join(" · ")} (class names are not Registry object IDs)
+        </div>
+      ) : null}
+      {input.measurement_period && isRecord(input.measurement_period) ? (
+        <div className="mt-2 text-[10px] leading-4 text-slate-500">
+          Period · {String(input.measurement_period.start ?? "Start not supplied")} → {String(input.measurement_period.end ?? "End not supplied")}
+        </div>
+      ) : null}
+      {!input.interpretation && !input.registry_evidence_refs && !input.source_evidence_refs && !input.evidence_class_refs && !input.measurement_period ? (
+        <p className="text-xs leading-5 text-slate-600">No additional interpretation or source references were supplied for this analytical input.</p>
+      ) : null}
+    </>
+  );
+
+  const valueSummary = (
+    <div className="min-w-0 text-left sm:text-right">
+      <Badge value={displayValue(rawState || "NOT MATERIALIZED")} tone={stateTone} />
+      <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{value}</div>
+      {input.unit ? <div className="text-[9px] text-slate-500">{humanizeAnalyticsUnit(input.unit)}</div> : null}
+    </div>
+  );
+
+  const metadata = (
+    <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-[11px] leading-5 tracking-normal text-slate-600">
+      <span>Owner · {owner}</span>
+      <span>Provenance · {provenance}</span>
+      <span>Link · {association}</span>
+    </div>
+  );
+
+  return (
+    <details className="group border-b border-indigo-100 last:border-b-0">
+      <summary className="grid min-w-0 cursor-pointer list-none items-start gap-3 p-3 transition-colors hover:bg-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,auto)] [&::-webkit-details-marker]:hidden">
+        <div className="min-w-0">
+          <div className="whitespace-normal break-words text-sm font-semibold leading-5 tracking-normal text-slate-900">{title}</div>
+          {metadata}
+          <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-indigo-800">
+            <span className="group-open:hidden">{isUnavailable ? "Show explanation and lineage" : "Show interpretation and lineage"}</span>
+            <span className="hidden group-open:inline">Hide details</span>
+            <span aria-hidden="true" className="text-xs leading-none transition-transform group-open:rotate-180">⌄</span>
+          </span>
+        </div>
+        {valueSummary}
+      </summary>
+      <div className="border-t border-indigo-100 bg-white/70 px-3 py-3">
+        {supportingDetails}
+      </div>
+    </details>
+  );
+}
+
+function CILDimensionCard({ item, state }: { item: Record<string, unknown>; state: string }) {
+  const tone = state === "SUPPORTED" ? "success" : ["SUPPORTED_WITH_LIMITATIONS", "PARTIALLY_SUPPORTED", "CONFLICTED", "NOT_SUPPORTED"].includes(state) ? "warning" : "neutral";
+  const expected = readStringArray(item.expected_evidence_refs);
+  const observed = readStringArray(item.observed_evidence_refs ?? item.evidence_refs);
+  const eligible = readStringArray(item.eligible_evidence_refs);
+  const excluded = readStringArray(item.excluded_evidence_refs ?? item.observed_but_not_eligible_classes);
+  const missingObserved = readStringArray(item.missing_observed_evidence_classes);
+  const missing = readStringArray(item.missing_evidence_refs);
+  const coverage = isRecord(item.evidence_coverage) ? item.evidence_coverage : {};
+  const eligibilityState = String(coverage.eligibility_state ?? item.evidence_eligibility_state ?? "NOT_ESTABLISHED").toUpperCase();
+  const inputRows = Array.isArray(item.analytical_inputs) ? item.analytical_inputs.filter(isRecord) : [];
+  const ratio = typeof coverage.ratio === "number" && Number.isFinite(coverage.ratio) ? coverage.ratio : null;
+  const observedCount = typeof coverage.observed_expected_class_count === "number" ? coverage.observed_expected_class_count : observed.length;
+  const eligibleCount = typeof coverage.eligible_expected_class_count === "number" ? coverage.eligible_expected_class_count : null;
+  const expectedCount = typeof coverage.expected_class_count === "number" ? coverage.expected_class_count : expected.length;
+  const classDetails = Array.isArray(item.expected_evidence_class_details) ? item.expected_evidence_class_details.filter(isRecord) : [];
+  return (
+    <article className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0"><div className="break-words text-sm font-semibold text-slate-950">{displayValue(item.title ?? item.dimension ?? "Decision Dimension")}</div><div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-500">{displayValue(item.dimension ?? "Dimension")}</div></div>
+          <Badge value={displayValue(state)} tone={tone} />
+        </div>
+        <p className="mt-3 whitespace-normal break-words text-sm leading-6 tracking-normal text-slate-700 [word-spacing:normal] [overflow-wrap:anywhere]">{formatDisplayText(String(item.interpretation ?? "No interpretation supplied."))}</p>
+      </div>
+      <div className="space-y-4 p-4">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Expected evidence classes</div><div className="mt-2 flex flex-wrap gap-1.5">{expected.length ? expected.map((entry,index)=><MiniTag key={`${entry}-${index}`} value={labelize(entry)} />) : <span className="text-xs text-slate-600">No explicit classes declared</span>}</div></div>
+          <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-sky-800">Registry classes observed</div><div className="mt-2 flex flex-wrap gap-1.5">{observed.length ? observed.map((entry,index)=><MiniTag key={`${entry}-${index}`} value={labelize(entry)} tone="info" />) : <span className="text-xs text-slate-600">No expected class is observed</span>}</div><div className="mt-2 text-[10px] leading-4 text-sky-900">{observedCount} of {expectedCount} expected classes observed. Raw presence does not establish eligibility.</div></div>
+          <div className={`rounded-xl border p-3 ${eligibilityState === "ESTABLISHED" ? "border-emerald-200 bg-emerald-50/60" : "border-amber-200 bg-amber-50/60"}`}><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">Eligible supporting classes</div><div className="mt-2 flex flex-wrap gap-1.5">{eligibilityState === "ESTABLISHED" ? (eligible.length ? eligible.map((entry,index)=><MiniTag key={`${entry}-${index}`} value={labelize(entry)} tone="success" />) : <span className="text-xs text-slate-700">No eligible expected class is established</span>) : <span className="text-xs font-semibold text-amber-900">Eligibility not established by this snapshot</span>}</div><div className="mt-2 text-[10px] leading-4 text-slate-700">{eligibleCount == null ? "Eligible class count unavailable" : `${eligibleCount} of ${expectedCount} expected classes eligible`}</div></div>
+        </div>
+        <div className="rounded-xl border border-slate-200 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-500">Eligibility coverage</div><div className="text-sm font-semibold text-slate-900">{eligibilityState === "ESTABLISHED" && eligibleCount != null ? `${eligibleCount} / ${expectedCount} classes` : "Not established"}</div></div>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full ${eligibilityState === "ESTABLISHED" ? "bg-emerald-600" : "bg-slate-300"}`} style={{ width: `${eligibilityState === "ESTABLISHED" && ratio != null ? Math.max(0, Math.min(100, ratio * 100)) : 0}%` }} /></div>
+          <p className="mt-2 text-[10px] leading-4 text-slate-500">Observed, mapped, eligible and sufficient are different states. This class-level summary does not replace object-level Registry lineage, temporal applicability, or method review.</p>
+          {excluded.length ? <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5"><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-amber-800">Observed but not eligible</div><div className="mt-1 flex flex-wrap gap-1.5">{excluded.map((entry,index)=><MiniTag key={`${entry}-${index}`} value={labelize(entry)} tone="warning" />)}</div></div> : null}
+          {missingObserved.length ? <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-2.5"><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-rose-800">Expected classes not observed</div><div className="mt-1 flex flex-wrap gap-1.5">{missingObserved.map((entry,index)=><MiniTag key={`${entry}-${index}`} value={labelize(entry)} tone="warning" />)}</div></div> : null}
+          {eligibilityState === "ESTABLISHED" && missing.length && !excluded.length && !missingObserved.length ? <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5"><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-amber-800">Expected classes without eligible supporting records</div><div className="mt-1 flex flex-wrap gap-1.5">{missing.map((entry,index)=><MiniTag key={`${entry}-${index}`} value={labelize(entry)} tone="warning" />)}</div></div> : null}
+          {classDetails.length ? <details className="mt-3 rounded-lg border border-slate-200"><summary className="cursor-pointer list-none px-3 py-2 text-xs font-semibold text-slate-700">Inspect class counts</summary><div className="grid gap-2 border-t border-slate-200 p-3 sm:grid-cols-2">{classDetails.map((detail,index)=><div key={`${String(detail.evidence_class)}-${index}`} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"><div className="text-xs font-semibold text-slate-900">{labelize(String(detail.evidence_class ?? "Evidence class"))}</div><div className="mt-1 text-[10px] leading-4 text-slate-600">Observed: {detail.observed_count == null ? "Not supplied" : formatValue(detail.observed_count)} · Eligible: {detail.eligible_count == null ? "Not established" : formatValue(detail.eligible_count)}</div><div className="mt-1"><Badge value={displayValue(detail.state ?? "NOT_ESTABLISHED")} tone={String(detail.state ?? "").toUpperCase() === "ELIGIBLE" ? "success" : "warning"} /></div></div>)}</div></details> : null}
+        </div>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-3">
+          <CILMicroStat label="Materiality" value={item.materiality ?? "Not supplied"} />
+          <CILMicroStat label="Decision impact" value={item.decision_impact ?? "Not supplied"} />
+          <CILMicroStat label="Reliance impact" value={item.reliance_impact ?? "Not supplied"} />
+        </div>
+        <div className="min-w-0 rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-800">Recommended action</div>
+          <p className="mt-1 whitespace-normal break-words text-sm leading-6 tracking-normal text-blue-950 [word-spacing:normal]">{formatDisplayText(String(item.recommendation ?? "No action supplied"))}</p>
+        </div>
+        <section className="overflow-hidden rounded-xl border border-indigo-200 bg-indigo-50/50">
+          <div className="border-b border-indigo-200 px-3 py-2.5"><div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-indigo-800">Materialized analytical inputs</div><p className="mt-1 text-[10px] leading-4 text-indigo-900">Each input below is matched by an explicit decision-dimension or analytic-reference link; CIL does not recalculate its value.</p></div>
+          {inputRows.length ? (
+            <div className="divide-y divide-indigo-100">
+              {inputRows.slice(0, 8).map((input, index) => (
+                <CILAnalyticalInputCard
+                  key={`${String(input.metric ?? input.title)}-${index}`}
+                  input={input}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="p-3 text-xs text-slate-600">
+              No analytical input has an explicit matching dimension link or declared analytic reference in the current projection.
+            </div>
+          )}
+        </section>
+        {readStringArray(item.limitations).length ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-800">Limitations and reliance boundary</div><ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-amber-950">{readStringArray(item.limitations).map((entry,index)=><li key={`${entry}-${index}`}>{entry}</li>)}</ul></div> : null}
+        <details className="rounded-xl border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2.5 text-xs font-semibold text-slate-700">Inspect technical lineage and source references</summary><div className="grid gap-2 border-t border-slate-200 p-3 sm:grid-cols-2">{([ ["Observed evidence classes",item.observed_evidence_refs ?? item.evidence_refs], ["Eligible evidence classes",item.eligible_evidence_refs], ["Expected evidence classes",item.expected_evidence_refs], ["Analytical references",item.analytic_refs], ["Reasoning references",item.reasoning_refs], ["Verification references",item.verification_refs] ] as Array<[string,unknown]>).map(([label, raw])=><div key={label} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-2.5"><div className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</div><div className="mt-1 break-words text-[10px] leading-4 text-slate-700">{readStringArray(raw).join(" · ") || "None supplied"}</div></div>)}</div></details>
       </div>
     </article>
   );
@@ -10664,31 +11364,204 @@ function CILPostureCard({ title, value, entries }: { title: string; value: Recor
   );
 }
 
-function AnalyticsIntelligenceSection({ analytics }: { analytics: Record<string, unknown>[] }) {
-  const [expanded, setExpanded] = useState(false);
-  const visible = expanded ? analytics : analytics.slice(0, 8);
+function formatAnalyticsTimestamp(value: unknown, timeZone = "Africa/Dar_es_Salaam"): string {
+  if (typeof value !== "string" || !value.trim()) return "Not supplied";
+  const raw = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [year, month, day] = raw.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return `${new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(date)} (date only)`;
+  }
+
+  // Normalize only timezone labels explicitly supplied by a source.
+  let normalized = raw
+    .replace(/\s+EAT(?:\s*\(UTC\+03:00\))?$/i, "+03:00")
+    .replace(/\s+GMT([+-])(\d{1,2})(?::?(\d{2}))?(?:\s*\(UTC\))?$/i, (_match, sign: string, hours: string, minutes?: string) => `${sign}${hours.padStart(2, "0")}:${(minutes ?? "00").padStart(2, "0")}`)
+    .replace(/\s+UTC$/i, "Z");
+  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+
+  if (!hasExplicitZone) {
+    const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?$/);
+    if (match) {
+      const [, year, month, day, hour, minute, second = "00"] = match;
+      const wallClock = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
+      const readable = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: "UTC" }).format(wallClock);
+      return `${readable} · Timezone not provided by source`;
+    }
+    return `${formatDisplayText(raw)} · Timezone not provided by source`;
+  }
+
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return `${formatDisplayText(raw)} · Source timezone could not be normalized`;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  }).formatToParts(parsed);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  const zoneName = part("timeZoneName");
+  const offsetParts = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(parsed);
+  const rawOffset = offsetParts.find((item) => item.type === "timeZoneName")?.value ?? "";
+  const offsetLabel = rawOffset.startsWith("GMT") ? rawOffset.replace(/^GMT/i, "UTC") : rawOffset;
+  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")}:${part("second")}${zoneName ? ` ${zoneName}` : ""}${offsetLabel ? ` (${offsetLabel})` : ""}`;
+}
+
+function sameAnalyticsInstant(left: unknown, right: unknown): boolean {
+  if (typeof left !== "string" || typeof right !== "string" || !left.trim() || !right.trim()) return false;
+  if (left.trim() === right.trim()) return true;
+  const leftHasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(left.trim());
+  const rightHasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(right.trim());
+  if (!leftHasZone || !rightHasZone) return false;
+  const a = Date.parse(left);
+  const b = Date.parse(right);
+  return Number.isFinite(a) && Number.isFinite(b) && a === b;
+}
+
+function formatAnalyticsPeriod(value: unknown, timeZone = "Africa/Dar_es_Salaam"): string {
+  if (typeof value === "string" && value.trim()) {
+    const raw = value.trim();
+    const separator = /\s*(?:→|\bto\b|\s--\s)\s*/i;
+    const pieces = raw.split(separator).map((piece) => piece.trim()).filter(Boolean);
+    if (pieces.length >= 2) {
+      const start = pieces[0];
+      const end = pieces.slice(1).join(" → ");
+      return sameAnalyticsInstant(start, end)
+        ? formatAnalyticsTimestamp(start, timeZone)
+        : `${formatAnalyticsTimestamp(start, timeZone)} → ${formatAnalyticsTimestamp(end, timeZone)}`;
+    }
+    return formatAnalyticsTimestamp(raw, timeZone);
+  }
+  if (!isRecord(value)) return "Period not supplied";
+  const start = value.start ?? value.period_start ?? null;
+  const end = value.end ?? value.period_end ?? null;
+  if (start != null && end != null && sameAnalyticsInstant(start, end)) {
+    return formatAnalyticsTimestamp(start, timeZone);
+  }
+  if (start == null && end == null) return "Period not supplied";
+  return `${start == null ? "Start not supplied" : formatAnalyticsTimestamp(start, timeZone)} → ${end == null ? "End not supplied" : formatAnalyticsTimestamp(end, timeZone)}`;
+}
+
+function analyticsStateExplanation(item: Record<string, unknown>): string {
+  const state = String(item.state ?? "UNKNOWN").toUpperCase();
+  const explicitReason = typeof item.state_reason === "string" && item.state_reason.trim() ? item.state_reason.trim() : "";
+  const missing = readStringArray(item.missing_inputs).map(labelize);
+  const required = readStringArray(item.required_inputs).map(labelize);
+  if (state === "UNAVAILABLE") {
+    return explicitReason || (required.length
+      ? `The owning engine reports this output as unavailable. Its contract declares these prerequisites: ${required.join(", ")}. The snapshot does not identify a specific failed prerequisite.`
+      : "The owning engine reports this output as unavailable in this snapshot. No numeric zero or substitute value is inferred; the owner did not supply a more specific reason.");
+  }
+  if (state === "INSUFFICIENT") {
+    const detail = explicitReason || "The owning engine reports insufficient inputs for this output.";
+    return missing.length ? `${detail} Missing prerequisites recorded by the owning engine: ${missing.join(", ")}.` : detail;
+  }
+  if (state === "NOT_APPLICABLE") return explicitReason || "The owning engine marked this output as not applicable to the current profile or scope.";
+  if (state === "COMPUTED") return explicitReason || "A value was returned by the owning engine; interpretation remains bounded by the supplied population, method, period and evidence lineage.";
+  return explicitReason || "The output state or its reason was not fully described by the materialized snapshot.";
+}
+
+function AnalyticsIntelligenceSection({
+  value,
+  analytics,
+  workspaceTimezone,
+}: {
+  value: Record<string, unknown> | null;
+  analytics?: Record<string, unknown> | null;
+  workspaceTimezone: string;
+}) {
+  const [expandedEngine, setExpandedEngine] = useState(false);
+  const [expandedSubmitted, setExpandedSubmitted] = useState(false);
+  const intelligence = value && isRecord(value.analytics_intelligence) ? value.analytics_intelligence : {};
+  const counts = isRecord(intelligence.counts) ? intelligence.counts : {};
+  const legacyRows = value && Array.isArray(value.analytical_interpretations)
+    ? value.analytical_interpretations.filter(isRecord)
+    : [];
+  const inventory = analytics && isRecord(analytics.source_metric_inventory) ? analytics.source_metric_inventory : {};
+  const inventorySummary = isRecord(inventory.summary) ? inventory.summary : {};
+  const engineSource = Array.isArray(intelligence.engine_outputs)
+    ? intelligence.engine_outputs.filter(isRecord)
+    : legacyRows.filter((item) => {
+        const source = String(item.source ?? item.owner_system ?? "").toUpperCase();
+        const provenance = String(item.provenance_type ?? "").toUpperCase();
+        return provenance === "ENGINE_OUTPUT" || ["TPS", "DAS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"].includes(source);
+      });
+  const submittedSource = Array.isArray(intelligence.source_submitted_observations)
+    ? intelligence.source_submitted_observations.filter(isRecord)
+    : legacyRows.filter((item) => {
+        const source = String(item.source ?? item.owner_system ?? "").toUpperCase();
+        const provenance = String(item.provenance_type ?? "").toUpperCase();
+        return provenance === "SOURCE_SUBMITTED" || source === "IEC_SOURCE_REPORTED" || String(item.state ?? "").toUpperCase() === "SOURCE_REPORTED";
+      });
+  const unclassifiedRows = Array.isArray(intelligence.unclassified_interpretations)
+    ? intelligence.unclassified_interpretations.filter(isRecord)
+    : legacyRows.filter((item) => !engineSource.includes(item) && !submittedSource.includes(item));
+  const visibleEngine = expandedEngine ? engineSource : engineSource.slice(0, 6);
+  const visibleSubmitted = expandedSubmitted ? submittedSource : submittedSource.slice(0, 6);
+  const domainOutputStates = analytics && isRecord(analytics.domain_output_states) ? analytics.domain_output_states : {};
+  const declaredOutputs = counts.declared_domain_outputs ?? analytics?.domain_output_count ?? Object.keys(domainOutputStates).length;
+  const computedOutputs = counts.computed_domain_outputs ?? analytics?.domain_computed_count ?? Object.values(domainOutputStates).filter((state) => String(state).toUpperCase() === "COMPUTED").length;
+  const sourceMetricRecords = counts.source_metric_records ?? inventorySummary.source_metric_records ?? (Array.isArray(inventory.items) ? inventory.items.length : 0);
+  const eligibleSourceMetrics = counts.source_metric_eligible_supporting ?? inventorySummary.eligible_supporting ?? 0;
+  const unmappedSourceMetrics = counts.source_metric_unmapped_candidates ?? inventorySummary.unmapped_candidates ?? 0;
+  const excludedSourceMetrics = counts.source_metric_mapped_but_excluded ?? inventorySummary.mapped_but_excluded ?? 0;
+  const sourceMetricIncomplete = counts.source_metric_mapping_incomplete ?? inventorySummary.mapping_metadata_incomplete ?? 0;
+  const scopeLabel = isRecord(intelligence.claim_context) ? intelligence.claim_context.snapshot_id : null;
 
   return (
-    <section className="ttl-analytics-intelligence overflow-hidden rounded-[24px] border border-slate-200 bg-white shadow-sm">
-      <div className="border-b border-slate-200 bg-slate-50/80 px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="ttl-eyebrow">Analytics intelligence</div>
-            <div className="mt-1 text-sm font-semibold text-slate-950">Decision-linked analytical interpretation</div>
-            <div className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">CIL interprets TPS/DAS outputs; it does not recalculate them.</div>
+    <section className="mb-6 overflow-hidden rounded-3xl border border-slate-300 bg-white shadow-sm">
+      <div className="border-b border-slate-200 bg-slate-50 px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-indigo-700">Analytics intelligence</div>
+            <h3 className="mt-1 text-lg font-semibold text-slate-950">Calculated outputs and source-submitted measurements</h3>
+            <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">This view separates TTL-calculated outputs from observations submitted by external sources through IEC. TPS and DAS remain owners of their respective calculations; each card identifies its actual owner. CIL interprets existing outputs without recalculation, and a source-reported value is not independently verified merely because it is eligible or mapped.</p>
           </div>
-          <div className="flex items-center gap-2">
-            <MiniTag value={`${analytics.length} outputs`} tone="info" />
-            {analytics.length > 8 ? (
-              <button type="button" onClick={() => setExpanded((value) => !value)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-700 hover:bg-slate-100">
-                {expanded ? "Show summary" : "View all"}
-              </button>
-            ) : null}
-          </div>
+          {scopeLabel ? <Badge value="Materialized claim snapshot" tone="info" /> : <Badge value="Snapshot context not exposed" />}
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <SummaryMetric label="TTL-engine interpretations" value={formatValue(engineSource.length)} detail="Already-materialized engine outputs represented in the claim interpretation." />
+          <SummaryMetric label="Engine outputs computed" value={formatValue(counts.engine_computed_interpretations ?? engineSource.filter((item)=>String(item.state??"").toUpperCase()==="COMPUTED").length)} detail="Only outputs explicitly reported in COMPUTED state." />
+          <SummaryMetric label="Source metric records" value={formatValue(sourceMetricRecords)} detail="Source-submitted measurements in the claim-scoped source inventory." />
+          <SummaryMetric label="Eligible source values disclosed" value={formatValue(counts.source_metric_disclosed_eligible_values ?? submittedSource.length)} detail="Source observations disclosed for presentation; still labelled as source-reported." />
         </div>
       </div>
-      <div className="grid gap-3 p-5 lg:grid-cols-2">
-        {visible.map((item, index) => <CILAnalyticsCard key={`${String(item.metric ?? "metric")}-${index}`} item={item} />)}
+
+      <div className="space-y-5 p-5">
+        <section className="overflow-hidden rounded-2xl border border-indigo-200 bg-indigo-50/40">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-200 bg-white/80 px-4 py-3">
+            <div><h4 className="text-sm font-semibold text-slate-950">A. TTL-calculated outputs</h4><p className="mt-1 text-xs leading-5 text-slate-600">TPS owns performance measurements; DAS owns domain analytics. Each state and value remains the owning engine’s output. Output-specific measurement periods are displayed only when supplied in output metadata; the claim scope is not substituted for an output period.</p></div>
+            <div className="flex flex-wrap gap-2"><MiniTag value={`Declared DAS outputs · ${formatValue(declaredOutputs)}`} /><MiniTag value={`Computed DAS outputs · ${formatValue(computedOutputs)}`} tone="success" /></div>
+          </div>
+          <div className="grid gap-3 p-4 lg:grid-cols-2">
+            {visibleEngine.map((item,index)=><CILAnalyticsCard key={`${String(item.metric ?? item.title ?? "engine-output")}-${index}`} item={{...item, provenance_type:"ENGINE_OUTPUT", owner_system:item.owner_system ?? item.source ?? "TPS/DAS"}} workspaceTimezone={workspaceTimezone} />)}
+          </div>
+          {engineSource.length > 6 ? <div className="border-t border-indigo-200 p-3 text-center"><button type="button" onClick={()=>setExpandedEngine((current)=>!current)} className="rounded-xl border border-indigo-300 bg-white px-4 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-50">{expandedEngine ? "Show summary outputs" : `Show all ${engineSource.length} engine interpretations`}</button></div> : null}
+          {!engineSource.length ? <div className="p-4 text-sm text-slate-600">No classified TPS/DAS output interpretation was exposed by the current claim-intelligence snapshot. Check the canonical analytics output states below; no value is inferred here.</div> : null}
+        </section>
+
+        <section className="overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/40">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-amber-200 bg-white/80 px-4 py-3">
+            <div><h4 className="text-sm font-semibold text-slate-950">B. Source-submitted observations</h4><p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">Reported values acquired or supplied by a source. Eligibility, schema approval and scope are separate governance checks; they do not transform a reported value into a TTL calculation or independent verification.</p></div>
+            <Badge value="Source-reported · verification state shown per record" tone="warning" />
+          </div>
+          <div className="grid gap-2 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <CILMicroStat label="Eligible supporting" value={eligibleSourceMetrics} />
+            <CILMicroStat label="Unmapped candidates" value={unmappedSourceMetrics} />
+            <CILMicroStat label="Mapped but excluded" value={excludedSourceMetrics} />
+            <CILMicroStat label="Mapping metadata incomplete" value={sourceMetricIncomplete} />
+          </div>
+          {visibleSubmitted.length ? <div className="grid gap-3 border-t border-amber-200 p-4 lg:grid-cols-2">{visibleSubmitted.map((item,index)=><article key={`${String(item.evidence_id ?? item.metric ?? item.title ?? "submitted")}-${index}`} className="min-w-0 rounded-xl border border-amber-200 bg-white p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="break-words text-sm font-semibold text-slate-900">{displayValue(item.title ?? item.metric ?? "Source metric")}</div><div className="mt-1 text-[10px] leading-4 text-slate-500">Source · {displayValue(item.source ?? item.source_system ?? "Not supplied")}</div></div><Badge value="SOURCE REPORTED" tone="warning" /></div><div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><div className="text-xl font-semibold text-slate-950">{item.value == null ? "Not disclosed" : analyticalValueSummary(item.value,item.unit,null)}</div>{item.unit ? <span className="text-[10px] font-semibold uppercase text-slate-500">{humanizeAnalyticsUnit(item.unit)}</span> : null}</div><div className="mt-2 grid gap-2 sm:grid-cols-2"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">Measurement period</div><div className="mt-1 break-words text-xs text-slate-700">{formatAnalyticsPeriod(item.measurement_period, workspaceTimezone)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">Methodology</div><div className="mt-1 break-words text-xs text-slate-700">{displayValue(item.methodology ?? "Methodology not supplied by source")}</div></div></div>{readStringArray(item.source_evidence_refs).length ? <div className="mt-2 break-all text-[10px] leading-4 text-slate-500">Registry references · {readStringArray(item.source_evidence_refs).length} linked record(s)</div> : null}<div className="mt-2 flex flex-wrap gap-1.5">{item.source_schema_version ? <MiniTag value="Source schema metadata supplied" /> : null}{item.source_environment ? <MiniTag value={`Environment · ${labelize(String(item.source_environment))}`} /> : null}{item.scope_eligible === true ? <MiniTag value="Within declared scope" tone="success" /> : item.scope_status ? <MiniTag value={`Scope · ${labelize(String(item.scope_status))}`} tone="warning" /> : null}</div>{item.mapping_reason ? <p className="mt-2 text-[10px] leading-4 text-amber-900">Mapping note: {formatDisplayText(String(item.mapping_reason))}</p> : null}<p className="mt-2 text-[10px] leading-4 text-amber-900">Reported by source. Verification status: {item.independently_verified === true ? "supplied metadata marks this independently verified; CIL does not re-verify the assertion" : item.independently_verified === false ? "explicitly not independently verified" : "not established by the supplied metadata"}.</p><details className="mt-2 rounded-lg border border-amber-100 bg-amber-50/40 px-2.5 py-2"><summary className="cursor-pointer text-[10px] font-semibold text-amber-950">Technical source metadata</summary><div className="mt-2 grid gap-1 text-[10px] leading-4 text-slate-600"><div><span className="font-semibold">Method version: </span>{item.methodology_version ? displayValue(item.methodology_version) : "Not supplied"}</div><div><span className="font-semibold">Schema version: </span>{item.source_schema_version ? displayValue(item.source_schema_version) : "Not supplied"}</div><div><span className="font-semibold">Source environment: </span>{item.source_environment ? displayValue(item.source_environment) : "Not supplied"}</div><div><span className="font-semibold">Registry evidence identifiers: </span>{readStringArray(item.source_evidence_refs).length ? readStringArray(item.source_evidence_refs).join(" · ") : "Not supplied"}</div></div></details></article>)}</div> : <div className="p-4 text-sm text-slate-600">No eligible, disclosed source-submitted observations were projected into this view. Use the source metric inventory below to inspect unmapped, excluded or undisclosed records and the reason for each disposition.</div>}
+          {submittedSource.length > 6 ? <div className="border-t border-amber-200 p-3 text-center"><button type="button" onClick={()=>setExpandedSubmitted((current)=>!current)} className="rounded-xl border border-amber-300 bg-white px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50">{expandedSubmitted ? "Show summary observations" : `Show all ${submittedSource.length} eligible observations`}</button></div> : null}
+        </section>
+
+        {unclassifiedRows.length ? <details className="rounded-xl border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-slate-800">Unclassified analytics provenance <span className="ml-2 text-xs font-normal text-slate-500">{unclassifiedRows.length} outputs</span></summary><div className="border-t border-slate-200 p-4 text-xs leading-5 text-slate-600">These interpretation records do not expose enough owner/provenance information to safely classify them as a TPS/DAS calculation or a source-submitted observation. Review the owning output metadata instead of inferring provenance.</div></details> : null}
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">Calculation boundary: no browser-side metric is recalculated. Source values, derived analytics, eligibility and verification remain separate dimensions with their own lineage and state.</div>
       </div>
     </section>
   );
@@ -10799,7 +11672,7 @@ function institutionalSeriesKey(key: string): boolean {
 }
 
 function institutionalStructuredOutputKey(key: string): boolean {
-  return INSTITUTIONAL_STRUCTURED_OUTPUT_KEYS.has(normalizeOutputKey(key));
+  return INSTITUTIONAL_STRUCTURED_OUTPUT_KEYS.has(canonicalCalculatedOutputKey(key));
 }
 
 // Analytics card layout grammar:
@@ -10927,7 +11800,73 @@ function GovernanceStructuredObservationProfile({
   measurement: DASMeasurementDescriptor | null;
   outputKey: string;
 }): ReactNode | null {
-  const normalized = normalizeOutputKey(outputKey);
+  const normalized = canonicalCalculatedOutputKey(outputKey);
+
+  if (normalized === "pnl_distribution" && isRecord(value)) {
+    const fields: Array<{ label: string; key: string; count?: boolean }> = [
+      { label: "Observations", key: "observations", count: true },
+      { label: "Minimum", key: "minimum" },
+      { label: "25th percentile", key: "p25" },
+      { label: "Median", key: "median" },
+      { label: "Mean", key: "mean" },
+      { label: "75th percentile", key: "p75" },
+      { label: "95th percentile", key: "p95" },
+      { label: "Maximum", key: "maximum" },
+      { label: "Positive observations", key: "positive_observations", count: true },
+      { label: "Negative observations", key: "negative_observations", count: true },
+      { label: "Zero observations", key: "zero_observations", count: true },
+    ];
+    const available = fields.filter(({ key: fieldKey }) =>
+      value[fieldKey] !== null && value[fieldKey] !== undefined && value[fieldKey] !== "",
+    );
+    if (!available.length) return null;
+
+    return (
+      <div className="min-w-0">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/80">
+          <div className="p-3">
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+              <div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                P&amp;L Distribution Summary
+              </div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">
+                {formatCount(Number(value.observations ?? available.length))} P&amp;L observations
+              </div>
+              <div className="mt-1 text-[10px] leading-4 text-slate-500">
+                Statistical summary calculated by TPS from the claim-scoped trade P&amp;L population.
+              </div>
+            </div>
+          </div>
+          <div className="border-t border-slate-200 bg-white p-3">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {available.map(({ label, key: fieldKey, count }) => {
+                const raw = value[fieldKey];
+                const rawUnit = measurement?.unit ?? measurement?.display_unit;
+                const statisticUnit = String(rawUnit ?? "").toUpperCase() === "CURRENCY_SERIES_SUMMARY"
+                  ? "CURRENCY"
+                  : rawUnit;
+                const display = typeof raw === "number" && Number.isFinite(raw)
+                  ? count
+                    ? formatCount(raw)
+                    : formatAnalyticalValue(raw, statisticUnit, measurement?.currency)
+                  : formatUnknownScalar(raw);
+                return (
+                  <div key={fieldKey} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                    <div className="min-w-0 text-[9px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                      {label}
+                    </div>
+                    <div className="shrink-0 text-right text-sm font-semibold tabular-nums text-slate-950">
+                      {display}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (normalized === "due_diligence_dependency_graph" && isRecord(value)) {
     const nodes = Array.isArray(value.nodes) ? value.nodes : [];
@@ -11362,8 +12301,60 @@ function CompactAnalyticsMaterializationProfile({
   );
 }
 
-function CILAnalyticsCard({ item }: { item: Record<string, unknown> }) {
+type ClaimScopeDisplayPart = { label: string; value: string };
 
+/**
+ * Split the canonical claim scope summary into independently labelled fields.
+ * The backend summary is intentionally kept as a string for compatibility;
+ * this presentation adapter does not alter the authored scope or measurement
+ * period supplied by the owning engine.
+ */
+function parseClaimScopeDisplayParts(value: unknown): ClaimScopeDisplayPart[] {
+  if (typeof value !== "string" || !value.trim()) return [];
+
+  const segments = value
+    .split(/\s*;\s*/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+  const dimensions: Record<string, string> = {
+    account: "Account scope",
+    accounts: "Account scope",
+    entity: "Entity scope",
+    entities: "Entity scope",
+    symbol: "Symbol scope",
+    symbols: "Symbol scope",
+    strategy: "Strategy scope",
+    strategies: "Strategy scope",
+    source: "Source scope",
+    sources: "Source scope",
+    "asset class": "Asset-class scope",
+    "asset classes": "Asset-class scope",
+  };
+
+  return segments.map((segment) => {
+    const periodMatch = segment.match(/^period\s+(.+)$/i);
+    if (periodMatch) {
+      return { label: "Claim period", value: periodMatch[1].trim() };
+    }
+
+    const dimensionMatch = segment.match(/^(accounts?|entities?|symbols?|strategies?|sources?|asset classes?)\s+(.+)$/i);
+    if (dimensionMatch) {
+      const key = dimensionMatch[1].toLowerCase();
+      return {
+        label: dimensions[key] ?? "Scope dimension",
+        value: dimensionMatch[2].trim(),
+      };
+    }
+
+    if (/^claim-defined scope$/i.test(segment)) {
+      return { label: "Scope boundary", value: "Claim-defined scope" };
+    }
+
+    return { label: "Additional scope", value: segment };
+  });
+}
+
+function CILAnalyticsCard({ item, workspaceTimezone }: { item: Record<string, unknown>; workspaceTimezone: string }) {
   const state = String(item.state ?? "NOT_STATED").toUpperCase();
   const stateLabel = displayValue(state);
   const source = displayInstitutionalSystemValue(item.source ?? "DAS");
@@ -11374,18 +12365,48 @@ function CILAnalyticsCard({ item }: { item: Record<string, unknown> }) {
     population.Registry_trade_count != null ? `Registry ${formatUnknownScalar(population.Registry_trade_count)}` : null,
     population.eligible_objects != null ? `Eligible ${formatUnknownScalar(population.eligible_objects)}` : null,
   ].filter(Boolean) : [];
+  const provenance = String(item.provenance_type ?? "UNCLASSIFIED").toUpperCase();
+  const verificationNote = provenance === "SOURCE_SUBMITTED"
+    ? item.independently_verified === true
+      ? "Source-submitted observation. Supplied metadata marks it independently verified; this projection does not independently validate that assertion."
+      : item.independently_verified === false
+        ? "Source-submitted observation. Supplied metadata explicitly says it is not independently verified."
+        : "Source-submitted observation. Independent verification is not established by the supplied metadata."
+    : item.independently_verified === false
+      ? "Independent verification is explicitly not established for this output."
+      : null;
   const refs = [
-    ["Evidence", Array.isArray(item.evidence_refs) ? item.evidence_refs.length : 0],
-    ["Reasoning", Array.isArray(item.reasoning_refs) ? item.reasoning_refs.length : 0],
-    ["Verification", Array.isArray(item.verification_refs) ? item.verification_refs.length : 0],
+    ["Evidence classes", Array.isArray(item.evidence_refs) ? item.evidence_refs.length : 0],
+    ["Declared Registry refs", Array.isArray(item.registry_evidence_refs) ? item.registry_evidence_refs.length : 0],
+    ["Reasoning refs", Array.isArray(item.reasoning_refs) ? item.reasoning_refs.length : 0],
+    ["Verification refs", Array.isArray(item.verification_refs) ? item.verification_refs.length : 0],
   ] as const;
   const tone = state === "COMPUTED" ? ("success" as const) : ["INSUFFICIENT", "LIMITED", "CONFLICTED"].includes(state) ? ("warning" as const) : ("neutral" as const);
   const decisionImpact = item.decision_impact ? labelize(String(item.decision_impact)) : "Contextual";
   const materiality = item.materiality ? labelize(String(item.materiality)) : "Not established";
   const interpretation = typeof item.interpretation === "string" ? compactNarrative(formatDisplayText(item.interpretation), 180) : null;
-  const scope = typeof item.scope === "string" ? compactNarrative(formatDisplayText(item.scope), 120) : null;
-  const basis = typeof item.calculation_basis === "string" ? compactNarrative(formatDisplayText(item.calculation_basis), 120) : null;
-  const owner = source;
+  const scopeParts = parseClaimScopeDisplayParts(item.scope);
+  const basis = typeof item.calculation_basis === "string" ? compactNarrative(formatDisplayText(item.calculation_basis), 160) : null;
+  const requiredInputs = readStringArray(item.required_inputs).map(labelize);
+  const missingInputs = readStringArray(item.missing_inputs).map(labelize);
+  const rawMeasurementPeriod = item.measurement_period;
+  const measurementPeriod: Record<string, unknown> | null = isRecord(rawMeasurementPeriod)
+    ? rawMeasurementPeriod
+    : Array.isArray(rawMeasurementPeriod) && rawMeasurementPeriod.length >= 2
+      ? { start: rawMeasurementPeriod[0], end: rawMeasurementPeriod[1] }
+      : null;
+  const hasMeasurementPeriod = Boolean(measurementPeriod && [
+    measurementPeriod.start,
+    measurementPeriod.period_start,
+    measurementPeriod.end,
+    measurementPeriod.period_end,
+  ].some((boundary) => boundary !== null && boundary !== undefined && String(boundary).trim() !== ""));
+  const period = hasMeasurementPeriod && measurementPeriod
+    ? formatAnalyticsPeriod(measurementPeriod, workspaceTimezone)
+    : "Not supplied by owning engine";
+  const stateExplanation = analyticsStateExplanation(item);
+  const conciseStateExplanation = compactNarrative(formatDisplayText(stateExplanation), 240);
+  const owner = displayValue(item.owner_system ?? source);
   const analyticalUnit = humanizeAnalyticsUnit(item.display_unit ?? item.unit);
   const isRiskSeries = institutionalSeriesKey(String(item.metric ?? item.key ?? item.title ?? ""));
   const analyticalValue = isRiskSeries
@@ -11393,62 +12414,361 @@ function CILAnalyticsCard({ item }: { item: Record<string, unknown> }) {
     : analyticalValueSummary(item.value, item.unit ?? item.display_unit, item.currency);
 
   return (
-    <article className="min-h-[280px] min-w-0 overflow-hidden rounded-[20px] border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 px-4 py-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="break-words text-sm font-semibold text-slate-950">{labelize(String(item.title ?? item.metric ?? "Analytical Output"))}</div>
-            <div className="mt-1 flex flex-wrap gap-1.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-400"><span>{source}</span><span>·</span><span>{relevance}</span></div>
+    <article className="group min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-150 hover:shadow-md">
+      <header className="flex min-w-0 items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="break-words text-sm font-semibold leading-5 text-slate-950">{labelize(String(item.title ?? item.metric ?? "Analytical Output"))}</div>
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+            <span className="rounded-full border border-slate-200 bg-white px-2 py-1">{owner}</span>
+            <span className="rounded-full border border-slate-200 bg-white px-2 py-1">{displayValue(item.provenance_type ?? "UNCLASSIFIED")}</span>
+            <span className="max-w-full break-words px-1">{relevance}</span>
           </div>
-          <Badge value={stateLabel} tone={tone} />
         </div>
-      </div>
-      <div className="p-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
-            {isRiskSeries ? (
-              <CompactAnalyticsMaterializationProfile
-                value={item.value}
-                measurement={{
-                  label: typeof item.title === "string" ? item.title : null,
-                  source,
-                  unit: typeof item.unit === "string" ? item.unit : null,
-                  display_unit:
-                    typeof item.display_unit === "string"
-                      ? item.display_unit
-                      : null,
-                  currency: typeof item.currency === "string" ? item.currency : null,
-                }}
-                outputKey={String(item.metric ?? item.key ?? item.title ?? "")}
-              />
-            ) : (
-              <>
-                <div className="break-words text-xl font-semibold leading-7 tracking-tight text-slate-950">{analyticalValue}</div>
-                {analyticalUnit ? <div className="mt-1 break-words text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-400">{analyticalUnit}</div> : null}
-                <StructuredAnalyticalValueDetails
+        <Badge value={stateLabel} tone={tone} />
+      </header>
+
+      <div className="space-y-3 p-4">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-3">
+            <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">Materialized output</div>
+            <div className="mt-1 min-w-0">
+              {isRiskSeries ? (
+                <CompactAnalyticsMaterializationProfile
                   value={item.value}
-                  unit={item.unit ?? item.display_unit}
-                  currency={item.currency}
+                  measurement={{
+                    label: typeof item.title === "string" ? item.title : null,
+                    source,
+                    unit: typeof item.unit === "string" ? item.unit : null,
+                    display_unit: typeof item.display_unit === "string" ? item.display_unit : null,
+                    currency: typeof item.currency === "string" ? item.currency : null,
+                  }}
                   outputKey={String(item.metric ?? item.key ?? item.title ?? "")}
                 />
-              </>
-            )}
+              ) : (
+                <>
+                  <div className="break-words text-2xl font-semibold leading-8 tracking-tight text-slate-950">{analyticalValue ?? (item.value == null ? "Not supplied" : formatUnknownScalar(item.value))}</div>
+                  {analyticalUnit ? <div className="mt-1 break-words text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">{analyticalUnit}</div> : null}
+                  <StructuredAnalyticalValueDetails
+                    value={item.value}
+                    unit={item.unit ?? item.display_unit}
+                    currency={item.currency}
+                    outputKey={String(item.metric ?? item.key ?? item.title ?? "")}
+                  />
+                </>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1.5"><MiniTag value={`Impact · ${decisionImpact}`} tone="info" /><MiniTag value={`Materiality · ${materiality}`} tone="neutral" /></div>
+          <div className="flex flex-wrap content-start gap-1.5 sm:max-w-[190px] sm:justify-end">
+            <MiniTag value={`Impact · ${decisionImpact}`} tone="info" />
+            <MiniTag value={`Materiality · ${materiality}`} tone="neutral" />
+          </div>
         </div>
-        <div className="mt-4 grid gap-2 text-[11px]">
-          {populationParts.length ? <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-slate-600"><span className="font-semibold text-slate-500">Population</span>{populationParts.map((part) => <span key={String(part)} className="rounded-full border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700">{part}</span>)}</div> : null}
-          {scope ? <div className="rounded-xl bg-slate-50 px-3 py-2 text-slate-600"><span className="font-semibold text-slate-500">Scope</span> · {scope}</div> : null}
-          {owner ? <div className="rounded-xl bg-slate-50 px-3 py-2 text-slate-600"><span className="font-semibold text-slate-500">Owner</span> · {owner}</div> : null}
-          {basis ? <div className="rounded-xl bg-slate-50 px-3 py-2 text-slate-600"><span className="font-semibold text-slate-500">Basis</span> · {basis}</div> : null}
+
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+          {scopeParts.length ? (
+            <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2.5 sm:col-span-2">
+              <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Claim scope</div>
+              <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {scopeParts.map((part, index) => (
+                  <div
+                    key={`${part.label}-${index}`}
+                    className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                  >
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">{part.label}</div>
+                    <div className="mt-1 break-words text-xs font-medium leading-5 text-slate-800">{part.value}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className={`min-w-0 rounded-lg border px-3 py-2.5 ${hasMeasurementPeriod ? "border-slate-200 bg-slate-50/80" : "border-amber-200 bg-amber-50/60"}`}>
+            <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Measurement period</div>
+            <div className="mt-1 break-words text-xs font-medium leading-5 text-slate-800">{period}</div>
+          </div>
+          {populationParts.length ? (
+            <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:col-span-2">
+              <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Population</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">{populationParts.map((part) => <span key={String(part)} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-medium text-slate-700">{part}</span>)}</div>
+            </div>
+          ) : null}
+          {basis ? (
+            <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2.5">
+              <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Calculation basis</div>
+              <div className="mt-1 break-words text-xs leading-5 text-slate-700">{basis}</div>
+            </div>
+          ) : null}
+          <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2.5">
+            <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Method</div>
+            <div className="mt-1 break-words text-xs leading-5 text-slate-700">{item.methodology ? displayValue(item.methodology) : "Not supplied by owning engine"}</div>
+          </div>
         </div>
-        <div className="mt-3 grid grid-cols-3 gap-2">{refs.map(([label, count]) => <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"><div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-400">{label}</div><div className="mt-1 text-sm font-semibold text-slate-900">{count}</div></div>)}</div>
-        {interpretation ? <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/50 px-3 py-3 text-xs leading-5 text-indigo-950"><div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-indigo-700">Interpretation</div><div className="mt-1 break-words">{interpretation}</div></div> : null}
+
+        {state !== "COMPUTED" ? (
+          <div className={`rounded-xl border px-3 py-3 ${state === "INSUFFICIENT" || state === "UNAVAILABLE" ? "border-amber-200 bg-amber-50/70" : "border-slate-200 bg-slate-50"}`}>
+            <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">Owner-reported state rationale</div>
+            <p className="mt-1 break-words text-xs leading-5 text-slate-800">{conciseStateExplanation}</p>
+            {(requiredInputs.length || missingInputs.length || stateExplanation.length > 240) ? (
+              <details className="mt-2 rounded-lg border border-slate-200/80 bg-white/80 px-3 py-2">
+                <summary className="cursor-pointer text-[10px] font-semibold text-slate-700">Inspect full rationale and prerequisites</summary>
+                <div className="mt-2 space-y-2 text-xs leading-5 text-slate-700">
+                  <p className="break-words">{formatDisplayText(stateExplanation)}</p>
+                  {requiredInputs.length ? <div><div className="font-semibold text-slate-600">Declared prerequisites</div><div className="mt-1 flex flex-wrap gap-1.5">{requiredInputs.map((input) => <span key={input} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px]">{input}</span>)}</div></div> : null}
+                  {missingInputs.length ? <div><div className="font-semibold text-slate-600">Missing prerequisites recorded by owner</div><div className="mt-1 flex flex-wrap gap-1.5">{missingInputs.map((input) => <span key={input} className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-900">{input}</span>)}</div></div> : null}
+                </div>
+              </details>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs leading-5 text-emerald-950">
+            <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+            <p><span className="font-semibold">Owning engine reports COMPUTED.</span> This is its materialized output; CIL does not recalculate the value.</p>
+          </div>
+        )}
+
+        {verificationNote ? <div className={`rounded-xl border px-3 py-2.5 text-xs leading-5 ${item.independently_verified === true && provenance === "SOURCE_SUBMITTED" ? "border-blue-200 bg-blue-50 text-blue-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>{verificationNote}</div> : null}
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {refs.map(([label, count]) => (
+            <div key={label} className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <div className="break-words text-[8px] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</div>
+              <div className="mt-1 text-base font-semibold tabular-nums text-slate-900">{count}</div>
+            </div>
+          ))}
+        </div>
+
+        {interpretation ? <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 px-3 py-3 text-xs leading-5 text-indigo-950"><div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-indigo-700">Decision interpretation</div><div className="mt-1 break-words">{interpretation}</div></div> : null}
+
+        {(item.methodology_version || item.source_schema_version || item.source_environment || readStringArray(item.registry_evidence_refs).length) ? (
+          <details className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-700">Technical provenance and input references</summary>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {[
+                ["Method version", item.methodology_version ? displayValue(item.methodology_version) : "Not supplied"],
+                ["Source schema", item.source_schema_version ? displayValue(item.source_schema_version) : "Not supplied"],
+                ["Source environment", item.source_environment ? displayValue(item.source_environment) : "Not supplied"],
+                ["Registry input references", readStringArray(item.registry_evidence_refs).length ? readStringArray(item.registry_evidence_refs).join(" · ") : "Not supplied"],
+              ].map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2"><div className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</div><div className="mt-1 break-words text-xs leading-5 text-slate-700">{value}</div></div>)}
+            </div>
+          </details>
+        ) : null}
       </div>
     </article>
   );
 }
 
+
+function DASCalculatedOutputCards({
+  outputs,
+  analytics,
+  performance,
+  claimType,
+  children,
+}: {
+  outputs: V2AnalyticalOutput[];
+  analytics?: UCSClaimResponse["state"]["analytics"];
+  performance?: UCSClaimResponse["state"]["performance"];
+  claimType: UCSClaimType;
+  children?: ReactNode;
+}) {
+  const seen = new Set<string>();
+  const uniqueOutputs = outputs.filter((output) => {
+    const key = canonicalCalculatedOutputKey(String(output.key ?? ""));
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const states = analytics && isRecord(analytics.domain_output_states)
+    ? analytics.domain_output_states as Record<string, unknown>
+    : {};
+  const computedCount = uniqueOutputs.filter((output) => {
+    const isTpsOutput = String(output.source_system ?? "").trim().toUpperCase() === "TPS";
+    const explicitState = isTpsOutput && performance
+      ? readExplicitTPSOutputState(performance, output.key)
+      : states[output.key] ?? states[normalizeOutputKey(output.key)];
+    return String(explicitState ?? "").trim().toUpperCase() === "COMPUTED" &&
+      output.value !== null && output.value !== undefined;
+  }).length;
+
+  return (
+    <section className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-slate-950">Calculated analytics</div>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">
+            Canonical TPS/DAS outputs are presented in the existing claim-specific card format. Expand the remaining claim-scoped domain outputs below for structured observations, unavailable states and specialized details. Each output preserves its owning engine&apos;s reported state and value; CIL does not recalculate metrics, infer unavailable values or manufacture a trend.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <MiniTag value={`${uniqueOutputs.length} output records`} tone="info" />
+          <MiniTag value={`${computedCount} computed`} tone="success" />
+        </div>
+      </header>
+      {uniqueOutputs.length ? (
+        <div className="grid items-start gap-3 p-4 md:grid-cols-2 xl:grid-cols-4">
+          {uniqueOutputs.map((output) => (
+            <DASCalculatedOutputCard
+              key={`${output.source_system ?? "DAS"}-${output.key}`}
+              output={output}
+              analytics={analytics}
+              performance={performance}
+              claimType={claimType}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="px-4 py-3 text-xs leading-5 text-slate-600">No separate calculated output cards are exposed for this claim version. The remaining canonical domain outputs are available below.</div>
+      )}
+      {children ? <div className="border-t border-slate-200 p-4">{children}</div> : null}
+    </section>
+  );
+}
+
+function DASCalculatedOutputCard({
+  output,
+  analytics,
+  performance,
+  claimType,
+}: {
+  output: V2AnalyticalOutput;
+  analytics?: UCSClaimResponse["state"]["analytics"];
+  performance?: UCSClaimResponse["state"]["performance"];
+  claimType: UCSClaimType;
+}) {
+  const key = String(output.key ?? "");
+  const normalizedKey = normalizeOutputKey(key);
+  const states = analytics && isRecord(analytics.domain_output_states)
+    ? analytics.domain_output_states as Record<string, unknown>
+    : {};
+  const isTpsOutput = String(output.source_system ?? "").trim().toUpperCase() === "TPS";
+  const explicitState = isTpsOutput && performance
+    ? readExplicitTPSOutputState(performance, key)
+    : states[key] ?? states[normalizedKey];
+  const hasExplicitState = typeof explicitState === "string" && explicitState.trim().length > 0;
+  const stateValue = hasExplicitState
+    ? String(explicitState).trim().toUpperCase()
+    : "STATE NOT MATERIALIZED";
+  const measurementMetadata = readDASOutputMeasurement(analytics, key);
+  const measurement: DASMeasurementDescriptor = {
+    label: measurementMetadata?.label ?? output.label ?? null,
+    source: measurementMetadata?.source ?? output.source_system ?? "DAS",
+    unit: measurementMetadata?.unit ?? output.measurement?.unit ?? null,
+    display_unit: measurementMetadata?.display_unit ?? output.measurement?.display_unit ?? null,
+    currency: measurementMetadata?.currency ?? output.measurement?.currency ?? null,
+    currency_source: measurementMetadata?.currency_source ?? output.measurement?.currency_source ?? null,
+    methodology: measurementMetadata?.methodology ?? output.methodology ?? null,
+    required_inputs: measurementMetadata?.required_inputs ?? [],
+    source_evidence: measurementMetadata?.source_evidence ?? [],
+    limitations: measurementMetadata?.limitations ?? [],
+  };
+  const value = output.value;
+  const computed = stateValue === "COMPUTED" && value !== null && value !== undefined;
+  const outputLabel = measurement.label?.trim() || output.label?.trim() || labelize(key);
+  const outputSource = measurement.source ?? output.source_system ?? "DAS";
+  const isInstitutionalSeries = institutionalSeriesKey(normalizedKey);
+  const isInstitutionalStructured = institutionalStructuredOutputKey(normalizedKey);
+  const isInstitutionalCard = isInstitutionalSeries || isInstitutionalStructured;
+  const structuredOutput = !isInstitutionalSeries && (
+    Array.isArray(value) ||
+    isRecord(value) ||
+    (typeof value === "string" && readSerializedObservationPairs(value).length >= 2)
+  );
+  const compactSummary = formatDisplayText(compactDASOutputSummary(key, value, measurement));
+  const isReputationLargeProfile = claimType === "REPUTATION" && REPUTATION_LARGE_ANALYTICS_KEYS.has(normalizedKey);
+  const isReputationCompactMetric = claimType === "REPUTATION" && (
+    REPUTATION_COMPACT_ANALYTICS_KEYS.has(normalizedKey) || REPUTATION_PRIMARY_METRIC_KEYS.has(normalizedKey)
+  );
+  const cardMinHeight = isReputationLargeProfile
+    ? "min-h-[285px]"
+    : isReputationCompactMetric
+      ? "min-h-[165px]"
+      : "min-h-[230px]";
+  const stateTone = stateValue === "COMPUTED"
+    ? "success" as const
+    : ["INSUFFICIENT", "UNKNOWN"].includes(stateValue)
+      ? "warning" as const
+      : stateValue === "UNAVAILABLE"
+        ? "neutral" as const
+        : "info" as const;
+  const unavailableLabel = stateValue === "INSUFFICIENT"
+    ? "Insufficient qualifying evidence"
+    : stateValue === "NOT_APPLICABLE"
+      ? "Not applicable to this claim scope"
+      : stateValue === "UNKNOWN" || stateValue === "STATE NOT MATERIALIZED"
+        ? "Canonical state not resolved"
+        : "Not available in this claim scope";
+  const materializationProfile = isInstitutionalCard
+    ? (
+        <CompactAnalyticsMaterializationProfile
+          value={value}
+          measurement={measurement}
+          outputKey={normalizedKey}
+        />
+      )
+    : null;
+
+  return (
+    <article
+      className={`flex ${cardMinHeight} min-w-0 self-start flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white p-4 shadow-sm ${analyticsCardLayoutClass(key)}`}
+    >
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 break-words pr-1 text-[10px] font-semibold uppercase leading-4 tracking-[0.12em] text-slate-500">
+          {outputLabel}
+        </div>
+        <div className="shrink-0">
+          <Badge value={compactInstitutionalToken(stateValue)} tone={stateTone} />
+        </div>
+      </div>
+
+      <div className={`mt-4 min-w-0 ${computed && !structuredOutput && !isInstitutionalCard ? "text-2xl leading-8 font-semibold text-slate-950" : ""}`}>
+        {computed ? (
+          normalizedKey === "account_context" ? (
+            <AccountContextCompactCard value={value} />
+          ) : normalizedKey === "tvs_verification_quality" ? (
+            <TVSVerificationQualityCardValue value={value} />
+          ) : materializationProfile ? (
+            materializationProfile
+          ) : structuredOutput ? (
+            <>
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">Canonical Structured Output</div>
+                <div className="mt-1 text-sm font-semibold text-slate-950">Materialized structured data is available</div>
+                <div className="mt-1 text-xs leading-5 text-slate-600">Open the observation detail to inspect the canonical values and timestamps.</div>
+              </div>
+              <StructuredAnalyticalValueDetails
+                value={value}
+                unit={measurement.unit}
+                currency={measurement.currency}
+                outputKey={key}
+              />
+            </>
+          ) : (
+            <div className="break-words text-2xl font-semibold leading-8 text-slate-950">
+              {compactSummary}
+            </div>
+          )
+        ) : (
+          <div className="space-y-2">
+            <div className="text-base font-semibold leading-6 text-slate-950">{unavailableLabel}</div>
+            {measurement.limitations?.length ? (
+              <div className="text-xs font-normal leading-5 text-slate-600">{measurement.limitations[0]}</div>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-400">
+        <span>Owner · {labelize(displayInstitutionalSystemValue(outputSource))}</span>
+        <span>Unit · {labelize(measurement.display_unit || measurement.unit || "State")}</span>
+        {measurement.currency ? <span>{measurement.currency}</span> : null}
+      </div>
+      {!hasExplicitState ? (
+        <div className="mt-2 text-xs leading-5 text-amber-700">
+          The snapshot supplied an output value without an explicit canonical output state, so the UI will not infer COMPUTED.
+        </div>
+      ) : null}
+    </article>
+  );
+}
 
 function ratioLabel(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value)) return `${(value * 100).toFixed(1)}%`;
@@ -11704,236 +13024,6 @@ function CILObservedControlsPanel({
         </div>
       </div>
     </details>
-  );
-}
-
-function normalizeFindingValue(value: unknown, key?: string): unknown {
-  if (value == null) return value;
-  if (typeof value === "string") {
-    if (key && isDateTimeField(key)) return formatDateTime(value);
-    if (isIsoDateTimeString(value)) return formatDateTime(value);
-    return displayInstitutionalSystemValue(value);
-  }
-  if (Array.isArray(value)) return value.map((item) => normalizeFindingValue(item, key));
-  if (isRecord(value)) {
-    return Object.fromEntries(
-      Object.entries(value).map(([childKey, childValue]) => [
-        childKey,
-        normalizeFindingValue(childValue, childKey),
-      ]),
-    );
-  }
-  return value;
-}
-
-function cleanFindingRecordForDisplay(record: Record<string, unknown>): Record<string, unknown> {
-  return normalizeFindingValue(record) as Record<string, unknown>;
-}
-
-function cleanRelationshipForDisplay(edge: Record<string, unknown>): Record<string, unknown> {
-  return normalizeFindingValue(edge) as Record<string, unknown>;
-}
-
-function ClaimFindingsIntelligence({ value }: { value: Record<string, unknown> | null }) {
-  if (!value) return null;
-
-  const records = Array.isArray(value.finding_records)
-    ? value.finding_records
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-        .map(cleanFindingRecordForDisplay)
-    : [];
-
-  const tags = (key: string) =>
-    Array.isArray(value[key])
-      ? (value[key] as unknown[])
-          .filter((item): item is string | number => typeof item === "string" || typeof item === "number")
-          .map(String)
-      : [];
-
-  const claimType = String(value.claim_type ?? "").toUpperCase();
-  const isRisk = claimType === "RISK";
-
-  const keyFindings = tags("key_findings");
-  const strengths = tags("strengths");
-  const weaknesses = tags("weaknesses");
-  const observedRisks = tags("observed_risks");
-  const observedControls = tags("observed_controls");
-  const revalidationImpact = tags("revalidation_impact");
-
-  const evidencePosture = isRecord(value.evidence_posture) ? value.evidence_posture : {};
-  const verificationPosture = isRecord(value.verification_posture) ? value.verification_posture : {};
-
-  return (
-    <div className="mt-5 space-y-5">
-      <details open className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
-        <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500">
-              Claim Intelligence · Institutional Synthesis
-            </div>
-            <div className="mt-1 text-sm leading-6 text-slate-700">
-              Bounded claim-level synthesis over the canonical evidence, analytical, reasoning and verification state.
-            </div>
-          </div>
-          <Badge value={`SYSTEM ${UI_SYSTEM_VERSION}`} tone="info" />
-        </summary>
-
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <DefinitionBlock label="Institutional Question" value={String(value.institutional_question ?? "Not stated")} />
-          <DefinitionBlock label="Purpose" value={String(value.purpose ?? "Not stated")} />
-          <DefinitionBlock label="Decision Context" value={String(value.decision_context ?? "Not stated")} />
-          <DefinitionBlock label="Claim Scope" value={String(value.scope_summary ?? "Claim-defined scope")} />
-        </div>
-
-        {value.intelligence_summary || value.claim_intelligence_summary || value.summary ? (
-          <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-              Institutional synthesis
-            </div>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">Claim</div>
-                <div className="mt-1 break-words text-sm font-semibold leading-6 text-slate-950">
-                  {institutionalNarrativeValue(value.claim_name ?? "Institutional claim")}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">Institutional Question</div>
-                <div className="mt-1 break-words text-sm leading-6 text-slate-900">
-                  {institutionalNarrativeValue(value.institutional_question)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">Decision Context</div>
-                <div className="mt-1 break-words text-sm leading-6 text-slate-900">
-                  {institutionalNarrativeValue(value.decision_context ?? value.decision_supported)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">Purpose</div>
-                <div className="mt-1 break-words text-sm leading-6 text-slate-900">
-                  {institutionalNarrativeValue(value.purpose)}
-                </div>
-              </div>
-            </div>
-            <details className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <summary className="cursor-pointer list-none px-3 py-2.5 text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">
-                Canonical narrative · expand
-              </summary>
-              <div className="border-t border-slate-200 px-3 py-3 text-xs leading-6 text-slate-700">
-                {institutionalNarrativeValue(value.intelligence_summary ?? value.claim_intelligence_summary ?? value.summary)}
-              </div>
-            </details>
-          </div>
-        ) : null}
-      </details>
-
-      <div className="grid min-w-0 gap-3 md:grid-cols-4">
-        <Metric label="Material Findings" value={formatValue(Number(value.material_finding_count ?? 0))} />
-        <Metric label="Finding Records" value={formatValue(records.length)} />
-        <Metric label="TVS State" value={displayValue(verificationPosture.state ?? "Not established")} />
-        <Metric
-          label="Evidence Coverage"
-          value={
-            evidencePosture.required_coverage == null
-              ? "Not supplied"
-              : `${(Number(evidencePosture.required_coverage) * 100).toFixed(1)}%`
-          }
-        />
-      </div>
-
-      <section className="rounded-2xl border border-slate-300 bg-slate-50/70 p-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-              Institutional Findings Register
-            </div>
-            <div className="mt-1 max-w-4xl text-sm leading-6 text-slate-700">
-              Six governed categories separate claim observations, supportive evidence, limitations, risk signals, explicit controls and revalidation dependencies. Full statements remain accessible without forcing long raw payloads into the primary reading surface.
-            </div>
-          </div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-            {records.length} detailed records
-          </div>
-        </div>
-
-        <div className="mt-4 grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <CILFindingCategory
-            title="Key Findings"
-            description="Material observations that directly affect what the claim currently establishes."
-            values={keyFindings}
-            empty="No key findings were materialized."
-            tone="info"
-          />
-
-          <CILFindingCategory
-            title="Strengths"
-            description="Positive evidence or analytical states that support reliance within the defined claim scope."
-            values={strengths}
-            empty="No positive claim signal was materialized."
-            tone="success"
-          />
-
-          <CILFindingCategory
-            title="Weaknesses / Limitations"
-            description="Coverage, evidence, reconciliation or methodological constraints that bound interpretation."
-            values={weaknesses}
-            empty="No claim-level weakness was materialized."
-            tone="warning"
-          />
-
-          <CILFindingCategory
-            title="Observed Risks"
-            description="Risk signals supported by the materialized evidence and analytics; these are not breach conclusions without explicit limits."
-            values={observedRisks}
-            empty="No observed risk signal was materialized."
-            tone="warning"
-          />
-
-          <CILObservedControlsPanel
-            claimType={claimType}
-            values={observedControls}
-          />
-
-          <CILFindingCategory
-            title="Revalidation Impact"
-            description="Material changes or dependencies that would require the claim state to be reassessed."
-            values={revalidationImpact}
-            empty="No revalidation impact was materialized."
-            tone="info"
-          />
-        </div>
-      </section>
-
-      <details className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 border-b border-slate-300 bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-950">
-          <span>Materialized Finding Records</span>
-          <span className="shrink-0 whitespace-nowrap rounded-full border border-slate-300 bg-white px-2 py-1 text-[10px] text-slate-600">
-            {records.length}
-          </span>
-        </summary>
-
-        {records.length ? (
-          <div className="divide-y divide-slate-200">
-            {records.slice(0, 60).map((record, index) => (
-              <FindingRecordCard
-                key={`${String(record.finding_type ?? "finding")}-${index}`}
-                record={record}
-                index={index}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="px-4 py-5 text-sm text-slate-600">
-            No structured finding records are currently materialized.
-          </div>
-        )}
-      </details>
-
-      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
-        Claim Intelligence may identify material signals, limitations and revalidation implications. It does not decide intent, misconduct, fraud, adjudication or investigation outcomes.
-      </div>
-    </div>
   );
 }
 
@@ -12361,8 +13451,7 @@ function ClaimAnalyticsIntelligence({
     : {};
 
   const outputRows = Object.entries(domainOutputs)
-    .filter(([key]) => key !== "account_operating_state")
-    .slice(0, 24)
+    .slice(0, 40)
     .map(([key, outputValue]) => {
       const rawState = domainOutputStates[key];
       const state = typeof rawState === "string" && rawState.trim()
@@ -12412,12 +13501,17 @@ function ClaimAnalyticsIntelligence({
           <Badge value={String(value.claim_type ?? "CLAIM")} tone="info" />
         </div>
 
-        <div className="mt-5 grid gap-3 md:grid-cols-3 xl:grid-cols-5">
-          <Metric label="Applicable Outputs" value={formatValue(applicable)} detail="Outputs declared applicable to this claim profile." />
-          <Metric label="Applicable Coverage" value={computedCoverage == null ? "Not supplied" : `${(computedCoverage * 100).toFixed(1)}%`} detail="Computed coverage across applicable outputs." />
-          <Metric label="Computed" value={formatValue(readV2Number(value, "domain_output_count"))} detail="Canonical DAS outputs in COMPUTED state." />
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric label="Declared DAS outputs" value={formatValue(readV2Number(value, "domain_output_count"))} detail="All output states declared by the analytics owner; denominator for DAS state coverage." />
+          <Metric label="Applicable outputs" value={formatValue(applicable)} detail="Outputs declared applicable to this claim profile." />
+          <Metric label="Computed / declared coverage" value={computedCoverage == null ? "Not supplied" : `${(computedCoverage * 100).toFixed(1)}%`} detail="Owner-supplied computed-output coverage against the declared output state population; applicability is reported separately." />
+          <Metric label="Computed outputs" value={formatValue(value.domain_computed_count ?? Object.values(domainOutputStates).filter((state) => String(state).toUpperCase() === "COMPUTED").length)} detail="Only DAS outputs whose canonical state is COMPUTED." />
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Metric label="Insufficient" value={formatValue(readV2Number(value, "domain_insufficient_count"))} detail="Outputs requiring additional evidence or inputs." />
-          <Metric label="Unknown / Unresolved" value={formatValue(readV2Number(value, "domain_unknown_count"))} detail="Outputs without a canonical resolved state." />
+          <Metric label="Unavailable" value={formatValue(readV2Number(value, "domain_unavailable_count"))} detail="Declared outputs whose owner reports unavailable state." />
+          <Metric label="Not applicable" value={formatValue(readV2Number(value, "domain_not_applicable_count"))} detail="Declared outputs outside this claim profile or scope." />
+          <Metric label="Unknown / unresolved" value={formatValue(readV2Number(value, "domain_unknown_count"))} detail="Outputs without a canonical resolved state." />
         </div>
       </div>
 
@@ -12449,7 +13543,7 @@ function ClaimAnalyticsIntelligence({
             <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Analytical output coverage</div>
             <div className="mt-1 text-sm font-semibold text-slate-950">Exact output states and measurement context</div>
           </div>
-          <span className="rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-600">{outputRows.length} outputs</span>
+          <span className="rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-600">{Object.keys(domainOutputs).length} output records</span>
         </summary>
         <div className="border-t border-slate-200 p-5">
           {outputRows.length ? (
@@ -12482,6 +13576,7 @@ function ClaimAnalyticsIntelligence({
           ) : (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">No structured DAS output coverage was exposed by the canonical snapshot.</div>
           )}
+          {Object.keys(domainOutputs).length > outputRows.length ? <p className="mt-3 text-xs text-slate-500">Showing {outputRows.length} of {Object.keys(domainOutputs).length} declared output records. Remaining state counts are included in the summary above.</p> : null}
         </div>
       </details>
 
@@ -13075,6 +14170,645 @@ function DefinitionItem({
   );
 }
 
+
+/**
+ * Safely parses a structured authority scope.
+ *
+ * Supports:
+ * - Existing JavaScript objects
+ * - JSON strings
+ * - Python-style dictionary representations returned in legacy scope fields
+ *
+ * Does not use eval or execute source data.
+ */
+function parseAuthorityScopeRecord(
+  value: unknown,
+): Record<string, unknown> | null {
+  if (isRecord(value)) return value;
+
+  if (typeof value !== "string") return null;
+
+  const source = value.trim();
+
+  if (!source.startsWith("{") || source.length > 100_000) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(source);
+    if (isRecord(parsed)) return parsed;
+  } catch {
+    // Continue to the safe Python-literal parser.
+  }
+
+  try {
+    let cursor = 0;
+
+    const skipWhitespace = () => {
+      while (cursor < source.length && /\s/.test(source[cursor])) {
+        cursor += 1;
+      }
+    };
+
+    const parseString = (): string => {
+      const quote = source[cursor];
+
+      if (quote !== "'" && quote !== '"') {
+        throw new Error("Expected quoted string");
+      }
+
+      cursor += 1;
+
+      let result = "";
+
+      while (cursor < source.length) {
+        const character = source[cursor++];
+
+        if (character === quote) return result;
+
+        if (character !== "\\") {
+          result += character;
+          continue;
+        }
+
+        if (cursor >= source.length) {
+          throw new Error("Incomplete string escape");
+        }
+
+        const escaped = source[cursor++];
+
+        switch (escaped) {
+          case "n":
+            result += "\n";
+            break;
+          case "r":
+            result += "\r";
+            break;
+          case "t":
+            result += "\t";
+            break;
+          case "b":
+            result += "\b";
+            break;
+          case "f":
+            result += "\f";
+            break;
+          case "v":
+            result += "\v";
+            break;
+          case "a":
+            result += "\x07";
+            break;
+          case "\\":
+            result += "\\";
+            break;
+          case "'":
+            result += "'";
+            break;
+          case '"':
+            result += '"';
+            break;
+          case "x": {
+            const hex = source.slice(cursor, cursor + 2);
+            if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
+              throw new Error("Invalid hexadecimal escape");
+            }
+            result += String.fromCharCode(parseInt(hex, 16));
+            cursor += 2;
+            break;
+          }
+          case "u": {
+            const hex = source.slice(cursor, cursor + 4);
+            if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+              throw new Error("Invalid Unicode escape");
+            }
+            result += String.fromCharCode(parseInt(hex, 16));
+            cursor += 4;
+            break;
+          }
+          case "U": {
+            const hex = source.slice(cursor, cursor + 8);
+            if (!/^[0-9a-fA-F]{8}$/.test(hex)) {
+              throw new Error("Invalid Unicode escape");
+            }
+            const codePoint = parseInt(hex, 16);
+            if (codePoint > 0x10ffff) {
+              throw new Error("Invalid Unicode code point");
+            }
+            result += String.fromCodePoint(codePoint);
+            cursor += 8;
+            break;
+          }
+          default:
+            result += escaped;
+        }
+      }
+
+      throw new Error("Unterminated string");
+    };
+
+    function parseValue(depth = 0): unknown {
+      if (depth > 24) {
+        throw new Error("Scope nesting limit exceeded");
+      }
+
+      skipWhitespace();
+
+      const character = source[cursor];
+
+      if (character === "'" || character === '"') {
+        return parseString();
+      }
+
+      if (character === "{") {
+        cursor += 1;
+
+        const record: Record<string, unknown> = {};
+
+        skipWhitespace();
+
+        if (source[cursor] === "}") {
+          cursor += 1;
+          return record;
+        }
+
+        while (true) {
+          const key = parseValue(depth + 1);
+
+          if (typeof key !== "string" && typeof key !== "number") {
+            throw new Error("Invalid dictionary key");
+          }
+
+          skipWhitespace();
+
+          if (source[cursor] !== ":") {
+            throw new Error("Expected dictionary separator");
+          }
+
+          cursor += 1;
+
+          record[String(key)] = parseValue(depth + 1);
+
+          skipWhitespace();
+
+          if (source[cursor] === "}") {
+            cursor += 1;
+            return record;
+          }
+
+          if (source[cursor] !== ",") {
+            throw new Error("Expected dictionary delimiter");
+          }
+
+          cursor += 1;
+          skipWhitespace();
+
+          if (source[cursor] === "}") {
+            cursor += 1;
+            return record;
+          }
+        }
+      }
+
+      if (character === "[" || character === "(") {
+        const closing = character === "[" ? "]" : ")";
+        cursor += 1;
+
+        const items: unknown[] = [];
+
+        skipWhitespace();
+
+        if (source[cursor] === closing) {
+          cursor += 1;
+          return items;
+        }
+
+        while (true) {
+          items.push(parseValue(depth + 1));
+
+          skipWhitespace();
+
+          if (source[cursor] === closing) {
+            cursor += 1;
+            return items;
+          }
+
+          if (source[cursor] !== ",") {
+            throw new Error("Expected collection delimiter");
+          }
+
+          cursor += 1;
+          skipWhitespace();
+
+          if (source[cursor] === closing) {
+            cursor += 1;
+            return items;
+          }
+        }
+      }
+
+      const numberMatch = source
+        .slice(cursor)
+        .match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
+
+      if (numberMatch) {
+        cursor += numberMatch[0].length;
+        const number = Number(numberMatch[0]);
+
+        if (!Number.isFinite(number)) {
+          throw new Error("Invalid number");
+        }
+
+        return number;
+      }
+
+      const identifierMatch = source
+        .slice(cursor)
+        .match(/^[A-Za-z_][A-Za-z0-9_]*/);
+
+      if (identifierMatch) {
+        cursor += identifierMatch[0].length;
+
+        switch (identifierMatch[0]) {
+          case "True":
+          case "true":
+            return true;
+          case "False":
+          case "false":
+            return false;
+          case "None":
+          case "null":
+            return null;
+          default:
+            throw new Error("Unsupported scope value");
+        }
+      }
+
+      throw new Error("Unsupported scope representation");
+    }
+
+    
+    const parsedRecords: Record<string, unknown>[] = [];
+
+    while (cursor < source.length) {
+      skipWhitespace();
+
+      const parsed = parseValue();
+
+      if (!isRecord(parsed)) {
+        return null;
+      }
+
+      parsedRecords.push(parsed);
+
+      skipWhitespace();
+
+      if (cursor >= source.length) {
+        break;
+      }
+
+      // Multiple scope dictionaries are separated by a middle dot.
+      if (source[cursor] !== "·") {
+        return null;
+      }
+
+      cursor += 1;
+
+      if (parsedRecords.length >= 10) {
+        return null;
+      }
+    }
+
+    if (parsedRecords.length === 0) {
+      return null;
+    }
+
+    // Combine distinct scope fields without silently overwriting
+    // conflicting values.
+    const mergedScope: Record<string, unknown> = {};
+
+    for (const record of parsedRecords) {
+      for (const [key, entry] of Object.entries(record)) {
+        if (Object.prototype.hasOwnProperty.call(mergedScope, key)) {
+          const existing = JSON.stringify(mergedScope[key]);
+          const incoming = JSON.stringify(entry);
+
+          if (existing !== incoming) {
+            return null;
+          }
+
+          continue;
+        }
+
+        mergedScope[key] = entry;
+      }
+    }
+
+    return mergedScope;
+
+  } catch {
+    return null;
+  }
+}
+
+function authorityScopeReadableValue(
+  value: unknown,
+  key = "",
+): string {
+  if (value === null || value === undefined || value === "") {
+    return "Not supplied";
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+
+  if (typeof value === "number") {
+    return String(value);
+  }
+
+  if (typeof value === "string") {
+    const text = value.trim();
+
+    if (
+      text &&
+      isDateTimeLikeString(text) &&
+      /date|period|start|end|time|at/i.test(key)
+    ) {
+      return formatDateTime(text);
+    }
+
+    return text ? displayValue(text) : "Not supplied";
+  }
+
+  if (Array.isArray(value)) {
+    return value.length
+      ? value.map((item) => authorityScopeReadableValue(item)).join(" · ")
+      : "None supplied";
+  }
+
+  if (isRecord(value)) {
+    return Object.entries(value)
+      .map(
+        ([nestedKey, nestedValue]) =>
+          `${labelize(nestedKey)}: ${authorityScopeReadableValue(
+            nestedValue,
+            nestedKey,
+          )}`,
+      )
+      .join(" · ");
+  }
+
+  return String(value);
+}
+
+
+
+function AuthorityScopeFieldCard({ value }: { value: unknown }) {
+  const structuredScope = parseAuthorityScopeRecord(value);
+
+  const scopeText =
+    typeof value === "string" ? value.trim() : "";
+
+  // Preferred presentation for structured scope definitions.
+  if (structuredScope) {
+    const period = isRecord(structuredScope.period)
+      ? structuredScope.period
+      : null;
+
+    const periodStart =
+      period?.start ?? structuredScope.period_start;
+
+    const periodEnd =
+      period?.end ?? structuredScope.period_end;
+
+    const entries = Object.entries(structuredScope).filter(
+      ([key]) =>
+        !["period", "period_start", "period_end"].includes(
+          key.toLowerCase(),
+        ),
+    );
+
+    return (
+      <div className="h-full min-w-0 overflow-hidden rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            Scope
+          </div>
+
+          <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-blue-800">
+            Structured scope
+          </span>
+        </div>
+
+        {periodStart != null || periodEnd != null ? (
+          <section className="mt-3 rounded-xl border border-blue-200 bg-blue-50/60 p-3">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-blue-800">
+              Observation period
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0 rounded-lg border border-blue-100 bg-white p-3">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                  Start
+                </div>
+                <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">
+                  {authorityScopeReadableValue(periodStart, "start")}
+                </div>
+              </div>
+
+              <div className="min-w-0 rounded-lg border border-blue-100 bg-white p-3">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                  End
+                </div>
+                <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">
+                  {authorityScopeReadableValue(periodEnd, "end")}
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {entries.map(([key, entry]) => (
+            <div
+              key={key}
+              className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3"
+            >
+              <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                {labelize(key)}
+              </div>
+
+              {isRecord(entry) ? (
+                <div className="mt-2 space-y-2">
+                  {Object.entries(entry).map(
+                    ([nestedKey, nestedValue]) => (
+                      <div key={nestedKey} className="min-w-0">
+                        <div className="text-[9px] uppercase tracking-[0.1em] text-slate-500">
+                          {labelize(nestedKey)}
+                        </div>
+
+                        <div className="mt-1 break-words text-sm font-semibold text-slate-900">
+                          {authorityScopeReadableValue(
+                            nestedValue,
+                            nestedKey,
+                          )}
+                        </div>
+                      </div>
+                    ),
+                  )}
+                </div>
+              ) : Array.isArray(entry) ? (
+                <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
+                  {entry.length ? (
+                    entry.map((item, index) => (
+                      <span
+                        key={`${key}-${index}`}
+                        className="max-w-full break-words rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800"
+                      >
+                        {authorityScopeReadableValue(item)}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-sm text-slate-500">
+                      None supplied
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-2 break-words text-sm font-semibold leading-6 text-slate-950">
+                  {authorityScopeReadableValue(entry, key)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // If a serialized structured value is malformed, do not expose raw JSON
+  // as the primary institutional display.
+  if (/^[{[]/.test(scopeText)) {
+    return (
+      <div className="h-full min-w-0 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+          Scope
+        </div>
+
+        <div className="mt-3 text-sm font-semibold text-amber-900">
+          Structured scope could not be interpreted.
+        </div>
+
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs font-semibold text-slate-600">
+            Inspect technical source value
+          </summary>
+
+          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-50 p-3 text-[10px] leading-5 text-slate-600">
+            {scopeText}
+          </pre>
+        </details>
+      </div>
+    );
+  }
+
+  // Preserve the existing legacy text and snapshot-reference presentation.
+  const segments = scopeText
+    .split(/;\s*/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+
+  const parsedSegments = segments.map((segment) => {
+    const snapshotMatch = segment.match(
+      /^(.+?lower-pillar canonical snapshots)\s*:\s*(.*)$/i,
+    );
+
+    if (!snapshotMatch) {
+      return { kind: "text" as const, text: segment };
+    }
+
+    const references = snapshotMatch[2]
+      .split(/,\s*(?=[A-Z][A-Z0-9 _-]*:ucs-v\d+:)/i)
+      .map((reference) => reference.trim())
+      .filter(Boolean);
+
+    return {
+      kind: "snapshots" as const,
+      label: snapshotMatch[1],
+      references,
+    };
+  });
+
+  return (
+    <div className="h-full min-w-0 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+        Scope
+      </div>
+
+      <div className="mt-3 min-w-0 space-y-3">
+        {parsedSegments.length ? (
+          parsedSegments.map((segment, index) =>
+            segment.kind === "snapshots" ? (
+              <section
+                key={`snapshots-${index}`}
+                className="min-w-0 rounded-xl border border-blue-200 bg-blue-50/60 p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-900">
+                    {segment.label}
+                  </h4>
+
+                  <span className="rounded-full border border-blue-200 bg-white px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-blue-800">
+                    {segment.references.length} references
+                  </span>
+                </div>
+
+                <div className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {segment.references.map((reference, referenceIndex) => {
+                    const separator = reference.indexOf(":");
+
+                    const pillar =
+                      separator > 0
+                        ? reference.slice(0, separator)
+                        : `Snapshot ${referenceIndex + 1}`;
+
+                    return (
+                      <div
+                        key={`${pillar}-${referenceIndex}`}
+                        className="min-w-0 rounded-lg border border-blue-100 bg-white p-2.5"
+                      >
+                        <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-blue-800">
+                          {pillar}
+                        </div>
+
+                        <code className="mt-1 block break-all whitespace-normal text-[10px] leading-5 text-slate-800">
+                          {reference}
+                        </code>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : (
+              <p
+                key={`scope-text-${index}`}
+                className="break-words whitespace-pre-wrap text-sm font-semibold leading-6 text-slate-950"
+              >
+                {displayValue(segment.text)}
+              </p>
+            ),
+          )
+        ) : (
+          <p className="break-words whitespace-pre-wrap text-sm font-semibold leading-6 text-slate-950">
+            {displayValue(scopeText) || "Not available"}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AuthorityFieldCard({
   label,
   value,
@@ -13083,14 +14817,40 @@ function AuthorityFieldCard({
   value: string;
 }) {
   return (
-    <div className="min-w-0 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
+    <div className="h-full min-w-0 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
       <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
         {label}
       </div>
-      <div className="mt-2 break-words text-sm font-semibold leading-6 text-slate-950">
+      <div className="mt-2 break-words whitespace-pre-wrap text-sm font-semibold leading-6 text-slate-950">
         {displayValue(value) || "Not available"}
       </div>
     </div>
+  );
+}
+
+function RelianceLimitationsCard({ definition }: { definition: UCSClaimDefinition }) {
+  const items = displayRelianceLimitationItems(definition);
+  return (
+    <section className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+      <div className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-900">
+        Reliance Limitations
+      </div>
+      {items.length ? (
+        <ul className="mt-3 grid gap-2 md:grid-cols-2">
+          {items.map((item, index) => (
+            <li
+              key={`reliance-limitation-${index}`}
+              className="flex min-w-0 gap-2 rounded-xl border border-amber-200 bg-white/80 p-3 text-sm leading-6 text-amber-950"
+            >
+              <span aria-hidden="true" className="shrink-0 font-bold text-amber-700">•</span>
+              <span className="min-w-0 break-words">{item}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm leading-6 text-amber-950">No authored reliance limitation was supplied.</p>
+      )}
+    </section>
   );
 }
 
@@ -13663,6 +15423,13 @@ function formatUnknownScalar(value: unknown): string {
 
 function formatDisplayText(value: string): string {
   let text = value.replace(/\s+/g, " ").trim();
+  // A legacy DAS funding-coverage explanation may arrive with a space between
+  // every character. Normalize that known sentence at display time only; do
+  // not alter the stored analytical value, state, provenance or source record.
+  text = text.replace(
+    /T\s*h\s*e\s*r\s*a\s*t\s*i\s*o\s*d\s*e\s*s\s*c\s*r\s*i\s*b\s*e\s*s\s*o\s*b\s*s\s*e\s*r\s*v\s*e\s*d\s*f\s*u\s*n\s*d\s*i\s*n\s*g\s*e\s*v\s*i\s*d\s*e\s*n\s*c\s*e\s*f\s*a\s*m\s*i\s*l\s*i\s*e\s*s\s*a\s*n\s*d\s*d\s*o\s*e\s*s\s*n\s*o\s*t\s*a\s*s\s*s\s*e\s*r\s*t\s*r\s*e\s*c\s*o\s*n\s*c\s*i\s*l\s*i\s*a\s*t\s*i\s*o\s*n\s*o\s*r\s*c\s*o\s*m\s*p\s*l\s*e\s*t\s*e\s*n\s*e\s*s\s*s\s*\.?/i,
+    "The ratio describes observed funding evidence families and does not assert reconciliation or completeness.",
+  );
 
   const serializedRows = readSerializedObservationPairs(text);
   if (serializedRows.length >= 2) {
@@ -13703,11 +15470,10 @@ function formatDisplayText(value: string): string {
   );
 
   // Remove leftover Python/JSON delimiters from already-materialized narrative text.
-  // Preserve numeric thousands separators such as 2,422 while converting
-  // structural commas between fields into readable separators.
+  // Preserve ordinary punctuation in authored sentences. Structured arrays and
+  // parsed object fields above use the explicit middle-dot separator.
   text = text
     .replace(/[{}\[\]]/g, "")
-    .replace(/\s*,\s*(?!\d)/g, " · ")
     .replace(/\s+·\s*;\s*/g, " · ")
     .replace(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/gi, (match) =>
       match.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
@@ -13868,6 +15634,8 @@ type ObservedScopeValue = {
   currencies?: string[];
   jurisdictions?: string[];
   source_ids?: string[];
+  registry_evidence_ids?: string[];
+  generated_at?: string | null;
   provider_names?: string[];
   provider_platforms?: string[];
   broker_servers?: string[];
@@ -13878,117 +15646,12 @@ type ObservedScopeValue = {
   scope_notes?: string | null;
 };
 
-function EvidenceContractSummary({
-  requirements,
-  inventory,
-  capabilities,
-  evidence,
-}: {
-  requirements: NonNullable<
-    UCSClaimDefinition["evidence_requirements"]
-  >["requirements"];
-  inventory: EvidenceInventoryRow[];
-  capabilities: EvidenceCapabilityRecord[];
-  evidence: UCSClaimResponse["state"]["evidence"] | undefined;
-}) {
-  const required = evidence?.required_requirement_count;
-  const matched = evidence?.matched_required_requirement_count;
-  const missing = evidence?.missing_required_requirement_count;
-  const downstreamRequirements = downstreamDependencyRequirements(requirements);
-  const isCrossPillarOnlyContract =
-    displayableEvidenceRequirements(requirements).length === 0 &&
-    downstreamRequirements.length > 0;
-
-  const observedClasses = inventory.filter((item) => item.observed).length;
-
-  const availableCapabilities = capabilities.filter((item) =>
-    inventory.some(
-      (row) =>
-        row.observed &&
-        canonicalEvidenceType(row.evidence_type) ===
-          canonicalEvidenceType(item.evidence_type),
-    ),
-  ).length;
-
-  const requirementBasis =
-    required != null
-      ? `${formatValue(matched)} / ${formatValue(required)}`
-      : "Not available";
-
-  const coverage =
-    evidence?.coverage_ratio == null
-      ? "Not available"
-      : formatRatio(evidence.coverage_ratio);
-
-  return (
-    <div className="mt-5 rounded-2xl border border-slate-300 bg-slate-100 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500">
-            Evidence Contract Reconciliation
-          </div>
-          <div className="mt-2 text-sm leading-6 text-slate-700">
-            {isCrossPillarOnlyContract
-              ? "Required Trust Intelligence dependencies are reconciled against the latest canonical lower-pillar claim states. Observation is not equivalent to verification sufficiency."
-              : "Required evidence is reconciled against claim-scoped observed registry state. Observation is not equivalent to verification sufficiency."}
-          </div>
-        </div>
-        <Badge
-          value={
-            required != null && matched != null
-              ? `${matched}/${required} REQUIRED MATCHED`
-              : "CANONICAL STATE AVAILABLE"
-          }
-          tone={
-            required != null &&
-            matched != null &&
-            missing === 0
-              ? "success"
-              : "warning"
-          }
-        />
-      </div>
-
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryMetric
-          label="Required Requirements"
-          value={formatValue(required)}
-          detail="Canonical requirement count supplied by the materialized state."
-        />
-        <SummaryMetric
-          label="Matched Requirements"
-          value={requirementBasis}
-          detail={
-            missing != null
-              ? `${formatValue(missing)} required requirements remain missing.`
-              : "Matched requirement count supplied by the materialized state."
-          }
-        />
-        <SummaryMetric
-          label="Coverage"
-          value={coverage}
-          detail="Canonical claim-scoped evidence coverage."
-        />
-        <SummaryMetric
-          label="Observed Classes"
-          value={String(observedClasses)}
-          detail={`${availableCapabilities} observed classes expose downstream capabilities.`}
-        />
-      </div>
-
-      {!requirements.length && !isCrossPillarOnlyContract ? (
-        <div className="mt-4 text-xs text-slate-600">
-          No canonical evidence requirements are exposed.
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function ObservedScopeSummary({
   observed,
+  declaredScope,
 }: {
   observed: ObservedScopeValue;
+  declaredScope: UCSClaimDefinition["scope"];
 }) {
   const observedSourceCount =
     observed.source_count ??
@@ -13997,10 +15660,13 @@ function ObservedScopeSummary({
       : null);
 
   const entries: Array<[string, string | readonly string[]]> = [
-    ["Observed Window Start", formatDateTime(observed.period_start)],
-    ["Observed Window End", formatDateTime(observed.period_end)],
-    ["Observed Evidence Objects", formatValue(observed.evidence_count)],
+    ["Declared Claim Window Start", formatDeclaredScopeBound(declaredScope.period_start)],
+    ["Declared Claim Window End", formatDeclaredScopeBound(declaredScope.period_end)],
+    ["Observed Coverage Start", formatDateTime(observed.period_start)],
+    ["Observed Coverage End", formatDateTime(observed.period_end)],
+    ["Observed Eligible Evidence Objects", formatValue(observed.evidence_count)],
     ["Observed Sources", formatValue(observedSourceCount)],
+    ["Observed Scope Projection Generated At", formatDateTime(observed.generated_at)],
     ["Observed Resolution", observed.resolution_status ?? "Not available"],
     ["Observed Evidence Types", observed.evidence_types ?? []],
     ["Observed Entities", observed.entity_ids ?? []],
@@ -14011,6 +15677,7 @@ function ObservedScopeSummary({
     ["Observed Strategies", observed.strategies ?? []],
     ["Observed Currencies", observed.currencies ?? []],
     ["Observed Jurisdictions", observed.jurisdictions ?? []],
+    ["Observed Source IDs", observed.source_ids ?? []],
     ["Observed Provider Names", observed.provider_names ?? []],
     ["Observed Provider Platforms", observed.provider_platforms ?? []],
     ["Observed Broker Servers", observed.broker_servers ?? []],
@@ -14024,9 +15691,10 @@ function ObservedScopeSummary({
             Materialized Observed Scope
           </div>
           <div className="mt-1 max-w-4xl text-sm leading-6 text-blue-900">
-            Registry objects actually eligible within the materialized claim snapshot.
-            This is observed state, not a mutation or fallback representation of the
-            declared claim scope.
+            Unique Registry objects that passed this claim version's eligibility boundary.
+            The observed period is derived from eligible evidence timestamps/coverage,
+            and may be narrower than the declared claim window. Registry-wide candidates
+            and mapped-but-excluded objects are reported separately below.
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -14047,9 +15715,27 @@ function ObservedScopeSummary({
           <div key={label} className="min-w-0 rounded-xl border border-blue-200 bg-white p-3 shadow-sm">
             <div className="truncate text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-500">{label}</div>
             {Array.isArray(value) ? (
-              <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
-                {value.length ? value.map((item, index) => <MiniTag key={`${label}-${item}-${index}`} value={displayValue(String(item))} tone="info" />) : <span className="text-xs text-slate-500">None recorded</span>}
-              </div>
+              value.length > 2 ? (
+                <details className="group mt-2 overflow-hidden rounded-lg border border-blue-100 bg-blue-50/40">
+                  <summary className="cursor-pointer list-none px-2.5 py-2 [&::-webkit-details-marker]:hidden">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-slate-500">{formatCount(value.length)} recorded items</span>
+                      <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] text-blue-700">Expand</span>
+                    </div>
+                    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
+                      <MiniTag value={displayValue(String(value[0]))} tone="info" />
+                      <span className="text-[10px] font-semibold text-blue-700">+{value.length - 1} more</span>
+                    </div>
+                  </summary>
+                  <div className="flex min-w-0 flex-wrap gap-1.5 border-t border-blue-100 px-2.5 py-2">
+                    {value.map((item, index) => <MiniTag key={`${label}-${item}-${index}`} value={displayValue(String(item))} tone="info" />)}
+                  </div>
+                </details>
+              ) : (
+                <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
+                  {value.length ? value.map((item, index) => <MiniTag key={`${label}-${item}-${index}`} value={displayValue(String(item))} tone="info" />) : <span className="text-xs text-slate-500">{["Observed Members", "Observed Asset Classes", "Observed Symbols"].includes(label) ? "Not identified in eligible evidence" : "None recorded"}</span>}
+                </div>
+              )
             ) : (
               <div className="mt-2 break-words text-sm font-semibold text-slate-900">{value}</div>
             )}
@@ -14057,52 +15743,70 @@ function ObservedScopeSummary({
         ))}
       </div>
 
-      {observed.source_ids?.length ? (
-        <div className="mt-4 rounded-2xl border border-blue-200 bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+      {observed.registry_evidence_ids?.length ? (
+        <details className="group mt-4 overflow-hidden rounded-2xl border border-blue-200 bg-white">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <div className="min-w-0">
               <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Observed Source IDs
+                Eligible Registry Object IDs
               </div>
               <div className="mt-1 text-xs leading-5 text-slate-600">
-                Canonical Evidence Registry identifiers attached to this materialized claim scope.
+                Canonical Evidence Registry identifiers for the unique objects that passed this claim's eligibility boundary.
               </div>
             </div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-600">
-              {formatCount(observed.source_ids.length)} canonical IDs
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-600">
+                {formatCount(observed.registry_evidence_ids.length)} eligible Registry IDs
+              </span>
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-blue-700">Expand</span>
+            </div>
+          </summary>
+          <div className="border-t border-blue-100 p-4">
+            <div className="max-h-[560px] overflow-y-auto pr-1">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                {observed.registry_evidence_ids.map((sourceId, index) => (
+                  <div
+                    key={sourceId}
+                    className="min-w-0 rounded-xl border border-slate-300 bg-slate-100 px-3 py-2.5 shadow-sm"
+                  >
+                    <div className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">
+                      Registry ID {index + 1}
+                    </div>
+                    <div className="break-all text-xs font-semibold leading-5 text-slate-900">
+                      {sourceId}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
-
-          <div className="mt-3 max-h-[560px] overflow-y-auto pr-1">
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {observed.source_ids.map((sourceId, index) => (
-                <div
-                  key={sourceId}
-                  className="min-w-0 rounded-xl border border-slate-300 bg-slate-100 px-3 py-2.5 shadow-sm"
-                >
-                  <div className="mb-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">
-                    Registry ID {index + 1}
-                  </div>
-                  <div className="break-all text-xs font-semibold leading-5 text-slate-900">
-                    {sourceId}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        </details>
       ) : null}
 
       {observed.scope_notes ? (
-        <div className="mt-4 rounded-xl border border-blue-200 bg-white p-4 text-xs leading-6 text-blue-900">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-700">
-            Observed Scope Notes
-          </div>
-          <div className="mt-1">{observed.scope_notes}</div>
-        </div>
+        <details className="mt-4 rounded-xl border border-blue-200 bg-white">
+          <summary className="cursor-pointer list-none px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-blue-700 [&::-webkit-details-marker]:hidden">Observed Scope Notes · Expand</summary>
+          <div className="border-t border-blue-100 px-4 py-3 text-xs leading-6 text-blue-900">{observed.scope_notes}</div>
+        </details>
       ) : null}
     </div>
   );
+}
+
+function formatDeclaredScopeBound(value: string | null | undefined): string {
+  if (!value) return "Not declared";
+  // Date-only claim bounds are calendar dates; do not display them as an
+  // artificial midnight timestamp in EAT.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number);
+    return new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(year, month - 1, day)));
+  }
+  return formatDateTime(value);
 }
 
 function scopePeriod(

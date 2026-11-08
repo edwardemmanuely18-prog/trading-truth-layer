@@ -35,6 +35,11 @@ from app.services.universal_evidence_adapter.synchronization.provenance_builder 
     ProvenanceRecord,
 )
 
+from app.services.claim_operations_v2.authority_ontology import (
+    normalize_authority_instrument,
+    normalize_authority_type,
+)
+
 
 # ============================================================================
 # Canonical Identity
@@ -575,24 +580,60 @@ class EvidenceCanonicalizer:
         flat = {
             "authority_type": cls._first_non_empty(
                 metadata.get("authority_type"),
+                metadata.get("authority_holder_type"),
+                metadata.get("subject_authority_type"),
+                metadata.get("authorized_party_type"),
+                metadata.get("authorised_party_type"),
                 custom_fields.get("authority_type"),
+                custom_fields.get("authority_holder_type"),
+                custom_fields.get("subject_authority_type"),
+                custom_fields.get("authorized_party_type"),
+                custom_fields.get("authorised_party_type"),
                 cls._nested_value(raw_payload, "authority_type"),
+                cls._nested_value(raw_payload, "authority_holder_type"),
+                cls._nested_value(raw_payload, "subject_authority_type"),
+                cls._nested_value(raw_payload, "authorized_party_type"),
+                cls._nested_value(raw_payload, "authorised_party_type"),
             ),
             "source_id": cls._first_non_empty(
                 metadata.get("authority_source_id"),
+                metadata.get("authority_issuer_id"),
+                metadata.get("decision_source_id"),
                 metadata.get("source_id"),
                 custom_fields.get("authority_source_id"),
+                custom_fields.get("authority_issuer_id"),
+                custom_fields.get("decision_source_id"),
                 cls._nested_value(raw_payload, "authority_source_id"),
+                cls._nested_value(raw_payload, "authority_issuer_id"),
+                cls._nested_value(raw_payload, "decision_source_id"),
             ),
             "source_name": cls._first_non_empty(
                 metadata.get("authority_source_name"),
+                metadata.get("authority_issuer_name"),
+                metadata.get("decision_source_name"),
                 custom_fields.get("authority_source_name"),
+                custom_fields.get("authority_issuer_name"),
+                custom_fields.get("decision_source_name"),
                 cls._nested_value(raw_payload, "authority_source_name"),
+                cls._nested_value(raw_payload, "authority_issuer_name"),
+                cls._nested_value(raw_payload, "decision_source_name"),
             ),
             "basis": cls._first_non_empty(
                 metadata.get("authority_basis_description"),
+                metadata.get("authority_basis"),
+                metadata.get("authorization_basis"),
+                metadata.get("authorisation_basis"),
+                metadata.get("authority_description"),
                 custom_fields.get("authority_basis_description"),
+                custom_fields.get("authority_basis"),
+                custom_fields.get("authorization_basis"),
+                custom_fields.get("authorisation_basis"),
+                custom_fields.get("authority_description"),
                 cls._nested_value(raw_payload, "authority_basis_description"),
+                cls._nested_value(raw_payload, "authority_basis"),
+                cls._nested_value(raw_payload, "authorization_basis"),
+                cls._nested_value(raw_payload, "authorisation_basis"),
+                cls._nested_value(raw_payload, "authority_description"),
             ),
             "contract_id": cls._first_non_empty(
                 metadata.get("authority_contract_id"),
@@ -619,6 +660,27 @@ class EvidenceCanonicalizer:
                 custom_fields.get("authority_scope_description"),
                 cls._nested_value(raw_payload, "authority_scope_description"),
             ),
+            "authority_instrument": cls._first_non_empty(
+                metadata.get("authority_instrument"),
+                metadata.get("authority_document_type"),
+                metadata.get("authority_document_kind"),
+                metadata.get("authorization_instrument"),
+                metadata.get("authorisation_instrument"),
+                metadata.get("authorization_type"),
+                metadata.get("authorisation_type"),
+                custom_fields.get("authority_instrument"),
+                custom_fields.get("authority_document_type"),
+                custom_fields.get("authority_document_kind"),
+                custom_fields.get("authorization_instrument"),
+                custom_fields.get("authorisation_instrument"),
+                cls._nested_value(raw_payload, "authority_instrument"),
+                cls._nested_value(raw_payload, "authority_document_type"),
+                cls._nested_value(raw_payload, "authority_document_kind"),
+                cls._nested_value(raw_payload, "authorization_instrument"),
+                cls._nested_value(raw_payload, "authorisation_instrument"),
+                cls._nested_value(raw_payload, "authorization_type"),
+                cls._nested_value(raw_payload, "authorisation_type"),
+            ),
         }
 
         if any(cls._first_non_empty(value) is not None for value in flat.values()):
@@ -636,11 +698,29 @@ class EvidenceCanonicalizer:
         normalized_bases: list[dict[str, Any]] = []
 
         for record in explicit_records:
+            native_authority_type = cls._first_non_empty(
+                record.get("authority_type"),
+                record.get("authority_holder_type"),
+                record.get("subject_authority_type"),
+                record.get("authorized_party_type"),
+                record.get("authorised_party_type"),
+            )
+            record_type = cls._first_non_empty(record.get("type"))
+            if native_authority_type is None and normalize_authority_type(record_type) is not None:
+                native_authority_type = record_type
+            native_instrument = cls._first_non_empty(
+                record.get("authority_instrument"),
+                record.get("instrument_type"),
+                record.get("authority_document_type"),
+                record.get("document_type"),
+                record.get("record_type"),
+                record_type if normalize_authority_type(record_type) is None else None,
+            )
             normalized = {
-                "authority_type": cls._first_non_empty(
-                    record.get("authority_type"),
-                    record.get("type"),
-                ),
+                "authority_type": normalize_authority_type(native_authority_type),
+                "native_authority_type": native_authority_type,
+                "authority_instrument": normalize_authority_instrument(native_instrument),
+                "native_authority_instrument": native_instrument,
                 "source_id": cls._first_non_empty(
                     record.get("source_id"),
                     record.get("authority_source_id"),

@@ -4,6 +4,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.services.evidence_contract_v2.registry import build_evidence_inventory, claim_analytical_contract
+from app.services.source_native_contract_v2 import (
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    MappingRule,
+    SourceNativeMappingCatalog,
+    build_source_metric_inventory,
+    build_source_native_record_inventory,
+)
 
 from .verification_models import (
     EvidenceProfile,
@@ -54,6 +61,7 @@ class VerificationContext:
         "workspace",
         "evidence",
         "eligible_evidence_records",
+        "source_metric_support_records",
         "evidence_profile",
         "evidence_assessment_context",
         "reconciliation_context",
@@ -72,6 +80,7 @@ class VerificationContext:
         "integrity_context",
         "review_context",
         "dispute_context",
+        "transparency_context",
         "metadata",
     )
 
@@ -84,6 +93,7 @@ class VerificationContext:
         evidence: Mapping[str, Sequence[Any]] | None = None,
         evidence_profile: EvidenceProfile | None = None,
         eligible_evidence_records: Sequence[Any] | None = None,
+        source_metric_support_records: Sequence[Any] | None = None,
         reconciliation_context: Mapping[str, Any] | None = None,
         coverage_context: Mapping[str, Any] | None = None,
         freshness_context: Mapping[str, Any] | None = None,
@@ -100,6 +110,7 @@ class VerificationContext:
         integrity_context: Mapping[str, Any] | None = None,
         review_context: Mapping[str, Any] | None = None,
         dispute_context: Mapping[str, Any] | None = None,
+        transparency_context: Mapping[str, Any] | None = None,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:
         self.scope = scope
@@ -114,6 +125,10 @@ class VerificationContext:
         self.eligible_evidence_records = tuple(
             eligible_evidence_records or ()
         )
+        # Kept separate from the canonical evidence universe: optional source
+        # metrics may support a capped TVS bonus, but cannot satisfy required
+        # evidence classes or alter ordinary evidence counts/traceability.
+        self.source_metric_support_records = tuple(source_metric_support_records or ())
 
         if not self.eligible_evidence_records:
             flattened: list[Any] = []
@@ -168,6 +183,12 @@ class VerificationContext:
         self.dispute_context = dict(
             dispute_context or {}
         )
+        # Transparency is a first-class, canonical V2 input. It is deliberately
+        # separate from untrusted/general metadata so legacy flat boolean flags
+        # cannot satisfy the production scoring contract.
+        self.transparency_context = dict(
+            transparency_context or {}
+        )
 
         self.metadata = dict(metadata or {})
 
@@ -204,6 +225,8 @@ def build_verification_context(
     das_result: Any = None,
     normalized_calculation_context: Any = None,
     evidence_reasoning_context: Any = None,
+    source_native_mapping_rules: Sequence[MappingRule] = (),
+    source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
 ) -> VerificationContext:
     """
     Build a claim-scoped TVS context from canonical Registry output.
@@ -213,7 +236,30 @@ def build_verification_context(
     """
 
     envelope = _normalize_registry_context(registry_context)
+    mapping_catalog = source_native_mapping_catalog or (
+        SourceNativeMappingCatalog(rules=tuple(source_native_mapping_rules))
+        if source_native_mapping_rules else DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
+    )
+    source_native_mapping_rules = mapping_catalog.rules
     inventory = build_evidence_inventory(envelope)
+    source_metrics = []
+    source_records = []
+    raw_evidence = envelope.get("evidence") or {}
+    if isinstance(raw_evidence, Mapping):
+        for key, collection in raw_evidence.items():
+            token = str(getattr(key, "value", key)).strip().upper().replace("-", "_").replace(" ", "_")
+            if isinstance(collection, (list, tuple)):
+                values = list(collection)
+            elif collection is None:
+                values = []
+            else:
+                values = [collection]
+            if token in {"SOURCE_METRIC", "SOURCE_METRICS"}:
+                source_metrics.extend(values)
+            elif token in {"INSTITUTIONAL_SOURCE_RECORD", "INSTITUTIONAL_SOURCE_RECORDS"}:
+                source_records.extend(values)
+    source_metric_inventory = build_source_metric_inventory(source_metrics, mapping_rules=source_native_mapping_rules)
+    source_record_inventory = build_source_native_record_inventory(source_records, mapping_rules=source_native_mapping_rules)
     existing_profile = _coerce_profile(envelope.get("evidence_profile"))
     raw_claim_type = scope.metadata.get("claim_type") if isinstance(scope.metadata, Mapping) else None
     claim_contract = claim_analytical_contract(raw_claim_type)
@@ -228,7 +274,15 @@ def build_verification_context(
         semantic_catalog_version=inventory["catalog_version"], coverage_state=existing_profile.coverage_state,
         freshness_state=existing_profile.freshness_state, reconciliation_state=existing_profile.reconciliation_state,
         limitations=existing_profile.limitations, registry_snapshot_id=existing_profile.registry_snapshot_id,
-        metadata={**dict(existing_profile.metadata), "v2_evidence_inventory": inventory, "v2_claim_analytical_contract": claim_contract},
+        metadata={
+            **dict(existing_profile.metadata),
+            "v2_evidence_inventory": inventory,
+            "v2_claim_analytical_contract": claim_contract,
+            "v2_source_metric_inventory": source_metric_inventory,
+            "v2_source_native_record_inventory": source_record_inventory,
+            "v2_source_metric_policy": "SOURCE_REPORT_IS_NOT_PROOF_OF_TRUTH; UNMAPPED_METRICS_DO_NOT_GAIN_REQUIREMENT_CREDIT",
+            "v2_source_native_mapping_catalog": mapping_catalog.describe(),
+        },
     )
     envelope["evidence_profile"] = existing_profile
 
@@ -239,6 +293,10 @@ def build_verification_context(
         evidence=envelope["evidence"],
         eligible_evidence_records=envelope.get(
             "eligible_evidence_records",
+            (),
+        ),
+        source_metric_support_records=envelope.get(
+            "source_metric_support_records",
             (),
         ),
         evidence_profile=_coerce_profile(
@@ -284,12 +342,426 @@ def build_verification_context(
         dispute_context=envelope.get(
             "dispute_context"
         ),
+        transparency_context=_build_transparency_context(
+            scope=scope,
+            claim=claim,
+            evidence_profile=existing_profile,
+            registry_context=envelope,
+        ),
         metadata=envelope.get("metadata"),
     )
 
     validate_verification_context(context)
     return context
 
+
+def _read_value(obj: Any, *names: str, default: Any = None) -> Any:
+    """Read a value from a mapping or canonical object without coercing it."""
+    for name in names:
+        if isinstance(obj, Mapping):
+            value = obj.get(name)
+        else:
+            value = getattr(obj, name, None)
+        if value is not None:
+            return value
+    return default
+
+
+def _token(value: Any) -> str | None:
+    if value is None:
+        return None
+    raw = getattr(value, "value", value)
+    text = str(raw).strip().upper()
+    return text or None
+
+
+def _has_content(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, Mapping):
+        return bool(value)
+    if isinstance(value, (tuple, list, set, frozenset)):
+        return bool(value)
+    return True
+
+
+def _transparency_artifact(status: str, reason: str, **facts: Any) -> dict[str, Any]:
+    return {"status": status, "reason": reason, **facts}
+
+
+def _build_transparency_context(
+    *,
+    scope: VerificationScope,
+    claim: Any,
+    evidence_profile: EvidenceProfile,
+    registry_context: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Resolve V2 transparency artifacts from canonical claim and Registry state.
+
+    This boundary intentionally ignores legacy ``metadata.transparency_context``
+    booleans. It does not generate a TVS certificate, require a PDF, or acquire
+    evidence; it describes artifacts already supplied by UCS/Evidence Registry.
+    """
+    specification = _read_value(claim, "specification")
+    identity = _read_value(specification, "identity")
+    lineage = _read_value(claim, "lineage")
+    lifecycle = _read_value(claim, "lifecycle")
+    lifecycle_state = _token(_read_value(lifecycle, "lifecycle"))
+    visibility = _token(_read_value(lifecycle, "visibility"))
+    claim_type = _token(_read_value(specification, "claim_type"))
+
+    version_number = _read_value(identity, "version_number")
+    if version_number is None:
+        version_number = _read_value(lineage, "version_number")
+    try:
+        version_number = int(version_number) if version_number is not None else None
+    except (TypeError, ValueError):
+        version_number = None
+
+    claim_hash = _read_value(lineage, "claim_hash")
+    claim_hash_text = str(claim_hash).strip() if claim_hash is not None else ""
+    claim_hash_format_valid = (
+        len(claim_hash_text) == 64
+        and all(character in "0123456789abcdefABCDEF" for character in claim_hash_text)
+    )
+    identity_claim_id = _read_value(identity, "claim_id")
+    identity_workspace_id = _read_value(identity, "workspace_id")
+    lineage_version_number = _read_value(lineage, "version_number")
+    identity_binding_valid = (
+        (identity_claim_id is None or str(identity_claim_id) == str(scope.claim_schema_id))
+        and (identity_workspace_id is None or str(identity_workspace_id) == str(scope.workspace_id))
+        and (lineage_version_number is None or version_number is None or str(lineage_version_number) == str(version_number))
+    )
+
+    # 1. Public disclosure is derived from the canonical lifecycle policy.
+    if lifecycle_state == "LOCKED" and visibility == "PUBLIC":
+        public_artifact = _transparency_artifact(
+            "PRESENT", "The canonical claim lifecycle is LOCKED and visibility is PUBLIC.",
+            lifecycle=lifecycle_state, visibility=visibility,
+        )
+    elif lifecycle_state == "LOCKED" and visibility != "PUBLIC":
+        public_artifact = _transparency_artifact(
+            "INVALID", "A LOCKED claim must have PUBLIC visibility under the V2 lifecycle policy.",
+            lifecycle=lifecycle_state, visibility=visibility,
+        )
+    else:
+        public_artifact = _transparency_artifact(
+            "MISSING", "The claim has not reached the LOCKED/PUBLIC disclosure state.",
+            lifecycle=lifecycle_state, visibility=visibility,
+        )
+
+    # 2. Claim verification provenance is distinct from the TVS certificate.
+    verified_at = _read_value(claim, "verified_at")
+    verified_by = _read_value(claim, "verified_by")
+    if lifecycle_state in {"VERIFIED", "PUBLISHED", "LOCKED"} and _has_content(verified_at) and _has_content(verified_by):
+        verification_artifact = _transparency_artifact(
+            "PRESENT", "The canonical claim verification timestamp and actor are available.",
+            verified_at=str(verified_at), verified_by=str(verified_by),
+        )
+    elif _has_content(verified_at) or _has_content(verified_by):
+        verification_artifact = _transparency_artifact(
+            "INVALID", "Verification provenance is incomplete or inconsistent with the lifecycle state.",
+            verified_at=str(verified_at) if verified_at is not None else None,
+            verified_by=str(verified_by) if verified_by is not None else None,
+        )
+    else:
+        verification_artifact = _transparency_artifact(
+            "MISSING", "No canonical claim verification event is available."
+        )
+
+    # 3. V2 lineage is nested under CanonicalClaim.lineage. This validates the
+    # SHA-256 representation only; TVS does not claim to recompute the digest.
+    if version_number is not None and version_number > 0 and claim_hash_format_valid and identity_binding_valid:
+        lineage_artifact = _transparency_artifact(
+            "PRESENT", "Canonical claim lineage is bound to this claim/workspace/version and exposes a SHA-256-formatted claim digest.",
+            claim_id=scope.claim_schema_id,
+            workspace_id=scope.workspace_id,
+            version_number=version_number,
+            root_claim_id=_read_value(lineage, "root_claim_id"),
+            parent_claim_id=_read_value(lineage, "parent_claim_id"),
+            claim_hash=claim_hash_text,
+            hash_validation="FORMAT_ONLY_CANONICAL_DIGEST_RECOMPUTATION_OWNED_BY_UCS",
+        )
+    elif _has_content(claim_hash):
+        lineage_artifact = _transparency_artifact(
+            "INVALID", "The stored claim hash, lineage version or canonical claim/workspace binding fails the V2 transparency contract.",
+            claim_id=scope.claim_schema_id, workspace_id=scope.workspace_id,
+            version_number=version_number, lineage_version_number=lineage_version_number,
+            identity_claim_id=identity_claim_id, identity_workspace_id=identity_workspace_id,
+            claim_hash=claim_hash_text,
+        )
+    else:
+        lineage_artifact = _transparency_artifact(
+            "MISSING", "Canonical claim lineage hash is unavailable.", version_number=version_number,
+        )
+
+    metadata = registry_context.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    registry_snapshot_id = (
+        evidence_profile.registry_snapshot_id
+        or registry_context.get("source_snapshot_id")
+        or registry_context.get("registry_snapshot_id")
+        or metadata.get("transparency_registry_snapshot_id")
+    )
+    registry_snapshot_id = str(registry_snapshot_id).strip() if registry_snapshot_id is not None else ""
+
+    # Trust Intelligence is not a provider/Registry-evidence claim. Its source
+    # manifest is the exact cross-pillar dependency snapshot set assembled by
+    # Claim Operations, not an invented Evidence Registry snapshot identifier.
+    cross_pillar_states = metadata.get("cross_pillar_dependency_states")
+    cross_pillar_states = cross_pillar_states if isinstance(cross_pillar_states, Mapping) else {}
+    cross_pillar_summary = metadata.get("cross_pillar_dependency_summary")
+    cross_pillar_summary = cross_pillar_summary if isinstance(cross_pillar_summary, Mapping) else {}
+    cross_pillar_snapshot_ids = tuple(
+        str(_read_value(state, "snapshot_id")).strip()
+        for state in cross_pillar_states.values()
+        if isinstance(state, Mapping)
+        and _has_content(_read_value(state, "snapshot_id"))
+    )
+    cross_pillar_snapshot_ids = tuple(dict.fromkeys(cross_pillar_snapshot_ids))
+
+    # 4. Snapshot identity is a source-neutral manifest. Registry-backed claim
+    # types use the Registry snapshot; cross-pillar synthesis uses the canonical
+    # lower-pillar snapshot set.
+    if claim_type == "TRUST_INTELLIGENCE":
+        if cross_pillar_snapshot_ids:
+            snapshot_artifact = _transparency_artifact(
+                "PRESENT", "Canonical lower-pillar snapshot references are enumerated for this Trust Intelligence claim.",
+                snapshot_ids=cross_pillar_snapshot_ids,
+                snapshot_count=len(cross_pillar_snapshot_ids),
+                dependency_count=int(cross_pillar_summary.get("selected_count", len(cross_pillar_states)) or 0),
+                current_count=int(cross_pillar_summary.get("current_count", 0) or 0),
+                stale_count=int(cross_pillar_summary.get("stale_count", 0) or 0),
+                missing_count=int(cross_pillar_summary.get("missing_count", 0) or 0),
+                source="CANONICAL_UCS_CROSS_PILLAR_PROJECTIONS",
+                claim_id=scope.claim_schema_id,
+                workspace_id=scope.workspace_id,
+                version_number=version_number,
+            )
+        elif metadata.get("cross_pillar_dependency_summary") is not None:
+            snapshot_artifact = _transparency_artifact(
+                "MISSING", "Cross-pillar dependencies were enumerated but no materialized lower-pillar snapshot references were available.",
+                dependency_count=int(cross_pillar_summary.get("selected_count", 0) or 0),
+                source="CANONICAL_UCS_CROSS_PILLAR_PROJECTIONS",
+            )
+        else:
+            snapshot_artifact = _transparency_artifact(
+                "UNKNOWN", "The Trust Intelligence cross-pillar snapshot manifest was not supplied."
+            )
+    elif registry_snapshot_id:
+        snapshot_artifact = _transparency_artifact(
+            "PRESENT", "A canonical source snapshot identifier is available for this claim-scoped TVS request.",
+            snapshot_id=registry_snapshot_id,
+            claim_id=scope.claim_schema_id,
+            workspace_id=scope.workspace_id,
+            version_number=version_number,
+            source="EVIDENCE_REGISTRY_V2",
+        )
+    else:
+        snapshot_artifact = _transparency_artifact(
+            "MISSING", "No canonical Evidence Registry snapshot identifier is available."
+        )
+
+    # 5. A populated manifest requires canonical evidence/dependency objects.
+    try:
+        evidence_count = int(evidence_profile.total_objects or 0)
+    except (TypeError, ValueError):
+        evidence_count = 0
+    if claim_type == "TRUST_INTELLIGENCE":
+        cross_pillar_input_count = int(
+            metadata.get("cross_pillar_claim_count", 0) or
+            len(metadata.get("cross_pillar_claim_inputs") or ())
+        )
+        if cross_pillar_input_count > 0:
+            evidence_manifest = _transparency_artifact(
+                "PRESENT", "The canonical Trust Intelligence dependency manifest contains lower-pillar claim/version inputs.",
+                evidence_count=cross_pillar_input_count,
+                evidence_types=tuple(sorted(str(key) for key in cross_pillar_states)),
+                source="CANONICAL_UCS_CROSS_PILLAR_CLAIMS",
+                snapshot_ids=cross_pillar_snapshot_ids,
+            )
+        elif metadata.get("cross_pillar_claim_inputs") is not None:
+            evidence_manifest = _transparency_artifact(
+                "MISSING", "Cross-pillar inputs were enumerated but no lower-pillar claim/version inputs were selected.",
+                evidence_count=0, source="CANONICAL_UCS_CROSS_PILLAR_CLAIMS",
+            )
+        else:
+            evidence_manifest = _transparency_artifact(
+                "UNKNOWN", "The Trust Intelligence dependency manifest was not supplied."
+            )
+    elif registry_snapshot_id and evidence_count > 0:
+        evidence_manifest = _transparency_artifact(
+            "PRESENT", "The claim-scoped evidence inventory contains canonical evidence objects.",
+            evidence_count=evidence_count,
+            snapshot_id=registry_snapshot_id,
+            evidence_types=tuple(evidence_profile.evidence_types or ()),
+            providers=tuple(evidence_profile.providers or ()),
+        )
+    else:
+        evidence_manifest = _transparency_artifact(
+            "MISSING", "A populated claim-scoped evidence manifest is not available.",
+            evidence_count=evidence_count, snapshot_id=registry_snapshot_id or None,
+        )
+
+    # 6. Scope disclosure is the actual ClaimSpecification.scope object; no
+    # synthetic legacy scope_hash is generated.
+    claim_scope = _read_value(specification, "scope")
+    scope_fields = (
+        "period_start", "period_end", "entity_ids", "account_ids", "member_ids",
+        "asset_classes", "symbols", "strategies", "currencies", "jurisdictions",
+        "aggregation_level", "source_ids", "boundaries", "scope_notes",
+    )
+    populated_scope_fields = tuple(
+        name for name in scope_fields if _has_content(_read_value(claim_scope, name))
+    )
+    scope_resolution = _token(_read_value(claim_scope, "resolution_status"))
+    if claim_scope is not None and (
+        populated_scope_fields or scope_resolution in {"DEFINED", "PARTIAL", "CONFLICTED", "UNSATISFIABLE"}
+    ):
+        scope_artifact = _transparency_artifact(
+            "PRESENT", "The canonical claim scope is explicitly represented.",
+            resolution_status=scope_resolution, populated_fields=populated_scope_fields,
+        )
+    else:
+        scope_artifact = _transparency_artifact(
+            "MISSING", "The canonical claim does not expose a materially defined scope manifest.",
+            resolution_status=scope_resolution, populated_fields=populated_scope_fields,
+        )
+
+    # 7. Lifecycle history requires persisted, enumerated audit events; current
+    # lifecycle timestamps alone are not treated as an audit trail.
+    def _count(*keys: str) -> int:
+        for key in keys:
+            raw = metadata.get(key)
+            if raw is None:
+                continue
+            try:
+                return max(0, int(raw))
+            except (TypeError, ValueError):
+                return 0
+        return 0
+
+    canonical_enumerated = metadata.get("canonical_audit_events_enumerated") is True
+    governance_enumerated = metadata.get("governance_audit_events_enumerated") is True
+    canonical_count = _count("canonical_audit_event_count")
+    governance_count = _count("governance_audit_event_count")
+    governance_history = _read_value(registry_context.get("governance_context"), "governance_history", default={})
+    if not isinstance(governance_history, Mapping):
+        governance_history = {}
+    governance_timeline_count = len(governance_history.get("audit_timeline") or ())
+    audit_event_count = max(canonical_count + governance_count, governance_timeline_count)
+    if audit_event_count > 0 and (canonical_enumerated or governance_enumerated or governance_timeline_count > 0):
+        lifecycle_audit_artifact = _transparency_artifact(
+            "PRESENT", "At least one persisted claim-version audit event is available from a canonical audit or governance stream.",
+            canonical_event_count=canonical_count,
+            governance_event_count=max(governance_count, governance_timeline_count),
+            audit_service_source=metadata.get("audit_service_source"),
+            claim_id=scope.claim_schema_id,
+            workspace_id=scope.workspace_id,
+            version_number=version_number,
+        )
+    elif canonical_enumerated or governance_enumerated:
+        lifecycle_audit_artifact = _transparency_artifact(
+            "MISSING", "The claim-version audit streams were enumerated but contain no events.",
+            canonical_event_count=canonical_count, governance_event_count=governance_count,
+        )
+    else:
+        lifecycle_audit_artifact = _transparency_artifact(
+            "UNKNOWN", "Claim-version audit history was not confirmed at the TVS boundary."
+        )
+
+    # 8. A completed Integrity Monitor observation is a disclosure artifact,
+    # not a prerequisite generated by the current TVS certificate.
+    integrity_scan = registry_context.get("transparency_integrity_scan")
+    if integrity_scan is None:
+        integrity_context = registry_context.get("integrity_context")
+        integrity_scan = _read_value(integrity_context, "scan", "integrity_scan")
+    scan_id = _read_value(integrity_scan, "scan_id")
+    scan_source = _read_value(integrity_scan, "source_engine")
+    scan_claim_id = _read_value(integrity_scan, "claim_id")
+    scan_workspace_id = _read_value(integrity_scan, "workspace_id")
+    scan_version = _read_value(integrity_scan, "version_number")
+    scan_completed_at = _read_value(integrity_scan, "completed_at")
+    scan_identity_matches = (
+        str(scan_claim_id) == str(scope.claim_schema_id)
+        and str(scan_workspace_id) == str(scope.workspace_id)
+        and (version_number is None or str(scan_version) == str(version_number))
+    )
+    scan_status = _token(_read_value(integrity_scan, "status"))
+    try:
+        scanned_record_count = int(_read_value(integrity_scan, "scanned_record_count", default=0) or 0)
+    except (TypeError, ValueError):
+        scanned_record_count = 0
+    if (
+        _has_content(scan_id)
+        and scan_source == "INTEGRITY_MONITOR_V2"
+        and _has_content(scan_completed_at)
+        and scan_identity_matches
+        and scan_status in {"VALID", "WARNING", "COMPROMISED"}
+        and scanned_record_count > 0
+    ):
+        integrity_artifact = _transparency_artifact(
+            "PRESENT", "A completed Integrity Monitor V2 observation is bound to this claim version and covers at least one source record.",
+            scan_id=str(scan_id),
+            scan_status=scan_status,
+            scanned_record_count=scanned_record_count,
+            registry_snapshot_id=_read_value(integrity_scan, "registry_snapshot_id"),
+            claim_id=scope.claim_schema_id,
+            workspace_id=scope.workspace_id,
+            version_number=version_number,
+            completed_at=str(scan_completed_at),
+        )
+    elif (
+        _has_content(scan_id)
+        and scan_source == "INTEGRITY_MONITOR_V2"
+        and _has_content(scan_completed_at)
+        and scan_identity_matches
+        and scan_status == "UNKNOWN"
+        and scanned_record_count == 0
+    ):
+        integrity_artifact = _transparency_artifact(
+            "UNKNOWN", "The Integrity Monitor completed but had no source records to assess; no integrity assessment point is awarded.",
+            scan_id=str(scan_id), scan_status=scan_status, scanned_record_count=0,
+        )
+    elif integrity_scan is not None:
+        integrity_artifact = _transparency_artifact(
+            "INVALID", "An integrity observation exists but its producer, completion state or claim/version binding is invalid.",
+            scan_id=str(scan_id) if scan_id is not None else None,
+            scan_source=scan_source, scan_claim_id=scan_claim_id,
+            scan_workspace_id=scan_workspace_id, scan_version=scan_version,
+        )
+    else:
+        integrity_artifact = _transparency_artifact(
+            "UNKNOWN", "No Integrity Monitor V2 observation was supplied to the transparency assessment."
+        )
+
+    return {
+        "schema_version": "2.0",
+        "claim_binding": {
+            "claim_id": scope.claim_schema_id,
+            "workspace_id": scope.workspace_id,
+            "claim_type": claim_type,
+            "version_number": version_number,
+        },
+        "artifacts": {
+            "public_disclosure": public_artifact,
+            "verification_attestation": verification_artifact,
+            "claim_lineage": lineage_artifact,
+            "source_snapshot_manifest": snapshot_artifact,
+            "evidence_manifest": evidence_manifest,
+            "scope_manifest": scope_artifact,
+            "lifecycle_audit_trail": lifecycle_audit_artifact,
+            "integrity_assessment": integrity_artifact,
+        },
+        "source": (
+            "CANONICAL_UCS_V2_CROSS_PILLAR_PROJECTIONS"
+            if claim_type == "TRUST_INTELLIGENCE"
+            else "CANONICAL_UCS_V2_AND_EVIDENCE_REGISTRY_V2"
+        ),
+        "legacy_metadata_flags_used": False,
+    }
 
 def validate_verification_context(
     context: VerificationContext,
@@ -345,6 +817,11 @@ def _normalize_registry_context(
             "eligible_evidence_records": getattr(
                 registry_context,
                 "eligible_evidence_records",
+                (),
+            ),
+            "source_metric_support_records": getattr(
+                registry_context,
+                "source_metric_support_records",
                 (),
             ),
             "evidence_profile": getattr(
@@ -434,6 +911,21 @@ def _normalize_registry_context(
                 registry_context,
                 "dispute_context",
                 {},
+            ),
+            "transparency_integrity_scan": getattr(
+                registry_context,
+                "transparency_integrity_scan",
+                None,
+            ),
+            "source_snapshot_id": getattr(
+                registry_context,
+                "source_snapshot_id",
+                None,
+            ),
+            "registry_snapshot_id": getattr(
+                registry_context,
+                "registry_snapshot_id",
+                None,
             ),
             "metadata": getattr(
                 registry_context,

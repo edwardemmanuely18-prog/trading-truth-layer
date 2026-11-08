@@ -5,6 +5,7 @@ from typing import Any, Mapping, Sequence
 
 from .trust_intelligence_claim_engine import TrustIntelligenceClaimEngine
 from .claim_intelligence_engine import ClaimIntelligenceEngine
+from .claim_evidence_intelligence import merge_downstream_claim_finding_candidates
 from .claim_intelligence_profiles import get_claim_intelligence_profile
 from .models import (
     AnalyticsState,
@@ -44,7 +45,7 @@ class DownstreamMaterializationService:
     first-class UCS downstream state domains.
     """
 
-    VERSION = "1.9"
+    VERSION = "2.0"
 
     # TPS is intentionally applicable only to claim types whose canonical
     # materialization contract declares TPS-backed performance state.
@@ -69,6 +70,7 @@ class DownstreamMaterializationService:
         evidence_reasoning_context: Any | None = None,
         temporal_state: Any | None = None,
         normalized_calculation_context: Any | None = None,
+        authoring_contract: Mapping[str, Any] | None = None,
         snapshot_id: str,
         generated_at: str,
     ) -> DownstreamMaterializationResult:
@@ -82,6 +84,8 @@ class DownstreamMaterializationService:
             evidence_reasoning_context=evidence_reasoning_context,
             temporal_state=temporal_state,
             normalized_calculation_context=normalized_calculation_context,
+            authoring_contract=authoring_contract,
+            snapshot_id=snapshot_id,
         )
 
         # Preserve canonical Plane A precedence at the Plane B downstream
@@ -91,18 +95,25 @@ class DownstreamMaterializationService:
             claim,
             "specification",
         )
-        canonical_institutional_question = self._read(
-            specification,
-            "institutional_question",
+        # The upgraded CIL result owns explicit canonical/submitted/effective
+        # question fields. Keep the legacy alias canonical as well; do not let
+        # a stored claim specification or authoring payload overwrite it.
+        canonical_institutional_question = (
+            self._read(intelligence, "canonical_institutional_question")
+            or self._read(
+                self._read(intelligence, "claim_evidence_intelligence"),
+                "questions",
+            )
         )
-        if (
-            canonical_institutional_question is not None
-            and str(canonical_institutional_question).strip()
-        ):
+        if isinstance(canonical_institutional_question, Mapping):
+            canonical_institutional_question = canonical_institutional_question.get("canonical_question")
+        canonical_institutional_question = (
+            str(canonical_institutional_question).strip()
+            if canonical_institutional_question is not None else ""
+        ) or str(self._read(specification, "institutional_question", default="") or "").strip()
+        if canonical_institutional_question:
             intelligence = dict(intelligence)
-            intelligence["institutional_question"] = str(
-                canonical_institutional_question
-            ).strip()
+            intelligence["institutional_question"] = canonical_institutional_question
 
         findings = self._findings(
             claim=claim,
@@ -114,6 +125,21 @@ class DownstreamMaterializationService:
             generated_at=generated_at,
             intelligence=intelligence,
         )
+        # Claim-type rules can append risk/control narratives after the first CIL
+        # composition pass. Project those final outputs into CEI as review-required
+        # candidates, retaining the independent support and trust-driver gates.
+        intelligence = dict(intelligence)
+        final_risks = self._read(findings, "observed_risks", default=()) or ()
+        final_controls = self._read(findings, "observed_controls", default=()) or ()
+        intelligence["observed_risks"] = tuple(final_risks)
+        intelligence["observed_controls"] = tuple(final_controls)
+        cei_payload = intelligence.get("claim_evidence_intelligence")
+        if isinstance(cei_payload, Mapping):
+            intelligence["claim_evidence_intelligence"] = merge_downstream_claim_finding_candidates(
+                cei_payload,
+                observed_risks=final_risks,
+                observed_controls=final_controls,
+            )
         governance = self._governance(
             claim=claim,
             governance_metadata=governance_metadata,
@@ -299,24 +325,32 @@ class DownstreamMaterializationService:
 
         profile = get_claim_intelligence_profile(claim_type_value)
 
+        # Automatic findings must describe only evidence that crossed the current
+        # claim's strict eligibility boundary. Registered/mapped candidates remain
+        # available in the separate evidence summary, but must not be described as
+        # observations that this claim actually establishes.
         evidence_counts = {
-            str(key).strip().lower(): int(value or 0)
-            for key, value in (
-                evidence.evidence_type_counts or {}
-            ).items()
+            str(key).strip().lower().replace("-", "_"): int(value or 0)
+            for key, value in (evidence.eligible_evidence_type_counts or {}).items()
         }
+
+        def matches_type(actual: str, expected: str) -> bool:
+            actual_key = actual.strip().lower().replace("-", "_")
+            expected_key = expected.strip().lower().replace("-", "_")
+            return actual_key == expected_key or actual_key.startswith(expected_key + "_")
 
         def count_for(*names: str) -> int:
             return sum(
-                evidence_counts.get(name.lower(), 0)
-                for name in names
+                count for actual, count in evidence_counts.items()
+                if count > 0 and any(matches_type(actual, name) for name in names)
             )
 
         def present_for(*names: str) -> tuple[str, ...]:
             return tuple(
-                name
-                for name in names
-                if evidence_counts.get(name.lower(), 0) > 0
+                sorted(
+                    actual for actual, count in evidence_counts.items()
+                    if count > 0 and any(matches_type(actual, name) for name in names)
+                )
             )
 
         # Only evidence classes explicitly relevant to this claim type can
@@ -386,12 +420,12 @@ class DownstreamMaterializationService:
 
         if observed_relevant_types:
             key_findings.append(
-                "Claim-specific evidence is materialized for: "
-                + ", ".join(
-                    item.replace("_", " ")
+                "Eligible claim-specific evidence composition: "
+                + "; ".join(
+                    f"{item.replace('_', ' ')} ({evidence_counts.get(item, 0):,})"
                     for item in observed_relevant_types
                 )
-                + "."
+                + ". Counts include only Registry objects that passed this claim version's eligibility boundary."
             )
 
         # --------------------------------------------------------------
@@ -749,6 +783,36 @@ class DownstreamMaterializationService:
                 "for higher-assurance institutional decisions."
             )
 
+        source_metric_limitation_text: str | None = None
+        metric_inventory = analytics.source_metric_inventory if isinstance(analytics.source_metric_inventory, Mapping) else {}
+        metric_summary = metric_inventory.get("summary", {}) if isinstance(metric_inventory, Mapping) else {}
+        if isinstance(metric_summary, Mapping):
+            metric_total = metric_summary.get("source_metric_records")
+            metric_eligible = metric_summary.get("eligible_supporting")
+            metric_candidates = metric_summary.get("unmapped_candidates")
+            metric_excluded = metric_summary.get("mapped_but_excluded")
+            try:
+                metric_total_num = int(metric_total) if metric_total is not None else None
+                metric_eligible_num = int(metric_eligible) if metric_eligible is not None else None
+                metric_candidates_num = int(metric_candidates) if metric_candidates is not None else None
+                metric_excluded_num = int(metric_excluded) if metric_excluded is not None else None
+            except (TypeError, ValueError):
+                metric_total_num = metric_eligible_num = metric_candidates_num = metric_excluded_num = None
+            if metric_total_num is not None and metric_total_num > 0 and metric_eligible_num == 0:
+                metric_parts = [f"{metric_total_num:,} source-reported metric record(s) inventoried"]
+                if metric_candidates_num is not None:
+                    metric_parts.append(f"{metric_candidates_num:,} unmapped or applicability candidates")
+                if metric_excluded_num is not None:
+                    metric_parts.append(f"{metric_excluded_num:,} mapped-but-excluded record(s)")
+                source_metric_limitation_text = (
+                    "Source-metric applicability limitation: " + "; ".join(metric_parts)
+                    + "; none currently meet the approved mapping, claim-applicability, eligibility, numeric-value and quantity-dimension requirements for supporting inputs."
+                )
+                weaknesses.append(source_metric_limitation_text)
+                recommendations.append(
+                    "Reconcile source-native keys, adapter/schema identity, methodology, measurement period, quantity dimension and approved claim-type applicability before expecting source metrics to affect TVS, governed findings or analytical series."
+                )
+
         if evidence.conflicts and claim_type_value != "INTEGRITY":
             observed_risks.append(
                 f"{len(evidence.conflicts)} evidence conflict(s) remain recorded for this claim."
@@ -859,6 +923,19 @@ class DownstreamMaterializationService:
         trust_impact: list[str] = []
         revalidation_impact: list[str] = []
         finding_records: list[Mapping[str, Any]] = []
+
+        if source_metric_limitation_text:
+            finding_records.append({
+                "finding_type": "SOURCE_METRIC_APPLICABILITY_LIMITATION",
+                "materiality": "MODERATE",
+                "observation": source_metric_limitation_text,
+                "claim_type": claim_type_value,
+                "analytical_impact": ("source_metric_inputs_not_eligible",),
+                "revalidation_impact": ("source_metric_mapping_or_contract_change",),
+                "profile_version": "3.0",
+            })
+            trust_impact.append("source-reported metrics are not currently eligible supporting inputs for this claim")
+            revalidation_impact.append("revalidate after approved source-metric mapping or claim applicability changes")
 
         if evidence.missing_required:
             finding_records.append({
@@ -1352,15 +1429,50 @@ class DownstreamMaterializationService:
                 return value
             return performance_outputs.get(key)
 
+        metric_inventory = analytics.source_metric_inventory if isinstance(analytics.source_metric_inventory, Mapping) else {}
+        metric_summary = metric_inventory.get("summary", {}) if isinstance(metric_inventory, Mapping) else {}
+        if not isinstance(metric_summary, Mapping):
+            metric_summary = {}
+        observed_scope_counts = {
+            "entities": len(tuple(getattr(observed_scope, "entity_ids", ()) or ())),
+            "accounts": len(tuple(getattr(observed_scope, "account_ids", ()) or ())),
+            "members": len(tuple(getattr(observed_scope, "member_ids", ()) or ())),
+            "asset_classes": len(tuple(getattr(observed_scope, "asset_classes", ()) or ())),
+            "symbols": len(tuple(getattr(observed_scope, "symbols", ()) or ())),
+            "strategies": len(tuple(getattr(observed_scope, "strategies", ()) or ())),
+            "currencies": len(tuple(getattr(observed_scope, "currencies", ()) or ())),
+            "jurisdictions": len(tuple(getattr(observed_scope, "jurisdictions", ()) or ())),
+            "providers": len(tuple(getattr(observed_scope, "provider_names", ()) or ())),
+            "platforms": len(tuple(getattr(observed_scope, "provider_platforms", ()) or ())),
+            "servers": len(tuple(getattr(observed_scope, "broker_servers", ()) or ())),
+        }
         current_state = {
+            "claim_type": claim_type_value,
             "evidence_objects": evidence.evidence_count,
             "evidence_classes": evidence.evidence_type_count,
+            "evidence_type_counts": dict(evidence.evidence_type_counts or {}),
+            "eligible_evidence_type_counts": dict(evidence.eligible_evidence_type_counts or {}),
             "required_evidence_coverage_ratio": evidence.required_evidence_coverage_ratio,
             "evidence_class_coverage_ratio": evidence.evidence_class_coverage_ratio,
             "observed_required_evidence_class_count": getattr(evidence, "observed_required_evidence_class_count", None),
             "required_evidence_class_count": getattr(evidence, "required_evidence_class_count", None),
             "mapped_objects": evidence.mapped_count,
             "eligible_objects": evidence.eligible_count,
+            "observed_source_count": getattr(observed_scope, "source_count", None),
+            "observed_scope_counts": observed_scope_counts,
+            "source_metric_summary": dict(metric_summary),
+            "verification_components": {
+                "evidence": {"score": verification.evidence_score, "maximum": verification.evidence_maximum},
+                "integrity": {"score": verification.integrity_score, "maximum": verification.integrity_maximum},
+                "governance": {"score": verification.governance_score, "maximum": verification.governance_maximum},
+                "transparency": {"score": verification.transparency_score, "maximum": verification.transparency_maximum},
+                "stability": {"score": verification.stability_score, "maximum": verification.stability_maximum},
+                "network": {"score": verification.network_score, "maximum": verification.network_maximum},
+                "reviews": {"score": verification.review_score, "maximum": verification.review_maximum},
+                "disputes": {"score": verification.dispute_score, "maximum": verification.dispute_maximum},
+            },
+            "analytics_domain_output_states": dict(analytics.domain_output_states or {}),
+            "analytics_domain_output_count": analytics.domain_output_count,
             "unresolved_conflicts": len(evidence.conflicts),
             "verification_available": verification.available,
             "verification_state": verification.verification_state,

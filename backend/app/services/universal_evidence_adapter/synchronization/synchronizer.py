@@ -29,7 +29,7 @@ import traceback
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Iterable
+from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
@@ -57,9 +57,11 @@ from app.services.universal_evidence_adapter.synchronization.publisher import (
     EvidencePublisher,
     PublishResult,
 )
+from app.services.institutional_evidence_connectivity.performance_diagnostics import get_performance_logger
 
 
 logger = logging.getLogger(__name__)
+perf_logger = get_performance_logger(__name__)
 
 
 # ============================================================================
@@ -185,6 +187,13 @@ class SynchronizationResult:
 
     errors: list[SynchronizationError] = field(
         default_factory=list
+    )
+
+    # Narrow durable Registry receipt projections returned only after the
+    # persistence transaction commits. Acquisition ports may use these directly
+    # and read back only hashes not covered by the commit result.
+    durable_registry_receipts: dict[str, dict[str, Any]] = field(
+        default_factory=dict, repr=False
     )
 
     @property
@@ -462,6 +471,9 @@ class EvidenceSynchronizer:
         self,
         context: SynchronizationContext,
         metrics: SynchronizationMetrics,
+        *,
+        persistence_prefetched: bool = False,
+        persisted_exists: bool | None = None,
     ) -> bool:
         """
         Determine whether the supplied evidence is already synchronized.
@@ -473,7 +485,9 @@ class EvidenceSynchronizer:
         """
 
         return not self.deduplicator.process(
-            context.raw
+            context.raw,
+            persistence_prefetched=persistence_prefetched,
+            persisted_exists=persisted_exists,
         )
 
     # ------------------------------------------------------------------
@@ -708,7 +722,7 @@ class EvidenceSynchronizer:
     def _persist_batch_results(
         self,
         results: list[tuple[RawEvidence, SynchronizationResult]],
-    ) -> None:
+    ) -> dict[str, dict[str, Any]]:
         """
         Persist all registered evidence from a synchronization batch
         using one database transaction.
@@ -734,10 +748,30 @@ class EvidenceSynchronizer:
             if item is not None:
                 items.append(item)
 
-        if items:
-            database_evidence_registry_persistence.save_many(
-                items
-            )
+        if not items:
+            return {}
+
+        receipt_writer = getattr(
+            database_evidence_registry_persistence,
+            "save_many_with_receipts",
+            None,
+        )
+        if callable(receipt_writer):
+            receipts = receipt_writer(items)
+            if isinstance(receipts, Mapping):
+                return {
+                    str(evidence_hash): dict(receipt)
+                    for evidence_hash, receipt in receipts.items()
+                    if isinstance(evidence_hash, str) and isinstance(receipt, Mapping)
+                }
+            # A production receipt writer that returns an unsupported payload is
+            # not treated as proof; normal receipt fallback remains fail-closed.
+            return {}
+
+        # Compatibility for alternate persistence adapters implementing only the
+        # existing abstract save_many contract. Their callers do a readback.
+        database_evidence_registry_persistence.save_many(items)
+        return {}
 
     # ------------------------------------------------------------------
 
@@ -746,6 +780,8 @@ class EvidenceSynchronizer:
         evidence: RawEvidence,
         *,
         persist: bool = True,
+        _persistent_prefetch_performed: bool = False,
+        _prefetched_persistent_hashes: set[str] | None = None,
     ) -> SynchronizationResult:
         """
         Synchronize a single RawEvidence object through the
@@ -798,9 +834,18 @@ class EvidenceSynchronizer:
             )
 
             current_stage = "Duplicate Detection"
+            persisted_hash = str(getattr(context.raw, "evidence_hash", "") or "").strip()
+            if _persistent_prefetch_performed:
+                if _prefetched_persistent_hashes is None:
+                    raise RuntimeError("persistent prefetch was marked complete without a hash set")
+                persisted_exists = persisted_hash in _prefetched_persistent_hashes
+            else:
+                persisted_exists = None
             if self._is_duplicate(
                 context,
                 metrics,
+                persistence_prefetched=_persistent_prefetch_performed,
+                persisted_exists=persisted_exists,
             ):
                 metrics.processed += 1
 
@@ -924,11 +969,31 @@ class EvidenceSynchronizer:
         self,
         evidences: Iterable[RawEvidence],
     ) -> SynchronizationResult:
-        """
-        Synchronize a batch of RawEvidence objects.
+        """Run a batch with one request-scoped Registry Session when supported."""
+        from app.services.evidence_registry_v2.persistence.database import (
+            database_evidence_registry_persistence,
+        )
 
-        Each evidence item is processed independently.
-        Failures do not interrupt the remaining batch.
+        batch_scope = getattr(
+            database_evidence_registry_persistence,
+            "batch_session_scope",
+            None,
+        )
+        if callable(batch_scope):
+            with batch_scope():
+                return self._synchronize_batch_scoped(evidences)
+        # Compatibility with tests or alternate persistence adapters that do
+        # not expose the optimized batch-session context.
+        return self._synchronize_batch_scoped(evidences)
+
+    def _synchronize_batch_scoped(
+        self,
+        evidences: Iterable[RawEvidence],
+    ) -> SynchronizationResult:
+        """Synchronize items inside the wrapper's optional persistence scope.
+
+        Each evidence item is processed independently. Failures do not interrupt
+        the remaining batch.
         """
 
         dependency_issues = self.validate_dependencies()
@@ -940,6 +1005,7 @@ class EvidenceSynchronizer:
             )
 
         started = time.perf_counter()
+        batch_perf_started = started
 
         metrics = SynchronizationMetrics()
 
@@ -957,14 +1023,66 @@ class EvidenceSynchronizer:
             tuple[RawEvidence, SynchronizationResult]
         ] = []
 
-        for evidence in evidences:
+        # General Acquisition already operates on bounded source pages. Materialize
+        # this finite batch once so durable duplicate detection can be prefetched
+        # per workspace instead of opening one database session/query per item.
+        evidence_batch = tuple(evidences)
+        duplicate_prefetch_perf_started = time.perf_counter()
+        persistent_prefetch_performed = False
+        prefetched_persistent_hashes: set[str] | None = None
+        batch_hash_count = 0
+        duplicate_prefetch_status = "SKIPPED"
+        workspace_ids = {
+            self.deduplicator._workspace_id(item)
+            for item in evidence_batch
+        }
+        if len(workspace_ids) == 1:
+            batch_workspace_id = next(iter(workspace_ids))
+            batch_hashes = self.deduplicator.uncached_hashes(evidence_batch)
+            batch_hash_count = len(batch_hashes)
+            if batch_workspace_id is not None and batch_hashes:
+                try:
+                    batch_lookup = self.deduplicator.durable_existing_hashes(
+                        batch_hashes,
+                        workspace_id=batch_workspace_id,
+                    )
+                    if batch_lookup is not None:
+                        prefetched_persistent_hashes = batch_lookup
+                        persistent_prefetch_performed = True
+                        duplicate_prefetch_status = "BULK_LOOKUP"
+                except Exception:
+                    duplicate_prefetch_status = "FALLBACK_SCALAR"
+                    # Preserve the legacy behavior on a failed optional bulk lookup.
+                    # Correctness still relies on the existing workspace-scoped
+                    # scalar lookup, while normal operation takes the batch path.
+                    logger.warning(
+                        "UEA batch duplicate prefetch failed; falling back to scalar lookups",
+                        exc_info=True,
+                    )
+        perf_logger.info(
+            "TTL_PERF event=uea_duplicate_prefetch_complete sync_id=%s elapsed_ms=%.3f batch_count=%d lookup_hash_count=%d existing_hash_count=%d status=%s",
+            synchronization_id, (time.perf_counter() - duplicate_prefetch_perf_started) * 1000.0,
+            len(evidence_batch), batch_hash_count,
+            len(prefetched_persistent_hashes or ()), duplicate_prefetch_status,
+        )
+
+        item_processing_perf_started = time.perf_counter()
+        for evidence in evidence_batch:
 
             metrics.received += 1
 
-            item_result = self.synchronize_one(
-                evidence,
-                persist=False,
-            )
+            if persistent_prefetch_performed:
+                item_result = self.synchronize_one(
+                    evidence,
+                    persist=False,
+                    _persistent_prefetch_performed=True,
+                    _prefetched_persistent_hashes=prefetched_persistent_hashes,
+                )
+            else:
+                item_result = self.synchronize_one(
+                    evidence,
+                    persist=False,
+                )
 
             item_results.append(
                 (
@@ -1025,8 +1143,14 @@ class EvidenceSynchronizer:
                 item_result.errors
             )
 
+        perf_logger.info(
+            "TTL_PERF event=uea_item_processing_complete sync_id=%s elapsed_ms=%.3f batch_count=%d processed_count=%d duplicate_count=%d registered_count=%d failed_count=%d",
+            synchronization_id, (time.perf_counter() - item_processing_perf_started) * 1000.0,
+            len(evidence_batch), metrics.processed, metrics.duplicates, metrics.registered, metrics.failed,
+        )
+        persistence_perf_started = time.perf_counter()
         try:
-            self._persist_batch_results(
+            result.durable_registry_receipts = self._persist_batch_results(
                 item_results
             )
         except Exception:
@@ -1034,7 +1158,16 @@ class EvidenceSynchronizer:
                 "UEA batch persistence failed | sync_id=%s",
                 synchronization_id,
             )
+            perf_logger.warning(
+                "TTL_PERF event=uea_batch_persistence_failed sync_id=%s elapsed_ms=%.3f batch_count=%d",
+                synchronization_id, (time.perf_counter() - persistence_perf_started) * 1000.0, len(evidence_batch),
+            )
             raise
+        perf_logger.info(
+            "TTL_PERF event=uea_batch_persistence_complete sync_id=%s elapsed_ms=%.3f batch_count=%d persisted_registry_count=%d",
+            synchronization_id, (time.perf_counter() - persistence_perf_started) * 1000.0,
+            len(evidence_batch), len(result.registry_records),
+        )
 
         # Mark fingerprints only after the durable batch transaction has
         # completed successfully. Duplicate items have no registry records
@@ -1055,6 +1188,12 @@ class EvidenceSynchronizer:
             self._determine_status(
                 metrics
             )
+        )
+        perf_logger.info(
+            "TTL_PERF event=uea_batch_complete sync_id=%s elapsed_ms=%.3f batch_count=%d processed_count=%d duplicate_count=%d registered_count=%d canonicalized_count=%d published_count=%d failed_count=%d",
+            synchronization_id, (time.perf_counter() - batch_perf_started) * 1000.0,
+            len(evidence_batch), metrics.processed, metrics.duplicates, metrics.registered,
+            metrics.canonicalized, metrics.published, metrics.failed,
         )
 
         return result
@@ -1102,10 +1241,18 @@ class UniversalEvidenceSynchronizer(EvidenceSynchronizer):
         super().__init__(
             buffer=EvidenceBuffer(),
             deduplicator=EvidenceDeduplicator(
-                persistent_exists=(
-                    database_evidence_registry_persistence
-                    .exists_by_evidence_hash
-                )
+                persistent_exists=lambda evidence_hash, workspace_id: (
+                    database_evidence_registry_persistence.exists_by_evidence_hash(
+                        evidence_hash,
+                        workspace_id=workspace_id,
+                    )
+                ),
+                persistent_exists_many=lambda evidence_hashes, workspace_id: (
+                    database_evidence_registry_persistence.existing_hashes(
+                        evidence_hashes,
+                        workspace_id=workspace_id,
+                    )
+                ),
             ),
             registry=EvidenceRegistry(),
             provenance_builder=EvidenceProvenanceBuilder(),

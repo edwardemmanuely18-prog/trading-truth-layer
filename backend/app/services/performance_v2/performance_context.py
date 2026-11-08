@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 from app.services.evidence_contract_v2.registry import build_evidence_inventory
@@ -68,7 +68,21 @@ def _infer_time(
         for name in names:
             value = _field(obj, name)
             if isinstance(value, datetime):
-                values.append(value)
+                parsed = value
+            elif isinstance(value, date):
+                parsed = datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
+            elif isinstance(value, str):
+                try:
+                    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+            else:
+                continue
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            else:
+                parsed = parsed.astimezone(timezone.utc)
+            values.append(parsed)
 
     if not values:
         return None
@@ -84,7 +98,23 @@ def _build_profile(
     account = context.account_financial_objects()
     financial = context.financial_infrastructure_objects()
 
-    all_objects = (*trading, *market, *account, *financial, *context.supplementary_evidence_objects())
+    calculation_objects = (
+        *trading, *market, *account, *financial,
+        *context.supplementary_evidence_objects(),
+        *context.time_series_observations,
+    )
+    mapped_source_ids = {
+        str(_field(obj, "source_evidence_id"))
+        for obj in calculation_objects
+        if _field(obj, "source_evidence_id") is not None
+        and isinstance(_field(obj, "metadata"), Mapping)
+        and isinstance(_field(_field(obj, "metadata"), "source_native_projection"), Mapping)
+    }
+    inventory_only_objects = tuple(
+        obj for obj in context.source_native_inventory()
+        if str(_field(obj, "canonical_evidence_id") or _field(obj, "evidence_id") or _field(obj, "id") or "") not in mapped_source_ids
+    )
+    all_objects = (*calculation_objects, *inventory_only_objects)
     semantic_inventory = build_evidence_inventory({"evidence": {
         "trades": context.trades, "orders": context.orders, "executions": context.executions, "deals": context.deals, "positions": context.positions,
         "symbols": context.symbols, "prices": context.prices, "quotes": context.quotes, "market_data": context.market_data,
@@ -92,6 +122,10 @@ def _build_profile(
         "cash_balances": context.cash_balances, "cash_transfers": context.cash_transfers, "funding_events": context.funding_events,
         "settlement_instructions": context.settlement_instructions, "settlement_confirmations": context.settlement_confirmations, "custody_holdings": context.custody_holdings, "corporate_actions": context.corporate_actions, "bank_statements": context.bank_statements, "letters_of_credit": context.letters_of_credit, "bank_guarantees": context.bank_guarantees, "collateral": context.collateral, "payments": context.payments,
         "deposits": context.deposits, "withdrawals": context.withdrawals, "activities": context.activities, "history": context.history, "dividend_income": context.dividend_income, "fee_commissions": context.fee_commissions, "adjustments": context.adjustments, "accounts": context.accounts, "instruments": context.instruments, "gateway": context.gateway, "sessions": context.sessions, "authentications": context.authentications, "endpoints": context.endpoints, "connections": context.connections,
+        "institutional_source_records": context.institutional_source_records,
+        "time_series_observations": context.time_series_observations,
+        "source_metrics": context.source_metrics,
+        "unmapped_source_evidence": context.unmapped_source_evidence,
     }})
 
     providers = _unique(
@@ -136,6 +170,15 @@ def _build_profile(
                 "deal_time",
                 "snapshot_time",
                 "event_time",
+                "observation_time",
+                "observed_at",
+                "valuation_time",
+                "measurement_time",
+                "period_start",
+                "period_end",
+                "source_native_observed_at",
+                "source_native_period_start",
+                "source_native_period_end",
                 "timestamp",
             ),
         )
@@ -151,6 +194,13 @@ def _build_profile(
                 "deal_time",
                 "snapshot_time",
                 "event_time",
+                "observation_time",
+                "observed_at",
+                "valuation_time",
+                "measurement_time",
+                "period_end",
+                "source_native_observed_at",
+                "source_native_period_end",
                 "timestamp",
             ),
             latest=True,
@@ -235,6 +285,10 @@ def build_performance_context(
         bank_guarantees=_sequence(evidence.get("bank_guarantees")),
         collateral=_sequence(evidence.get("collateral")),
         payments=_sequence(evidence.get("payments")),
+        time_series_observations=_sequence(evidence.get("time_series_observations")),
+        institutional_source_records=_sequence(evidence.get("institutional_source_records")),
+        source_metrics=_sequence(evidence.get("source_metrics")),
+        unmapped_source_evidence=_sequence(evidence.get("unmapped_source_evidence")),
 
         evidence_profile=evidence_profile
         or PerformanceEvidenceProfile(),
@@ -309,6 +363,10 @@ def validate_performance_context(
         "bank_guarantees",
         "collateral",
         "payments",
+        "time_series_observations",
+        "institutional_source_records",
+        "source_metrics",
+        "unmapped_source_evidence",
     )
 
     for name in collections:

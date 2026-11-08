@@ -5,14 +5,19 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 from app.services.evidence_contract_v2.registry import claim_analytical_contract
+from app.services.source_environment import normalize_source_environment_scope
 
 from .evidence_taxonomy import (
     EVIDENCE_TYPE_SEMANTIC_MAP,
+    INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP,
     primary_semantic_evidence_type,
     semantic_types_for_evidence_type,
 )
 
+from .requirement_policy import resolve_authority_requirement
+
 from .models import (
+    AuthorityApplicability,
     AuthorityBasis,
     AuthorityModel,
     AuthorityRequirement,
@@ -42,6 +47,7 @@ from .models import (
     ConsumerProfile,
     ScopeBoundary,
     ScopeBoundaryType,
+    ScopeInclusionMode,
     ScopeResolutionStatus,
     ClaimType,
     ClaimTypeProfile,
@@ -51,6 +57,7 @@ from .models import (
     EVIDENCE_CAPABILITIES,
     EvidenceOrigin,
     EvidenceRequirementProfile,
+    normalize_lifecycle_requirement_profile,
     EvidenceState,
     FreshnessRevalidationPolicy,
     MaterialityContext,
@@ -381,9 +388,11 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Identity claims require an authoritative identity and ownership "
-            "basis. Broker/account authority is preferred where applicable; "
-            "no observed authority basis is asserted by the default contract."
+            "Identity authority concepts are relevant when this claim asserts "
+            "ownership, account control, or delegated representation. Entity identity "
+            "alone does not make a separate authority basis mandatory. Broker/account "
+            "authority is preferred context where applicable; no observed authority "
+            "basis is asserted by the default contract."
         ),
     },
     ClaimType.INFRASTRUCTURE: {
@@ -430,10 +439,10 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Financial claims require authoritative capital, funding, "
-            "settlement and custody bases. Bank and custodian authority are "
-            "canonical required types; no observed authority basis is "
-            "asserted by the default contract."
+            "Capital, funding, settlement and custody authority concepts are available "
+            "when the specific financial assertion depends on them. Bank and custodian "
+            "types are canonical vocabulary, not observed authority. Activate a claim-level "
+            "authority requirement through the versioned profile when applicable."
         ),
     },
     ClaimType.TRADING: {
@@ -456,10 +465,9 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Trading claims require authoritative order, execution, position "
-            "and trade records. Broker and market-operator authority are the "
-            "canonical required types; no observed authority basis is "
-            "asserted by the default contract."
+            "Broker and market-operator authority may be relevant to trading assertions "
+            "that depend on source authorization or venue authority. Their presence in this "
+            "template is not proof of an observed basis or an unconditional claim-level gate."
         ),
     },
     ClaimType.RISK: {
@@ -482,10 +490,9 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Risk claims require authoritative position, margin, equity and "
-            "exposure context. Broker and custodian authority are canonical "
-            "required types; internal governance is preferred for control "
-            "context."
+            "Broker, custodian and internal-governance authority may support risk assertions "
+            "where the claim depends on externally or institutionally authorized controls. "
+            "Applicability must be activated by the claim-specific requirement profile."
         ),
     },
     ClaimType.GOVERNANCE: {
@@ -545,9 +552,9 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Due-diligence claims are designed for independent institutional "
-            "review. Auditor and independent-reviewer authority are required; "
-            "the default contract does not assert an observed basis."
+            "Independent-review and auditor authority concepts are available for due-diligence "
+            "assertions that require formal independent attestation. A specific claim profile "
+            "must activate this requirement; the default contract does not assert a basis."
         ),
     },
     ClaimType.TRANSPARENCY: {
@@ -661,9 +668,9 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Reputation claims require independent review and external "
-            "validation. Independent-reviewer authority is canonical and the "
-            "default contract does not assert an observed basis."
+            "Independent-reviewer authority may be required when the particular reputation "
+            "assertion depends on formal independent review. The type is canonical vocabulary; "
+            "the default contract does not assert an observed basis or universally activate the gate."
         ),
     },
     ClaimType.TRUST_INTELLIGENCE: {
@@ -685,9 +692,9 @@ _DEFAULT_AUTHORITY_POLICY: dict[ClaimType, dict[str, Any]] = {
         ),
         "independent_authority_required": False,
         "authority_notes": (
-            "Trust Intelligence synthesizes lower-pillar trust and therefore "
-            "requires an authoritative institutional attestation context. "
-            "The default contract does not assert an observed authority basis."
+            "Trust Intelligence can use auditor or independent-reviewer authority as attestation "
+            "context where the intended reliance posture requires it. A versioned claim policy "
+            "must explicitly activate this prerequisite; the default contract asserts no basis."
         ),
     },
 }
@@ -726,10 +733,14 @@ def _default_authority(claim_type: ClaimType) -> AuthorityModel:
         independent_authority_required=bool(
             policy["independent_authority_required"]
         ),
-        status=(
-            AuthorityStatus.REQUIRED
+        # Type-level authority concepts are conditional defaults, not universal
+        # lifecycle gates. A claim-specific evidence requirement or explicit
+        # authoring declaration activates them.
+        status=AuthorityStatus.NOT_REQUIRED,
+        applicability=(
+            AuthorityApplicability.CONDITIONAL
             if authority_required
-            else AuthorityStatus.NOT_REQUIRED
+            else AuthorityApplicability.NOT_REQUIRED
         ),
         limitations=(
             (
@@ -743,7 +754,16 @@ def _default_authority(claim_type: ClaimType) -> AuthorityModel:
                 "until an authoritative source is explicitly declared."
             ),
         ),
-        authority_notes=str(policy["authority_notes"]),
+        authority_notes=(
+            (
+                "Conditional authority vocabulary: these template concepts do not "
+                "independently gate a lifecycle transition unless the current claim "
+                "requirement profile activates authority. "
+                + str(policy["authority_notes"])
+            )
+            if authority_required
+            else str(policy["authority_notes"])
+        ),
     )
 
 
@@ -901,14 +921,17 @@ def _derive_claim_state(
 
     stale = (
         canonical_inputs.evidence.freshness_status
-        in {"STALE", "EXPIRED"}
+        in {"STALE", "EXPIRED", "INVALID"}
     )
 
-    revalidation_required = (
-        stale
-        or bool(canonical_inputs.evidence.conflicts)
-        or bool(canonical_inputs.evidence.missing_required)
-    )
+    # Requirement incompleteness is a lifecycle/assessment blocker, not proof
+    # that the persisted snapshot itself is stale. Missing requirements remain
+    # in ``blockers`` above and are checked independently by ClaimLifecycleGate.
+    # Conflating missing evidence with snapshot currentness caused a second,
+    # redundant currentness blocker even when a governed alternative could
+    # satisfy the exact requirement. True freshness staleness and unresolved
+    # evidence conflicts still require revalidation.
+    revalidation_required = stale or bool(canonical_inputs.evidence.conflicts)
 
     if revalidation_required:
         limitations.append(
@@ -1065,6 +1088,18 @@ class ClaimContextBuilder:
                 profile,
             )
         )
+        authority_decision = resolve_authority_requirement(
+            normalized_authority,
+            profile,
+            normalized_sufficiency,
+        )
+        normalized_authority = replace(
+            normalized_authority,
+            status=resolve_authority_status(
+                normalized_authority,
+                required=authority_decision.required,
+            ),
+        )
         default_materiality = self._default_materiality(
             claim_type
         )
@@ -1172,43 +1207,51 @@ class ClaimContextBuilder:
     def normalize_existing_authority(
         claim_type: ClaimType,
         authority: AuthorityModel,
+        evidence_requirements: EvidenceRequirementProfile | None = None,
+        sufficiency_rules: SufficiencyRule | None = None,
     ) -> AuthorityModel:
-        """Normalize persisted authority against the current claim-type contract.
+        """Normalize legacy authority vectors into the current applicability policy.
 
-        Plane A authority applicability is owned by the current canonical
-        claim-type contract, not by a legacy serialized required/preferred
-        vector.  Older claims may therefore carry stale required authority
-        fields even after the canonical contract was changed to make authority
-        optional.
-
-        For an optional-authority claim type, the current contract always wins
-        for lifecycle applicability:
-        - required authority classes/types are restored from the canonical
-          contract;
-        - independent-authority applicability is restored from the canonical
-          contract;
-        - explicit source-specific authority bases are preserved as observed
-          context;
-        - preferred values are preserved and completed from the current
-          canonical preferences;
-        - stale UNESTABLISHED/REQUIRED status is resolved through the repaired
-          canonical vector.
-
-        For a claim type whose canonical contract actually requires authority,
-        persisted authority is left untouched so the gate remains fail-closed.
+        The old claim-type defaults stored required authority classes even when
+        the claim's evidence requirement profile did not activate authority.
+        Those exact template defaults become CONDITIONAL. A custom persisted
+        required vector that differs from the canonical template remains REQUIRED
+        for backward compatibility with explicitly authored authority controls.
         """
         canonical = _default_authority(claim_type)
+        mode = getattr(authority, "applicability", None)
+        if isinstance(mode, str):
+            try:
+                mode = AuthorityApplicability(mode.strip().upper())
+            except ValueError:
+                mode = AuthorityApplicability.UNRESOLVED
 
-        canonical_required = bool(
-            canonical.required_authority_classes
-            or canonical.required_authority_types
-            or canonical.independent_authority_required
-        )
-
-        # Required-authority claim types must preserve the persisted authority
-        # vector and remain fail-closed.
-        if canonical_required:
-            return authority
+        if mode is None:
+            same_default_vector = (
+                tuple(getattr(authority, "required_authority_classes", ()) or ())
+                == tuple(canonical.required_authority_classes or ())
+                and tuple(
+                    getattr(authority, "required_authority_types", ()) or ()
+                ) == tuple(canonical.required_authority_types or ())
+                and bool(getattr(authority, "independent_authority_required", False))
+                == bool(canonical.independent_authority_required)
+                and tuple(getattr(authority, "preferred_authority_classes", ()) or ())
+                == tuple(canonical.preferred_authority_classes or ())
+                and tuple(getattr(authority, "preferred_authority_types", ()) or ())
+                == tuple(canonical.preferred_authority_types or ())
+            )
+            has_custom_required_vector = bool(
+                getattr(authority, "required_authority_classes", ())
+                or getattr(authority, "required_authority_types", ())
+                or getattr(authority, "independent_authority_required", False)
+            )
+            mode = (
+                canonical.applicability
+                if same_default_vector
+                else AuthorityApplicability.REQUIRED
+                if has_custom_required_vector
+                else AuthorityApplicability.NOT_REQUIRED
+            )
 
         def ordered_union(*groups):
             seen = set()
@@ -1223,11 +1266,11 @@ class ClaimContextBuilder:
                     result.append(value)
             return tuple(result)
 
+        # Preserve explicit user-authored vectors; default vectors remain as
+        # conditional concept vocabulary and do not independently activate a gate.
         normalized = replace(
             authority,
-            required_authority_classes=canonical.required_authority_classes,
-            required_authority_types=canonical.required_authority_types,
-            independent_authority_required=canonical.independent_authority_required,
+            applicability=mode,
             preferred_authority_classes=ordered_union(
                 authority.preferred_authority_classes,
                 canonical.preferred_authority_classes,
@@ -1237,33 +1280,43 @@ class ClaimContextBuilder:
                 canonical.preferred_authority_types,
             ),
         )
-
-        # Re-resolve state after repairing the applicability vector. This turns
-        # stale UNESTABLISHED/REQUIRED values into NOT_REQUIRED for optional
-        # contracts while preserving explicit CONFLICTED/PARTIAL/ESTABLISHED
-        # states. No evidence is created or inferred here.
+        decision = resolve_authority_requirement(
+            normalized,
+            evidence_requirements,
+            sufficiency_rules,
+        )
         return replace(
             normalized,
-            status=resolve_authority_status(normalized),
+            status=resolve_authority_status(
+                normalized,
+                required=decision.required,
+            ),
         )
 
     @staticmethod
-    def _normalize_authority(
-        authority: AuthorityModel,
-    ) -> AuthorityModel:
-        """
-        Normalize authority status from the explicit canonical authority
-        vector without creating authority evidence or source records.
-        """
+    def _normalize_authority(authority: AuthorityModel) -> AuthorityModel:
+        """Normalize authority shape without promoting template concepts to gates."""
         validate_authority_model(authority)
-
-        # Always normalize persisted authority state through the canonical
-        # requirement vector. This repairs legacy/older serialized values such
-        # as ``UNESTABLISHED`` on claims whose current contract has no required
-        # authority, while preserving explicit exceptional states.
+        mode = getattr(authority, "applicability", None)
+        if mode is None:
+            mode = (
+                AuthorityApplicability.CONDITIONAL
+                if (
+                    authority.required_authority_classes
+                    or authority.required_authority_types
+                    or authority.independent_authority_required
+                )
+                else AuthorityApplicability.NOT_REQUIRED
+            )
+        elif isinstance(mode, str):
+            try:
+                mode = AuthorityApplicability(mode.strip().upper())
+            except ValueError:
+                mode = AuthorityApplicability.UNRESOLVED
+        normalized = replace(authority, applicability=mode)
         return replace(
-            authority,
-            status=resolve_authority_status(authority),
+            normalized,
+            status=resolve_authority_status(normalized),
         )
 
     @staticmethod
@@ -1409,10 +1462,11 @@ class ClaimContextBuilder:
         claim_type: ClaimType,
         profile: EvidenceRequirementProfile,
     ) -> SufficiencyRule:
-        # Only explicitly declared REQUIRED evidence controls contribute to
-        # lifecycle sufficiency. Authority and independent-source checks are
-        # therefore opt-in through the requirement contract rather than hidden
-        # defaults.
+        # Required evidence, independent-source and reconciliation controls are
+        # derived from the per-evidence requirement profile. The per-evidence
+        # ``authority`` flag remains a source/evidence-level requirement; it is
+        # deliberately not the claim-level AuthorityModel basis gate, which is
+        # resolved separately by requirement_policy.resolve_authority_requirement.
         #
         # Due Diligence is a cross-pillar institutional assessment. Its evidence
         # profile may declare independent-source and reconciliation semantics for
@@ -1858,6 +1912,8 @@ class ClaimContextBuilder:
         normalized_existing_authority = ClaimContextBuilder.normalize_existing_authority(
             specification.claim_type,
             specification.authority_model,
+            specification.evidence_requirements,
+            specification.sufficiency_rules,
         )
 
         context = ClaimContextBuilder().build(
@@ -1888,7 +1944,7 @@ class ClaimContextBuilder:
             pillar_number=context.pillar_number,
             claim_type_profile=ClaimTypeProfile(
                 definition=context.claim_type_profile.definition,
-                evidence_requirements=(
+                evidence_requirements=normalize_lifecycle_requirement_profile(
                     specification.evidence_requirements
                     or context.evidence_requirements
                 ),
@@ -1951,6 +2007,37 @@ def validate_claim_scope(
             "Claim scope is unsatisfiable."
         )
 
+    source_environment_boundaries = tuple(
+        boundary
+        for boundary in scope.boundaries
+        if boundary.boundary_type is ScopeBoundaryType.SOURCE_ENVIRONMENT
+    )
+    if len(source_environment_boundaries) > 1:
+        raise ValueError(
+            "Claim scope may declare only one SOURCE_ENVIRONMENT boundary. "
+            "Combine explicitly permitted environments into one boundary."
+        )
+
+    institutional_connection_boundaries = tuple(
+        boundary
+        for boundary in scope.boundaries
+        if boundary.boundary_type is ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION
+    )
+    if len(institutional_connection_boundaries) > 1:
+        raise ValueError(
+            "Claim scope may declare only one INSTITUTIONAL_SOURCE_CONNECTION boundary."
+        )
+    for boundary in institutional_connection_boundaries:
+        source_connection_values = tuple(
+            str(value).strip()
+            for value in (boundary.values or ())
+            if str(value).strip()
+        )
+        if len(set(source_connection_values)) != len(source_connection_values):
+            raise ValueError(
+                "INSTITUTIONAL_SOURCE_CONNECTION boundary contains duplicate values."
+            )
+
     for boundary in scope.boundaries:
         if not boundary.values:
             raise ValueError(
@@ -1965,6 +2052,20 @@ def validate_claim_scope(
             raise ValueError(
                 "Period scope boundary must contain one or two values."
             )
+
+        if boundary.boundary_type is ScopeBoundaryType.SOURCE_ENVIRONMENT:
+            if not isinstance(boundary.mode, ScopeInclusionMode):
+                raise ValueError(
+                    "SOURCE_ENVIRONMENT boundary mode must be INCLUDE or EXCLUDE."
+                )
+            normalized = tuple(
+                normalize_source_environment_scope(value)
+                for value in boundary.values
+            )
+            if len(set(normalized)) != len(normalized):
+                raise ValueError(
+                    "SOURCE_ENVIRONMENT boundary contains duplicate canonical values."
+                )
 
 
 def validate_authority_model(
@@ -2061,7 +2162,10 @@ def resolve_scope_status(
     if scope.jurisdictions:
         declared.add(ScopeBoundaryType.JURISDICTION)
 
-    if scope.source_ids:
+    if scope.source_ids or any(
+        boundary.boundary_type is ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION
+        for boundary in scope.boundaries
+    ):
         declared.add(ScopeBoundaryType.SOURCE)
 
     missing = set(required_boundaries) - declared
@@ -2077,30 +2181,16 @@ def resolve_scope_status(
 
 def resolve_authority_status(
     authority: AuthorityModel,
+    *,
+    required: bool | None = None,
 ) -> AuthorityStatus:
-    """Resolve authority state from the canonical Plane-A requirement vector.
+    """Resolve observed authority status without inferring applicability from vocabulary.
 
-    A persisted authority status can legitimately be stale when an earlier
-    snapshot or authoring path stored ``UNESTABLISHED`` before the claim-type
-    contract was normalized.  The absence of required authority classes/types
-    is therefore authoritative for applicability: it resolves to
-    ``NOT_REQUIRED`` unless an explicit exceptional state (for example
-    ``CONFLICTED`` or ``PARTIAL``) has been recorded.
-
-    Required-authority claims remain fail-closed: without a qualifying basis
-    they resolve to ``UNESTABLISHED``.  No authority is inferred from ordinary
-    evidence, provider identity, claim scope, or materialization completion.
+    Callers with the claim's requirement profile pass the result of the shared
+    requirement-policy evaluator. Without that context, a conditional template is
+    not treated as a mandatory gate.
     """
     validate_authority_model(authority)
-
-    required = bool(
-        authority.required_authority_types
-        or authority.required_authority_classes
-        or authority.independent_authority_required
-    )
-
-    # Preserve explicit exceptional/observed states. They are control-plane
-    # information and must never be silently downgraded.
     if authority.status in {
         AuthorityStatus.CONFLICTED,
         AuthorityStatus.PARTIAL,
@@ -2108,15 +2198,17 @@ def resolve_authority_status(
     }:
         return authority.status
 
-    # No authority is required by the canonical claim contract. A legacy
-    # ``UNESTABLISHED``/``REQUIRED`` status is not allowed to become a lifecycle
-    # blocker for an optional-authority claim such as Transparency.
+    if required is None:
+        mode = getattr(authority, "applicability", None)
+        mode = getattr(mode, "value", mode)
+        if str(mode or "").upper() == AuthorityApplicability.UNRESOLVED.value:
+            return AuthorityStatus.UNESTABLISHED
+        required = str(mode or "").upper() == AuthorityApplicability.REQUIRED.value
+
     if not required:
         return AuthorityStatus.NOT_REQUIRED
-
     if authority.has_authority_basis:
         return AuthorityStatus.ESTABLISHED
-
     return AuthorityStatus.UNESTABLISHED
 
 
@@ -2248,6 +2340,11 @@ def validate_claim_context(
         for raw_type in EVIDENCE_TYPE_SEMANTIC_MAP
         for semantic_type in semantic_types_for_evidence_type(raw_type)
     )
+    acquisition_vocab.update(
+        semantic_type
+        for semantic_types in INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP.values()
+        for semantic_type in semantic_types
+    )
 
     # Governance audit_event remains a special source-originated acquisition
     # contract. Application-generated audit ledger events must not be promoted
@@ -2262,8 +2359,21 @@ def validate_claim_context(
         # class. Example: DEAL is a registered raw class that contributes to
         # canonical EXECUTION; it is not a second claim requirement.
         primary_semantic = primary_semantic_evidence_type(evidence_type)
+        # The Financial matrix intentionally retains native directional funding
+        # records as non-blocking supporting requirements. Their DEPOSIT /
+        # WITHDRAWAL source labels feed financial analytics independently from
+        # the broader cash_transfer / funding_event semantic buckets. Keep this
+        # exception exact: other claims must not promote raw aliases to requirements.
+        is_native_financial_funding_requirement = (
+            context.claim_type is ClaimType.FINANCIAL
+            and evidence_type in {"deposit", "withdrawal"}
+            and requirement.origin is EvidenceOrigin.ACQUISITION
+            and getattr(requirement.level, "value", requirement.level) == "SUPPORTING"
+            and getattr(requirement.role, "value", requirement.role) == "SUPPORTING"
+        )
         if (
-            primary_semantic
+            not is_native_financial_funding_requirement
+            and primary_semantic
             and primary_semantic != evidence_type
             and evidence_type in {
                 str(raw).strip().lower()
@@ -2328,10 +2438,15 @@ def evaluate_evidence_readiness(
             "insufficient_independent_sources"
         )
 
-    if rule.require_authority and not authority_established:
-        blockers.append(
-            "required_authority_not_established"
-        )
+    authority_decision = resolve_authority_requirement(
+        context.requested_authority,
+        context.evidence_requirements,
+        rule,
+    )
+    if authority_decision.required is True and not authority_established:
+        blockers.append("required_authority_not_established")
+    elif authority_decision.required is None:
+        blockers.append("authority_requirement_policy_unresolved")
 
     if rule.require_reconciliation and not reconciled:
         blockers.append(

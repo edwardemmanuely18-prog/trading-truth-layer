@@ -52,6 +52,11 @@ EVIDENCE_TYPE_SEMANTIC_MAP: dict[str, tuple[str, ...]] = {
     "DIVIDEND_INCOME": ("corporate_action",),
     "FEE_COMMISSION": ("trade_cost",),
     "ADJUSTMENT": ("balance_adjustment",),
+    # Institutional objects use stable canonical transport classes. Their
+    # source-native record type / metric key is resolved by the governed mapping
+    # below and never treated as source authority or claim sufficiency.
+    "INSTITUTIONAL_SOURCE_RECORD": ("institutional_source_record",),
+    "SOURCE_METRIC": ("source_metric",),
     # CUSTOM remains surface-resolved at eligibility time.
     "CUSTOM": ("provider_report",),
 }
@@ -118,6 +123,16 @@ _CANONICAL: dict[str, str] = {
     "EXTERNAL_VALIDATIONS": "EXTERNAL_VALIDATION",
     "ACCOUNT": "ACCOUNT",
     "ACCOUNTS": "ACCOUNT",
+    "ACCOUNT_IDENTITY": "ACCOUNT_IDENTITY",
+    "ACCOUNT_IDENTITIES": "ACCOUNT_IDENTITY",
+    "LEGAL_ENTITY": "LEGAL_ENTITY",
+    "LEGAL_ENTITIES": "LEGAL_ENTITY",
+    "OWNERSHIP_RECORD": "OWNERSHIP_RECORD",
+    "OWNERSHIP_RECORDS": "OWNERSHIP_RECORD",
+    "SOURCE_METRICS": "SOURCE_METRIC",
+    "INSTITUTIONAL_SOURCE_RECORDS": "INSTITUTIONAL_SOURCE_RECORD",
+    # Institutional source-native aliases above collapse before eligibility
+    # de-duplication and claim-view inventory rendering.
     "BALANCE": "BALANCE",
     "BALANCES": "BALANCE",
     "EQUITY": "EQUITY",
@@ -155,6 +170,8 @@ _CANONICAL: dict[str, str] = {
     "PROVIDER_REPORT": "PROVIDER_REPORT",
     "PROVIDER_REPORTS": "PROVIDER_REPORT",
     "EVIDENCE_RECORD": "EVIDENCE_RECORD",
+    "INSTITUTIONAL_SOURCE_RECORD": "INSTITUTIONAL_SOURCE_RECORD",
+    "SOURCE_METRIC": "SOURCE_METRIC",
     "VERIFICATION_RESULT": "VERIFICATION_RESULT",
     "REGISTRY_SNAPSHOT": "REGISTRY_SNAPSHOT",
     "VERIFICATION_ARTIFACT": "VERIFICATION_ARTIFACT",
@@ -210,12 +227,72 @@ def _surface_token(surface: object) -> str:
     return str(surface or "").strip().lower().replace("-", "_").replace(" ", "_")
 
 
+# Only explicitly allow-listed native record names receive specific semantics.
+# This allowlist is based on the provisional IEC crosswalk and must be maintained
+# against authoritative UCS requirements. Unknown source names remain generic
+# institutional_source_record and cannot satisfy a more specific requirement.
+INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP: dict[str, tuple[str, ...]] = {
+    "LEGAL_ENTITY": ("legal_entity",),
+    "OWNERSHIP_RECORD": ("ownership_record",),
+    "ACCOUNT_IDENTITY": ("account_identity",),
+    "SYSTEM_ASSET": ("system_asset",),
+    "INCIDENT_RECORD": ("incident_record",),
+    "RECOVERY_TEST": ("recovery_test",),
+    "FINANCIAL_STATEMENT": ("financial_statement",),
+    "LEDGER_ENTRY": ("ledger_entry",),
+    "BANK_STATEMENT": ("bank_statement",),
+    "CUSTODY_HOLDING": ("custody_holding",),
+    "ORDER": ("order",),
+    "EXECUTION": ("execution",),
+    "POSITION": ("position",),
+    "DEAL": ("execution", "deal"),
+    "TRADE": ("trade",),
+    "RISK_POSITION": ("risk_position",),
+    "RISK_SNAPSHOT": ("risk_snapshot",),
+    "RISK_LIMIT": ("risk_limit",),
+    "RISK_LIMIT_BREACH": ("risk_limit_breach",),
+    "BREACH_EVENT": ("risk_limit_breach",),
+    "OVERRIDE_EVENT": ("risk_override_event",),
+    "STRESS_TEST": ("stress_test",),
+    "POLICY_VERSION": ("policy_record",),
+    "APPROVAL_EVENT": ("approval_record",),
+    "BOARD_MINUTE": ("board_record",),
+    "EXCEPTION_EVENT": ("exception_record",),
+    "REMEDIATION_RECORD": ("remediation_record",),
+    "QUESTIONNAIRE_RESPONSE": ("questionnaire_response",),
+    "SUPPORTING_DOCUMENT": ("supporting_document",),
+    "DILIGENCE_OPEN_ITEM": ("diligence_open_item",),
+    "DISCLOSURE_DOCUMENT": ("disclosure_document",),
+    "PUBLICATION_EVENT": ("publication_event",),
+    "VERSION_RECORD": ("version_record",),
+    "CONTENT_HASH": ("content_hash",),
+    "DIGITAL_SIGNATURE": ("digital_signature",),
+    "CORRECTION_EVENT": ("correction_event",),
+    "RECONCILIATION_ITEM": ("reconciliation_item",),
+    "LICENSE_RECORD": ("license_record",),
+    "FILING_RECEIPT": ("filing_receipt",),
+    "REGULATORY_NOTICE": ("regulatory_notice",),
+    "CONTROL_TEST": ("control_test",),
+    "PUBLIC_CASE": ("public_case",),
+    "LITIGATION_DOCKET": ("litigation_docket",),
+    "REGULATORY_FINDING": ("regulatory_finding",),
+    "DISPUTE_RESOLUTION": ("dispute_resolution",),
+}
+
+
 def semantic_types_for_evidence_type(
     value: object,
     *,
     custom_surface: object | None = None,
+    institutional_source_record_type: object | None = None,
+    source_metric_key: object | None = None,
 ) -> tuple[str, ...]:
-    """Return the frozen provider-neutral semantic classes for one evidence object."""
+    """Return canonical semantic classes without trusting arbitrary source labels.
+
+    Native institutional record types are mapped through a reviewed allow-list.
+    All source-produced metrics share the semantic class ``source_metric``; the
+    matching UCS requirement additionally constrains its approved metric keys.
+    """
     token = _token(value)
     if token == "CUSTOM":
         surface = _surface_token(custom_surface)
@@ -223,6 +300,14 @@ def semantic_types_for_evidence_type(
             surface,
             CUSTOM_EVIDENCE_SURFACE_MAP["default"],
         )
+    if token == "INSTITUTIONAL_SOURCE_RECORD":
+        native_type = _token(institutional_source_record_type)
+        return INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP.get(
+            native_type,
+            ("institutional_source_record",),
+        )
+    if token == "SOURCE_METRIC":
+        return ("source_metric",) if _token(source_metric_key) else ("source_metric",)
 
     mapped = EVIDENCE_TYPE_SEMANTIC_MAP.get(token)
     if mapped:
@@ -239,6 +324,15 @@ def raw_evidence_types_for_semantic_type(
     semantic = _surface_token(value)
     if not semantic:
         return ()
+    institutional_record_semantics = {
+        semantic_name
+        for semantic_types in INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP.values()
+        for semantic_name in semantic_types
+    }
+    if semantic == "source_metric":
+        return ("SOURCE_METRIC",)
+    if semantic in institutional_record_semantics:
+        return ("INSTITUTIONAL_SOURCE_RECORD",)
     matches = tuple(
         raw_type
         for raw_type, semantic_types in EVIDENCE_TYPE_SEMANTIC_MAP.items()
@@ -286,6 +380,11 @@ def storage_collection_key(value: object) -> str:
         "BUYING_POWER": "buying_power",
         "COLLATERAL": "collateral",
         "ACCOUNT": "accounts",
+        "ACCOUNT_IDENTITY": "account_identities",
+        "LEGAL_ENTITY": "legal_entities",
+        "OWNERSHIP_RECORD": "ownership_records",
+        "SOURCE_METRIC": "source_metrics",
+        "INSTITUTIONAL_SOURCE_RECORD": "institutional_source_records",
         "BALANCE": "balances",
         "EQUITY": "equities",
         "MARGIN": "margins",

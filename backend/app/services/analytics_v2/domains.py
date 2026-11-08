@@ -5948,12 +5948,24 @@ def _identity_consistency_output(
                     }
                 )
 
+    # Chart-ready counts are projections of the explicit conflict records above.
+    # A zero is emitted only for an attribute that was actually checked across
+    # at least one canonical ACCOUNT row; no row means this function is not called.
+    conflict_observations = [
+        {
+            "label": field.replace("_", " ").title(),
+            "attribute": field,
+            "value": sum(1 for conflict in conflicts if conflict.get("attribute") == field),
+        }
+        for field, _values_key in fields
+    ]
     payload = {
         "consistent": not conflicts,
         "conflict_count": len(conflicts),
         "accounts_checked": len(account_rows),
         "attributes_checked": [field for field, _ in fields],
         "conflicts": conflicts,
+        "observations": conflict_observations,
     }
     return _computed(
         "identity_consistency",
@@ -5969,6 +5981,16 @@ def _identity_consistency_output(
             "label": "Identity Consistency",
             "unit": "STATUS",
             "display_unit": "status",
+            "visualization": {
+                "kind": "CATEGORY_VALUE",
+                "x_field": "label",
+                "label_field": "label",
+                "y_field": "value",
+                "value_field": "value",
+                "unit": "COUNT",
+                "display_unit": "conflicts",
+                "source_system": "DAS",
+            },
         },
     )
 
@@ -6101,12 +6123,17 @@ def _identity_auth_account_concordance(
         )
 
     counts = {state: sum(row.get("state") == state for row in rows) for state in ("CONCORDANT", "DISCORDANT", "UNRESOLVED")}
+    concordance_observations = [
+        {"label": state.title(), "state": state, "value": counts[state]}
+        for state in ("CONCORDANT", "DISCORDANT", "UNRESOLVED")
+    ]
     payload = {
         "relationship_count": len(rows),
         "concordant_count": counts["CONCORDANT"],
         "discordant_count": counts["DISCORDANT"],
         "unresolved_count": counts["UNRESOLVED"],
         "relationships": rows,
+        "observations": concordance_observations,
     }
     return _computed(
         "authentication_account_concordance",
@@ -6121,6 +6148,21 @@ def _identity_auth_account_concordance(
         limitations=(
             "An explicit authentication account reference with no corresponding eligible ACCOUNT record is reported as UNRESOLVED rather than as a contradiction."
         ),
+        metadata={
+            "label": "Authentication-to-Account Concordance",
+            "unit": "COUNT",
+            "display_unit": "relationships",
+            "visualization": {
+                "kind": "CATEGORY_VALUE",
+                "x_field": "label",
+                "label_field": "label",
+                "y_field": "value",
+                "value_field": "value",
+                "unit": "COUNT",
+                "display_unit": "relationships",
+                "source_system": "DAS",
+            },
+        },
     )
 
 

@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from app.services.trust_intelligence_v2.service import TrustIntelligenceService
+from .claim_intelligence_profiles import get_claim_intelligence_profile
+
 
 @dataclass(frozen=True, slots=True)
 class TrustIntelligenceClaimSynthesis:
@@ -56,6 +59,11 @@ class TrustIntelligenceClaimEngine:
     """
 
     NAME = "TrustIntelligenceClaimEngine"
+
+    # Keep aligned with ClaimMaterializationService.TPS_REQUIRED_CLAIM_TYPES.
+    # Trust Intelligence synthesizes lower-domain state; it is not itself a
+    # direct consumer of raw TPS trade/execution metrics.
+    TPS_APPLICABLE_CLAIM_TYPES = frozenset({"TRADING", "RISK", "FINANCIAL"})
 
     _SEVERITY = {
         "STRONG": 4,
@@ -143,6 +151,9 @@ class TrustIntelligenceClaimEngine:
         historical_states: Sequence[Mapping[str, Any]],
         events: Sequence[Mapping[str, Any] | str],
     ) -> TrustIntelligenceClaimSynthesis:
+        claim_type_key = cls._normalize(claim_type)
+        profile = get_claim_intelligence_profile(claim_type_key)
+        uses_tps = claim_type_key in cls.TPS_APPLICABLE_CLAIM_TYPES
         band = cls._normalize(
             current_state.get("verification_band")
         )
@@ -152,7 +163,7 @@ class TrustIntelligenceClaimEngine:
         evidence_count = cls._number(
             current_state.get("evidence_objects")
         )
-        has_performance = bool(
+        has_performance = uses_tps and bool(
             current_state.get("performance_available")
         )
         has_analytics = bool(
@@ -212,89 +223,182 @@ class TrustIntelligenceClaimEngine:
             historical_states=historical_states,
         )
 
-        trade_count = cls._number(current_state.get("trade_count"))
-        net_profit = cls._number(current_state.get("net_profit"))
-        profit_factor = cls._number(current_state.get("profit_factor"))
-        execution_count = cls._number(current_state.get("execution_count"))
-        order_count = cls._number(current_state.get("order_count"))
-        order_execution_conversion = cls._number(current_state.get("order_execution_conversion"))
-        execution_trade_conversion = cls._number(current_state.get("execution_trade_conversion"))
+        trade_count = cls._number(current_state.get("trade_count")) if has_performance else None
+        net_profit = cls._number(current_state.get("net_profit")) if has_performance else None
+        profit_factor = cls._number(current_state.get("profit_factor")) if has_performance else None
+        execution_count = cls._number(current_state.get("execution_count")) if has_performance else None
+        order_count = cls._number(current_state.get("order_count")) if has_performance else None
+        order_execution_conversion = cls._nullable_float(current_state.get("order_execution_conversion")) if has_performance else None
+        execution_trade_conversion = cls._nullable_float(current_state.get("execution_trade_conversion")) if has_performance else None
         conflicts = int(current_state.get("unresolved_conflicts") or 0)
-        class_coverage = cls._number(current_state.get("evidence_class_coverage_ratio"))
-        required_coverage = cls._number(current_state.get("required_evidence_coverage_ratio"))
+        class_coverage = cls._nullable_float(current_state.get("evidence_class_coverage_ratio"))
+        required_coverage = cls._nullable_float(current_state.get("required_evidence_coverage_ratio"))
+        source_count = cls._nullable_int(current_state.get("observed_source_count"))
+        observed_scope_counts = current_state.get("observed_scope_counts")
+        if not isinstance(observed_scope_counts, Mapping):
+            observed_scope_counts = {}
+        eligible_type_counts = current_state.get("eligible_evidence_type_counts")
+        if not isinstance(eligible_type_counts, Mapping):
+            eligible_type_counts = {}
+        metric_summary = current_state.get("source_metric_summary")
+        if not isinstance(metric_summary, Mapping):
+            metric_summary = {}
 
         drivers: list[str] = []
-        if has_performance and trade_count is not None:
+        drivers.append(
+            f"Claim-scoped evidence population: {evidence_count:,} eligible Registry object(s)"
+            + (f" across {source_count:,} identified source(s)." if source_count is not None else ".")
+        )
+        if class_coverage is not None:
+            drivers.append(
+                f"Evidence-class representation: {class_coverage:.0%} of required evidence classes are represented in the claim-mapped population."
+            )
+        if eligible_type_counts:
+            top_types = sorted(
+                ((str(key), cls._number(value)) for key, value in eligible_type_counts.items() if cls._number(value) > 0),
+                key=lambda pair: (-pair[1], pair[0]),
+            )[:6]
+            if top_types:
+                drivers.append(
+                    "Eligible evidence composition: " + "; ".join(
+                        f"{cls._humanize(key)} {count:,}" for key, count in top_types
+                    ) + "."
+                )
+        observed_dimensions = [
+            (key, cls._nullable_int(observed_scope_counts.get(key)))
+            for key in ("entities", "accounts", "members", "asset_classes", "symbols", "strategies", "currencies", "jurisdictions", "providers", "platforms", "servers")
+        ]
+        populated_dimensions = [(key, count) for key, count in observed_dimensions if count is not None and count > 0]
+        if populated_dimensions:
+            drivers.append(
+                "Observed scope dimensions: " + "; ".join(
+                    f"{cls._humanize(key)} {count:,}" for key, count in populated_dimensions
+                ) + "."
+            )
+        metric_total = cls._nullable_int(metric_summary.get("source_metric_records"))
+        eligible_metric_count = cls._nullable_int(metric_summary.get("eligible_supporting"))
+        unmapped_metric_count = cls._nullable_int(metric_summary.get("unmapped_candidates"))
+        excluded_metric_count = cls._nullable_int(metric_summary.get("mapped_but_excluded"))
+        if metric_total is not None:
+            metric_detail = f"{metric_total:,} source-reported metric record(s) inventoried"
+            if eligible_metric_count is not None:
+                metric_detail += f", {eligible_metric_count:,} currently eligible as supporting inputs"
+            if unmapped_metric_count is not None:
+                metric_detail += f", {unmapped_metric_count:,} unmapped or candidate record(s)"
+            if excluded_metric_count is not None:
+                metric_detail += f", {excluded_metric_count:,} mapped-but-excluded record(s)"
+            drivers.append(
+                "Source-metric readiness: " + metric_detail + ". Only exact, approved, claim-applicable and dimension-compatible metrics may support downstream calculations; source reports are not independent proof of truth."
+            )
+        if uses_tps and has_performance and trade_count is not None:
             perf_detail = f"TPS trade population = {int(trade_count):,}"
             if net_profit is not None:
                 perf_detail += f"; net profit = {net_profit:,.2f}"
             if profit_factor is not None:
                 perf_detail += f"; profit factor = {profit_factor:.2f}"
             drivers.append(f"Performance reproducibility: {perf_detail}.")
-        if order_count is not None or execution_count is not None:
-            execution_detail = []
-            if order_count is not None:
-                execution_detail.append(f"orders = {int(order_count):,}")
-            if execution_count is not None:
-                execution_detail.append(f"executions = {int(execution_count):,}")
-            if order_execution_conversion is not None:
-                execution_detail.append(f"order-to-execution = {order_execution_conversion:.2%}")
-            if execution_trade_conversion is not None:
-                execution_detail.append(f"execution-to-trade = {execution_trade_conversion:.2%}")
-            drivers.append("Execution integrity: " + "; ".join(execution_detail) + ".")
-        if class_coverage is not None:
-            drivers.append(f"Evidence-class representation: {class_coverage:.0%} of required evidence classes observed in the claim-mapped population.")
+            if order_count is not None or execution_count is not None:
+                execution_detail = []
+                if order_count is not None:
+                    execution_detail.append(f"orders = {int(order_count):,}")
+                if execution_count is not None:
+                    execution_detail.append(f"executions = {int(execution_count):,}")
+                if order_execution_conversion is not None:
+                    execution_detail.append(f"order-to-execution = {order_execution_conversion:.2%}")
+                if execution_trade_conversion is not None:
+                    execution_detail.append(f"execution-to-trade = {execution_trade_conversion:.2%}")
+                drivers.append("Execution representation: " + "; ".join(execution_detail) + ".")
         if conflicts:
-            drivers.append(f"Reconciliation state: {conflicts:,} unresolved claim-scoped conflicts remain.")
+            drivers.append(f"Reconciliation state: {conflicts:,} unresolved claim-scoped conflict(s) remain.")
+        component_scores = current_state.get("verification_components")
+        if isinstance(component_scores, Mapping):
+            component_labels = (
+                ("evidence", "Evidence"),
+                ("integrity", "Integrity"),
+                ("governance", "Governance"),
+                ("transparency", "Transparency"),
+                ("stability", "Stability"),
+                ("network", "Network"),
+                ("reviews", "Reviews"),
+                ("disputes", "Disputes"),
+            )
+            assessed_parts = []
+            for key, label in component_labels:
+                value = component_scores.get(key)
+                if not isinstance(value, Mapping):
+                    continue
+                score = cls._nullable_float(value.get("score"))
+                maximum = cls._nullable_float(value.get("maximum"))
+                if score is not None and maximum is not None:
+                    assessed_parts.append(f"{label} {score:g}/{maximum:g}")
+            if assessed_parts:
+                drivers.append("TVS component scorecard (read from TVS; not recalculated by UCS): " + "; ".join(assessed_parts) + ".")
         if band:
-            drivers.append(f"Verification boundary: TVS band = {band}; state = {verification_state or 'not established'}.")
+            drivers.append(f"Verification boundary: TVS band = {cls._humanize(band)}; state = {cls._humanize(verification_state) if verification_state else 'Not established'}.")
         if not drivers:
-            drivers.append("The claim-facing synthesis has no additional material driver beyond the canonical state exposed by the snapshot.")
+            drivers.extend(cls._humanize(item) for item in profile.trust_drivers)
 
         trigger_details = [
             str(item) for item in current_state.get("revalidation_triggers", ()) or ()
             if str(item).strip()
         ]
         if conflicts:
-            trigger_details.append("Reconciliation break")
+            trigger_details.append("Reconcile changes to claim-scoped evidence or conflicting source representations")
         if band in {"LIMITED", "DEVELOPING", "INSUFFICIENT", "INCONCLUSIVE", "BLOCKED"}:
-            trigger_details.append("Verification posture change")
+            trigger_details.append("Reassess if the TVS verification posture changes")
         if required_coverage is not None and required_coverage < 1:
-            trigger_details.append("Required evidence coverage change")
+            trigger_details.append("Reassess when required evidence coverage changes")
+        # Profile triggers describe monitored change classes, not events already
+        # observed. Prefix them so they cannot be mistaken for detected changes.
+        trigger_details.extend(
+            f"Revalidate after material {cls._humanize(trigger).lower()} change"
+            for trigger in profile.revalidation_triggers
+        )
         if not trigger_details:
-            trigger_details.append("Material evidence or analytical state change")
+            trigger_details.append("Reassess after a material claim-scoped evidence or analytical state change")
 
-        relationships = [
-            "Claim → TPS performance",
-            "Claim → execution evidence",
-            "Claim → evidence reasoning",
-            "Claim → TVS verification",
-        ]
+        relationships = list(profile.elite_relationships)
 
+        evidence_count_text = f"{evidence_count:,} eligible Registry object(s)"
+        source_count_text = f" from {source_count:,} identified source(s)" if source_count is not None else ""
+        metric_text = ""
+        if metric_total is not None:
+            eligible_metric_text = "not reported" if eligible_metric_count is None else f"{eligible_metric_count:,}"
+            metric_text = f" The source-metric inventory contains {metric_total:,} record(s), of which {eligible_metric_text} currently meet the claim's supporting-input eligibility contract."
+        performance_text = (
+            f" TPS reports {int(trade_count):,} claim-scoped trades."
+            if uses_tps and has_performance and trade_count is not None else ""
+        )
+        conflict_text = f" {conflicts:,} unresolved reconciliation conflict(s) constrain reliance." if conflicts else ""
         explanation = (
-            f"{claim_type.title()} claim #{claim_id if claim_id is not None else 'unidentified'} "
-            f"version {version_number if version_number is not None else 'unidentified'} contributes a {current_trust_state.lower().replace('_', ' ')} trust state from materialized claim facts. "
-            + (f"The current evidence/analytics state includes {int(trade_count):,} TPS trades. " if trade_count is not None else "")
-            + (f"{conflicts:,} unresolved reconciliation conflicts constrain reliance. " if conflicts else "")
-            + f"TVS currently reports {band or verification_state or 'an unestablished verification posture'}. "
-            "This is a claim-level contribution, not an institutional Trust Intelligence verdict."
+            f"{profile.claim_type.title()} claim #{claim_id if claim_id is not None else 'unidentified'} "
+            f"version {version_number if version_number is not None else 'unidentified'} synthesizes {evidence_count_text}{source_count_text}."
+            + performance_text + metric_text + conflict_text
+            + f" TVS currently reports {cls._humanize(band) if band else cls._humanize(verification_state) if verification_state else 'an unestablished verification posture'}. "
+            "This is a claim-level synthesis of materialized state, not an independent institutional Trust Intelligence verdict."
         )
 
         improvement_priorities = list(improvement_priorities)
         if class_coverage is not None and class_coverage < 1:
-            improvement_priorities.insert(0, "Increase observed coverage of the claim-required evidence classes represented in the canonical evidence population.")
-        if order_execution_conversion is not None and order_execution_conversion < 1:
-            improvement_priorities.insert(0, "Resolve order-to-execution representation gaps before treating execution evidence as complete.")
+            improvement_priorities.insert(0, "Improve coverage of evidence classes required by this claim's canonical contract.")
+        if uses_tps and order_execution_conversion is not None and order_execution_conversion < 1:
+            improvement_priorities.insert(0, "Reconcile order and execution representation before treating trading execution evidence as complete.")
+        if metric_total is not None and eligible_metric_count == 0:
+            improvement_priorities.insert(0, "Resolve missing native keys, source schema/method metadata, approved mappings, claim applicability, measurement periods and quantity dimensions before source metrics can support this claim.")
         if conflicts:
-            improvement_priorities.insert(0, "Resolve the claim-scoped reconciliation conflicts that currently constrain representation and reliance.")
-        improvement_priorities = list(dict.fromkeys(improvement_priorities))[:4]
+            improvement_priorities.insert(0, "Resolve claim-scoped reconciliation conflicts before increasing reliance.")
+        improvement_priorities = list(dict.fromkeys(improvement_priorities))[:5]
 
-        dependencies = (
+        dependencies_list = [
             "Claim-scoped evidence population",
-            "TPS claim-specific performance state",
+            "Claim-type analytical families",
             "Evidence Reasoning reconciliation state",
             "TVS claim-specific verification state",
-        )
+            "Temporal Trust dependency and revalidation state",
+        ]
+        if uses_tps:
+            dependencies_list.insert(1, "TPS claim-specific performance state")
+        dependencies = tuple(dependencies_list)
 
         return TrustIntelligenceClaimSynthesis(
             materialization_status="CLAIM_CONTRIBUTION_SYNTHESIZED",
@@ -341,11 +445,13 @@ class TrustIntelligenceClaimEngine:
         events: Sequence[Mapping[str, Any] | str],
         pillar_states: Mapping[str, Mapping[str, Any]] | None,
     ) -> TrustIntelligenceClaimSynthesis:
-        pillars = (
-            pillar_states
-            if isinstance(pillar_states, Mapping)
-            else {}
-        )
+        """Adapt the canonical Elite TI domain result to the UCS claim contract.
+
+        Claim Operations remains the orchestration/read-model boundary. The
+        state synthesis itself is delegated to the Trust Intelligence domain
+        service so TI does not retain a second competing methodology here.
+        """
+        pillars = pillar_states if isinstance(pillar_states, Mapping) else {}
 
         if not pillars:
             return TrustIntelligenceClaimSynthesis(
@@ -358,164 +464,138 @@ class TrustIntelligenceClaimEngine:
                     current_state="NOT_ESTABLISHED",
                 ),
                 revalidation_trigger_state=(
-                    "NOT_ESTABLISHED"
-                    if not events
-                    else "REVIEW_RECOMMENDED"
+                    "NOT_ESTABLISHED" if not events else "REVIEW_RECOMMENDED"
                 ),
                 confidence="LIMITED",
                 synthesis_status="NOT_PERFORMED",
                 explanation=(
-                    "Trust Intelligence claim synthesis requires explicit "
-                    "cross-pillar claim states. No lower-pillar state set was supplied."
+                    "Trust Intelligence requires the canonical lower-pillar state projection before synthesis can be established."
                 ),
                 improvement_priorities=(
                     "Supply the canonical lower-pillar claim states required for synthesis.",
                 ),
                 revalidation_reasons=tuple(cls._event_reasons(events)),
-                dependencies=(
-                    "Identity claim state",
-                    "Infrastructure claim state",
-                    "Financial claim state",
-                    "Trading claim state",
-                    "Risk claim state",
-                    "Governance claim state",
-                    "Due Diligence claim state",
-                    "Transparency claim state",
-                    "Integrity claim state",
-                    "Compliance claim state",
-                    "Reputation claim state",
-                ),
+                dependencies=tuple(sorted(
+                    dict.fromkeys(
+                        (
+                            "IDENTITY", "INFRASTRUCTURE", "FINANCIAL", "TRADING",
+                            "RISK", "GOVERNANCE", "DUE_DILIGENCE", "TRANSPARENCY",
+                            "INTEGRITY", "COMPLIANCE", "REPUTATION",
+                        )
+                    )
+                )),
                 metadata={
                     "engine": cls.NAME,
                     "claim_id": claim_id,
                     "version_number": version_number,
+                    "methodology_version": TrustIntelligenceService.METHODOLOGY_VERSION,
                 },
             )
 
-        scores: list[int] = []
-        established = 0
-        limited = 0
-        unavailable = 0
-        dependencies: list[str] = []
-
-        for pillar_name, pillar in pillars.items():
-            state = cls._normalize(
-                pillar.get("verification_band")
-                or pillar.get("state")
-                or pillar.get("trust_state")
-            )
-            score = cls._SEVERITY.get(state, 0)
-            scores.append(score)
-            if score >= 3:
-                established += 1
-            elif score in (1, 2):
-                limited += 1
-            else:
-                unavailable += 1
-            dependencies.append(str(pillar_name))
-
-        average = (
-            sum(scores) / len(scores)
-            if scores
-            else 0.0
-        )
-
-        current = (
-            "STRONG"
-            if average >= 3.5 and unavailable == 0
-            else "SUPPORTED"
-            if average >= 2.75 and unavailable <= max(1, len(scores) // 5)
-            else "LIMITED"
-            if average >= 1.75
-            else "INSUFFICIENT"
-        )
-
-        historical_label = cls._historical_label(
-            historical_states
-        )
-        trend = cls._trend(
+        result = TrustIntelligenceService.synthesize(
+            pillar_states=pillars,
             historical_states=historical_states,
-            current_state=current,
+            events=events,
+            workspace_id=current_state.get("workspace_id"),
+            claim_id=claim_id,
+            version_number=version_number,
         )
+        canonical = result.state
 
-        reasons = list(
-            cls._event_reasons(events)
+        established = sum(
+            1 for pillar in canonical.pillar_states if pillar.pillar_posture == "ESTABLISHED"
         )
-        if limited or unavailable:
-            reasons.append(
-                f"{limited} lower-pillar state(s) are limited and "
-                f"{unavailable} are unavailable."
-            )
-
-        revalidation_state = (
-            "REVIEW_RECOMMENDED"
-            if reasons
-            else "NO_MATERIAL_TRIGGER_OBSERVED"
+        limited = sum(
+            1 for pillar in canonical.pillar_states if pillar.pillar_posture == "LIMITED"
         )
-
-        improvement = []
-        if unavailable:
-            improvement.append(
-                "Establish the unavailable lower-pillar claim states before treating "
-                "the synthesis as a complete institutional trust posture."
-            )
-        if limited:
-            improvement.append(
-                "Strengthen limited lower-pillar verification states and resolve their "
-                "stated evidence or verification constraints."
-            )
-        if not improvement:
-            improvement.append(
-                "Maintain the established lower-pillar evidence and verification states "
-                "and reassess when material conditions change."
-            )
-
-        confidence = (
-            "HIGH"
-            if established == len(scores) and scores
-            else "MODERATE"
-            if established + limited == len(scores) and established >= max(1, len(scores) // 2)
-            else "LIMITED"
+        unavailable = sum(
+            1 for pillar in canonical.pillar_states
+            if pillar.pillar_posture == "INSUFFICIENT"
         )
 
         return TrustIntelligenceClaimSynthesis(
             materialization_status="CROSS_PILLAR_SYNTHESIZED",
             state="AVAILABLE",
-            current_trust_state=current,
-            historical_trust_state=historical_label,
-            trust_trend=trend,
-            revalidation_trigger_state=revalidation_state,
-            confidence=confidence,
-            synthesis_status="CROSS_PILLAR_SYNTHESIS",
-            pillar_count=len(scores),
+            current_trust_state=canonical.current_state,
+            historical_trust_state=canonical.historical_state,
+            trust_trend=canonical.trend,
+            revalidation_trigger_state=canonical.revalidation_trigger_state,
+            confidence=canonical.confidence,
+            synthesis_status="ELITE_CROSS_PILLAR_SYNTHESIS",
+            pillar_count=len(canonical.pillar_states),
             established_pillar_count=established,
             limited_pillar_count=limited,
             unavailable_pillar_count=unavailable,
             explanation=(
-                "Trust Intelligence synthesis is based on explicit lower-pillar "
-                "claim states supplied to this claim-facing engine. The engine does "
-                "not independently verify those states."
+                "Trust Intelligence state is synthesized from the canonical current state of the eleven lower pillars. TVS remains verification authority; no lower-pillar analytics or verification is recalculated by TI."
             ),
-            improvement_priorities=tuple(improvement),
-            revalidation_reasons=tuple(dict.fromkeys(reasons)),
-            dependencies=tuple(
-                sorted(
-                    dict.fromkeys(dependencies)
-                )
+            improvement_priorities=canonical.readiness.limitations
+            or (
+                "Maintain current lower-pillar canonical state and revalidate on material change.",
+            ),
+            revalidation_reasons=canonical.decision_context.revalidation_reasons,
+            dependencies=tuple(p.pillar for p in canonical.pillar_states),
+            trust_drivers=canonical.drivers,
+            revalidation_triggers=canonical.revalidation_triggers,
+            elite_relationships=(
+                "TI_DEPENDS_ON_CANONICAL_LOWER_PILLAR_STATE",
+                "TI_STATE_GOVERNED_BY_TVS_VERIFICATION_CONTEXT",
+                "TI_TEMPORAL_STATE_GOVERNED_BY_TEMPORAL_TRUST",
             ),
             metadata={
                 "engine": cls.NAME,
+                "domain_engine": TrustIntelligenceService.NAME,
                 "claim_id": claim_id,
                 "version_number": version_number,
-                "pillar_count": len(scores),
-                # Historical state is already supplied as canonical claim context.
-                # Preserve it for downstream read-only visualization without
-                # inventing timeline observations.
-                "historical_states": tuple(
-                    dict(item)
-                    for item in historical_states
-                    if isinstance(item, Mapping)
+                "methodology_version": canonical.methodology_version,
+                "canonical_state": {
+                    "current_state": canonical.current_state,
+                    "historical_state": canonical.historical_state,
+                    "trend": canonical.trend,
+                    "stability": canonical.stability,
+                    "confidence": canonical.confidence,
+                    "coverage": dict(canonical.coverage),
+                    "dependency_health": dict(canonical.dependency_health),
+                    "confidence_dimensions": dict(canonical.confidence_dimensions),
+                    "readiness": {
+                        "state": canonical.readiness.state,
+                        "basis": canonical.readiness.basis,
+                        "blockers": canonical.readiness.blockers,
+                        "limitations": canonical.readiness.limitations,
+                    },
+                    "decision_context": {
+                        "state_basis": canonical.decision_context.state_basis,
+                        "primary_drivers": canonical.decision_context.primary_drivers,
+                        "material_limitations": canonical.decision_context.material_limitations,
+                        "affected_pillars": canonical.decision_context.affected_pillars,
+                        "revalidation_reasons": canonical.decision_context.revalidation_reasons,
+                    },
+                },
+                "pillar_states": tuple(
+                    {
+                        "pillar": p.pillar,
+                        "claim_id": p.claim_id,
+                        "version_number": p.version_number,
+                        "lifecycle": p.lifecycle,
+                        "snapshot_id": p.snapshot_id,
+                        "snapshot_generated_at": p.snapshot_generated_at,
+                        "snapshot_state": p.snapshot_state,
+                        "verification_state": p.verification_state,
+                        "verification_band": p.verification_band,
+                        "certificate_id": p.certificate_id,
+                        "verified_at": p.verified_at,
+                        "analytics_materialized": p.analytics_materialized,
+                        "dependency_health": p.dependency_health,
+                        "pillar_posture": p.pillar_posture,
+                        "limitations": p.limitations,
+                    }
+                    for p in canonical.pillar_states
                 ),
+                "historical_states": tuple(
+                    dict(item) for item in historical_states if isinstance(item, Mapping)
+                ),
+                "observations": tuple(canonical.observations),
+                "formula_discipline": dict(result.metadata.get("formula_discipline") or {}),
             },
         )
 
@@ -677,3 +757,26 @@ class TrustIntelligenceClaimEngine:
             return int(value or 0)
         except (TypeError, ValueError):
             return 0
+
+    @staticmethod
+    def _nullable_int(value: Any) -> int | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _nullable_float(value: Any) -> float | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number == number and number not in (float("inf"), float("-inf")) else None
+
+    @staticmethod
+    def _humanize(value: Any) -> str:
+        return str(value or "").strip().replace("_", " ").replace("-", " ").title() or "Not available"

@@ -137,7 +137,10 @@ class EvidenceRegistry:
 
         self._records: dict[str, EvidenceRegistryRecord] = {}
 
-        self._provider_hash_index: dict[str, str] = {}
+        # Content hashes are integrity fingerprints, not tenant-global record
+        # identities. Scope the runtime index by workspace so identical source
+        # payloads can be independently represented in separate workspaces.
+        self._provider_hash_index: dict[tuple[int | None, str], str] = {}
 
         self._metrics = RegistryMetrics()
 
@@ -181,7 +184,7 @@ class EvidenceRegistry:
 
         self._records[canonical_id] = record
 
-        self._provider_hash_index[evidence_hash] = canonical_id
+        self._provider_hash_index[(workspace_id, evidence_hash)] = canonical_id
 
         self._metrics.total_registered += 1
         self._metrics.active_records += 1
@@ -202,9 +205,24 @@ class EvidenceRegistry:
     def get_by_hash(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> EvidenceRegistryRecord | None:
 
-        canonical_id = self._provider_hash_index.get(evidence_hash)
+        if workspace_id is not None:
+            canonical_id = self._provider_hash_index.get((workspace_id, evidence_hash))
+            return self.get(canonical_id) if canonical_id is not None else None
+
+        # Compatibility lookup is intentionally ambiguous-safe. If the same
+        # content exists in multiple workspaces, there is no safe global answer.
+        matching_ids = [
+            canonical_id
+            for (record_workspace, record_hash), canonical_id in self._provider_hash_index.items()
+            if record_hash == evidence_hash
+        ]
+        if len(matching_ids) != 1:
+            return None
+        canonical_id = matching_ids[0]
 
         if canonical_id is None:
             return None
@@ -216,9 +234,13 @@ class EvidenceRegistry:
     def exists(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> bool:
 
-        return evidence_hash in self._provider_hash_index
+        if workspace_id is not None:
+            return (workspace_id, evidence_hash) in self._provider_hash_index
+        return sum(1 for (_workspace_id, record_hash) in self._provider_hash_index if record_hash == evidence_hash) == 1
 
     # ----------------------------------------------------------------------
 
@@ -617,6 +639,41 @@ class EvidenceRegistry:
             "iean_submitted_at",
         )
         for key in iean_keys:
+            value = additional_metadata.get(key)
+            if value is None:
+                value = custom_fields.get(key)
+            if value is not None:
+                metadata[key] = value
+
+        # Institutional source identity and typed object semantics are projected
+        # into the existing Registry index metadata. This is not a second store,
+        # and the adapter family is deliberately not written as source_engine.
+        institutional_keys = (
+            "acquisition_type", "evidence_kind", "dispatch_family",
+            "source_adapter_family", "institutional_profile_id", "source_node_id",
+            "acquisition_request_id", "acquisition_correlation_id", "acquisition_purpose",
+            "psc_id", "provider_source_context_id",
+            "institutional_source_connection_id", "institutional_source_system_id",
+            "institutional_source_system_name", "institutional_source_record_id",
+            "institutional_source_record_type", "institutional_source_schema_version",
+            # These bounded metadata surfaces let UCS evaluate native scope and
+            # record fields without having to flatten arbitrary source payload keys.
+            # The full original payload remains preserved in canonical_payload.
+            "institutional_source_scope", "institutional_source_fields",
+            "source_system_label", "source_native_observed_at", "source_native_effective_at",
+            "source_metric_key", "source_metric_id", "source_metric_producer",
+            "source_metric_producer_version", "source_metric_value", "source_metric_unit", "source_metric_currency",
+            "source_metric_granularity", "source_metric_precision", "source_metric_provenance_ref",
+            "source_metric_period_start", "source_metric_period_end",
+            "source_metric_reported_at", "source_metric_methodology_name",
+            "source_metric_methodology_version", "source_metric_input_basis",
+            "source_metric_input_evidence_refs", "source_metric_source_input_refs",
+            "source_metric_limitations", "claim_ref", "claim_version",
+            "requirement_profile_ref", "requirement_profile_version",
+            "requirement_id", "evidence_role", "mapping_contract_version",
+            "mapping_state", "source_schema_version", "source_native_payload_hash",
+        )
+        for key in institutional_keys:
             value = additional_metadata.get(key)
             if value is None:
                 value = custom_fields.get(key)

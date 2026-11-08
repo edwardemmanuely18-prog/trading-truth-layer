@@ -1495,7 +1495,7 @@ export type ClaimTemplateCreatePayload = {
   /**
    * Complete UCS V2 builder state to persist with the template.
    */
-  blueprint: ClaimTemplateBlueprint;
+  blueprint?: ClaimTemplateBlueprint | null;
 };
 
 export type ClaimTemplateUpdatePayload = {
@@ -1540,6 +1540,318 @@ export type UCSClaimType =
   // but they are not part of the canonical 12-pillar UCS V2 taxonomy.
   | "OPERATIONAL"
   | "NETWORK";
+
+/* ===========================================================
+   TRUST INTELLIGENCE DOMAIN
+   Canonical institutional domain read models.
+   =========================================================== */
+
+export type TrustIntelligenceSubdomainSlug =
+  | "cross-pillar-state"
+  | "institutional-state"
+  | "composition-drivers"
+  | "coverage-confidence-readiness"
+  | "stability-trend"
+  | "material-change"
+  | "revalidation"
+  | "decision-context";
+
+  export type TrustIntelligenceSubdomainDefinition = {
+  slug: TrustIntelligenceSubdomainSlug;
+  label: string;
+  shortLabel: string;
+  description: string;
+};
+
+export const TRUST_INTELLIGENCE_SUBDOMAINS: readonly TrustIntelligenceSubdomainDefinition[] = [
+  {
+    slug: "cross-pillar-state",
+    label: "Cross-Pillar State",
+    shortLabel: "Cross-Pillar",
+    description:
+      "Reconstruct the governed state of the eleven lower pillars from canonical dependencies.",
+  },
+  {
+    slug: "institutional-state",
+    label: "Institutional Trust State",
+    shortLabel: "Institutional State",
+    description:
+      "Define the current institutional trust posture, canonical basis and limitations.",
+  },
+  {
+    slug: "composition-drivers",
+    label: "Composition & Drivers",
+    shortLabel: "Composition",
+    description:
+      "Explain established, developing, limiting and insufficient institutional drivers.",
+  },
+  {
+    slug: "coverage-confidence-readiness",
+    label: "Coverage, Confidence & Readiness",
+    shortLabel: "Coverage & Readiness",
+    description:
+      "Separate information coverage, confidence and institutional readiness.",
+  },
+  {
+    slug: "stability-trend",
+    label: "Stability & Trend",
+    shortLabel: "Stability & Trend",
+    description:
+      "Present current versus historical state, supported transitions and trend context.",
+  },
+  {
+    slug: "material-change",
+    label: "Material Change & Trust Events",
+    shortLabel: "Material Change",
+    description:
+      "Present governed observations of material change and institutional impact.",
+  },
+  {
+    slug: "revalidation",
+    label: "Revalidation",
+    shortLabel: "Revalidation",
+    description:
+      "Present Temporal Trust revalidation requirements, triggers and affected scope.",
+  },
+  {
+    slug: "decision-context",
+    label: "Decision Context",
+    shortLabel: "Decision Context",
+    description:
+      "Present state changes, limitations and institutional reliance context.",
+  },
+];
+
+export function isTrustIntelligenceSubdomainSlug(
+  value: string,
+): value is TrustIntelligenceSubdomainSlug {
+  return TRUST_INTELLIGENCE_SUBDOMAINS.some(
+    (item) => item.slug === value,
+  );
+}
+
+export type TrustIntelligenceDomainMetadata = {
+  source?: string | null;
+  owner?: string | null;
+  verification_owner?: string | null;
+  analytics_owner?: string | null;
+  performance_owner?: string | null;
+  temporal_owner?: string | null;
+  methodology_version?: string | null;
+  generated_at?: string | null;
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceState = {
+  current?: string | null;
+  historical?: string | null;
+  confidence?: string | null;
+  readiness?: string | null;
+  stability?: string | null;
+  trend?: string | null;
+  state_id?: string | null;
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceVerificationContext = {
+  available?: boolean;
+  state?: string | null;
+  band?: string | null;
+  score?: number | null;
+  maximum?: number | null;
+  assessed_score?: number | null;
+  assessed_maximum?: number | null;
+  score_basis?: string | null;
+  certificate_id?: string | null;
+  verified_at?: string | null;
+  component_states?: Record<string, unknown>;
+  component_details?: Record<string, unknown>;
+  notes?: string[];
+  limitations?: string[];
+  owner?: string | null;
+  basis?: string | null;
+};
+
+export type TrustIntelligenceAnalyticalSignal = {
+  key?: string;
+  label?: string;
+  owner?: string | null;
+  state?: string | null;
+  value?: unknown;
+  unit?: string | null;
+  display_unit?: string | null;
+  interpretation?: string | null;
+  methodology?: string | null;
+  timeframe?: Record<string, unknown> | null;
+  evidence_refs?: string[];
+  reasoning_refs?: string[];
+  verification_refs?: string[];
+  limitations?: string[];
+  source_system?: string | null;
+};
+
+export type TrustIntelligencePillarProfile = {
+  pillar?: string;
+  state?: Record<string, unknown>;
+  verification?: TrustIntelligenceVerificationContext;
+  analytics?: {
+    available?: boolean;
+    signal_count?: number;
+    owners?: string[];
+    signals?: TrustIntelligenceAnalyticalSignal[];
+    interpretations?: Record<string, unknown>[];
+    summary?: string | null;
+    families?: string[];
+    limitations?: string[];
+  };
+  evidence?: Record<string, unknown>;
+  timeframe?: Record<string, unknown>;
+  temporal?: Record<string, unknown>;
+  relationships?: Record<string, unknown>[];
+  intelligence_summary?: string | null;
+  claim_confidence?: string | number | null;
+  claim_verdict?: string | null;
+  limitations?: string[];
+  source?: string | null;
+  owners?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type TrustIntelligencePillarRelationship = {
+  source?: string;
+  relationship?: string;
+  relation?: string;
+  target?: string;
+  direction?: string;
+  state?: string | null;
+  basis?: string | null;
+  interpretation?: string | null;
+  timeframe?: Record<string, unknown> | null;
+  score?: number | null;
+  maximum?: number | null;
+  analytics_basis?: string[];
+  verification_basis?: string[];
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceDomainResponse = {
+  workspace_id: number;
+
+  domain?: "TRUST_INTELLIGENCE" | string | null;
+  contract_version?: string | null;
+
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  state?: TrustIntelligenceState | null;
+  canonical_state?: Record<string, unknown> | null;
+
+  pillar_intelligence?: Record<string, TrustIntelligencePillarProfile> | null;
+  pillar_relationships?: TrustIntelligencePillarRelationship[] | null;
+
+  institutional_state?: Record<string, unknown> | null;
+  cross_pillar_state?: Record<string, unknown> | null;
+  composition_drivers?: Record<string, unknown> | null;
+  coverage_confidence_readiness?: Record<string, unknown> | null;
+  stability_trend?: Record<string, unknown> | null;
+  material_change?: Record<string, unknown> | null;
+  revalidation?: Record<string, unknown> | null;
+  decision_context?: Record<string, unknown> | null;
+
+  subdomains?: Record<string, Record<string, unknown>> | null;
+
+  graphs?: Record<string, unknown> | null;
+  temporal_context?: Record<string, unknown> | null;
+
+  limitations?: unknown[] | null;
+
+  metadata?: TrustIntelligenceDomainMetadata | null;
+
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceSubdomainResponse = {
+  workspace_id: number;
+
+  domain?: "TRUST_INTELLIGENCE" | string | null;
+  contract_version?: string | null;
+
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  subdomain?: Record<string, unknown> | null;
+  data?: Record<string, unknown> | null;
+
+  metadata?: TrustIntelligenceDomainMetadata | null;
+
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceAnalyticalHistoryResponse = {
+  workspace_id: number;
+  pillar: string;
+  metric?: string | null;
+  owner?: string | null;
+
+  rows_considered?: number;
+  current_rows?: number;
+
+  monitoring?: Record<string, unknown> | null;
+
+  metric_catalog?: Array<Record<string, unknown>> | null;
+
+  history?: Record<string, unknown> | null;
+
+  source?: string | null;
+
+  owners?: Record<string, string> | null;
+
+  limitations?: unknown[] | null;
+
+  [key: string]: unknown;
+};
+
+
+export type TrustIntelligenceTemporalEventsResponse = {
+  workspace_id: number;
+  claim_id?: number | null;
+  version_number?: number | null;
+  count?: number;
+  events?: Array<Record<string, unknown>> | null;
+  source?: string | null;
+  owner?: string | null;
+  read_mode?: string | null;
+  materiality_owner?: string | null;
+  limitations?: unknown[] | null;
+  [key: string]: unknown;
+};
+
+
+
+
+export type TrustIntelligenceAnalyticalReconciliationResponse = {
+  workspace_id: number;
+  snapshots_scanned: number;
+  candidate_observations: number;
+  recorded_or_already_present: number;
+  event_mode: string;
+  materiality_assessment: string;
+  revalidation_triggered: boolean;
+  source: string;
+
+  has_more?: boolean;
+  reconciliation_complete?: boolean;
+  next_cursor?: {
+    claim_id: number;
+    version_number: number;
+  } | null;
+
+  limitations?: unknown[];
+  [key: string]: unknown;
+};
+
+
+
 
 export type UCSClaimDefinition = {
   identity: {
@@ -1638,7 +1950,7 @@ export type UCSClaimDefinition = {
     effective_period_end?: string | null;
     jurisdiction?: string | null;
     contract_id?: string | null;
-    scope?: string | null;
+    scope?: string | Record<string, unknown> | null;
     status: string;
     limitations: string[];
     authority_notes?: string | null;
@@ -1828,6 +2140,8 @@ export type UCSObservedScopeState = {
   currencies: string[];
   jurisdictions: string[];
   source_ids: string[];
+  registry_evidence_ids?: string[];
+  generated_at?: string | null;
   provider_names: string[];
   provider_platforms: string[];
   broker_servers: string[];
@@ -1917,6 +2231,7 @@ export type UCSAnalyticsState = {
   domain_outputs?: Record<string, unknown>;
   domain_output_metadata?: DASDerivedOutputMetadata;
   domain_output_states?: Record<string, string>;
+  source_metric_inventory?: Record<string, unknown>;
   domain_output_count?: number;
   domain_unavailable_count?: number;
   domain_insufficient_count?: number;
@@ -2183,6 +2498,11 @@ export type UCSPlaneBState = {
     evidence_count?: number;
     evidence_type_count?: number;
     evidence_type_counts?: Record<string, number>;
+    eligible_evidence_type_counts?: Record<string, number>;
+    /** Timestamp when UCS built the canonical evidence projection. */
+    generated_at?: string | null;
+    /** Source Registry timestamp; absent when the Registry supplies none. */
+    registry_generated_at?: string | null;
 
     /*
      * Legacy compatibility field.
@@ -2207,6 +2527,7 @@ export type UCSPlaneBState = {
     eligible_object_coverage_ratio?: number | null;
 
     evidence_class_coverage_ratio?: number | null;
+    eligible_evidence_class_coverage_ratio?: number | null;
     coverage_basis?: string | null;
     source_count_state?: string | null;
 
@@ -2236,7 +2557,6 @@ export type UCSPlaneBState = {
     conflicts?: string[];
 
     registry_snapshot_id?: string | null;
-    generated_at?: string | null;
 
     capabilities?: UCSEvidenceCapability[];
   };
@@ -2952,6 +3272,15 @@ export type UCSUpdateDraftClaimPayload = {
   temporal_scope: UCSCreateDraftTemporalScope;
 
   evidence_scope?: string | null;
+  account_ids?: string[];
+  boundaries?: Array<{
+    boundary_type: string;
+    values: string[];
+    mode?: string;
+    source?: string | null;
+    required?: boolean;
+    notes?: string | null;
+  }>;
 };
 
 export type UCSCreateDraftClaimResponse = {
@@ -4778,6 +5107,671 @@ export interface ProviderConnectionActivity {
 
 }
 
+
+/* ===========================================================
+   INSTITUTIONAL EVIDENCE CONNECTIVITY — API CONTRACTS
+   =========================================================== */
+
+export interface InstitutionalProfile {
+    institutional_profile_id: string;
+    workspace_id: number;
+    legal_name: string;
+    institution_type: string;
+    jurisdiction?: string | null;
+    operating_model?: string | null;
+    metadata?: Record<string, unknown>;
+    created_at?: string;
+    updated_at?: string;
+}
+
+export interface IECSourceNode {
+    source_node_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    psc_id: string;
+    source_label: string;
+    source_category: string;
+    connection_id?: string | null;
+    parent_source_node_id?: string | null;
+    state: string;
+    metadata?: Record<string, unknown>;
+    created_at?: string;
+    updated_at?: string;
+}
+
+export interface IECSourceRelationship {
+    relationship_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_id: string;
+    related_source_node_id: string;
+    relationship_type: string;
+    effective_from?: string;
+    effective_to?: string | null;
+    declared_by?: string | null;
+    evidence_refs?: string[];
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECGrant {
+    grant_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_ids: string[];
+    psc_ids: string[];
+    operations: string[];
+    evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    source_metric_keys: string[];
+    authorized_scope: Record<string, unknown>;
+    authorized_time_scope: {
+        start?: string | null;
+        end?: string | null;
+        as_of?: string | null;
+    };
+    authorization_scope_ref?: string | null;
+    has_secret_reference: boolean;
+    has_credential_reference: boolean;
+    expires_at?: string | null;
+    revoked_at?: string | null;
+    license_state: string;
+    license_reference?: string | null;
+    granted_by?: string | null;
+    consent_reference?: string | null;
+    read_only: boolean;
+    state: string;
+    effective_from?: string;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECEvent {
+    event_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    event_type: string;
+    occurred_at?: string;
+    actor_type?: string;
+    actor_ref?: string | null;
+    source_node_id?: string | null;
+    psc_id?: string | null;
+    connection_id?: string | null;
+    authorization_grant_ref?: string | null;
+    before_state?: Record<string, unknown>;
+    after_state?: Record<string, unknown>;
+    reason?: string | null;
+    correlation_id?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECCapability {
+    capability_key: string;
+    evidence_domain?: string;
+    record_types?: string[];
+    fields?: string[];
+    acquisition_engines?: string[];
+    supported_operations?: string[];
+    historical_coverage?: unknown;
+    state: string;
+    discovered_at?: string | null;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    evidence_basis?: string;
+    notes?: string | null;
+}
+
+export interface IECCapabilitiesResponse {
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_id: string;
+    psc_id: string;
+    capabilities: IECCapability[];
+    capability_semantics?: string;
+}
+
+/**
+ * IEC enriches the existing provider-connection representation.
+ * It does not create a second provider-connection registry.
+ */
+export interface IECProviderConnection
+    extends ProviderConnectionRecord {
+    provider_source_context_id?: string | null;
+    bridge_required?: boolean;
+    bridge_mode?: string | null;
+}
+
+export interface IECProfileTopology {
+    profile: InstitutionalProfile;
+    source_nodes: IECSourceNode[];
+    relationships: IECSourceRelationship[];
+    acquisition_enabled: boolean;
+    acquisition_disabled_reason?: string | null;
+}
+
+export interface IECProfileListResponse {
+    workspace_id: number;
+    profiles: InstitutionalProfile[];
+}
+
+/* IEC request payloads */
+
+export interface IECProfileCreatePayload {
+    legal_name: string;
+    institution_type: string;
+    jurisdiction?: string | null;
+    operating_model?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECAttachSourcePayload {
+    psc_id: string;
+    source_label?: string;
+    source_category?: string;
+    parent_source_node_id?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECRelationshipCreatePayload {
+    source_node_id: string;
+    related_source_node_id: string;
+    relationship_type: string;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    evidence_refs?: string[];
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECAuthorizationGrantCreatePayload {
+    source_node_ids: string[];
+    psc_ids: string[];
+    operations: string[];
+    evidence_families: string[];
+    record_types?: string[];
+    fields?: string[];
+    source_metric_keys?: string[];
+    authorized_scope?: Record<string, unknown>;
+    authorized_time_scope?: {
+        start?: string | null;
+        end?: string | null;
+        as_of?: string | null;
+    };
+    authorization_scope_ref?: string;
+
+    // References only. Never pass raw passwords, tokens or API keys.
+    credential_reference?: string;
+    secret_reference?: string;
+
+    expires_at?: string;
+    license_reference?: string;
+    license_state?: string;
+    consent_reference?: string;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECAuthorizationGrantRevokePayload {
+    reason: string;
+}
+
+/* ===========================================================
+   IEC — INSTITUTION-OWNED SYSTEM CONNECTIVITY
+   This is separate from attaching an existing provider connection.
+   =========================================================== */
+
+export type InstitutionalSourceRole =
+    | "TRADING"
+    | "RISK"
+    | "PORTFOLIO"
+    | "FINANCIAL"
+    | "CUSTODY"
+    | "REPORTING"
+    | "CONTROL"
+    | "TECHNOLOGY"
+    | "DILIGENCE";
+
+export type InstitutionalApiAuthMode = "NONE" | "BEARER_ENV_REF";
+
+export interface InstitutionalSourceMetricDeclaration {
+    metric_key: string;
+    unit?: string;
+    methodology_name?: string;
+    methodology_version?: string;
+    input_basis?: string;
+    granularity?: string;
+    description?: string;
+    history_start?: string;
+    history_end?: string;
+    history_coverage_state?: string;
+    /** Exact source-native input record dependencies, when declared by the provider. */
+    input_record_type?: string;
+    input_record_types?: string[];
+}
+
+/** Evidence-family-scoped contract for v1.1; declarations are not observed evidence. */
+export interface InstitutionalFamilyCapability {
+    evidence_family: string;
+    record_types: string[];
+    fields: string[];
+    granularities: string[];
+    source_metrics: InstitutionalSourceMetricDeclaration[];
+    /** Source-declared minimum raw field projection per record type, if available. */
+    record_requirements?: Array<{
+        record_type: string;
+        required_fields: string[];
+    }>;
+    history: {
+        coverage_state?: string | null;
+        start?: string | null;
+        end?: string | null;
+        notes?: string | null;
+    };
+}
+
+export interface InstitutionalSystemConfigurationUpdatePayload {
+    base_url: string;
+    health_path: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    auth_mode: InstitutionalApiAuthMode;
+    /** Supply only when adding/replacing a server-side reference; never returned by list APIs. */
+    credential_reference?: string;
+    /** Blank/unset auto-pins the source-declared version on the next successful discovery. */
+    expected_schema_version: string;
+    /** True only when an approved schema version is explicitly entered above. */
+    retain_schema_pin: boolean;
+}
+
+export interface InstitutionalSystemConfigurationUpdateResponse {
+    system: InstitutionalSystemConnection;
+    configuration_changed: boolean;
+    capabilities_invalidated: boolean;
+    required_next_steps: string[];
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalParentChildCatalogEntry {
+    system_key: string;
+    system_name: string;
+    source_role: InstitutionalSourceRole;
+    schema_version: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    evidence_families: string[];
+    institution_name?: string;
+    parent_system_id?: string;
+    dataset_role?: string;
+    record_type_count?: number;
+    source_metric_key_count?: number;
+    already_registered: boolean;
+    existing_connection_id?: string | null;
+}
+
+export interface InstitutionalParentChildCatalogResponse {
+    contract: "TTL_IEC_PARENT_CHILD_API_CATALOG";
+    version: "1.0";
+    workspace_id: number;
+    institutional_profile_id: string;
+    institution_name: string;
+    parent_system_connection_id: string;
+    parent_source_node_id: string;
+    parent_system_key: string;
+    parent_system_name: string;
+    parent_remote_system_id?: string | null;
+    systems: InstitutionalParentChildCatalogEntry[];
+    catalogued_child_count: number;
+    already_registered_count: number;
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalSystemCreatePayload {
+    system_key: string;
+    system_name: string;
+    vendor_name: string;
+    source_role: InstitutionalSourceRole;
+    environment: string;
+    base_url: string;
+    health_path: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    auth_mode: InstitutionalApiAuthMode;
+    credential_reference?: string;
+    expected_schema_version?: string;
+    evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    source_metric_keys: string[];
+    /** Register only if the selected child key is present in this parent's live validated catalog. */
+    parent_system_connection_id?: string;
+}
+
+export interface InstitutionalApiCapabilities {
+    contract: "TTL_INSTITUTIONAL_SOURCE_API";
+    version: "1.0" | "1.1";
+    system_id: string;
+    system_name: string;
+    schema_version: string;
+    /** Optional source-declared deployment environment; informational, not trusted policy. */
+    source_environment?: string | null;
+    /** Original label supplied by the source when it differs from the canonical category. */
+    source_environment_label?: string | null;
+    /** Exact source-declared identifiers for a bounded grant-scope chooser. */
+    scope_catalog?: Record<string, string[]>;
+    evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    /** Metadata about metrics only; discovery must not return metric values. */
+    source_metrics: InstitutionalSourceMetricDeclaration[];
+    history: {
+        coverage_state?: string | null;
+        start?: string | null;
+        end?: string | null;
+        notes?: string | null;
+    };
+    /** Present for v1.1. Keep each record/field/metric associated with its family. */
+    family_capabilities?: InstitutionalFamilyCapability[];
+}
+
+export interface InstitutionalSystemConnection {
+    system_connection_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_id: string;
+    psc_id: string;
+    system_key: string;
+    system_name: string;
+    vendor_name: string;
+    source_role: InstitutionalSourceRole;
+    environment: string;
+    transport_type: "HTTP_JSON_API" | "HTTPS_JSON_API";
+    base_url: string;
+    health_path: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    auth_mode: InstitutionalApiAuthMode;
+    has_credential_reference: boolean;
+    expected_schema_version?: string | null;
+    declared_evidence_families: string[];
+    declared_record_types: string[];
+    declared_fields: string[];
+    declared_source_metric_keys: string[];
+    discovered_capabilities: InstitutionalApiCapabilities | Record<string, never>;
+    state: string;
+    last_test_at?: string | null;
+    last_discovery_at?: string | null;
+    last_http_status?: number | null;
+    last_error_code?: string | null;
+    created_by?: string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+    /** Optional topology link for child APIs discovered from another registered connection. */
+    parent_system_connection_id?: string | null;
+    parent_system_name?: string | null;
+    parent_system_key?: string | null;
+    /** Connection listing does not authorize acquisition; the separate general route evaluates its own server gates. */
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalSystemListResponse {
+    workspace_id: number;
+    institutional_profile_id: string;
+    systems: InstitutionalSystemConnection[];
+    transport_scope: "HTTP(S)_JSON_API";
+    acquisition_enabled: false;
+    message: string;
+}
+
+export interface InstitutionalSystemTestResponse {
+    system: InstitutionalSystemConnection;
+    test: {
+        health_state: "HEALTHY";
+        http_status: number;
+        authentication_mode: InstitutionalApiAuthMode;
+    };
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalSystemDiscoveryResponse {
+    system: InstitutionalSystemConnection;
+    capabilities: InstitutionalApiCapabilities;
+    psc_capability_profiles_registered: number;
+    capability_semantics: string;
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalCapabilityInspectionResponse {
+    contract: "TTL_IEC_CAPABILITY_INSPECTION";
+    contract_version: "1.0";
+    inspection_status: "VALIDATED_SOURCE_DECLARATIONS" | "NOT_DISCOVERED";
+    source_identity: {
+        system_id: string;
+        system_name: string;
+        schema_version?: string | null;
+        capability_contract_version?: "1.0" | "1.1" | null;
+    };
+    snapshot: InstitutionalApiCapabilities | null;
+    family_scoped: boolean;
+    family_selection_allowed: boolean;
+    counts: {
+        evidence_family_count: number;
+        family_capability_count: number;
+        record_type_declaration_count: number;
+        field_declaration_count: number;
+        source_metric_declaration_count: number;
+    };
+    workspace_declaration: {
+        evidence_families: string[];
+        record_types: string[];
+        fields: string[];
+        source_metric_keys: string[];
+    };
+    source_connection?: {
+        system_connection_id: string;
+        state: string;
+        last_discovery_at?: string | null;
+        last_test_at?: string | null;
+    };
+    limitations: string[];
+    source_metric_values_included: false;
+    evidence_acquired: false;
+    authorization_granted: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalCapabilitySelectionPayload {
+    selected_evidence_families: string[];
+    reason: string;
+}
+
+export interface InstitutionalCapabilitySelectionResponse {
+    contract: "TTL_IEC_CAPABILITY_SELECTION";
+    contract_version: "1.0";
+    system: InstitutionalSystemConnection;
+    selected_evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    source_metric_keys: string[];
+    selection_semantics: "WORKSPACE_SELECTED_SOURCE_DECLARATIONS_NOT_AUTHORIZATION";
+    authorization_granted: false;
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+/** Narrow request contract for the explicitly guarded synthetic staging route. */
+export interface IECClaimAcquisitionRequest {
+    idempotency_key: string;
+    correlation_id?: string | null;
+}
+
+export interface IECClaimAcquisitionRouteResult {
+    route_id: string;
+    requirement_id: string;
+    source_node_id: string;
+    psc_id: string;
+    connection_id: string | null;
+    adapter_ref: string;
+    dispatch_family: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+}
+
+export interface IECClaimAcquisitionRequirementResult {
+    requirement_id: string;
+    availability_state: string;
+    requested: boolean;
+    supported?: boolean | null;
+    authorized?: boolean | null;
+    returned: boolean;
+    registered: boolean;
+    records_returned: number;
+    observed_fields: string[];
+    observed_record_types: string[];
+    coverage_ratio?: number | null;
+    limitations: string[];
+    reason_codes: string[];
+    evidence_refs: string[];
+    registered_source_metric_refs: string[];
+}
+
+export interface IECClaimAcquisitionResponse {
+    contract: "TTL_IEC_CLAIM_ACQUISITION_RESPONSE";
+    contract_version: "1.0";
+    status: "COMPLETED" | "PARTIAL" | "FAILED";
+    workspace_id: number;
+    institutional_profile_id: string;
+    system_connection_id: string;
+    source_node_id: string;
+    psc_id: string;
+    source_environment: "TEST";
+    claim_id: number;
+    claim_version_number: number;
+    mapping_registry_version: string;
+    selected_mapping_ids: string[];
+    selected_requirement_count: number;
+    request_id: string;
+    correlation_id: string;
+    idempotency_key: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    canonical_availability_state: string;
+    routes: IECClaimAcquisitionRouteResult[];
+    requirements: IECClaimAcquisitionRequirementResult[];
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+    errors: Array<{ stage: string; reason: string }>;
+    fixture_marker: "SYNTHETIC_FIXTURE_ONLY";
+    claim_sufficiency_evaluated: false;
+    tvs_verdict: null;
+    claim_lifecycle_mutated: false;
+}
+
+
+/** General product endpoint request: routing, scope and mappings are server-owned. */
+export interface IECGeneralClaimAcquisitionRequest {
+    idempotency_key: string;
+    correlation_id?: string | null;
+}
+
+/** General claim-scoped acquisition response; never a sufficiency or TVS verdict. */
+export interface IECGeneralClaimAcquisitionResponse {
+    contract: "TTL_IEC_GENERAL_CLAIM_ACQUISITION_RESPONSE";
+    contract_version: "1.0";
+    status: "COMPLETED" | "PARTIAL" | "FAILED";
+    workspace_id: number;
+    institutional_profile_id: string;
+    system_connection_id: string;
+    source_node_id: string;
+    psc_id: string;
+    source_environment: string;
+    claim_id: number;
+    claim_version_number: number;
+    mapping_registry_version: string;
+    selected_mapping_ids: string[];
+    selected_requirement_count: number;
+    mapping_subset_complete_for_claim_profile: false;
+    request_id: string;
+    correlation_id: string;
+    idempotency_key: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    canonical_availability_state: string;
+    routes: IECClaimAcquisitionRouteResult[];
+    requirements: IECClaimAcquisitionRequirementResult[];
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+    errors: Array<{ stage: string; reason: string }>;
+    claim_sufficiency_evaluated: false;
+    tvs_verdict: null;
+    claim_lifecycle_mutated: false;
+}
+
+
+/* ===========================================================
+   IEC -> CLAIM-TYPE DISCOVERABILITY CONTRACT
+
+   These are metadata/index contracts, not verification decisions.
+   The eventual Registry registration path must persist these links
+   alongside each registered raw-evidence item or source metric.
+   Claim Operations/UCS remains authoritative for requirements and
+   TVS remains authoritative for sufficiency/verdicts.
+   =========================================================== */
+
+export type CanonicalUCSClaimType = Exclude<UCSClaimType, "OPERATIONAL" | "NETWORK">;
+export type IECMappedEvidenceKind = "RAW_EVIDENCE" | "SOURCE_METRIC";
+export type IECClaimMappingBasis =
+    | "UCS_REQUIREMENT_PROFILE"
+    | "TTL_CURATED_CROSSWALK"
+    | "SOURCE_DECLARATION"
+    | "HUMAN_REVIEW";
+export type IECClaimMappingState = "PROPOSED" | "APPROVED" | "RETIRED";
+
+/**
+ * One candidate relationship between an evidence family/record/metric and a
+ * canonical claim type. Source self-declaration alone is not an approved
+ * mapping, and this record never represents claim sufficiency.
+ */
+export interface IECClaimTypeMapping {
+    mapping_id?: string;
+    evidence_kind: IECMappedEvidenceKind;
+    evidence_family: string;
+    record_type?: string | null;
+    source_metric_key?: string | null;
+    claim_type: CanonicalUCSClaimType;
+    evidence_role?: string | null;
+    mapping_basis: IECClaimMappingBasis;
+    mapping_version: string;
+    state: IECClaimMappingState;
+    notes?: string | null;
+}
+
+/**
+ * Intended read/index shape for an individual registered evidence object or
+ * source-produced metric after canonical registration. This is a frontend/API
+ * contract only until the UEA/Registry registration payload and persistence
+ * path explicitly implement it. Do not fake a registry receipt from this type.
+ */
+export interface IECRegisteredEvidenceClaimIndex {
+    workspace_id: number;
+    canonical_evidence_id: string;
+    institutional_profile_id: string;
+    source_node_id: string;
+    psc_id: string;
+    evidence_kind: IECMappedEvidenceKind;
+    evidence_family: string;
+    record_type?: string | null;
+    source_metric_key?: string | null;
+    source_metric_producer?: string | null;
+    observed_at?: string | null;
+    claim_type_mappings: IECClaimTypeMapping[];
+    mapping_version: string;
+    claim_sufficiency_evaluated: false;
+}
+
+
 export async function getProviderConnectionsOverview(
     workspaceId: number,
 ): Promise<ProviderConnectionsOverview> {
@@ -4859,6 +5853,431 @@ export async function verifyProviderConnection(
         },
     );
 }
+
+
+/* ===========================================================
+   INSTITUTIONAL EVIDENCE CONNECTIVITY — API
+   =========================================================== */
+
+function iecWorkspacePath(
+    workspaceId: number,
+    suffix = "",
+): string {
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+        throw new Error("A valid workspace is required.");
+    }
+
+    return (
+        `/workspaces/${workspaceId}` +
+        `/institutional-evidence-connectivity${suffix}`
+    );
+}
+
+function iecProfilePath(
+    workspaceId: number,
+    profileId: string,
+    suffix = "",
+): string {
+    if (!profileId.trim()) {
+        throw new Error("An institutional profile is required.");
+    }
+
+    return iecWorkspacePath(
+        workspaceId,
+        `/profiles/${encodeURIComponent(profileId)}${suffix}`,
+    );
+}
+
+export const institutionalEvidenceConnectivityApi = {
+    async listProfiles(
+        workspaceId: number,
+    ): Promise<IECProfileListResponse> {
+        return apiFetch<IECProfileListResponse>(
+            iecWorkspacePath(workspaceId, "/profiles"),
+            { cache: "no-store" },
+        );
+    },
+
+    async createProfile(
+        workspaceId: number,
+        payload: IECProfileCreatePayload,
+    ): Promise<InstitutionalProfile> {
+        return apiFetch<InstitutionalProfile>(
+            iecWorkspacePath(workspaceId, "/profiles"),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async getProfileTopology(
+        workspaceId: number,
+        profileId: string,
+    ): Promise<IECProfileTopology> {
+        return apiFetch<IECProfileTopology>(
+            iecProfilePath(workspaceId, profileId),
+            { cache: "no-store" },
+        );
+    },
+
+    /**
+     * Reads the existing provider-connection registry.
+     * IEC does not create a duplicate connection registry.
+     */
+    async listProviderConnections(
+        workspaceId: number,
+    ): Promise<IECProviderConnection[]> {
+        return getProviderConnections(workspaceId);
+    },
+
+    async attachSource(
+        workspaceId: number,
+        profileId: string,
+        payload: IECAttachSourcePayload,
+    ): Promise<IECSourceNode> {
+        return apiFetch<IECSourceNode>(
+            iecProfilePath(workspaceId, profileId, "/sources"),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async getCapabilities(
+        workspaceId: number,
+        profileId: string,
+        sourceNodeId: string,
+    ): Promise<IECCapabilitiesResponse> {
+        if (!sourceNodeId.trim()) {
+            throw new Error("A source node is required.");
+        }
+
+        return apiFetch<IECCapabilitiesResponse>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                `/sources/${encodeURIComponent(sourceNodeId)}/capabilities`,
+            ),
+            { cache: "no-store" },
+        );
+    },
+
+    async createRelationship(
+        workspaceId: number,
+        profileId: string,
+        payload: IECRelationshipCreatePayload,
+    ): Promise<IECSourceRelationship> {
+        return apiFetch<IECSourceRelationship>(
+            iecProfilePath(workspaceId, profileId, "/relationships"),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async listGrants(
+        workspaceId: number,
+        profileId: string,
+    ): Promise<{ grants: IECGrant[] }> {
+        return apiFetch<{ grants: IECGrant[] }>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                "/authorization-grants",
+            ),
+            { cache: "no-store" },
+        );
+    },
+
+    async createGrant(
+        workspaceId: number,
+        profileId: string,
+        payload: IECAuthorizationGrantCreatePayload,
+    ): Promise<IECGrant> {
+        return apiFetch<IECGrant>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                "/authorization-grants",
+            ),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async revokeGrant(
+        workspaceId: number,
+        profileId: string,
+        grantId: string,
+        reason: string,
+    ): Promise<IECGrant> {
+        if (!grantId.trim()) {
+            throw new Error("An authorization grant is required.");
+        }
+
+        if (reason.trim().length < 3) {
+            throw new Error("Enter a reason of at least 3 characters.");
+        }
+
+        return apiFetch<IECGrant>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                `/authorization-grants/${encodeURIComponent(grantId)}/revoke`,
+            ),
+            {
+                method: "POST",
+                body: JSON.stringify({ reason: reason.trim() }),
+            },
+        );
+    },
+
+    async listEvents(
+        workspaceId: number,
+        profileId: string,
+        limit = 100,
+    ): Promise<{ events: IECEvent[] }> {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+            throw new Error("Event limit must be between 1 and 500.");
+        }
+
+        const query = new URLSearchParams({
+            limit: String(limit),
+        });
+
+        return apiFetch<{ events: IECEvent[] }>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                `/events?${query.toString()}`,
+            ),
+            { cache: "no-store" },
+        );
+    },
+};
+
+
+/* ===========================================================
+   IEC — INSTITUTION-OWNED SYSTEM CONNECTIVITY API
+   =========================================================== */
+
+function institutionalSystemCollectionPath(
+    workspaceId: number,
+    profileId: string,
+): string {
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+        throw new Error("A valid workspace is required.");
+    }
+    if (!profileId.trim()) {
+        throw new Error("An institutional profile is required.");
+    }
+
+    return (
+        `/workspaces/${workspaceId}` +
+        `/institutional-evidence-connectivity/profiles/` +
+        `${encodeURIComponent(profileId)}/institutional-sources`
+    );
+}
+
+function institutionalSystemItemPath(
+    workspaceId: number,
+    profileId: string,
+    systemConnectionId: string,
+): string {
+    if (!systemConnectionId.trim()) {
+        throw new Error("An institutional system connection is required.");
+    }
+    return (
+        `${institutionalSystemCollectionPath(workspaceId, profileId)}/` +
+        encodeURIComponent(systemConnectionId)
+    );
+}
+
+export const institutionalSystemConnectivityApi = {
+    list: async (
+        workspaceId: number,
+        profileId: string,
+    ): Promise<InstitutionalSystemListResponse> => {
+        return apiFetch<InstitutionalSystemListResponse>(
+            institutionalSystemCollectionPath(workspaceId, profileId),
+            { method: "GET", cache: "no-store" },
+        );
+    },
+
+    create: async (
+        workspaceId: number,
+        profileId: string,
+        payload: InstitutionalSystemCreatePayload,
+    ): Promise<InstitutionalSystemConnection> => {
+        return apiFetch<InstitutionalSystemConnection>(
+            institutionalSystemCollectionPath(workspaceId, profileId),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    discoverChildSystems: async (
+        workspaceId: number,
+        profileId: string,
+        parentSystemConnectionId: string,
+    ): Promise<InstitutionalParentChildCatalogResponse> => {
+        return apiFetch<InstitutionalParentChildCatalogResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, parentSystemConnectionId)}/discover-child-systems`,
+            { method: "POST", body: JSON.stringify({}), cache: "no-store" },
+        );
+    },
+
+    updateConfiguration: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        payload: InstitutionalSystemConfigurationUpdatePayload,
+    ): Promise<InstitutionalSystemConfigurationUpdateResponse> => {
+        return apiFetch<InstitutionalSystemConfigurationUpdateResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/configuration`,
+            { method: "PATCH", body: JSON.stringify(payload), cache: "no-store" },
+        );
+    },
+
+    test: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        reason?: string,
+    ): Promise<InstitutionalSystemTestResponse> => {
+        return apiFetch<InstitutionalSystemTestResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/test`,
+            { method: "POST", body: JSON.stringify(reason ? { reason } : {}), cache: "no-store" },
+        );
+    },
+
+    discover: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        reason?: string,
+    ): Promise<InstitutionalSystemDiscoveryResponse> => {
+        return apiFetch<InstitutionalSystemDiscoveryResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/discover`,
+            { method: "POST", body: JSON.stringify(reason ? { reason } : {}), cache: "no-store" },
+        );
+    },
+
+    /** Inspect only the persisted, validated capability declaration; never reads the source. */
+    inspectCapabilities: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+    ): Promise<InstitutionalCapabilityInspectionResponse> => {
+        return apiFetch<InstitutionalCapabilityInspectionResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/capabilities/inspection`,
+            { method: "GET", cache: "no-store" },
+        );
+    },
+
+    /** Persist selected family declarations; this does not create or change authorization grants. */
+    selectCapabilities: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        payload: InstitutionalCapabilitySelectionPayload,
+    ): Promise<InstitutionalCapabilitySelectionResponse> => {
+        if (!Array.isArray(payload.selected_evidence_families) || payload.selected_evidence_families.length > 40) {
+            throw new Error("Select no more than 40 source-declared evidence families.");
+        }
+        if (!payload.reason.trim() || payload.reason.trim().length < 3) {
+            throw new Error("Provide a reason of at least three characters for the capability selection.");
+        }
+        return apiFetch<InstitutionalCapabilitySelectionResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/capabilities/selection`,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    selected_evidence_families: payload.selected_evidence_families,
+                    reason: payload.reason.trim(),
+                }),
+                cache: "no-store",
+            },
+        );
+    },
+
+    /**
+     * Explicit staging-only claim acquisition. The backend independently fails closed
+     * unless test mode, the dedicated staging DB, loopback fixture policy and other
+     * acquisition gates are enabled. Never route production use through this method.
+     */
+    acquireClaimEvidence: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        claimId: number,
+        claimVersionNumber: number,
+        payload: IECClaimAcquisitionRequest,
+    ): Promise<IECClaimAcquisitionResponse> => {
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            throw new Error("A valid workspace is required.");
+        }
+        if (!profileId.trim() || !systemConnectionId.trim()) {
+            throw new Error("A valid institutional profile and source connection are required.");
+        }
+        if (!Number.isSafeInteger(claimId) || claimId <= 0 || !Number.isSafeInteger(claimVersionNumber) || claimVersionNumber <= 0) {
+            throw new Error("A valid canonical UCS claim and version are required.");
+        }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(payload.idempotency_key)) {
+            throw new Error("The idempotency key must be 8–128 characters using letters, digits, dot, underscore, colon or hyphen.");
+        }
+        const path =
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}` +
+            `/claims/${claimId}/versions/${claimVersionNumber}/acquisitions`;
+        return apiFetch<IECClaimAcquisitionResponse>(path, {
+            method: "POST",
+            body: JSON.stringify(payload),
+            cache: "no-store",
+        });
+    },
+
+    /** General server-mapped product route. It is not the synthetic staging route. */
+    acquireGeneralClaimEvidence: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        claimId: number,
+        claimVersionNumber: number,
+        payload: IECGeneralClaimAcquisitionRequest,
+    ): Promise<IECGeneralClaimAcquisitionResponse> => {
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            throw new Error("A valid workspace is required.");
+        }
+        if (!profileId.trim() || !systemConnectionId.trim()) {
+            throw new Error("A valid institutional profile and source connection are required.");
+        }
+        if (!Number.isSafeInteger(claimId) || claimId <= 0 || !Number.isSafeInteger(claimVersionNumber) || claimVersionNumber <= 0) {
+            throw new Error("A valid canonical UCS claim and version are required.");
+        }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(payload.idempotency_key)) {
+            throw new Error("The idempotency key must be 8–128 characters using letters, digits, dot, underscore, colon or hyphen.");
+        }
+        if (payload.correlation_id && !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(payload.correlation_id)) {
+            throw new Error("The correlation ID must be 8–128 characters using letters, digits, dot, underscore, colon or hyphen.");
+        }
+        const path =
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}` +
+            `/claims/${claimId}/versions/${claimVersionNumber}/general-acquisitions`;
+        return apiFetch<IECGeneralClaimAcquisitionResponse>(path, {
+            method: "POST",
+            body: JSON.stringify(payload),
+            cache: "no-store",
+        });
+    },
+};
+
 
 /* ===========================================================
    PROVIDER REPORTING ENGINE
@@ -8520,6 +9939,232 @@ export const api = {
     );
   },
 
+  /* =========================================================
+    TRUST INTELLIGENCE DOMAIN
+    ========================================================= */
+
+  getTrustIntelligence: async (
+    workspaceId: number,
+  ): Promise<TrustIntelligenceDomainResponse> => {
+    return apiFetch<TrustIntelligenceDomainResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  getTrustIntelligenceSubdomain: async (
+    workspaceId: number,
+    subdomain: TrustIntelligenceSubdomainSlug,
+    pagination?: { eventOffset?: number; requestOffset?: number; pageSize?: number },
+  ): Promise<TrustIntelligenceSubdomainResponse> => {
+    const params = new URLSearchParams();
+    if (subdomain === "revalidation" && pagination) {
+      const pageSize = Math.max(1, Math.min(500, pagination.pageSize ?? 100));
+      params.set("event_limit", String(pageSize));
+      params.set("event_offset", String(Math.max(0, pagination.eventOffset ?? 0)));
+      params.set("request_limit", String(pageSize));
+      params.set("request_offset", String(Math.max(0, pagination.requestOffset ?? 0)));
+    }
+    const query = params.toString();
+    return apiFetch<TrustIntelligenceSubdomainResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence/subdomains/${encodeURIComponent(
+        subdomain,
+      )}${query ? `?${query}` : ""}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  getTrustIntelligenceOverview: async (
+    workspaceId: number,
+  ): Promise<TrustIntelligenceDomainResponse> => {
+    return api.getTrustIntelligence(workspaceId);
+  },
+
+  getTrustIntelligenceClaim: async (
+    workspaceId: number,
+    claimId: number,
+    versionNumber?: number,
+  ): Promise<UCSClaimResponse> => {
+    const params = new URLSearchParams();
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber),
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence/claims/${claimId}${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  getTrustIntelligenceAnalyticalHistory: async (
+    workspaceId: number,
+    subdomain: TrustIntelligenceSubdomainSlug,
+    pillar: string,
+    metric?: string,
+    owner?: string,
+    limit?: number,
+  ): Promise<TrustIntelligenceAnalyticalHistoryResponse> => {
+    const params = new URLSearchParams();
+    params.set("pillar", pillar);
+    if (metric) params.set("metric", metric);
+    if (owner) params.set("owner", owner);
+    if (limit !== undefined) params.set("limit", String(limit));
+    const path = `/workspaces/${workspaceId}/trust-intelligence/subdomains/${encodeURIComponent(subdomain)}/analytics?${params.toString()}`;
+    return apiFetch<TrustIntelligenceAnalyticalHistoryResponse>(withDevUser(path), {
+      method: "GET",
+      cache: "no-store",
+    });
+  },
+
+  getTrustIntelligenceTemporalEvents: async (
+    workspaceId: number,
+    claimId?: number,
+    versionNumber?: number,
+    limit = 200,
+    scope: "workspace" | "claim" = "claim",
+  ): Promise<TrustIntelligenceTemporalEventsResponse> => {
+    const params = new URLSearchParams();
+
+    if (
+      claimId !== undefined &&
+      Number.isInteger(claimId) &&
+      claimId > 0
+    ) {
+      params.set("claim_id", String(claimId));
+    }
+
+    if (
+      versionNumber !== undefined &&
+      Number.isInteger(versionNumber) &&
+      versionNumber > 0
+    ) {
+      params.set("version_number", String(versionNumber));
+    }
+
+    params.set("scope", scope);
+    params.set(
+      "limit",
+      String(Math.max(1, Math.min(500, Math.floor(limit)))),
+    );
+
+    const path =
+      `/workspaces/${workspaceId}/trust-intelligence/subdomains/material-change/events?${params.toString()}`;
+
+    return apiFetch<TrustIntelligenceTemporalEventsResponse>(
+      withDevUser(path),
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+
+  
+  
+  reconcileTrustIntelligenceAnalyticalChanges: async (
+    workspaceId: number,
+    options: {
+      cursorClaimId?: number;
+      cursorVersionNumber?: number;
+      batchSize?: number;
+    } = {},
+  ): Promise<TrustIntelligenceAnalyticalReconciliationResponse> => {
+    const params = new URLSearchParams();
+
+    if (
+      options.cursorClaimId !== undefined &&
+      Number.isInteger(options.cursorClaimId)
+    ) {
+      params.set(
+        "cursor_claim_id",
+        String(options.cursorClaimId),
+      );
+    }
+
+    if (
+      options.cursorVersionNumber !== undefined &&
+      Number.isInteger(options.cursorVersionNumber)
+    ) {
+      params.set(
+        "cursor_version_number",
+        String(options.cursorVersionNumber),
+      );
+    }
+
+    const requestedBatchSize = Number.isFinite(options.batchSize)
+      ? Math.floor(options.batchSize as number)
+      : 25;
+
+    const batchSize = Math.max(
+      1,
+      Math.min(100, requestedBatchSize),
+    );
+
+    params.set("batch_size", String(batchSize));
+
+    const query = params.toString();
+    const path =
+      `/workspaces/${workspaceId}/trust-intelligence/subdomains/material-change/events/reconcile` +
+      (query ? `?${query}` : "");
+
+    return apiFetch<TrustIntelligenceAnalyticalReconciliationResponse>(
+      withDevUser(path),
+      {
+        method: "POST",
+        cache: "no-store",
+      },
+    );
+  },
+
+
+  getTrustIntelligenceSubdomainByClaim: async (
+    workspaceId: number,
+    claimId: number,
+    subdomainId: string,
+    versionNumber?: number,
+  ): Promise<TrustIntelligenceSubdomainResponse> => {
+    const params = new URLSearchParams();
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber),
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<TrustIntelligenceSubdomainResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence/claims/${claimId}/subdomains/${encodeURIComponent(
+        subdomainId,
+      )}${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
   createUcsV2DraftClaim: async (
     workspaceId: number,
     payload: UCSCreateDraftClaimPayload
@@ -10448,59 +12093,33 @@ export async function getWorkspaceEntitlements(
 export async function getWorkspacePlanSimulation(
     workspaceId:number,
 ){
-
     return apiFetch(
-
         `/workspaces/${workspaceId}/plan-simulation`
-
     );
-
 }
 
 export async function setWorkspacePlanSimulation(
-
     workspaceId:number,
-
     plan:string,
-
 ){
-
     return apiFetch(
-
         `/workspaces/${workspaceId}/plan-simulation`,
-
         {
-
             method:"PUT",
-
             body:JSON.stringify({
-
                 plan,
-
             }),
-
         },
-
     );
-
 }
 
 export async function clearWorkspacePlanSimulation(
-
     workspaceId:number,
-
 ){
-
     return apiFetch(
-
         `/workspaces/${workspaceId}/plan-simulation`,
-
         {
-
             method:"DELETE",
-
         },
-
     );
-
 }

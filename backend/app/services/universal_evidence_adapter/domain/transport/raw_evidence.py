@@ -76,6 +76,10 @@ class EvidenceType(str, Enum):
     CORPORATE_ACTION = "CORPORATE_ACTION"
     ADJUSTMENT = "ADJUSTMENT"
     PROVIDER_SOURCE_RECORD = "PROVIDER_SOURCE_RECORD"
+    # Institutional source records and source-produced metrics are explicit UEA
+    # classes. Native record_type / metric_key remains separate metadata.
+    INSTITUTIONAL_SOURCE_RECORD = "INSTITUTIONAL_SOURCE_RECORD"
+    SOURCE_METRIC = "SOURCE_METRIC"
 
     # Gateway infrastructure evidence
     GATEWAY = "GATEWAY"

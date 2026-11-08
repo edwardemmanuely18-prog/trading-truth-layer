@@ -64,6 +64,16 @@ class ClaimIntent:
     materiality_level: str
     materiality_dimensions: tuple[str, ...]
     freshness_policy: Mapping[str, Any]
+    # The canonical TTL question, author-submitted question, and effective
+    # decision question are separate versioned inputs. Defaults preserve old
+    # constructors while making the linkage explicit in upgraded projections.
+    canonical_question: str | None = None
+    submitted_question: str | None = None
+    effective_decision_question: str | None = None
+    question_alignment_state: str = "CANONICAL_QUESTION_ONLY"
+    canonical_question_source: str = "PLANE_A_CLAIM_TYPE_DEFINITION"
+    submitted_question_source: str | None = None
+    authoring_contract_status: str = "NOT_SUPPLIED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,9 +88,21 @@ class DecisionDimensionAssessment:
     materiality: str
     interpretation: str
     observation: str
+    # ``evidence_refs`` remains a backward-compatible list of observed semantic
+    # evidence classes. It is not a list of canonical Registry object IDs.
     evidence_refs: tuple[str, ...] = ()
     expected_evidence_refs: tuple[str, ...] = ()
+    observed_evidence_refs: tuple[str, ...] = ()
+    eligible_evidence_refs: tuple[str, ...] = ()
+    excluded_evidence_refs: tuple[str, ...] = ()
+    observed_evidence_class_counts: Mapping[str, int] = field(default_factory=dict)
+    eligible_evidence_class_counts: Mapping[str, int] = field(default_factory=dict)
+    evidence_eligibility_state: str = "NOT_ESTABLISHED"
     analytic_refs: tuple[str, ...] = ()
+    # Distinguishes explicit profile bindings from legacy semantic-term matches.
+    # A metric association based only on a term match is a candidate, not a
+    # fully established analytical dependency.
+    analytic_link_basis: str = "NOT_ESTABLISHED"
     reasoning_refs: tuple[str, ...] = ()
     verification_refs: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
@@ -89,6 +111,85 @@ class DecisionDimensionAssessment:
     generated_at: str | None = None
 
     def to_mapping(self) -> dict[str, Any]:
+        expected = tuple(dict.fromkeys(str(v).strip().upper() for v in self.expected_evidence_refs if str(v).strip()))
+        observed_refs = {str(v).strip().upper() for v in (self.observed_evidence_refs or self.evidence_refs) if str(v).strip()}
+        eligible_refs = {str(v).strip().upper() for v in self.eligible_evidence_refs if str(v).strip()}
+        excluded_refs = {str(v).strip().upper() for v in self.excluded_evidence_refs if str(v).strip()}
+        observed_counts = {str(k).strip().upper(): v for k, v in self.observed_evidence_class_counts.items()}
+        eligible_counts = {str(k).strip().upper(): v for k, v in self.eligible_evidence_class_counts.items()}
+        eligibility_known = str(self.evidence_eligibility_state or "NOT_ESTABLISHED").upper() not in {
+            "NOT_ESTABLISHED", "UNKNOWN", "UNAVAILABLE", "NOT_SUPPLIED", "NOT_EVALUATED"
+        }
+        class_details = []
+        missing_observed = []
+        missing_eligible = []
+        eligible_class_count = 0
+        observed_class_count = 0
+        def positive_count(counts: Mapping[str, Any], evidence_class: str) -> bool:
+            raw_count = counts.get(evidence_class)
+            if raw_count is None:
+                return False
+            try:
+                return float(raw_count) > 0
+            except (TypeError, ValueError):
+                return False
+
+        for evidence_class in expected:
+            observed_count = observed_counts.get(evidence_class)
+            eligible_count = eligible_counts.get(evidence_class) if eligibility_known else None
+            # Explicit class counts are first-class inputs to coverage; they must not
+            # be discarded when the legacy class-reference tuple is absent/incomplete.
+            is_observed = evidence_class in observed_refs or positive_count(observed_counts, evidence_class)
+            is_eligible = eligibility_known and (
+                evidence_class in eligible_refs or positive_count(eligible_counts, evidence_class)
+            )
+            is_excluded = eligibility_known and (
+                evidence_class in excluded_refs or (is_observed and not is_eligible)
+            )
+            if is_observed:
+                observed_class_count += 1
+            else:
+                missing_observed.append(evidence_class)
+            if eligibility_known:
+                if is_eligible:
+                    eligible_class_count += 1
+                else:
+                    missing_eligible.append(evidence_class)
+            if not is_observed:
+                class_state = "NOT_REPRESENTED"
+            elif not eligibility_known:
+                class_state = "ELIGIBILITY_UNKNOWN"
+            elif is_eligible:
+                class_state = "ELIGIBLE"
+            elif is_excluded:
+                class_state = "OBSERVED_NOT_ELIGIBLE"
+            else:
+                class_state = "OBSERVED_NOT_ELIGIBLE"
+            class_details.append({
+                "class_name": evidence_class,
+                "observed": is_observed,
+                "eligible": is_eligible if eligibility_known else None,
+                "excluded": is_excluded if eligibility_known else None,
+                "observed_count": observed_count,
+                "eligible_count": eligible_count,
+                "state": class_state,
+            })
+        evidence_coverage = {
+            "expected_class_count": len(expected),
+            "observed_expected_class_count": observed_class_count,
+            "eligible_expected_class_count": eligible_class_count if eligibility_known else None,
+            "missing_observed_classes": missing_observed,
+            "missing_eligible_classes": missing_eligible if eligibility_known else None,
+            "expected_classes": list(expected),
+            "observed_classes": [row["class_name"] for row in class_details if row["observed"]],
+            "eligible_classes": [row["class_name"] for row in class_details if row["eligible"] is True] if eligibility_known else None,
+            "excluded_classes": [row["class_name"] for row in class_details if row["excluded"] is True] if eligibility_known else None,
+            "observed_coverage_ratio": (observed_class_count / len(expected)) if expected else None,
+            "eligible_coverage_ratio": (eligible_class_count / len(expected)) if expected and eligibility_known else None,
+            "eligibility_state": self.evidence_eligibility_state,
+            "class_details": class_details,
+            "interpretation_boundary": "CLASS_REPRESENTATION_IS_NOT_EVIDENCE_SUFFICIENCY",
+        }
         return {
             "dimension": self.dimension,
             "id": self.dimension,
@@ -103,7 +204,15 @@ class DecisionDimensionAssessment:
             "observation": self.observation,
             "evidence_refs": list(self.evidence_refs),
             "expected_evidence_refs": list(self.expected_evidence_refs),
+            "observed_evidence_refs": list(self.observed_evidence_refs or self.evidence_refs),
+            "eligible_evidence_refs": list(self.eligible_evidence_refs),
+            "excluded_evidence_refs": list(self.excluded_evidence_refs),
+            "observed_evidence_class_counts": _json(self.observed_evidence_class_counts),
+            "eligible_evidence_class_counts": _json(self.eligible_evidence_class_counts),
+            "evidence_eligibility_state": self.evidence_eligibility_state,
+            "evidence_coverage": evidence_coverage,
             "analytic_refs": list(self.analytic_refs),
+            "analytic_link_basis": self.analytic_link_basis,
             "reasoning_refs": list(self.reasoning_refs),
             "verification_refs": list(self.verification_refs),
             "limitations": list(self.limitations),
@@ -127,12 +236,35 @@ class AnalyticalInterpretation:
     interpretation: str = ""
     limitations: tuple[str, ...] = ()
     decision_dimensions: tuple[str, ...] = ()
+    # Per-dimension provenance of the relationship. Explicit bindings are
+    # established; legacy term matches remain candidates; source-submitted
+    # observations require an explicit source mapping before they are linked.
+    decision_dimension_linkage: Mapping[str, str] = field(default_factory=dict)
+    # Legacy evidence_refs are semantic classes used in analytical narrative.
+    # They are not canonical Registry object references.
     evidence_refs: tuple[str, ...] = ()
+    registry_evidence_refs: tuple[str, ...] = ()
     reasoning_refs: tuple[str, ...] = ()
     verification_refs: tuple[str, ...] = ()
     materiality: str = "MODERATE"
     decision_impact: str = "CONTEXTUAL"
     generated_at: str | None = None
+    # Provenance fields make it explicit whether a value was produced by a
+    # calculation owner (TPS/DAS) or submitted by an external source through IEC.
+    provenance_type: str = "UNCLASSIFIED"
+    owner_system: str | None = None
+    source_evidence_refs: tuple[str, ...] = ()
+    measurement_period: Mapping[str, Any] | None = None
+    methodology: str | None = None
+    methodology_version: str | None = None
+    independently_verified: bool | None = None
+    # Preserve declared calculation prerequisites and output-state diagnostics
+    # supplied by TPS/DAS. These are descriptive metadata, not recalculated facts.
+    output_domain: str | None = None
+    required_inputs: tuple[str, ...] = ()
+    missing_inputs: tuple[str, ...] = ()
+    state_reason: str | None = None
+    calculation_version: str | None = None
 
     def to_mapping(self) -> dict[str, Any]:
         return {
@@ -148,12 +280,26 @@ class AnalyticalInterpretation:
             "interpretation": self.interpretation,
             "limitations": list(self.limitations),
             "decision_dimensions": list(self.decision_dimensions),
+            "decision_dimension_linkage": _json(self.decision_dimension_linkage),
             "evidence_refs": list(self.evidence_refs),
+            "registry_evidence_refs": list(self.registry_evidence_refs),
             "reasoning_refs": list(self.reasoning_refs),
             "verification_refs": list(self.verification_refs),
             "materiality": self.materiality,
             "decision_impact": self.decision_impact,
             "generated_at": self.generated_at,
+            "provenance_type": self.provenance_type,
+            "owner_system": self.owner_system,
+            "source_evidence_refs": list(self.source_evidence_refs),
+            "measurement_period": _json(self.measurement_period),
+            "methodology": self.methodology,
+            "methodology_version": self.methodology_version,
+            "independently_verified": self.independently_verified,
+            "output_domain": self.output_domain,
+            "required_inputs": list(self.required_inputs),
+            "missing_inputs": list(self.missing_inputs),
+            "state_reason": self.state_reason,
+            "calculation_version": self.calculation_version,
         }
 
 

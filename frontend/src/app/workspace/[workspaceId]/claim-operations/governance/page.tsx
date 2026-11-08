@@ -150,6 +150,10 @@ function label(value: string) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function formatMetadataValue(value: string): string {
+  return value.replace(/_/g, " ");
+}
+
 function formatDate(value?: string | null) {
   if (!value) return "Not available";
 
@@ -619,7 +623,11 @@ export default function ClaimGovernancePage() {
             />
             <Info
               label="Type"
-              value={claimType || "Not supplied"}
+              value={
+                claimType
+                  ? formatMetadataValue(claimType)
+                  : "Not supplied"
+              }
             />
             <Info
               label="Version"
@@ -630,8 +638,9 @@ export default function ClaimGovernancePage() {
             <Info
               label="History State"
               value={
-                history?.materialization_status ||
-                (hasGovernanceContext ? "Loading" : "Context required")
+                history?.materialization_status
+                  ? formatMetadataValue(history.materialization_status)
+                  : (hasGovernanceContext ? "Loading" : "Context required")
               }
             />
           </div>

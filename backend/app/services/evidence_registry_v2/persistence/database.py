@@ -8,16 +8,25 @@ SQLAlchemy-backed durable persistence.
 
 from __future__ import annotations
 
+import logging
+import time
+
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterable
+from collections.abc import Iterator
 
 from sqlalchemy.orm import Session
 
-from sqlalchemy import cast, func, String
+from sqlalchemy import and_, cast, func, or_, String
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.db import SessionLocal
+from app.services.institutional_evidence_connectivity.performance_diagnostics import get_performance_logger
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
     EvidenceRegistryRecord,
@@ -26,6 +35,10 @@ from app.services.universal_evidence_adapter.synchronization.evidence_registry i
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
     EvidenceLifecycle,
 )
+
+logger = logging.getLogger(__name__)
+perf_logger = get_performance_logger(__name__)
+
 
 from .base import (
     BaseEvidenceRegistryPersistence,
@@ -47,13 +60,75 @@ class DatabaseEvidenceRegistryPersistence(
         session_factory=SessionLocal,
     ) -> None:
         self.session_factory = session_factory
+        # A ContextVar scopes reuse to one synchronous UEA batch/task. It avoids
+        # a shared mutable Session on the persistence singleton, so concurrent
+        # requests never borrow each other's transaction/session.
+        self._active_batch_session: ContextVar[Session | None] = ContextVar(
+            f"ttl_evidence_registry_batch_session_{id(self)}",
+            default=None,
+        )
 
     # ========================================================
     # Session
     # ========================================================
 
     def _session(self) -> Session:
-        return self.session_factory()
+        active = self._active_batch_session.get()
+        return active if active is not None else self.session_factory()
+
+    def _is_active_batch_session(self, db: Session) -> bool:
+        return self._active_batch_session.get() is db
+
+    def _close_operation_session(self, db: Session) -> None:
+        # A session borrowed from batch_session_scope belongs to the outer
+        # synchronizer wrapper. Closing it here would force the next persistence
+        # operation to check out another connection and repeat pool pre-ping.
+        if not self._is_active_batch_session(db):
+            self._close_session_safely(db)
+
+    @contextmanager
+    def batch_session_scope(self) -> Iterator[Session]:
+        """Reuse one request-scoped Session across UEA prefetch and batch save.
+
+        The caller performs a workspace-scoped duplicate SELECT and, after
+        in-memory canonicalization, the conflict-safe bulk INSERT in the same
+        short-lived Session/transaction. PostgreSQL's normal READ COMMITTED
+        semantics remain in force; unique constraints and INSERT ON CONFLICT
+        remain authoritative for concurrent writers. The Session is never
+        stored globally outside this ContextVar scope.
+        """
+        active = self._active_batch_session.get()
+        if active is not None:
+            # Nested batch calls in the same context reuse the outer scope.
+            yield active
+            return
+
+        started = time.perf_counter()
+        session = self.session_factory()
+        token = self._active_batch_session.set(session)
+        outcome = "SUCCESS"
+        body_failed = False
+        try:
+            yield session
+        except BaseException:
+            outcome = "FAILED"
+            body_failed = True
+            raise
+        finally:
+            self._active_batch_session.reset(token)
+            try:
+                self._close_session_safely(session)
+            except Exception:
+                outcome = "CLOSE_FAILED"
+                logger.exception("Failed to close UEA batch-scoped Evidence Registry session.")
+                if not body_failed:
+                    raise
+            finally:
+                perf_logger.info(
+                    "TTL_PERF event=registry_batch_session_scope_complete elapsed_ms=%.3f outcome=%s",
+                    (time.perf_counter() - started) * 1000.0,
+                    outcome,
+                )
 
     @staticmethod
     def _is_closed_connection_error(error: OperationalError) -> bool:
@@ -431,201 +506,296 @@ class DatabaseEvidenceRegistryPersistence(
         self,
         items: list[EvidenceRegistryPersistenceItem],
     ) -> None:
+        """Persist a batch atomically, preserving the legacy no-return contract."""
+        self.save_many_with_receipts(items)
 
+    def save_many_with_receipts(
+        self,
+        items: list[EvidenceRegistryPersistenceItem],
+    ) -> dict[str, dict[str, Any]]:
+        """Atomically persist a batch and return commit-acknowledged receipts.
+
+        PostgreSQL and SQLite use conflict-safe INSERT .. ON CONFLICT DO NOTHING
+        .. RETURNING so the normal new-record path does not spend a separate
+        round trip probing existing hashes/canonical IDs before inserting. The
+        database primary key and workspace/hash unique index remain authoritative.
+
+        Receipt readback is limited to hashes not covered by INSERT RETURNING,
+        which occurs for idempotent retries or a concurrent uniqueness conflict.
+        The legacy preflight path remains available for other SQL dialects.
+        No receipt is exposed until the transaction commit succeeds.
+        """
         if not items:
-            return
+            return {}
 
+        workspace_ids = {item.record.workspace_id for item in items}
+        if None in workspace_ids or len(workspace_ids) != 1:
+            raise ValueError(
+                "Evidence Registry save_many requires one non-null workspace_id per batch; "
+                "split cross-workspace evidence into separate transactions."
+            )
+        batch_workspace_id = next(iter(workspace_ids))
+
+        persistence_perf_started = time.perf_counter()
+        eligible_item_count = 0
+        attempted_model_count = 0
+        inserted_row_count = 0
+        receipt_count = 0
+        existing_lookup_query_count = 0
+        fallback_receipt_query_count = 0
+        fallback_receipt_readback_ms = 0.0
+        persistence_mode = "LEGACY_PRECHECK"
+        persistence_status = "SUCCESS"
         db = self._session()
 
         try:
-            canonical_ids = [
-                item.record.canonical_evidence_id
+            requested_hashes = {
+                str(item.record.evidence_hash).strip()
                 for item in items
-            ]
-
-            existing_ids = {
-                row[0]
-                for row in (
-                    db.query(
-                        EvidenceRegistryModel.canonical_evidence_id
-                    )
-                    .filter(
-                        EvidenceRegistryModel.canonical_evidence_id.in_(
-                            canonical_ids
-                        )
-                    )
-                    .all()
-                )
+                if str(item.record.evidence_hash).strip()
             }
-
-            evidence_hashes = sorted(
-                {
-                    str(item.record.evidence_hash).strip()
-                    for item in items
-                    if str(item.record.evidence_hash).strip()
-                }
-            )
-
-            existing_hashes = {
-                row[0]
-                for row in (
-                    db.query(
-                        EvidenceRegistryModel.evidence_hash
-                    )
-                    .filter(
-                        EvidenceRegistryModel.workspace_id == items[0].record.workspace_id,
-                        EvidenceRegistryModel.evidence_hash.in_(evidence_hashes),
-                    )
-                    .all()
-                )
-            }
-
-            seen_hashes: set[str] = set()
+            receipts: dict[str, dict[str, Any]] = {}
             eligible_items: list[EvidenceRegistryPersistenceItem] = []
 
-            for item in items:
-                canonical_id = item.record.canonical_evidence_id
-                evidence_hash = str(item.record.evidence_hash).strip()
+            try:
+                dialect_name = db.get_bind().dialect.name
+            except Exception:
+                dialect_name = ""
 
-                if canonical_id in existing_ids:
-                    continue
+            insert_builder = {
+                "postgresql": postgresql_insert,
+                "sqlite": sqlite_insert,
+            }.get(dialect_name)
 
-                if evidence_hash and evidence_hash in existing_hashes:
-                    # Durable deduplication: the unique workspace/hash constraint
-                    # is authoritative. Treat an already-registered fingerprint
-                    # as an idempotent retry rather than attempting a second INSERT.
-                    continue
+            if insert_builder is not None:
+                persistence_mode = "CONFLICT_SAFE_INSERT_RETURNING"
+                # Hashes are deduplicated in memory exactly as in the former
+                # save-many path. A repeated canonical ID with a different hash
+                # is malformed input and must fail the whole transaction rather
+                # than silently committing only part of the batch.
+                seen_hashes: set[str] = set()
+                seen_canonical_ids: set[str] = set()
+                for item in items:
+                    canonical_id = str(item.record.canonical_evidence_id or "").strip()
+                    evidence_hash = str(item.record.evidence_hash or "").strip()
+                    if evidence_hash and evidence_hash in seen_hashes:
+                        continue
+                    if canonical_id and canonical_id in seen_canonical_ids:
+                        raise ValueError(
+                            "Evidence Registry batch contains a repeated canonical_evidence_id "
+                            "with a distinct evidence hash."
+                        )
+                    if canonical_id:
+                        seen_canonical_ids.add(canonical_id)
+                    if evidence_hash:
+                        seen_hashes.add(evidence_hash)
+                    eligible_items.append(item)
+            else:
+                # Conservative compatibility path for other SQL dialects.
+                # Preserve the prior projected read-before-write logic.
+                existing_ids: set[str] = set()
+                for chunk_start in range(0, len(items), 400):
+                    item_chunk = items[chunk_start:chunk_start + 400]
+                    canonical_ids = list(dict.fromkeys(
+                        str(item.record.canonical_evidence_id)
+                        for item in item_chunk
+                        if item.record.canonical_evidence_id
+                    ))
+                    chunk_hashes = sorted({
+                        str(item.record.evidence_hash).strip()
+                        for item in item_chunk
+                        if str(item.record.evidence_hash).strip()
+                    })
+                    predicates = []
+                    if canonical_ids:
+                        predicates.append(EvidenceRegistryModel.canonical_evidence_id.in_(canonical_ids))
+                    if chunk_hashes:
+                        predicates.append(and_(
+                            EvidenceRegistryModel.workspace_id == batch_workspace_id,
+                            EvidenceRegistryModel.evidence_hash.in_(chunk_hashes),
+                        ))
+                    if not predicates:
+                        continue
 
-                if evidence_hash and evidence_hash in seen_hashes:
-                    # Prevent two records in the same batch from colliding with
-                    # one another even before PostgreSQL enforces the constraint.
-                    continue
+                    existing_lookup_query_count += 1
+                    rows = (
+                        db.query(
+                            EvidenceRegistryModel.canonical_evidence_id,
+                            EvidenceRegistryModel.workspace_id,
+                            EvidenceRegistryModel.evidence_hash,
+                            EvidenceRegistryModel.evidence_type,
+                            EvidenceRegistryModel.registered_at,
+                        )
+                        .filter(or_(*predicates))
+                        .order_by(EvidenceRegistryModel.registered_at.asc())
+                        .all()
+                    )
+                    for canonical_id, row_workspace_id, row_hash, evidence_type, registered_at in rows:
+                        if canonical_id is not None:
+                            existing_ids.add(str(canonical_id))
+                        if (
+                            row_hash is not None
+                            and row_workspace_id == batch_workspace_id
+                            and str(row_hash) in requested_hashes
+                        ):
+                            receipts.setdefault(str(row_hash), {
+                                "canonical_evidence_id": str(canonical_id),
+                                "workspace_id": int(row_workspace_id),
+                                "evidence_hash": str(row_hash),
+                                "evidence_type": evidence_type,
+                                "registered_at": registered_at,
+                            })
 
-                if evidence_hash:
-                    seen_hashes.add(evidence_hash)
+                existing_hashes = set(receipts)
+                seen_hashes: set[str] = set()
+                seen_canonical_ids: set[str] = set()
+                for item in items:
+                    canonical_id = str(item.record.canonical_evidence_id or "").strip()
+                    evidence_hash = str(item.record.evidence_hash or "").strip()
+                    if canonical_id in existing_ids:
+                        continue
+                    if evidence_hash and evidence_hash in existing_hashes:
+                        continue
+                    if evidence_hash and evidence_hash in seen_hashes:
+                        continue
+                    if canonical_id and canonical_id in seen_canonical_ids:
+                        raise ValueError(
+                            "Evidence Registry batch contains duplicate canonical evidence IDs."
+                        )
+                    if canonical_id:
+                        seen_canonical_ids.add(canonical_id)
+                    if evidence_hash:
+                        seen_hashes.add(evidence_hash)
+                    eligible_items.append(item)
 
-                eligible_items.append(item)
-
-            models = [
-                self._to_model(
+            eligible_item_count = len(eligible_items)
+            models: list[EvidenceRegistryModel] = []
+            pending_receipts: list[dict[str, Any]] = []
+            for item in eligible_items:
+                model = self._to_model(
                     item.record,
                     canonical_payload=item.canonical_payload,
                     provenance_payload=item.provenance_payload,
                     payload_hash=item.payload_hash,
                     evidence_payload_size=item.evidence_payload_size,
                 )
-                for item in eligible_items
-            ]
+                models.append(model)
+                evidence_hash = str(model.evidence_hash or "").strip()
+                if evidence_hash:
+                    pending_receipts.append({
+                        "canonical_evidence_id": str(model.canonical_evidence_id),
+                        "workspace_id": int(model.workspace_id),
+                        "evidence_hash": evidence_hash,
+                        "evidence_type": model.evidence_type,
+                        "registered_at": model.registered_at,
+                    })
 
-            if models:
-                db.add_all(models)
+            attempted_model_count = len(models)
+            if insert_builder is not None and models:
+                # Each row has at most 27 mapped columns in this model. Keep the
+                # SQLite chunks below conservative legacy 999-bind limits; larger
+                # PostgreSQL chunks remain comfortably below its bind limit.
+                insert_chunk_size = 400 if dialect_name == "postgresql" else 32
+                returned_receipts: dict[str, dict[str, Any]] = {}
+                for start in range(0, len(models), insert_chunk_size):
+                    model_chunk = models[start:start + insert_chunk_size]
+                    values = []
+                    for model in model_chunk:
+                        state = model.__dict__
+                        values.append({
+                            column.key: state[column.key]
+                            for column in EvidenceRegistryModel.__table__.columns
+                            if column.key in state
+                        })
+                    statement = insert_builder(EvidenceRegistryModel).values(values)
+                    statement = statement.on_conflict_do_nothing().returning(
+                        EvidenceRegistryModel.canonical_evidence_id,
+                        EvidenceRegistryModel.workspace_id,
+                        EvidenceRegistryModel.evidence_hash,
+                        EvidenceRegistryModel.evidence_type,
+                        EvidenceRegistryModel.registered_at,
+                    )
+                    rows = db.execute(statement).all()
+                    inserted_row_count += len(rows)
+                    for canonical_id, row_workspace_id, row_hash, evidence_type, registered_at in rows:
+                        if row_hash is None or row_workspace_id is None or canonical_id is None:
+                            continue
+                        returned_receipts.setdefault(str(row_hash), {
+                            "canonical_evidence_id": str(canonical_id),
+                            "workspace_id": int(row_workspace_id),
+                            "evidence_hash": str(row_hash),
+                            "evidence_type": evidence_type,
+                            "registered_at": registered_at,
+                        })
+                # Expose none of the RETURNING projections until commit succeeds.
+                db.commit()
+                receipts.update(returned_receipts)
 
-            db.commit()
-
-            print("\n" + "=" * 110)
-            print("V2 REGISTRY PERSISTENCE COMMIT DEBUG")
-            print(f"items_received = {len(items)}")
-            print(f"models_written = {len(models)}")
-
-            for item in items:
-                evidence_type = (
-                    item.record.evidence_type.value
-                    if hasattr(item.record.evidence_type, "value")
-                    else str(item.record.evidence_type)
-                )
-
-                if str(evidence_type).upper() not in {
-                    "BALANCE",
-                    "EQUITY",
-                    "MARGIN",
-                    "BUYING_POWER",
-                }:
-                    continue
-
-                canonical_payload = item.canonical_payload
-                timing = (
-                    canonical_payload.get("timing", {})
-                    if isinstance(canonical_payload, dict)
-                    else {}
-                )
-
-                print(
-                    "PERSISTED_EVIDENCE:",
-                    {
-                        "canonical_evidence_id": item.record.canonical_evidence_id,
-                        "evidence_type": str(evidence_type).upper(),
-                        "workspace_id": item.record.workspace_id,
-                        "payload_has_timing": isinstance(timing, dict) and bool(timing),
-                        "observed_at": (
-                            timing.get("observed_at")
-                            if isinstance(timing, dict)
-                            else None
-                        ),
-                        "payload_keys": (
-                            sorted(canonical_payload.keys())
-                            if isinstance(canonical_payload, dict)
-                            else []
-                        ),
-                    },
-                )
-
-            print("=" * 110)
-
-            debug_workspace_id = (
-                items[0].record.workspace_id
-                if items
-                else None
-            )
-
-            latest_rows = (
-                db.query(EvidenceRegistryModel)
-                .filter(
-                    EvidenceRegistryModel.workspace_id == debug_workspace_id,
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
+                missing_hashes = sorted(requested_hashes - set(receipts))
+                if missing_hashes:
+                    fallback_started = time.perf_counter()
+                    # Conflict-only fallback: existing hashes yield their original
+                    # canonical receipt; canonical-ID conflicts without a matching
+                    # workspace/hash remain absent, so callers fail closed.
+                    for start in range(0, len(missing_hashes), 500):
+                        chunk = missing_hashes[start:start + 500]
+                        fallback_receipt_query_count += 1
+                        rows = (
+                            db.query(
+                                EvidenceRegistryModel.canonical_evidence_id,
+                                EvidenceRegistryModel.workspace_id,
+                                EvidenceRegistryModel.evidence_hash,
+                                EvidenceRegistryModel.evidence_type,
+                                EvidenceRegistryModel.registered_at,
+                            )
+                            .filter(
+                                EvidenceRegistryModel.workspace_id == batch_workspace_id,
+                                EvidenceRegistryModel.evidence_hash.in_(chunk),
+                            )
+                            .order_by(EvidenceRegistryModel.registered_at.asc())
+                            .all()
                         )
-                    ).in_(
-                        [
-                            "BALANCE",
-                            "EQUITY",
-                            "MARGIN",
-                            "BUYING_POWER",
-                        ]
-                    ),
-                )
-                .order_by(
-                    EvidenceRegistryModel.registered_at.desc()
-                )
-                .limit(12)
-                .all()
+                        for canonical_id, row_workspace_id, row_hash, evidence_type, registered_at in rows:
+                            if row_hash is None or row_workspace_id is None or canonical_id is None:
+                                continue
+                            receipts.setdefault(str(row_hash), {
+                                "canonical_evidence_id": str(canonical_id),
+                                "workspace_id": int(row_workspace_id),
+                                "evidence_hash": str(row_hash),
+                                "evidence_type": evidence_type,
+                                "registered_at": registered_at,
+                            })
+                    fallback_receipt_readback_ms = (time.perf_counter() - fallback_started) * 1000.0
+            else:
+                if models:
+                    db.add_all(models)
+                db.commit()
+                inserted_row_count = len(models)
+                for receipt in pending_receipts:
+                    receipts.setdefault(receipt["evidence_hash"], receipt)
+
+            receipt_count = len(receipts)
+            return receipts
+
+        except Exception as exc:
+            persistence_status = "FAILED"
+            perf_logger.warning(
+                "TTL_PERF event=registry_save_many_failed batch_count=%d eligible_count=%d elapsed_ms=%.3f error_type=%s",
+                len(items), eligible_item_count,
+                (time.perf_counter() - persistence_perf_started) * 1000.0, type(exc).__name__,
             )
-
-            print("LATEST_REGISTRY_ROWS_AFTER_COMMIT:")
-
-            for row in latest_rows:
-                payload = row.canonical_payload or {}
-                timing = payload.get("timing") or {}
-
-                print(
-                    {
-                        "canonical_evidence_id": row.canonical_evidence_id,
-                        "evidence_type": row.evidence_type,
-                        "registered_at": row.registered_at,
-                        "observed_at": timing.get("observed_at"),
-                        "payload_keys": sorted(payload.keys()),
-                    }
-                )
-
-            print("=" * 110)
-
-        except Exception:
             db.rollback()
             raise
 
         finally:
-            db.close()
+            self._close_operation_session(db)
+            perf_logger.info(
+                "TTL_PERF event=registry_save_many_complete elapsed_ms=%.3f batch_count=%d eligible_count=%d insert_count=%d inserted_row_count=%d receipt_count=%d existing_lookup_query_count=%d fallback_receipt_query_count=%d fallback_receipt_readback_ms=%.3f mode=%s status=%s",
+                (time.perf_counter() - persistence_perf_started) * 1000.0, len(items),
+                eligible_item_count, attempted_model_count, inserted_row_count, receipt_count,
+                existing_lookup_query_count, fallback_receipt_query_count,
+                fallback_receipt_readback_ms, persistence_mode, persistence_status,
+            )
 
     def update(
         self,
@@ -715,10 +885,17 @@ class DatabaseEvidenceRegistryPersistence(
     def get_by_evidence_hash(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> EvidenceRegistryRecord | None:
-        """Return one durable registry record by exact evidence fingerprint."""
+        """Return a durable record by fingerprint within one workspace.
+
+        An omitted workspace is deliberately not interpreted as a global
+        identity lookup. Payload hashes are content fingerprints and may exist
+        in multiple tenant workspaces.
+        """
         normalized_hash = str(evidence_hash).strip()
-        if not normalized_hash:
+        if not normalized_hash or workspace_id is None:
             return None
 
         db = self._session()
@@ -726,6 +903,7 @@ class DatabaseEvidenceRegistryPersistence(
             model = (
                 db.query(EvidenceRegistryModel)
                 .filter(
+                    EvidenceRegistryModel.workspace_id == workspace_id,
                     EvidenceRegistryModel.evidence_hash
                     == normalized_hash
                 )
@@ -742,13 +920,212 @@ class DatabaseEvidenceRegistryPersistence(
         finally:
             db.close()
 
+    def existing_hashes(
+        self,
+        evidence_hashes: Iterable[str],
+        *,
+        workspace_id: int | None,
+    ) -> set[str]:
+        """Return hashes already persisted for one workspace using bounded queries.
+
+        This is the batch equivalent of ``exists_by_evidence_hash`` used by UEA
+        duplicate detection. It reads only the indexed hash column and keeps the
+        tenant predicate on every query. Chunking avoids driver parameter limits.
+        """
+        if workspace_id is None:
+            return set()
+        normalized = sorted({
+            str(value).strip()
+            for value in evidence_hashes
+            if isinstance(value, str) and str(value).strip()
+        })
+        if not normalized:
+            return set()
+
+        existing_hashes_perf_started = time.perf_counter()
+        found: set[str] = set()
+        query_chunk_count = (len(normalized) + 499) // 500
+        db = self._session()
+        try:
+            for start in range(0, len(normalized), 500):
+                batch = normalized[start:start + 500]
+                rows = (
+                    db.query(EvidenceRegistryModel.evidence_hash)
+                    .filter(
+                        EvidenceRegistryModel.workspace_id == workspace_id,
+                        EvidenceRegistryModel.evidence_hash.in_(batch),
+                    )
+                    .all()
+                )
+                found.update(str(row[0]) for row in rows if row[0] is not None)
+            return found
+        except Exception:
+            # The caller treats this bulk lookup as optional and may fall back
+            # to workspace-scoped scalar lookups. If this operation used the
+            # batch Session, reset its failed read transaction before fallback.
+            if self._is_active_batch_session(db):
+                try:
+                    db.rollback()
+                except Exception:
+                    try:
+                        db.invalidate()
+                    except Exception:
+                        pass
+            raise
+        finally:
+            self._close_operation_session(db)
+            perf_logger.info(
+                "TTL_PERF event=registry_existing_hashes_complete elapsed_ms=%.3f requested_hash_count=%d found_hash_count=%d query_chunk_count=%d",
+                (time.perf_counter() - existing_hashes_perf_started) * 1000.0,
+                len(normalized), len(found), query_chunk_count,
+            )
+
+    def get_receipts_by_evidence_hashes(
+        self,
+        evidence_hashes: Iterable[str],
+        *,
+        workspace_id: int | None,
+    ) -> dict[str, dict[str, Any]]:
+        """Read minimal durable receipts for many hashes in one workspace.
+
+        Acquisition registration only needs canonical ID, workspace, fingerprint
+        and evidence type to prove durable registration. Avoid loading/de-serializing
+        full canonical and provenance JSON payloads for every evidence row.
+        """
+        if workspace_id is None:
+            return {}
+        normalized = sorted({
+            str(value).strip()
+            for value in evidence_hashes
+            if isinstance(value, str) and str(value).strip()
+        })
+        if not normalized:
+            return {}
+
+        receipt_read_perf_started = time.perf_counter()
+        db = self._session()
+        receipts: dict[str, dict[str, Any]] = {}
+        query_chunk_count = (len(normalized) + 499) // 500
+        try:
+            for start in range(0, len(normalized), 500):
+                batch = normalized[start:start + 500]
+                rows = (
+                    db.query(
+                        EvidenceRegistryModel.canonical_evidence_id,
+                        EvidenceRegistryModel.workspace_id,
+                        EvidenceRegistryModel.evidence_hash,
+                        EvidenceRegistryModel.evidence_type,
+                        EvidenceRegistryModel.registered_at,
+                    )
+                    .filter(
+                        EvidenceRegistryModel.workspace_id == workspace_id,
+                        EvidenceRegistryModel.evidence_hash.in_(batch),
+                    )
+                    .order_by(EvidenceRegistryModel.registered_at.asc())
+                    .all()
+                )
+                for canonical_id, row_workspace_id, row_hash, evidence_type, registered_at in rows:
+                    if row_hash is None:
+                        continue
+                    receipts.setdefault(str(row_hash), {
+                        "canonical_evidence_id": str(canonical_id),
+                        "workspace_id": int(row_workspace_id),
+                        "evidence_hash": str(row_hash),
+                        "evidence_type": evidence_type,
+                        "registered_at": registered_at,
+                    })
+            return receipts
+        finally:
+            db.close()
+            perf_logger.info(
+                "TTL_PERF event=registry_receipt_readback_complete elapsed_ms=%.3f requested_hash_count=%d returned_receipt_count=%d query_chunk_count=%d",
+                (time.perf_counter() - receipt_read_perf_started) * 1000.0,
+                len(normalized), len(receipts), query_chunk_count,
+            )
+
+    def get_receipts_by_canonical_evidence_ids(
+        self,
+        canonical_evidence_ids: Iterable[str],
+        *,
+        workspace_id: int | None,
+    ) -> dict[str, dict[str, Any]]:
+        """Read minimal durable registration receipts by canonical ID.
+
+        This read is workspace-scoped and is used by IEC to anchor Temporal Trust
+        events to durable Registry objects without loading raw payloads or values.
+        """
+        if workspace_id is None:
+            return {}
+        normalized = sorted({
+            str(value).strip()
+            for value in canonical_evidence_ids
+            if isinstance(value, str) and str(value).strip()
+        })
+        if not normalized:
+            return {}
+
+        started = time.perf_counter()
+        db = self._session()
+        receipts: dict[str, dict[str, Any]] = {}
+        query_chunk_count = (len(normalized) + 499) // 500
+        try:
+            for start in range(0, len(normalized), 500):
+                batch = normalized[start:start + 500]
+                rows = (
+                    db.query(
+                        EvidenceRegistryModel.canonical_evidence_id,
+                        EvidenceRegistryModel.workspace_id,
+                        EvidenceRegistryModel.evidence_hash,
+                        EvidenceRegistryModel.evidence_type,
+                        EvidenceRegistryModel.registered_at,
+                    )
+                    .filter(
+                        EvidenceRegistryModel.workspace_id == workspace_id,
+                        EvidenceRegistryModel.canonical_evidence_id.in_(batch),
+                    )
+                    .order_by(EvidenceRegistryModel.registered_at.asc())
+                    .all()
+                )
+                for canonical_id, row_workspace_id, row_hash, evidence_type, registered_at in rows:
+                    receipts.setdefault(str(canonical_id), {
+                        "canonical_evidence_id": str(canonical_id),
+                        "workspace_id": int(row_workspace_id),
+                        "evidence_hash": str(row_hash) if row_hash is not None else None,
+                        "evidence_type": evidence_type,
+                        "registered_at": registered_at,
+                    })
+            return receipts
+        except Exception:
+            if self._is_active_batch_session(db):
+                try:
+                    db.rollback()
+                except Exception:
+                    try:
+                        db.invalidate()
+                    except Exception:
+                        pass
+            raise
+        finally:
+            self._close_operation_session(db)
+            perf_logger.info(
+                "TTL_PERF event=registry_canonical_receipt_read_complete elapsed_ms=%.3f requested_id_count=%d returned_receipt_count=%d query_chunk_count=%d",
+                (time.perf_counter() - started) * 1000.0,
+                len(normalized), len(receipts), query_chunk_count,
+            )
+
     def exists_by_evidence_hash(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> bool:
-        """Return True when an evidence fingerprint already exists durably."""
+        """Return True when a fingerprint exists durably in a workspace.
+
+        Workspace-less checks fail closed instead of consulting another
+        tenant's records.
+        """
         normalized_hash = str(evidence_hash).strip()
-        if not normalized_hash:
+        if not normalized_hash or workspace_id is None:
             return False
 
         db = self._session()
@@ -758,6 +1135,7 @@ class DatabaseEvidenceRegistryPersistence(
                     EvidenceRegistryModel.canonical_evidence_id
                 )
                 .filter(
+                    EvidenceRegistryModel.workspace_id == workspace_id,
                     EvidenceRegistryModel.evidence_hash
                     == normalized_hash
                 )
@@ -765,7 +1143,7 @@ class DatabaseEvidenceRegistryPersistence(
                 is not None
             )
         finally:
-            db.close()
+            self._close_operation_session(db)
 
     def enrich_by_evidence_hash(
         self,
@@ -1019,13 +1397,17 @@ class DatabaseEvidenceRegistryPersistence(
         evidence_types: list[str] | tuple[str, ...] | None = None,
         include_payload: bool = False,
         preserve_order: bool = True,
+        registered_at_start: datetime | None = None,
+        registered_at_end: datetime | None = None,
     ) -> list[EvidenceRegistryRecord]:
         """
-        Return workspace registry records, optionally bounded by evidence type.
+        Return workspace registry records, optionally bounded by evidence type
+        and an inclusive canonical registration-time period.
 
         The unfiltered call remains available for registry browsing. Claim
-        materialization must pass ``evidence_types`` so PostgreSQL performs the
-        claim-specific reduction before records are hydrated into Python.
+        materialization passes evidence types and its ClaimScope registration
+        bounds so PostgreSQL reduces the candidate set before payload hydration
+        and keyset pagination.
 
         Claim-materialization batches are converted into domain records while the
         ORM instances are still attached to their active SQLAlchemy Session.
@@ -1043,6 +1425,25 @@ class DatabaseEvidenceRegistryPersistence(
             }
         )
 
+        # Evidence Registry registered_at is canonical UTC. Normalize direct
+        # persistence callers as defensively as the claim-scope service does.
+        if registered_at_start is not None:
+            if registered_at_start.tzinfo is None or registered_at_start.utcoffset() is None:
+                registered_at_start = registered_at_start.replace(tzinfo=timezone.utc)
+            else:
+                registered_at_start = registered_at_start.astimezone(timezone.utc)
+        if registered_at_end is not None:
+            if registered_at_end.tzinfo is None or registered_at_end.utcoffset() is None:
+                registered_at_end = registered_at_end.replace(tzinfo=timezone.utc)
+            else:
+                registered_at_end = registered_at_end.astimezone(timezone.utc)
+        if (
+            registered_at_start is not None
+            and registered_at_end is not None
+            and registered_at_start > registered_at_end
+        ):
+            raise ValueError("registered_at_start must not be later than registered_at_end.")
+
         def build_query(session: Session):
             query = (
                 session.query(EvidenceRegistryModel)
@@ -1051,6 +1452,15 @@ class DatabaseEvidenceRegistryPersistence(
                     == workspace_id
                 )
             )
+
+            if registered_at_start is not None:
+                query = query.filter(
+                    EvidenceRegistryModel.registered_at >= registered_at_start
+                )
+            if registered_at_end is not None:
+                query = query.filter(
+                    EvidenceRegistryModel.registered_at <= registered_at_end
+                )
 
             if normalized_types:
                 query = query.filter(
@@ -1125,12 +1535,9 @@ class DatabaseEvidenceRegistryPersistence(
 
                             self._invalidate_session_after_connection_failure(db)
 
-                            print(
-                                "[V2 REGISTRY][DB_RETRY] "
-                                "Recovered a closed PostgreSQL connection while loading "
-                                f"claim batch for workspace={workspace_id}; "
-                                "retrying the current batch once on a fresh Session.",
-                                flush=True,
+                            logger.warning(
+                                "Recovered a closed PostgreSQL connection while loading registry claim batch; retrying once",
+                                extra={"workspace_id": workspace_id, "registry_operation": "claim_batch"},
                             )
 
                             # A new Session is now used. No ORM instances from the
@@ -1193,15 +1600,14 @@ class DatabaseEvidenceRegistryPersistence(
 
                         batch_index += 1
 
-                        print(
-                            "[V2 REGISTRY][CLAIM_BATCH]",
-                            {
+                        logger.debug(
+                            "Registry claim batch hydrated",
+                            extra={
                                 "workspace_id": workspace_id,
                                 "batch_index": batch_index,
                                 "batch_size": len(batch_records),
                                 "hydrated_record_count": len(records),
                             },
-                            flush=True,
                         )
 
                         cursor_registered_at = next_cursor_registered_at
@@ -1227,12 +1633,9 @@ class DatabaseEvidenceRegistryPersistence(
 
                         self._invalidate_session_after_connection_failure(db)
 
-                        print(
-                            "[V2 REGISTRY][DB_RETRY] "
-                            "Recovered a closed PostgreSQL connection while loading "
-                            f"workspace={workspace_id}; retrying workspace_records once "
-                            "on a fresh Session.",
-                            flush=True,
+                        logger.warning(
+                            "Recovered a closed PostgreSQL connection while loading workspace registry records; retrying once",
+                            extra={"workspace_id": workspace_id, "registry_operation": "workspace_records"},
                         )
 
                         db = self._session()

@@ -113,6 +113,8 @@ from app.api.routes import iean_external
 
 from app.api.routes import provider_source_context
 
+from app.api.routes import institutional_evidence_connectivity
+
 from app.api.routes import institutional_accounts
 
 from app.api.routes.claim_operations_v2 import (
@@ -132,6 +134,12 @@ from app.api.routes import investigation_center_v2
 from app.api.routes import import_center_v2
 
 from app.api.routes import temporal_trust_v2
+
+from app.api.routes import trust_intelligence_v2
+
+# BEGIN MARKET ENVIRONMENT V2 ROUTER
+from app.services.market_environment.api.routes import router as market_environment_router
+# END MARKET ENVIRONMENT V2 ROUTER
 
 from app.core.security import hash_password
 
@@ -394,64 +402,62 @@ def on_startup():
             db.commit()
 
         # -------------------------
-        # Ensure default users
+        # Optional local bootstrap users
         # -------------------------
-        owner = db.query(User).filter_by(id=1).first()
-        if not owner:
-            owner = User(
-                id=1,
-                email="owner@tradingtruthlayer.com",
-                name="Owner",
-                role="owner",
-                password_hash=hash_password("OwnerPass123!"),
-            )
-            db.add(owner)
-            db.commit()
+        # Never seed fixed owner/operator passwords in an application startup path.
+        # Local bootstrap requires both an explicit non-production environment and
+        # user-supplied credentials. Existing users/memberships are left unchanged.
+        environment_name = os.getenv("ENVIRONMENT", "production").strip().lower()
+        bootstrap_enabled = os.getenv("TTL_ENABLE_LOCAL_BOOTSTRAP_USERS", "").strip().lower() == "true"
+        bootstrap_allowed_environment = environment_name in {"local", "development", "test"}
 
-        operator = db.query(User).filter_by(id=2).first()
-        if not operator:
-            operator = User(
-                id=2,
-                email="operator@tradingtruthlayer.com",
-                name="Operator",
-                role="operator",
-                password_hash=hash_password("OperatorPass123!"),
+        if bootstrap_enabled and bootstrap_allowed_environment:
+            bootstrap_users = (
+                (
+                    "TTL_BOOTSTRAP_OWNER_EMAIL",
+                    "TTL_BOOTSTRAP_OWNER_PASSWORD",
+                    "TTL_BOOTSTRAP_OWNER_NAME",
+                    "owner",
+                ),
+                (
+                    "TTL_BOOTSTRAP_OPERATOR_EMAIL",
+                    "TTL_BOOTSTRAP_OPERATOR_PASSWORD",
+                    "TTL_BOOTSTRAP_OPERATOR_NAME",
+                    "operator",
+                ),
             )
-            db.add(operator)
-            db.commit()
+            for email_key, password_key, name_key, role in bootstrap_users:
+                email = os.getenv(email_key, "").strip().lower()
+                password = os.getenv(password_key, "")
+                if not email or not password:
+                    continue
 
-        # -------------------------
-        # Ensure memberships
-        # -------------------------
-        owner_m = (
-            db.query(WorkspaceMembership)
-            .filter_by(workspace_id=1, user_id=1)
-            .first()
-        )
-        if not owner_m:
-            db.add(
-                WorkspaceMembership(
-                    workspace_id=1,
-                    user_id=1,
-                    role="owner",
+                user = db.query(User).filter_by(email=email).first()
+                if user is None:
+                    user = User(
+                        email=email,
+                        name=os.getenv(name_key, role.title()).strip() or role.title(),
+                        role=role,
+                        password_hash=hash_password(password),
+                    )
+                    db.add(user)
+                    db.commit()
+                    db.refresh(user)
+
+                membership = (
+                    db.query(WorkspaceMembership)
+                    .filter_by(workspace_id=1, user_id=user.id)
+                    .first()
                 )
-            )
-            db.commit()
-
-        operator_m = (
-            db.query(WorkspaceMembership)
-            .filter_by(workspace_id=1, user_id=2)
-            .first()
-        )
-        if not operator_m:
-            db.add(
-                WorkspaceMembership(
-                    workspace_id=1,
-                    user_id=2,
-                    role="operator",
-                )
-            )
-            db.commit()
+                if membership is None:
+                    db.add(
+                        WorkspaceMembership(
+                            workspace_id=1,
+                            user_id=user.id,
+                            role=role,
+                        )
+                    )
+                    db.commit()
 
     finally:
         db.close()
@@ -500,10 +506,20 @@ app.include_router(investigation_center_v2.router, prefix="/api")
 
 app.include_router(import_center_v2.router, prefix="/api")
 
+# BEGIN MARKET ENVIRONMENT V2 ROUTE
+app.include_router(market_environment_router, prefix="/api")
+# END MARKET ENVIRONMENT V2 ROUTEfix="/api")
+
 app.include_router(
     temporal_trust_v2.router,
     prefix="/api",
 )
+
+app.include_router(
+   trust_intelligence_v2.router,
+    prefix="/api",
+)
+
 
 app.include_router(imports_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
@@ -620,6 +636,11 @@ app.include_router(
 )
 app.include_router(
     provider_source_context.router,
+    prefix="/api",
+)
+
+app.include_router(
+    institutional_evidence_connectivity.router,
     prefix="/api",
 )
 app.include_router(

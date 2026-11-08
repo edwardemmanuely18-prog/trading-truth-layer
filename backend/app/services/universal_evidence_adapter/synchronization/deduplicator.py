@@ -30,7 +30,8 @@ synchronization can be retried safely.
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable
+import inspect
+from typing import Any, Callable, Iterable, Sequence
 
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
     RawEvidence,
@@ -54,6 +55,7 @@ class DuplicateRecord:
     first_seen: datetime
     last_seen: datetime
     occurrences: int = 1
+    workspace_id: int | None = None
 
 
 # ============================================================================
@@ -83,11 +85,52 @@ class EvidenceDeduplicator:
     def __init__(
         self,
         *,
-        persistent_exists: Callable[[str], bool] | None = None,
+        persistent_exists: Callable[..., bool] | None = None,
+        persistent_exists_many: Callable[[Sequence[str], int], Iterable[str]] | None = None,
     ) -> None:
-        self._records: dict[str, DuplicateRecord] = {}
+        # Evidence payload hashes are content-integrity fingerprints. They are
+        # not globally unique registration identities: equal payloads in two
+        # workspaces must remain independently registrable. Scope the runtime
+        # cache by (workspace_id, payload hash) and keep the payload hash itself
+        # unchanged for integrity/provenance purposes.
+        self._records: dict[tuple[int | None, str], DuplicateRecord] = {}
         self._metrics = DeduplicationMetrics()
         self._persistent_exists = persistent_exists
+        self._persistent_lookup_accepts_workspace = self._accepts_workspace_arg(
+            persistent_exists
+        )
+        self._persistent_exists_many = persistent_exists_many
+
+    @staticmethod
+    def _accepts_workspace_arg(lookup: Callable[..., bool] | None) -> bool:
+        if lookup is None:
+            return False
+        try:
+            parameters = inspect.signature(lookup).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        positional = [
+            item for item in parameters
+            if item.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        return (
+            len(positional) >= 2
+            or any(item.kind == inspect.Parameter.VAR_POSITIONAL for item in parameters)
+        )
+
+    @staticmethod
+    def _key(evidence_hash: str, workspace_id: int | None) -> tuple[int | None, str]:
+        normalized = str(evidence_hash).strip()
+        if not normalized:
+            raise ValueError("Evidence hash is required.")
+        return workspace_id, normalized
+
+    @staticmethod
+    def _workspace_id(evidence: RawEvidence) -> int | None:
+        metadata = getattr(evidence, "metadata", None)
+        workspace = getattr(metadata, "workspace", None)
+        value = getattr(workspace, "workspace_id", None)
+        return int(value) if value is not None else None
 
     # ------------------------------------------------------------------
 
@@ -99,7 +142,7 @@ class EvidenceDeduplicator:
 
     def set_persistent_lookup(
         self,
-        persistent_exists: Callable[[str], bool] | None,
+        persistent_exists: Callable[..., bool] | None,
     ) -> None:
         """
         Configure the durable fingerprint lookup.
@@ -108,33 +151,95 @@ class EvidenceDeduplicator:
         deduplicator only consumes its boolean result.
         """
         self._persistent_exists = persistent_exists
+        self._persistent_lookup_accepts_workspace = self._accepts_workspace_arg(
+            persistent_exists
+        )
 
     # ------------------------------------------------------------------
 
     def exists(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> bool:
         """
-        Return True when the fingerprint is known locally.
+        Return True when the fingerprint is known locally in this workspace.
+
+        When workspace_id is omitted, preserve the legacy query shape only if
+        the fingerprint is unambiguous across cached workspaces. Ambiguous
+        cross-workspace lookups return False rather than selecting one tenant.
         """
-        return evidence_hash in self._records
+        if workspace_id is not None:
+            return self._key(evidence_hash, workspace_id) in self._records
+        matches = [key for key in self._records if key[1] == str(evidence_hash).strip()]
+        return len(matches) == 1
 
     # ------------------------------------------------------------------
 
     def durable_exists(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> bool:
         """
-        Return True when the fingerprint exists in durable registry state.
+        Return True when the fingerprint exists in durable registry state for
+        the specified workspace. A legacy one-argument callback is accepted
+        only for workspace-less calls; it is never used as a global fallback
+        for a known workspace.
         """
         if self._persistent_exists is None:
             return False
+        if self._persistent_lookup_accepts_workspace:
+            return bool(self._persistent_exists(evidence_hash, workspace_id))
+        if workspace_id is not None:
+            raise RuntimeError(
+                "workspace-scoped evidence deduplication requires a persistent lookup "
+                "that accepts (evidence_hash, workspace_id)"
+            )
+        return bool(self._persistent_exists(evidence_hash))
 
-        return bool(
-            self._persistent_exists(evidence_hash)
-        )
+    # ------------------------------------------------------------------
+
+    def durable_existing_hashes(
+        self,
+        evidence_hashes: Sequence[str],
+        *,
+        workspace_id: int,
+    ) -> set[str] | None:
+        """Batch-check durable hashes; None means batch lookup is unavailable.
+
+        Errors deliberately propagate to the caller, which may fall back to the
+        legacy scalar lookup. The bulk callback must always receive an explicit
+        workspace ID to preserve tenant isolation.
+        """
+        if self._persistent_exists_many is None:
+            return None
+        if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
+            raise ValueError("workspace_id must be a positive integer for batch duplicate detection")
+        normalized = tuple(sorted({str(value).strip() for value in evidence_hashes if str(value).strip()}))
+        if not normalized:
+            return set()
+        found = self._persistent_exists_many(normalized, workspace_id)
+        return {str(value).strip() for value in found if str(value).strip()}
+
+    def uncached_hashes(self, evidences: Iterable[RawEvidence]) -> tuple[str, ...]:
+        """Return unique workspace-scoped hashes that still need durable lookup.
+
+        Local-cache hits are omitted because successful registrations are cached
+        only after durable persistence. This preserves the zero-query warm-cache
+        path while allowing cold-cache batches to use one bounded database read.
+        """
+        pending: set[str] = set()
+        for evidence in evidences:
+            evidence_hash = getattr(evidence, "evidence_hash", None)
+            if evidence_hash is None:
+                continue
+            key = self._key(evidence_hash, self._workspace_id(evidence))
+            if key not in self._records and key[1]:
+                pending.add(key[1])
+        return tuple(sorted(pending))
 
     # ------------------------------------------------------------------
 
@@ -145,6 +250,7 @@ class EvidenceDeduplicator:
         provider_name: str,
         provider_platform: str,
         broker_account_id: str | None = None,
+        workspace_id: int | None = None,
     ) -> DuplicateRecord:
         """
         Mark evidence as successfully synchronized.
@@ -159,7 +265,8 @@ class EvidenceDeduplicator:
 
         now = datetime.now(timezone.utc)
 
-        existing = self._records.get(evidence_hash)
+        key = self._key(evidence_hash, workspace_id)
+        existing = self._records.get(key)
 
         if existing is not None:
             existing.last_seen = now
@@ -173,9 +280,10 @@ class EvidenceDeduplicator:
             broker_account_id=broker_account_id,
             first_seen=now,
             last_seen=now,
+            workspace_id=workspace_id,
         )
 
-        self._records[evidence_hash] = record
+        self._records[key] = record
         self._metrics.unique += 1
 
         return record
@@ -185,6 +293,8 @@ class EvidenceDeduplicator:
     def should_process(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> bool:
         """
         Determine whether this fingerprint is new to the synchronization
@@ -193,17 +303,12 @@ class EvidenceDeduplicator:
         Local cache is checked first. On a cache miss the durable Registry is
         consulted so a fresh application process can continue incrementally.
         """
-        normalized = str(evidence_hash).strip()
-
-        if not normalized:
-            raise ValueError(
-                "Evidence hash is required."
-            )
-
-        if normalized in self._records:
+        key = self._key(evidence_hash, workspace_id)
+        normalized = key[1]
+        if key in self._records:
             return False
 
-        if self.durable_exists(normalized):
+        if self.durable_exists(normalized, workspace_id=workspace_id):
             return False
 
         return True
@@ -213,19 +318,36 @@ class EvidenceDeduplicator:
     def get(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> DuplicateRecord | None:
-        return self._records.get(evidence_hash)
+        if workspace_id is not None:
+            return self._records.get(self._key(evidence_hash, workspace_id))
+        matches = [
+            record for (record_workspace, record_hash), record in self._records.items()
+            if record_hash == str(evidence_hash).strip()
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     # ------------------------------------------------------------------
 
     def remove(
         self,
         evidence_hash: str,
+        *,
+        workspace_id: int | None = None,
     ) -> bool:
-        if evidence_hash not in self._records:
+        if workspace_id is None:
+            matches = [key for key in self._records if key[1] == str(evidence_hash).strip()]
+            if len(matches) != 1:
+                return False
+            key = matches[0]
+        else:
+            key = self._key(evidence_hash, workspace_id)
+        if key not in self._records:
             return False
 
-        del self._records[evidence_hash]
+        del self._records[key]
 
         self._metrics.unique -= 1
 
@@ -314,7 +436,10 @@ class EvidenceDeduplicator:
                 "RawEvidence does not contain an evidence hash."
             )
 
-        return self.should_process(evidence_hash)
+        return self.should_process(
+            evidence_hash,
+            workspace_id=self._workspace_id(evidence),
+        )
 
     # ------------------------------------------------------------------
 
@@ -340,6 +465,7 @@ class EvidenceDeduplicator:
             provider_name=evidence.provider_name,
             provider_platform=evidence.provider_platform,
             broker_account_id=evidence.broker_account_id,
+            workspace_id=self._workspace_id(evidence),
         )
 
     # ------------------------------------------------------------------
@@ -367,14 +493,17 @@ class EvidenceDeduplicator:
             self._metrics.persistent_duplicates += 1
 
         # Warm the local cache when the durable registry already knows it.
-        if evidence_hash not in self._records:
-            self._records[evidence_hash] = DuplicateRecord(
+        workspace_id = self._workspace_id(evidence)
+        key = self._key(evidence_hash, workspace_id)
+        if key not in self._records:
+            self._records[key] = DuplicateRecord(
                 evidence_hash=evidence_hash,
                 provider_name=evidence.provider_name,
                 provider_platform=evidence.provider_platform,
                 broker_account_id=evidence.broker_account_id,
                 first_seen=datetime.now(timezone.utc),
                 last_seen=datetime.now(timezone.utc),
+                workspace_id=workspace_id,
             )
             self._metrics.unique += 1
 
@@ -383,6 +512,9 @@ class EvidenceDeduplicator:
     def process(
         self,
         evidence: RawEvidence,
+        *,
+        persistence_prefetched: bool = False,
+        persisted_exists: bool | None = None,
     ) -> bool:
         """
         Pipeline decision entry point.
@@ -404,20 +536,30 @@ class EvidenceDeduplicator:
 
         self._metrics.processed += 1
 
-        if evidence_hash in self._records:
+        workspace_id = self._workspace_id(evidence)
+        key = self._key(evidence_hash, workspace_id)
+        if key in self._records:
             self._metrics.duplicates += 1
             return False
 
-        if self.durable_exists(evidence_hash):
+        if persistence_prefetched:
+            if persisted_exists not in (True, False):
+                raise ValueError("persisted_exists must be supplied when persistence_prefetched=True")
+            durable_duplicate = persisted_exists
+        else:
+            durable_duplicate = self.durable_exists(evidence_hash, workspace_id=workspace_id)
+
+        if durable_duplicate:
             self._metrics.duplicates += 1
             self._metrics.persistent_duplicates += 1
-            self._records[evidence_hash] = DuplicateRecord(
+            self._records[key] = DuplicateRecord(
                 evidence_hash=evidence_hash,
                 provider_name=evidence.provider_name,
                 provider_platform=evidence.provider_platform,
                 broker_account_id=evidence.broker_account_id,
                 first_seen=datetime.now(timezone.utc),
                 last_seen=datetime.now(timezone.utc),
+                workspace_id=workspace_id,
             )
             self._metrics.unique += 1
             return False

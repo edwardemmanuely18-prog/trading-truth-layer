@@ -12,7 +12,11 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from .currency_service import CurrencyNormalizationService
-from app.services.evidence_contract_v2.registry import canonical_evidence_type, evidence_type_spec
+from app.services.evidence_contract_v2.registry import (
+    EVIDENCE_TYPE_SPECS,
+    canonical_evidence_type,
+    evidence_type_spec,
+)
 from .models import (
     CurrencyNormalizationContext,
     NormalizedCalculationContext,
@@ -22,6 +26,15 @@ from .models import (
     NormalizedEvidence,
 )
 from .registry_adapter import CurrencyEvidenceRegistryAdapter
+from app.services.source_native_contract_v2 import (
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    MappingRule,
+    SourceNativeMappingCatalog,
+    build_source_metric_inventory,
+    build_source_native_record_inventory,
+    metric_quantity_dimension,
+    resolve_mapping,
+)
 
 
 class CurrencyNormalizationBoundaryError(RuntimeError):
@@ -84,6 +97,13 @@ DOWNSTREAM_MONETARY_FIELDS = (
     "assets",
     "liability",
     "liabilities",
+    "source_metric_value",
+    "gross_exposure",
+    "net_exposure",
+    "stress_loss",
+    "var_99_1d",
+    "limit_value",
+    "breach_value",
 )
 
 _SUCCESS = {
@@ -200,13 +220,21 @@ def normalize_registry_context_for_downstream(
     monetary_fields: Iterable[str] = DOWNSTREAM_MONETARY_FIELDS,
     fail_on_incomplete: bool = False,
     scope_metadata: Mapping[str, Any] | None = None,
+    source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
 ) -> CNSDownstreamProjection:
     """Normalize a bounded Registry envelope and project views for downstream engines."""
 
     envelope = _normalize_envelope(registry_context)
     evidence = envelope["evidence"]
     flat_items = tuple(_flatten_evidence(evidence))
-    adapter = CurrencyEvidenceRegistryAdapter(monetary_fields=monetary_fields)
+    mapping_catalog = source_native_mapping_catalog or DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
+    adapter = CurrencyEvidenceRegistryAdapter(
+        monetary_fields=monetary_fields,
+        source_native_mapping_catalog=mapping_catalog,
+    )
+    source_native_metadata = _source_native_context_metadata(
+        evidence, mapping_catalog, scope_metadata=scope_metadata
+    )
     observations = adapter.extract_observations(flat_items)
 
     currencies = {str(item["currency"]).upper() for item in observations if item.get("currency")}
@@ -233,6 +261,7 @@ def normalize_registry_context_for_downstream(
         updated = dict(envelope)
         updated["metadata"] = {
             **dict(envelope.get("metadata") or {}),
+            "source_native_contract": source_native_metadata,
             "cns_v2": {
                 "configured": False,
                 "status": "not_configured",
@@ -275,12 +304,14 @@ def normalize_registry_context_for_downstream(
                 by_observation=by_observation,
                 reporting_currency=reporting_currency,
                 normalization_context=context,
+                source_native_mapping_catalog=mapping_catalog,
             )
             for item in collection
         )
 
     metadata = {
         **dict(envelope.get("metadata") or {}),
+        "source_native_contract": source_native_metadata,
         "currency_normalization": {
             "normalization_id": context.normalization_id,
             "status": context.status.value,
@@ -316,14 +347,47 @@ def normalize_registry_context_for_downstream(
     )
 
 
+def _source_native_context_metadata(
+    evidence: Mapping[str, Sequence[Any]],
+    catalog: SourceNativeMappingCatalog,
+    *,
+    scope_metadata: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Inventory source-native objects without asserting they are usable."""
+    metrics: list[Any] = []
+    records: list[Any] = []
+    for key, collection in evidence.items():
+        token = canonical_evidence_type(key)
+        if token == "SOURCE_METRIC":
+            metrics.extend(collection)
+        elif token == "INSTITUTIONAL_SOURCE_RECORD":
+            records.extend(collection)
+        else:
+            for item in collection:
+                item_type = canonical_evidence_type(_value(item, "evidence_type", "type", "canonical_type"))
+                if item_type == "SOURCE_METRIC":
+                    metrics.append(item)
+                elif item_type == "INSTITUTIONAL_SOURCE_RECORD" or CurrencyEvidenceRegistryAdapter._is_source_native_record(item):
+                    records.append(item)
+    return {
+        "contract_version": "TTL-SOURCE-NATIVE-CONTRACT-1.0",
+        "catalog": catalog.describe(),
+        "claim_type": (scope_metadata or {}).get("claim_type"),
+        "source_metric_inventory": build_source_metric_inventory(metrics, mapping_rules=catalog.rules),
+        "source_record_inventory": build_source_native_record_inventory(records, mapping_rules=catalog.rules),
+        "policy": "ALL_NATIVE_OBJECTS_RETAINED; ONLY_APPROVED_TYPED_MONETARY_FIELDS_NORMALIZED; NO_CLAIM_ELIGIBILITY_DECISION",
+    }
+
+
 def _project_item(
     item: Any,
     *,
     by_observation: Mapping[str, NormalizedEvidence],
     reporting_currency: str,
     normalization_context: CurrencyNormalizationContext,
+    source_native_mapping_catalog: SourceNativeMappingCatalog = DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
 ) -> Any:
-    evidence_id = _value(item, "evidence_id", "id")
+    evidence_id = _value(item, "canonical_evidence_id", "evidence_id", "id")
     if evidence_id is None:
         return item
 
@@ -334,7 +398,21 @@ def _project_item(
     semantic_type = canonical_evidence_type(_value(item, "evidence_type", "type", "canonical_type"))
     spec = evidence_type_spec(semantic_type)
     declared_fields = tuple(spec.get("monetary_fields") or ())
-    fields = declared_fields if semantic_type and spec.get("canonical_type") else tuple(DOWNSTREAM_MONETARY_FIELDS)
+    source_native_record = CurrencyEvidenceRegistryAdapter._is_source_native_record(item)
+    if semantic_type == "SOURCE_METRIC":
+        fields = ("source_metric_value",)
+    elif source_native_record:
+        decision = resolve_mapping(
+            item,
+            source_native_mapping_catalog.rules,
+            object_kind="INSTITUTIONAL_SOURCE_RECORD",
+        )
+        fields = tuple(
+            field_name for field_name, dimension in decision.get("field_dimensions", ())
+            if str(dimension).strip().upper() in {"MONETARY", "MONEY", "CURRENCY_AMOUNT", "AMOUNT"}
+        ) if decision.get("mapping_status") == "APPROVED" and decision.get("currency_policy") in {"FX_NORMALIZE", "MONETARY_NORMALIZE"} else ()
+    else:
+        fields = declared_fields if semantic_type in EVIDENCE_TYPE_SPECS else tuple(DOWNSTREAM_MONETARY_FIELDS)
 
     for field in fields:
         source_value = _value(item, field, _MISSING)
@@ -346,11 +424,23 @@ def _project_item(
         if projection is None:
             continue
         applied = True
+        source_native_record = CurrencyEvidenceRegistryAdapter._is_source_native_record(item)
+        normalized_value_field = (
+            f"normalized_{field}"
+            if semantic_type == "SOURCE_METRIC" and field == "source_metric_value"
+            else f"normalized_{field}"
+            if source_native_record
+            else field
+        )
         if projection.status in _SUCCESS and projection.normalized_amount is not None:
-            overrides[field] = projection.normalized_amount
+            # Never overwrite an institution's reported metric. CNS publishes a
+            # separate normalized overlay and provenance for downstream opt-in.
+            overrides[normalized_value_field] = projection.normalized_amount
         else:
-            # Prevent downstream fallback from silently consuming the native amount.
-            overrides[field] = None
+            # For ordinary monetary fields, prevent silent use of an unnormalized
+            # value. Source metrics retain their reported value but get an explicit
+            # unavailable normalized field.
+            overrides[normalized_value_field] = None
             failed_fields.append(field)
 
     if not applied:
@@ -358,12 +448,26 @@ def _project_item(
 
     # Currency on the downstream view describes the reporting currency. Native
     # currency and source amounts remain available as immutable derived-view overlays.
-    native_currency = _value(item, "currency", "native_currency", "source_currency", _MISSING)
-    overrides["currency"] = reporting_currency
-    overrides["reporting_currency"] = reporting_currency
-    if native_currency is not _MISSING and native_currency is not None:
-        overrides["native_currency"] = native_currency
-        overrides["source_currency"] = native_currency
+    native_currency = _value(
+        item, "source_metric_currency", "currency", "native_currency",
+        "source_currency", "financial_currency", "account_currency", _MISSING
+    )
+    source_native_record = CurrencyEvidenceRegistryAdapter._is_source_native_record(item)
+    if semantic_type == "SOURCE_METRIC":
+        overrides["normalized_source_metric_currency"] = reporting_currency
+        overrides["source_metric_quantity_dimension"] = metric_quantity_dimension(
+            item, source_native_mapping_catalog.rules
+        )
+    elif not source_native_record:
+        overrides["currency"] = reporting_currency
+        overrides["reporting_currency"] = reporting_currency
+        if native_currency is not _MISSING and native_currency is not None:
+            overrides["native_currency"] = native_currency
+            overrides["source_currency"] = native_currency
+    else:
+        overrides["normalized_currency"] = reporting_currency
+        if native_currency is not _MISSING and native_currency is not None:
+            overrides["native_currency"] = native_currency
     for field, value in native_values.items():
         overrides.setdefault(f"native_{field}", value)
     metadata = {
@@ -372,6 +476,11 @@ def _project_item(
         "cns_failed_fields": tuple(sorted(failed_fields)),
         "cns_semantic_evidence_type": semantic_type,
         "cns_normalized_fields": tuple(sorted(native_values)),
+        "cns_value_ownership": (
+            "SOURCE_REPORTED_VALUE_PRESERVED; NORMALIZED_VALUE_SEPARATE"
+            if semantic_type == "SOURCE_METRIC"
+            else "NORMALIZED_READ_THROUGH_OVERLAY"
+        ),
     }
     if isinstance(item, Mapping):
         return _NormalizedMapping(item, overrides, metadata)
@@ -429,12 +538,25 @@ _MISSING = object()
 
 def _value(obj: Any, *names: str) -> Any:
     for name in names:
-        if isinstance(obj, Mapping) and name in obj:
+        if isinstance(obj, Mapping) and name in obj and obj[name] is not None:
             return obj[name]
         try:
-            return getattr(obj, name)
+            value = getattr(obj, name)
         except AttributeError:
             continue
+        if value is not None:
+            return value
+    metadata = obj.get("metadata") if isinstance(obj, Mapping) else getattr(obj, "metadata", None)
+    if isinstance(metadata, Mapping):
+        for name in names:
+            if name in metadata and metadata[name] is not None:
+                return metadata[name]
+        for container_name in ("institutional_source_fields", "institutional_source_scope", "source_metric"):
+            container = metadata.get(container_name)
+            if isinstance(container, Mapping):
+                for name in names:
+                    if name in container and container[name] is not None:
+                        return container[name]
     return _MISSING
 
 

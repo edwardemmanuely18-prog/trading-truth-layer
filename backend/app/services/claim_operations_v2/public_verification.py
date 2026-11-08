@@ -11,9 +11,12 @@ verification endpoint; it is not the cryptographic proof of an artifact.
 """
 
 from dataclasses import dataclass
+import hashlib
+import json
 from io import BytesIO
 import os
 import math
+import re
 from typing import Any, Mapping
 
 import qrcode
@@ -606,6 +609,213 @@ class PublicClaimVerificationService:
 
         return result
 
+    @staticmethod
+    def _public_source_environment(value: Any) -> str | None:
+        """Reduce provider environment labels to a small public-safe vocabulary."""
+        normalized = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+        if normalized in {"TEST", "TESTING", "SANDBOX", "QA", "UAT"}:
+            return "TEST"
+        if normalized in {"STAGING", "STAGE", "PREPRODUCTION", "PRE_PRODUCTION"}:
+            return "STAGING"
+        if normalized in {"PRODUCTION", "PROD", "LIVE"}:
+            return "PRODUCTION"
+        if normalized in {"DEVELOPMENT", "DEV", "LOCAL"}:
+            return "DEVELOPMENT"
+        return None
+
+    @staticmethod
+    def _public_source_series_key(item: Mapping[str, Any], *, metric: str, source: str | None, unit: str | None) -> str:
+        """Create a stable opaque grouping key without disclosing private dimensions.
+
+        The fingerprint prevents observations from being grouped when their
+        canonical metric definition, reporting authority, unit, methodology,
+        measurement dimension, period semantics, source schema/environment or
+        scoped population differs. Raw identifiers and scope values never leave
+        this serializer.
+        """
+        scope = item.get("scope") if isinstance(item.get("scope"), Mapping) else None
+        material = {
+            "metric_identity": str(item.get("metric_definition_id") or metric or "").strip().lower(),
+            "native_metric": str(metric or "").strip().lower() if not item.get("metric_definition_id") else None,
+            "source_identity": str(item.get("source_system_id") or source or "").strip().lower(),
+            "unit": str(unit or "").strip().lower(),
+            "methodology": str(item.get("methodology_name") or item.get("methodology") or "").strip().lower(),
+            "methodology_version": str(item.get("methodology_version") or "").strip().lower(),
+            "quantity_dimension": str(item.get("quantity_dimension") or "").strip().lower(),
+            "period_semantics": str(item.get("period_semantics") or "").strip().lower(),
+            "source_adapter_family": str(item.get("source_adapter_family") or "").strip().lower(),
+            "source_schema_version": str(item.get("source_schema_version") or "").strip().lower(),
+            "source_environment": str(item.get("source_environment") or item.get("environment") or "").strip().lower(),
+            "scope": scope,
+        }
+        encoded = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _public_analytics_intelligence(
+        cls,
+        raw: Any,
+    ) -> dict[str, Any]:
+        """Expose a bounded public summary of source-reported analytics.
+
+        Computed metrics remain sourced from ``claim_outputs`` (the canonical
+        locked TPS/DAS projection). This method only discloses source-submitted
+        observations already classified as eligible, supporting and value-
+        disclosed by the claim-scoped CIL analytics projection. Internal
+        evidence IDs, adapter identifiers, schema details, mapping rationale,
+        and raw scope payloads are deliberately excluded.
+        """
+        empty_counts = {
+            "engine_interpretations": 0,
+            "engine_computed_interpretations": 0,
+            "engine_unavailable_interpretations": 0,
+            "engine_insufficient_interpretations": 0,
+            "declared_domain_outputs": 0,
+            "computed_domain_outputs": 0,
+            "source_metric_records": 0,
+            "source_metric_eligible_supporting": 0,
+            "source_metric_unmapped_candidates": 0,
+            "source_metric_mapped_but_excluded": 0,
+            "source_metric_mapping_incomplete": 0,
+            "source_metric_not_applicable": 0,
+            "source_metric_disclosed_eligible_values": 0,
+            "unclassified_interpretations": 0,
+        }
+        if not isinstance(raw, Mapping):
+            return {
+                "schema_version": None,
+                "status": "NOT_MATERIALIZED",
+                "counts": empty_counts,
+                "source_submitted_observations": [],
+                "returned_source_observation_count": 0,
+                "source_observations_truncated": False,
+            }
+
+        raw_counts = raw.get("counts")
+        counts = dict(empty_counts)
+        if isinstance(raw_counts, Mapping):
+            for key in empty_counts:
+                value = raw_counts.get(key)
+                if isinstance(value, bool):
+                    continue
+                try:
+                    number = int(value) if value is not None else None
+                except (TypeError, ValueError, OverflowError):
+                    number = None
+                if number is not None and number >= 0:
+                    counts[key] = number
+
+        raw_rows = raw.get("source_submitted_observations")
+        if not isinstance(raw_rows, (list, tuple)):
+            raw_rows = ()
+
+        public_rows: list[dict[str, Any]] = []
+        max_rows = 250
+        for item in raw_rows:
+            if not isinstance(item, Mapping):
+                continue
+            provenance = str(item.get("provenance_type") or "").strip().upper()
+            state = str(item.get("state") or "").strip().upper()
+            disposition = str(item.get("claim_disposition") or "").strip().upper()
+            # Defence in depth: only the exact CIL-produced public-safe category
+            # is allowed through. Never promote candidates or excluded records.
+            if provenance != "SOURCE_SUBMITTED" or state != "SOURCE_REPORTED":
+                continue
+            if disposition != "ELIGIBLE_SUPPORTING":
+                continue
+            if "value" not in item:
+                continue
+
+            title = item.get("title") or item.get("metric") or "Source-reported metric"
+            metric = item.get("metric") or item.get("title") or "source_metric"
+            source = item.get("source")
+            verification_state = item.get("verification_state")
+            if not isinstance(verification_state, str) or not verification_state.strip():
+                verified = item.get("independently_verified")
+                verification_state = (
+                    "INDEPENDENTLY_VERIFIED" if verified is True
+                    else "NOT_INDEPENDENTLY_VERIFIED" if verified is False
+                    else "NOT_ESTABLISHED"
+                )
+
+            period = item.get("measurement_period")
+            public_period = None
+            if isinstance(period, Mapping):
+                period_value = {
+                    "start": period.get("start"),
+                    "end": period.get("end"),
+                    "semantics": period.get("semantics"),
+                }
+                if any(value not in (None, "") for value in period_value.values()):
+                    public_period = period_value
+
+            limitations = item.get("limitations")
+            if not isinstance(limitations, (list, tuple)):
+                limitations = []
+            safe_limitations = [
+                str(value)[:500]
+                for value in limitations[:10]
+                if isinstance(value, str) and value.strip()
+            ]
+
+            public_source = str(source)[:160] if isinstance(source, str) and source.strip() and not re.fullmatch(r"[0-9a-fA-F-]{24,}", source.strip()) and not any(token in source.strip().lower() for token in ("connection", "credential", "adapter_id", "source_system_id")) else "External source via IEC"
+            public_unit = str(item.get("unit"))[:80] if item.get("unit") is not None else None
+            environment = cls._public_source_environment(
+                item.get("source_environment") or item.get("environment")
+            )
+            synthetic_reference_data = any(
+                "SYNTHETIC" in limitation.upper()
+                for limitation in safe_limitations
+            )
+            row = {
+                "metric": str(metric)[:160],
+                "title": str(title)[:200],
+                "state": "SOURCE_REPORTED",
+                "value": cls._safe_json(item.get("value")),
+                "unit": public_unit,
+                "owner_system": "IEC",
+                "provenance_type": "SOURCE_SUBMITTED",
+                "source": public_source,
+                "series_key": cls._public_source_series_key(
+                    item,
+                    metric=str(metric),
+                    source=public_source,
+                    unit=public_unit,
+                ),
+                "environment_classification": environment,
+                "synthetic_reference_data": synthetic_reference_data,
+                "measurement_period": public_period,
+                "methodology": str(item.get("methodology"))[:300] if item.get("methodology") is not None else None,
+                "methodology_version": str(item.get("methodology_version"))[:100] if item.get("methodology_version") is not None else None,
+                "independently_verified": item.get("independently_verified") if isinstance(item.get("independently_verified"), bool) else None,
+                "verification_state": verification_state[:100],
+                "limitations": safe_limitations,
+            }
+            public_rows.append(row)
+            if len(public_rows) >= max_rows:
+                break
+
+        available_count = sum(
+            1 for item in raw_rows
+            if isinstance(item, Mapping)
+            and str(item.get("provenance_type") or "").strip().upper() == "SOURCE_SUBMITTED"
+            and str(item.get("state") or "").strip().upper() == "SOURCE_REPORTED"
+            and str(item.get("claim_disposition") or "").strip().upper() == "ELIGIBLE_SUPPORTING"
+            and "value" in item
+        )
+        counts["source_metric_disclosed_eligible_values"] = max(
+            counts["source_metric_disclosed_eligible_values"], available_count
+        )
+
+        return {
+            "schema_version": str(raw.get("schema_version") or "CIL_ANALYTICS_INTELLIGENCE_V1"),
+            "status": "MATERIALIZED" if public_rows or any(counts.values()) else "MATERIALIZED_WITHOUT_DISCLOSED_SOURCE_VALUES",
+            "counts": counts,
+            "source_submitted_observations": public_rows,
+            "returned_source_observation_count": len(public_rows),
+            "source_observations_truncated": available_count > len(public_rows),
+        }
+
     @classmethod
     def _public_claim_intelligence(
         cls,
@@ -631,6 +841,7 @@ class PublicClaimVerificationService:
                 "revalidation_implications": [],
                 "trust_contribution": {},
                 "public_trust_posture": {},
+                "analytics_intelligence": cls._public_analytics_intelligence(None),
             }
 
         safe_keys = (
@@ -672,6 +883,9 @@ class PublicClaimVerificationService:
         result.setdefault("confidence", raw.get("confidence"))
         result.setdefault("institutional_verdict", raw.get("institutional_verdict"))
         result.setdefault("intelligence_summary", raw.get("intelligence_summary"))
+        result["analytics_intelligence"] = cls._public_analytics_intelligence(
+            raw.get("analytics_intelligence")
+        )
         return result
 
     @classmethod

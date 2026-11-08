@@ -4,6 +4,7 @@ import {
   V2AnalyticalVisualization,
   V2AnalyticalVisualizationGallery,
 } from "@/components/claim-operations/V2AnalyticalVisualizations";
+import PublicRelationshipIntelligence from "@/components/public-verification/PublicRelationshipIntelligence";
 
 interface PageProps {
   params: Promise<{ certificateId: string }>;
@@ -180,6 +181,51 @@ type VerificationResponse = {
     revalidation_implications?: string[];
     trust_contribution?: Record<string, unknown>;
     public_trust_posture?: Record<string, unknown>;
+    analytics_intelligence?: {
+      schema_version?: string | null;
+      status?: string | null;
+      counts?: {
+        engine_interpretations?: number;
+        engine_computed_interpretations?: number;
+        engine_unavailable_interpretations?: number;
+        engine_insufficient_interpretations?: number;
+        declared_domain_outputs?: number;
+        computed_domain_outputs?: number;
+        source_metric_records?: number;
+        source_metric_eligible_supporting?: number;
+        source_metric_unmapped_candidates?: number;
+        source_metric_mapped_but_excluded?: number;
+        source_metric_mapping_incomplete?: number;
+        source_metric_not_applicable?: number;
+        source_metric_disclosed_eligible_values?: number;
+        unclassified_interpretations?: number;
+      };
+      source_submitted_observations?: Array<{
+        metric: string;
+        title: string;
+        state: string;
+        value: unknown;
+        unit?: string | null;
+        owner_system: string;
+        provenance_type: string;
+        source?: string | null;
+        measurement_period?: {
+          start?: string | null;
+          end?: string | null;
+          semantics?: string | null;
+        } | null;
+        methodology?: string | null;
+        methodology_version?: string | null;
+        series_key?: string | null;
+        environment_classification?: "TEST" | "STAGING" | "PRODUCTION" | "DEVELOPMENT" | null;
+        synthetic_reference_data?: boolean;
+        independently_verified?: boolean | null;
+        verification_state?: string | null;
+        limitations?: string[];
+      }>;
+      returned_source_observation_count?: number;
+      source_observations_truncated?: boolean;
+    };
   };
   relationships?: {
     materialization_status?: string | null;
@@ -526,66 +572,46 @@ function publicMeasurementForOutput(
     : null;
 }
 
-function formatStructuredMetric(value: unknown): React.ReactNode {
+function structuredMetricText(value: unknown, depth = 0): string {
   if (value === null || value === undefined || value === "") {
-    return <span className="text-slate-500">No canonical value</span>;
+    return "No canonical value";
   }
 
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return <span className="break-words">{display(value)}</span>;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return display(value);
   }
 
   if (Array.isArray(value)) {
-    if (!value.length) {
-      return <span className="text-slate-500">None recorded</span>;
-    }
-    return (
-      <div className="max-h-48 space-y-2 overflow-auto pr-1">
-        {value.map((item, index) => (
-          <div
-            key={index}
-            className="break-words rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-800"
-          >
-            {formatStructuredMetric(item)}
-          </div>
-        ))}
-      </div>
-    );
+    if (!value.length) return "None recorded";
+    return value
+      .map((item) => structuredMetricText(item, depth + 1))
+      .filter((item) => item && item !== "No canonical value" && item !== "None recorded")
+      .join(" · ") || "None recorded";
   }
 
   if (isRecord(value)) {
     const entries = Object.entries(value).filter(
       ([, item]) => item !== null && item !== undefined && item !== "",
     );
-    if (!entries.length) {
-      return <span className="text-slate-500">No canonical value</span>;
-    }
-    return (
-      <div className="max-h-56 overflow-auto rounded-xl border border-slate-200 bg-slate-50">
-        {entries.map(([key, item]) => (
-          <div
-            key={key}
-            className="grid min-w-0 grid-cols-1 gap-1 border-b border-slate-200 px-3 py-2 last:border-0 sm:grid-cols-[minmax(110px,0.8fr)_minmax(0,1.6fr)] sm:gap-3"
-          >
-            <div className="min-w-0 break-words text-[10px] font-semibold uppercase tracking-[0.11em] text-slate-500">
-              {display(key)}
-            </div>
-            <div className="min-w-0 break-words text-xs font-medium leading-5 text-slate-800">
-              {formatStructuredMetric(item)}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
+    if (!entries.length) return "No canonical value";
+    return entries
+      .map(([key, item]) => `${display(key)}: ${structuredMetricText(item, depth + 1)}`)
+      .join(" · ");
   }
 
-  return <span className="break-words">{String(value)}</span>;
+  return String(value);
 }
 
+function formatStructuredMetric(value: unknown): React.ReactNode {
+  // Keep a single deterministic host element for every JSON value shape.
+  // Nested array/object values are rendered as readable text so SSR and the
+  // first client render cannot disagree about wrapper/div nesting.
+  return (
+    <span className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {structuredMetricText(value)}
+    </span>
+  );
+}
 function formatHumanDurationValue(value: number, unit: string): string {
   const normalized = unit.trim().toUpperCase();
   let seconds = value;
@@ -703,6 +729,293 @@ function formatPublicMetricValue(
   }
 
   return <span className="break-words">{scalar}</span>;
+}
+
+type PublicSourceReportedObservation = NonNullable<
+  NonNullable<
+    NonNullable<VerificationResponse["claim_intelligence"]>["analytics_intelligence"]
+  >["source_submitted_observations"]
+>[number];
+
+type PublicSourceMetricSummary = {
+  seriesKey: string;
+  metric: string;
+  title: string;
+  source: string | null;
+  unit: string | null;
+  latest: PublicSourceReportedObservation;
+  latestDetermined: boolean;
+  observationCount: number;
+  observations: PublicSourceReportedObservation[];
+  periodStart: string | null;
+  periodEnd: string | null;
+  verificationState: string;
+  valueAmbiguous: boolean;
+  observedMinimum: number | null;
+  observedMaximum: number | null;
+  hasObservedRange: boolean;
+  environmentClassifications: string[];
+  syntheticReferenceData: boolean;
+};
+
+function publicObservationTimestamp(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const numeric = Number(raw);
+  const parsed = Number.isFinite(numeric)
+    ? new Date(Math.abs(numeric) < 1e11 ? numeric * 1000 : numeric)
+    : new Date(raw);
+  const timestamp = parsed.getTime();
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function sourceReportedNumericValue(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const raw = value.trim().replace(/,/g, "");
+  const match = raw.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\s*%?)$/);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function summarizeSourceReportedMetrics(
+  observations: PublicSourceReportedObservation[],
+): PublicSourceMetricSummary[] {
+  type ObservationEntry = {
+    observation: PublicSourceReportedObservation;
+    timestamp: number | null;
+    originalIndex: number;
+  };
+  type Group = {
+    seriesKey: string;
+    metric: string;
+    title: string;
+    source: string | null;
+    unit: string | null;
+    entries: ObservationEntry[];
+    periodStart: string | null;
+    periodStartTimestamp: number | null;
+    periodEnd: string | null;
+    periodEndTimestamp: number | null;
+    verificationStates: Set<string>;
+    reportedValueFingerprints: Set<string>;
+    environmentClassifications: Set<string>;
+    syntheticReferenceData: boolean;
+  };
+  const groups = new Map<string, Group>();
+
+  for (const [originalIndex, observation] of observations.entries()) {
+    const metric = String(observation.metric || observation.title || "source_metric").trim();
+    const source = observation.source?.trim() || null;
+    const unit = observation.unit?.trim() || null;
+    // The backend fingerprint includes canonical metric definition, source,
+    // unit, method/version, measurement dimension, period semantics and scope.
+    // Fallback fields preserve safe separation for older public projections.
+    const fallbackSeriesKey = [
+      metric,
+      source ?? "",
+      unit ?? "",
+      observation.methodology ?? "",
+      observation.methodology_version ?? "",
+    ].map((part) => String(part).trim().toLowerCase()).join("::");
+    const seriesKey = String(observation.series_key || fallbackSeriesKey);
+    const period = observation.measurement_period;
+    const start = period?.start ?? null;
+    const end = period?.end ?? null;
+    const startTimestamp = publicObservationTimestamp(start);
+    const endTimestamp = publicObservationTimestamp(end);
+    const timestamp = endTimestamp ?? startTimestamp;
+    const verificationState = String(
+      observation.verification_state || (
+        observation.independently_verified === true
+          ? "INDEPENDENTLY_VERIFIED"
+          : observation.independently_verified === false
+            ? "NOT_INDEPENDENTLY_VERIFIED"
+            : "NOT_ESTABLISHED"
+      ),
+    ).trim().toUpperCase();
+    const environment = String(observation.environment_classification || "").trim().toUpperCase();
+    const existing = groups.get(seriesKey);
+
+    if (!existing) {
+      groups.set(seriesKey, {
+        seriesKey,
+        metric,
+        title: String(observation.title || observation.metric || "Source-reported metric"),
+        source,
+        unit,
+        entries: [{ observation, timestamp, originalIndex }],
+        periodStart: start,
+        periodStartTimestamp: startTimestamp,
+        periodEnd: end,
+        periodEndTimestamp: endTimestamp,
+        verificationStates: new Set([verificationState]),
+        reportedValueFingerprints: new Set([JSON.stringify(observation.value)]),
+        environmentClassifications: new Set(environment ? [environment] : []),
+        syntheticReferenceData: observation.synthetic_reference_data === true,
+      });
+      continue;
+    }
+
+    existing.entries.push({ observation, timestamp, originalIndex });
+    existing.verificationStates.add(verificationState);
+    existing.reportedValueFingerprints.add(JSON.stringify(observation.value));
+    if (environment) existing.environmentClassifications.add(environment);
+    existing.syntheticReferenceData = existing.syntheticReferenceData || observation.synthetic_reference_data === true;
+
+    if (startTimestamp !== null && (
+      existing.periodStartTimestamp === null || startTimestamp < existing.periodStartTimestamp
+    )) {
+      existing.periodStart = start;
+      existing.periodStartTimestamp = startTimestamp;
+    } else if (!existing.periodStart && start) {
+      existing.periodStart = start;
+    }
+
+    if (endTimestamp !== null && (
+      existing.periodEndTimestamp === null || endTimestamp > existing.periodEndTimestamp
+    )) {
+      existing.periodEnd = end;
+      existing.periodEndTimestamp = endTimestamp;
+    } else if (!existing.periodEnd && end) {
+      existing.periodEnd = end;
+    }
+    if (observation.title && timestamp !== null) existing.title = observation.title;
+  }
+
+  return Array.from(groups.values()).map((group) => {
+    const dated = group.entries.filter((entry) => entry.timestamp !== null);
+    const undated = group.entries.filter((entry) => entry.timestamp === null);
+    const maxTimestamp = dated.length ? Math.max(...dated.map((entry) => entry.timestamp as number)) : null;
+    const latestEntries = maxTimestamp === null
+      ? []
+      : dated.filter((entry) => entry.timestamp === maxTimestamp);
+    const latestValueFingerprints = new Set(latestEntries.map((entry) => JSON.stringify(entry.observation.value)));
+    const conflictingLatestTimestamp = latestValueFingerprints.size > 1;
+    const valueAmbiguous = group.reportedValueFingerprints.size > 1 && (
+      undated.length > 0 || maxTimestamp === null || conflictingLatestTimestamp
+    );
+    const latestDetermined = undated.length === 0 && maxTimestamp !== null && !conflictingLatestTimestamp;
+    const latestEntry = latestEntries.length
+      ? latestEntries[latestEntries.length - 1]
+      : group.entries[0];
+    const observationsSorted = [...group.entries].sort((left, right) => {
+      if (left.timestamp === null && right.timestamp === null) return left.originalIndex - right.originalIndex;
+      if (left.timestamp === null) return 1;
+      if (right.timestamp === null) return -1;
+      return left.timestamp - right.timestamp || left.originalIndex - right.originalIndex;
+    }).map((entry) => entry.observation);
+    const numericValues = group.entries.map((entry) => sourceReportedNumericValue(entry.observation.value));
+    const allNumeric = numericValues.length > 0 && numericValues.every((value) => value !== null);
+    const observedMinimum = allNumeric ? Math.min(...numericValues as number[]) : null;
+    const observedMaximum = allNumeric ? Math.max(...numericValues as number[]) : null;
+    const hasObservedRange = observedMinimum !== null && observedMaximum !== null && observedMinimum !== observedMaximum;
+
+    return {
+      seriesKey: group.seriesKey,
+      metric: group.metric,
+      title: group.title,
+      source: group.source,
+      unit: group.unit,
+      latest: latestEntry.observation,
+      latestDetermined,
+      observationCount: group.entries.length,
+      observations: observationsSorted,
+      periodStart: group.periodStart,
+      periodEnd: group.periodEnd,
+      verificationState: group.verificationStates.size > 1
+        ? "MIXED VERIFICATION STATES"
+        : Array.from(group.verificationStates)[0] ?? "NOT_ESTABLISHED",
+      valueAmbiguous,
+      observedMinimum,
+      observedMaximum,
+      hasObservedRange,
+      environmentClassifications: Array.from(group.environmentClassifications).sort(),
+      syntheticReferenceData: group.syntheticReferenceData,
+    };
+  }).sort((left, right) => left.title.localeCompare(right.title) || left.source?.localeCompare(right.source ?? "") || left.seriesKey.localeCompare(right.seriesKey));
+}
+
+function summarizeSourceObservationDisclosures(observations: PublicSourceReportedObservation[]) {
+  const environments = Array.from(new Set(
+    observations
+      .map((observation) => String(observation.environment_classification || "").trim().toUpperCase())
+      .filter(Boolean),
+  )).sort();
+  return {
+    syntheticReferenceData: observations.some((observation) => observation.synthetic_reference_data === true),
+    environments,
+    allNotIndependentlyVerified: observations.length > 0 && observations.every((observation) =>
+      observation.independently_verified !== true &&
+      String(observation.verification_state || "").toUpperCase() !== "INDEPENDENTLY_VERIFIED"
+    ),
+  };
+}
+
+function formatSourceReportedValue(value: unknown, unit: string | null): string {
+  if (value === null || value === undefined || value === "") return "Not disclosed";
+  if (typeof value !== "number" && typeof value !== "string") {
+    return structuredMetricText(value);
+  }
+
+  const raw = typeof value === "string" ? value.trim() : value;
+  const numeric = typeof raw === "number"
+    ? raw
+    : (raw !== "" && Number.isFinite(Number(raw)) ? Number(raw) : null);
+  const valueText = numeric !== null
+    ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(numeric)
+    : String(raw);
+  const normalizedUnit = String(unit || "").trim().toUpperCase();
+
+  // Source-reported values are disclosed exactly in their stated units. Never
+  // scale, average or normalize these values in the public presentation path.
+  if (["RATE", "PERCENT", "PERCENTAGE", "PCT", "%", "PERCENTAGE_POINTS"].includes(normalizedUnit)) {
+    if (numeric === null) return String(raw);
+    return `${valueText}%`;
+  }
+
+  const unitLabels: Record<string, string> = {
+    COUNT: "count", OBSERVATIONS: "observations", RATIO: "ratio", MULTIPLE: "multiple",
+    FRACTION: "fraction", BASIS_POINTS: "bps", BPS: "bps", SECONDS: "seconds",
+    MILLISECONDS: "milliseconds", MINUTES: "minutes", HOURS: "hours", DAYS: "days",
+  };
+  const unitLabel = unitLabels[normalizedUnit] ?? (unit ? display(unit).replace(/_/g, " ") : "");
+  return unitLabel ? `${valueText} ${unitLabel}` : valueText;
+}
+
+function humanizePublicSource(source: string | null): string {
+  if (!source) return "External source via IEC";
+  return source
+    .trim()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map((part) => part.toLowerCase() === "api" ? "API" : part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatSourceSummaryDate(value: string | null): string {
+  if (!value) return "Not supplied";
+  const timestamp = publicObservationTimestamp(value);
+  if (timestamp === null) return "Date not available";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Dar_es_Salaam", day: "2-digit", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(timestamp)) + " EAT";
+}
+
+function formatSourceSummaryWindow(start: string | null, end: string | null): string {
+  if (!start && !end) return "Reporting window not supplied";
+  const startText = formatSourceSummaryDate(start);
+  const endText = formatSourceSummaryDate(end);
+  const startTimestamp = publicObservationTimestamp(start);
+  const endTimestamp = publicObservationTimestamp(end);
+  if (start && end && (start === end || (startTimestamp !== null && startTimestamp === endTimestamp))) return startText;
+  if (!start) return `Through ${endText}`;
+  if (!end) return `From ${startText}`;
+  return `${startText} – ${endText}`;
 }
 
 function isStructuredMetricKey(key: string): boolean {
@@ -896,10 +1209,202 @@ function GovernanceRecordView({
   );
 }
 
+function readPublicField(record: Record<string, unknown>, keys: string[]): unknown {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== null && value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0)) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function publicValueText(value: unknown, depth = 0): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return display(value);
+  }
+  if (Array.isArray(value)) {
+    const parts = value.map((item) => publicValueText(item, depth + 1)).filter((item): item is string => Boolean(item));
+    return parts.length ? parts.join(" · ") : null;
+  }
+  if (isRecord(value)) {
+    const preferred = readPublicField(value, ["title", "label", "name", "display_name", "summary", "description", "status", "state", "key", "id"]);
+    if (preferred !== null && depth < 2) return publicValueText(preferred, depth + 1);
+    const entries = Object.entries(value)
+      .filter(([, item]) => item !== null && item !== undefined && item !== "")
+      .slice(0, 8)
+      .map(([key, item]) => `${display(key)}: ${publicValueText(item, depth + 1) ?? "Not supplied"}`);
+    return entries.length ? entries.join(" · ") : null;
+  }
+  return null;
+}
+
+function publicFieldEntries(
+  record: Record<string, unknown>,
+  fields: Array<[string, string[]]>,
+): Array<[string, unknown]> {
+  return fields
+    .map(([label, keys]) => [label, readPublicField(record, keys)] as [string, unknown])
+    .filter(([, value]) => publicValueText(value) !== null);
+}
+
+function concisePublicText(value: unknown, maxLength = 240): string | null {
+  const text = publicValueText(value)?.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  if (text.length <= maxLength) return text;
+
+  const preview = text.slice(0, maxLength);
+  const sentenceEnd = Math.max(preview.lastIndexOf(". "), preview.lastIndexOf("; "));
+  if (sentenceEnd >= Math.min(110, maxLength * 0.45)) {
+    return `${preview.slice(0, sentenceEnd + 1).trim()}`;
+  }
+
+  const cleanEnd = preview.lastIndexOf(" ");
+  return `${preview.slice(0, cleanEnd > 0 ? cleanEnd : preview.length).trimEnd()}…`;
+}
+
+function normalizedPublicFieldName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function readNormalizedMetricField(
+  record: Record<string, unknown>,
+  aliases: string[],
+): unknown {
+  const normalizedAliases = new Set(aliases.map(normalizedPublicFieldName));
+  for (const [key, value] of Object.entries(record)) {
+    if (normalizedAliases.has(normalizedPublicFieldName(key)) && value !== null && value !== undefined && value !== "") {
+      return value;
+    }
+  }
+  return null;
+}
+
+function suppliedMetricCount(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return value.length;
+  if (isRecord(value)) return Object.keys(value).length;
+  return null;
+}
+
+type PublicMetricSummary = { headline: string; detail: string | null; structured: boolean };
+
+function summarizePublicMetricOutput(
+  output: NonNullable<VerificationResponse["claim_outputs"]>["computed"][number],
+): PublicMetricSummary {
+  const value = output.value;
+  const key = normalizeOutputKey(output.key);
+  const structured = isRecord(value) || Array.isArray(value);
+
+  if (!structured) {
+    return {
+      headline: concisePublicText(value, 150) ?? "No canonical value displayed",
+      detail: null,
+      structured: false,
+    };
+  }
+
+  if (key === "account_context" && isRecord(value)) {
+    const total = readNormalizedMetricField(value, [
+      "total_registered_evidence", "registered_evidence_count", "total_evidence_count",
+    ]);
+    const providersValue = readNormalizedMetricField(value, ["providers", "provider_records", "source_providers"]);
+    const providers = suppliedMetricCount(providersValue);
+    const evidenceTypesValue = readNormalizedMetricField(value, ["evidence_types", "evidence_type_counts", "distinct_evidence_classes"]);
+    let evidenceTypeCount = suppliedMetricCount(evidenceTypesValue);
+    if (Array.isArray(providersValue)) {
+      const distinct = new Set<string>();
+      for (const provider of providersValue) {
+        if (!isRecord(provider)) continue;
+        const types = readNormalizedMetricField(provider, ["evidence_types", "evidence types"]);
+        if (Array.isArray(types)) {
+          for (const type of types) {
+            if (typeof type === "string") distinct.add(type.toUpperCase());
+            else if (isRecord(type)) {
+              const typeName = readNormalizedMetricField(type, ["evidence_type", "type", "class"]);
+              if (typeof typeName === "string") distinct.add(typeName.toUpperCase());
+            }
+          }
+        }
+      }
+      if (distinct.size) evidenceTypeCount = distinct.size;
+    }
+    const parts: string[] = [];
+    if (typeof total === "number") parts.push(`${total.toLocaleString("en-US")} registered evidence records`);
+    if (typeof providers === "number") parts.push(`${providers} source providers`);
+    if (typeof evidenceTypeCount === "number") parts.push(`${evidenceTypeCount} evidence classes`);
+    return {
+      headline: parts[0] ?? "Evidence inventory summary",
+      detail: parts.slice(1).join(" · ") || "Aggregate account and source context is materialized by DAS.",
+      structured: true,
+    };
+  }
+
+  if (key === "identity_evidence_coverage" && isRecord(value)) {
+    const ratio = readNormalizedMetricField(value, ["coverage_ratio", "required_coverage_ratio"]);
+    const required = readNormalizedMetricField(value, ["required_evidence_count", "required_class_count"]);
+    const covered = readNormalizedMetricField(value, ["covered_required_evidence_count", "required_classes_covered"]);
+    const headline = typeof ratio === "number"
+      ? `${(Math.abs(ratio) <= 1 ? ratio * 100 : ratio).toFixed(1)}% required coverage`
+      : "Required evidence coverage summary";
+    const detail = typeof covered === "number" && typeof required === "number"
+      ? `${covered} of ${required} required evidence classes covered`
+      : "Coverage values are reported by the owning analytical engine.";
+    return { headline, detail, structured: true };
+  }
+
+  if (Array.isArray(value)) {
+    return {
+      headline: `${value.length.toLocaleString("en-US")} records represented`,
+      detail: "Record-level content is summarized rather than reproduced on this public page.",
+      structured: true,
+    };
+  }
+
+  if (isRecord(value)) {
+    const safeMetricAliases = [
+      "value", "score", "count", "total", "coverage_ratio", "coverage", "ratio", "percentage", "rate",
+      "return", "drawdown", "sharpe", "sortino", "cagr", "volatility", "sample_size", "observation_count",
+      "record_count", "required_evidence_count", "covered_required_evidence_count", "missing_count", "matched_count",
+      "conflict_count", "win_rate", "profit_factor", "max_drawdown",
+    ];
+    const safeFields: Array<[string, unknown]> = [];
+    for (const alias of safeMetricAliases) {
+      const field = readNormalizedMetricField(value, [alias]);
+      if ((typeof field === "number" || typeof field === "string" || typeof field === "boolean") && field !== "") {
+        const label = display(alias).replace(/_/g, " ");
+        if (!safeFields.some(([existing]) => existing === label)) safeFields.push([label, field]);
+      }
+      if (safeFields.length >= 3) break;
+    }
+    if (safeFields.length) {
+      return {
+        headline: `${safeFields[0][0]}: ${display(safeFields[0][1])}`,
+        detail: safeFields.slice(1).map(([label, field]) => `${label}: ${display(field)}`).join(" · ") || "Value supplied by the owning engine.",
+        structured: true,
+      };
+    }
+    return {
+      headline: "Structured output materialized",
+      detail: "Record-level fields and identifiers are omitted from this public summary.",
+      structured: true,
+    };
+  }
+
+  return {
+    headline: "Structured output materialized",
+    detail: "Detailed values are not reproduced in this public summary.",
+    structured: true,
+  };
+}
+
 function ClaimIntelligencePublicSection({
   intelligence,
+  claimOutputs,
 }: {
   intelligence?: VerificationResponse["claim_intelligence"];
+  claimOutputs: NonNullable<VerificationResponse["claim_outputs"]>;
 }) {
   const state = intelligence ?? {};
   const dimensions = state.decision_dimensions ?? [];
@@ -909,6 +1414,35 @@ function ClaimIntelligencePublicSection({
   const limitations = state.limitations ?? [];
   const risks = state.observed_risks ?? [];
   const controls = state.observed_controls ?? [];
+  const recommendations = state.recommendations ?? [];
+  const revalidation = state.revalidation_implications ?? [];
+  const confidence = concisePublicText(state.confidence, 50) ?? "Not established";
+  const verdict = concisePublicText(state.institutional_verdict ?? state.status ?? state.claim_intelligence_status, 150) ?? "ASSESSMENT NOT MATERIALIZED";
+  const boundOutputFor = (item: Record<string, unknown>) => {
+    const rawKey = readPublicField(item, ["output_key", "canonical_output_key", "analytical_output_key", "metric_key"]);
+    if (typeof rawKey !== "string" || !rawKey.trim()) return { rawKey: null as string | null, output: undefined };
+    const normalized = rawKey.trim().toLowerCase();
+    return {
+      rawKey,
+      output: claimOutputs.computed.find((output) => output.key.trim().toLowerCase() === normalized),
+    };
+  };
+  const linkedInterpretations = interpretations.filter((item) => Boolean(boundOutputFor(item).output));
+
+  const renderBriefListPanel = (title: string, items: string[], tone: string) => {
+    const visible = items.slice(0, 2).map((item) => concisePublicText(item, 210)).filter((item): item is string => Boolean(item));
+    return (
+      <div className={`min-w-0 rounded-2xl border p-4 ${tone}`}>
+        <div className="text-[10px] font-semibold uppercase tracking-[0.17em]">{title}</div>
+        {visible.length ? (
+          <ul className="mt-3 space-y-2 text-sm leading-6">
+            {visible.map((item, index) => <li key={`${title}-${index}`} className="break-words">{item}</li>)}
+          </ul>
+        ) : <div className="mt-3 text-xs leading-5 opacity-80">No {title.toLowerCase()} were supplied in the public summary.</div>}
+        {items.length > visible.length ? <div className="mt-3 border-t border-current/10 pt-2 text-[11px] leading-5 opacity-75">{items.length - visible.length} additional entries are not reproduced in this public summary.</div> : null}
+      </div>
+    );
+  };
 
   return (
     <details className="group my-7 overflow-hidden rounded-[32px] border-2 border-slate-200 bg-white shadow-sm">
@@ -918,7 +1452,7 @@ function ClaimIntelligencePublicSection({
             index="04"
             eyebrow="Claim Intelligence Layer"
             title="Institutional assessment of the claim's authored decision context"
-            description="CIL provides bounded claim-level interpretation from the already-materialized evidence, analytics, reasoning and verification state. It does not recalculate TPS, DAS or TVS."
+            description="A concise public reading of the exact locked claim snapshot: the current assessment, material decision gaps and the metrics explicitly linked to it. Technical diagnostic detail and record-level evidence inventories are not reproduced here."
           />
         </div>
         <div className="mt-5 mr-5 shrink-0 rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600 sm:mr-7">
@@ -926,114 +1460,132 @@ function ClaimIntelligencePublicSection({
           <span className="hidden group-open:inline">Collapse</span>
         </div>
       </summary>
-      <div className="border-t-2 border-slate-200 bg-[#171742] p-5 text-white sm:p-7">
-        <div className="overflow-hidden rounded-3xl border border-slate-700 bg-[#171742] text-white shadow-sm">
-        <div className="border-b border-white/10 p-6 sm:p-7">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-200">Current assessment</div>
-              <div className="mt-2 text-2xl font-semibold tracking-tight">{display(state.institutional_verdict || state.status || "NOT MATERIALIZED")}</div>
-              <div className="mt-2 text-sm text-indigo-100">Confidence · {display(state.confidence ?? "Not established")}</div>
+      <div className="border-t-2 border-slate-200 bg-slate-50 p-4 sm:p-7">
+        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+          <div className="bg-[#171742] p-6 text-white sm:p-7">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-200">Current materialized assessment</div>
+                <h3 className="mt-2 break-words text-xl font-semibold tracking-tight sm:text-2xl">{verdict}</h3>
+                <div className="mt-3 flex flex-wrap gap-2 text-xs text-indigo-100">
+                  <span className="rounded-full border border-white/15 px-2.5 py-1">Confidence · {confidence}</span>
+                  <span className="rounded-full border border-white/15 px-2.5 py-1">Locked claim snapshot</span>
+                </div>
+              </div>
+              <span className="rounded-xl border border-white/15 bg-white/[0.05] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-indigo-100">Public summary</span>
             </div>
-            <div className="rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-xs text-indigo-100">
-              Claim Intelligence
-            </div>
+            <p className="mt-5 max-w-5xl text-sm leading-7 text-indigo-50">
+              {concisePublicText(state.intelligence_summary, 360) ?? "This public view summarizes only the assessment fields supplied in the locked claim snapshot. Unreported conditions are not inferred."}
+            </p>
           </div>
-          {state.intelligence_summary ? (
-            <p className="mt-5 max-w-6xl text-sm leading-7 text-indigo-50">{state.intelligence_summary}</p>
-          ) : null}
-        </div>
 
-        <div className="grid gap-px bg-white/10 sm:grid-cols-2 xl:grid-cols-4">
-          <StatusPanel label="Decision dimensions" value={dimensions.length} detail="Claim-specific dimensions assessed by CIL." />
-          <StatusPanel label="Material findings" value={findings.length} detail="Bounded claim-level findings retained in the snapshot." />
-          <StatusPanel label="Analytical interpretations" value={interpretations.length} detail="Interpretations linked to canonical analytical outputs." />
-          <StatusPanel label="Observed risks" value={risks.length} detail="Observed claim-level risks; not misconduct or fraud determinations." />
-        </div>
+          <div className="grid gap-px bg-slate-200 sm:grid-cols-2 xl:grid-cols-4">
+            <StatusPanel label="Decision dimensions" value={dimensions.length} detail="Dimensions represented in the locked assessment." />
+            <StatusPanel label="Material findings" value={findings.length} detail="Findings disclosed for this claim version." />
+            <StatusPanel label="Explicit metric links" value={linkedInterpretations.length} detail="Interpretations with an exact computed-output key match." />
+            <StatusPanel label="Computed outputs" value={claimOutputs.computed.length} detail="Outputs already materialized for this locked version." />
+          </div>
 
-        <div className="space-y-5 p-6 sm:p-7">
-          {dimensions.length ? (
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-200">Decision dimensions</div>
-              <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                {dimensions.map((dimension, index) => (
-                  <div key={`${String(dimension.dimension ?? dimension.id ?? index)}-${index}`} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-semibold text-white">{display(dimension.title ?? dimension.dimension ?? dimension.id ?? `Dimension ${index + 1}`)}</div>
-                      <span className="rounded-full border border-white/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-indigo-100">{display(dimension.state ?? dimension.support_state ?? "NOT ESTABLISHED")}</span>
-                    </div>
-                    {dimension.interpretation || dimension.observation ? (
-                      <p className="mt-2 text-sm leading-6 text-indigo-50">{display(dimension.interpretation ?? dimension.observation)}</p>
-                    ) : null}
-                    <div className="mt-3 flex flex-wrap gap-2 text-[10px] uppercase tracking-[0.1em] text-indigo-200">
-                      {dimension.materiality ? <span className="rounded-full border border-white/10 px-2 py-1">Materiality · {display(dimension.materiality)}</span> : null}
-                      {dimension.decision_impact ? <span className="rounded-full border border-white/10 px-2 py-1">Decision impact · {display(dimension.decision_impact)}</span> : null}
-                    </div>
+          <div className="space-y-7 p-5 sm:p-7">
+            <section>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">01 · Decision summary</div>
+                  <h4 className="mt-1 text-lg font-semibold text-slate-950">What the current assessment establishes</h4>
+                  <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-600">Each card gives the current outcome and a short rationale. Detailed evidence records and technical fields remain in the internal claim view.</p>
+                </div>
+                <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-600">{dimensions.length} dimensions</span>
+              </div>
+              {dimensions.length ? (
+                <div className="mt-4 grid gap-4 xl:grid-cols-2">
+                  {dimensions.map((dimension, index) => {
+                    const title = concisePublicText(readPublicField(dimension, ["title", "dimension_title", "dimension", "name", "id", "key"]), 100) ?? `Decision dimension ${index + 1}`;
+                    const dimensionState = concisePublicText(readPublicField(dimension, ["state", "support_state", "status", "assessment_state"]), 60) ?? "NOT ESTABLISHED";
+                    const narrative = concisePublicText(readPublicField(dimension, ["interpretation", "observation", "rationale", "assessment", "summary", "conclusion"]), 245);
+                    const applicability = concisePublicText(readPublicField(dimension, ["requirement_applicability", "applicability_state", "requirement_state"]), 90);
+                    const missing = concisePublicText(readPublicField(dimension, ["missing_required_evidence_classes", "missing_evidence_classes", "missing_classes", "unmet_requirements"]), 150);
+                    const materiality = concisePublicText(dimension.materiality, 35);
+                    return (
+                      <article key={`${String(dimension.id ?? dimension.dimension ?? index)}-${index}`} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 p-4">
+                          <div className="min-w-0">
+                            <div className="break-words text-sm font-semibold text-slate-950">{title}</div>
+                            {materiality ? <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-500">Materiality · {materiality}</div> : null}
+                          </div>
+                          <span className="max-w-full rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-700">{dimensionState}</span>
+                        </header>
+                        <div className="space-y-3 p-4">
+                          <p className="break-words text-sm leading-6 text-slate-700">{narrative ?? "No concise rationale was supplied for this dimension in the public projection."}</p>
+                          {applicability ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Requirement applicability</div><div className="mt-1 text-xs leading-5 text-slate-700">{applicability}</div></div> : null}
+                          {missing ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-amber-800">Outstanding evidence gap</div><div className="mt-1 text-xs leading-5 text-amber-950">{missing}</div></div> : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">No decision dimensions were materialized in the public projection.</div>}
+            </section>
+
+            <section className="border-t border-slate-200 pt-6">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">02 · Computed metric links</div>
+              <h4 className="mt-1 text-lg font-semibold text-slate-950">Metrics explicitly referenced by the assessment</h4>
+              <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-600">Only exact output-key matches appear here. Interpretations without a canonical metric link and verbose internal diagnostics are omitted from the public summary.</p>
+              {linkedInterpretations.length ? (
+                <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                  {linkedInterpretations.slice(0, 4).map((item, index) => {
+                    const binding = boundOutputFor(item);
+                    if (!binding.output) return null;
+                    const title = concisePublicText(readPublicField(item, ["title", "metric", "name", "label"]), 100) ?? display(binding.output.label);
+                    const summary = summarizePublicMetricOutput(binding.output);
+                    return (
+                      <article key={`${String(item.metric ?? item.title ?? index)}-${index}`} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+                        <div className="flex flex-wrap items-start justify-between gap-2"><h5 className="break-words text-sm font-semibold text-slate-950">{title}</h5><span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-emerald-800">Metric linked</span></div>
+                        <div className="mt-3 rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">{display(binding.output.label)} · {display(binding.output.source_system)}</div><div className="mt-1 break-words text-base font-semibold text-slate-950">{summary.structured ? summary.headline : formatPublicMetricValue(binding.output.value, publicMeasurementForOutput(claimOutputs, binding.output))}</div>{summary.detail ? <div className="mt-1 text-xs leading-5 text-slate-600">{summary.detail}</div> : null}</div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">No exact links between the materialized interpretations and computed outputs were supplied. Similar wording alone is not presented as a dependency.</div>}
+              {linkedInterpretations.length > 4 ? <p className="mt-3 text-xs leading-5 text-slate-500">Showing 4 of {linkedInterpretations.length} explicit metric links. Additional technical association records are omitted from this public summary.</p> : null}
+            </section>
+
+            <section className="border-t border-slate-200 pt-6">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">03 · Material findings</div>
+              <h4 className="mt-1 text-lg font-semibold text-slate-950">Key findings and gaps</h4>
+              <p className="mt-1 text-sm leading-6 text-slate-600">Findings are summarized for public review; record references, detailed actions and internal diagnostic payloads are not reproduced here.</p>
+              {findings.length ? (
+                <div className="mt-4 space-y-3">
+                  {findings.slice(0, 3).map((finding, index) => {
+                    const title = concisePublicText(readPublicField(finding, ["title", "finding_type", "name"]), 110) ?? `Material finding ${index + 1}`;
+                    const narrative = concisePublicText(readPublicField(finding, ["interpretation", "observation", "analytical_signal", "summary", "rationale"]), 245);
+                    const materiality = concisePublicText(finding.materiality ?? finding.severity, 30) ?? "Finding";
+                    return <article key={`${String(finding.title ?? index)}-${index}`} className="rounded-2xl border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-3"><h5 className="text-sm font-semibold text-slate-950">{title}</h5><span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-amber-800">{materiality}</span></div><p className="mt-2 break-words text-sm leading-6 text-slate-700">{narrative ?? "The public projection does not include a concise finding summary."}</p></article>;
+                  })}
+                </div>
+              ) : <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">No material findings were supplied in the public projection. This does not establish that no risks exist elsewhere.</div>}
+              {findings.length > 3 ? <p className="mt-3 text-xs leading-5 text-slate-500">Showing 3 of {findings.length} material findings. Additional findings and record-level diagnostic details are not reproduced in this public view.</p> : null}
+            </section>
+
+            <section className="border-t border-slate-200 pt-6">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">04 · Reliance boundary</div>
+              <h4 className="mt-1 text-lg font-semibold text-slate-950">Strengths, limitations, risks and controls</h4>
+              <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                {renderBriefListPanel("Strengths", strengths, "border-emerald-200 bg-emerald-50 text-emerald-950")}
+                {renderBriefListPanel("Limitations", limitations, "border-amber-200 bg-amber-50 text-amber-950")}
+                {renderBriefListPanel("Observed risks", risks, "border-rose-200 bg-rose-50 text-rose-950")}
+                {renderBriefListPanel("Observed controls", controls, "border-sky-200 bg-sky-50 text-sky-950")}
+              </div>
+              {(recommendations.length || revalidation.length) ? (
+                <details className="mt-4 rounded-2xl border border-slate-200 bg-white">
+                  <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-900">Next steps and reassessment summary <span className="ml-1 text-xs font-normal text-slate-500">({recommendations.length} recommendations · {revalidation.length} reassessment items)</span></summary>
+                  <div className="grid gap-3 border-t border-slate-200 p-4 lg:grid-cols-2">
+                    {recommendations.length ? <div className="rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Recommended next steps</div><ul className="mt-2 space-y-2 text-sm leading-6 text-slate-800">{recommendations.slice(0, 2).map((item, index) => <li key={index}>{concisePublicText(item, 210)}</li>)}</ul>{recommendations.length > 2 ? <p className="mt-2 text-xs text-slate-500">Further recommendations are omitted from the public summary.</p> : null}</div> : null}
+                    {revalidation.length ? <div className="rounded-xl bg-amber-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-amber-800">Reassessment conditions</div><ul className="mt-2 space-y-2 text-sm leading-6 text-amber-950">{revalidation.slice(0, 2).map((item, index) => <li key={index}>{concisePublicText(item, 210)}</li>)}</ul>{revalidation.length > 2 ? <p className="mt-2 text-xs text-amber-800">Further conditions are omitted from the public summary.</p> : null}</div> : null}
                   </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {interpretations.length ? (
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-200">Analytical interpretations</div>
-              <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                {interpretations.map((item, index) => (
-                  <div key={`${String(item.metric ?? item.title ?? index)}-${index}`} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="font-semibold text-white">{display(item.title ?? item.metric ?? `Interpretation ${index + 1}`)}</div>
-                      <span className="text-xs font-semibold text-emerald-300">{display(item.state ?? "OBSERVED")}</span>
-                    </div>
-                    {item.interpretation ? <p className="mt-2 text-sm leading-6 text-indigo-50">{display(item.interpretation)}</p> : null}
-                    <div className="mt-3 flex flex-wrap gap-2 text-[10px] uppercase tracking-[0.1em] text-indigo-200">
-                      {item.materiality ? <span className="rounded-full border border-white/10 px-2 py-1">Materiality · {display(item.materiality)}</span> : null}
-                      {item.decision_impact ? <span className="rounded-full border border-white/10 px-2 py-1">Impact · {display(item.decision_impact)}</span> : null}
-                      {item.unit ? <span className="rounded-full border border-white/10 px-2 py-1">Unit · {display(item.unit)}</span> : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {findings.length ? (
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-indigo-200">Material findings</div>
-              <div className="mt-3 space-y-3">
-                {findings.map((finding, index) => (
-                  <div key={`${String(finding.title ?? index)}-${index}`} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-semibold text-white">{display(finding.title ?? finding.finding_type ?? `Finding ${index + 1}`)}</div>
-                      <span className="rounded-full border border-white/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-indigo-100">{display(finding.materiality ?? "MODERATE")}</span>
-                    </div>
-                    <p className="mt-2 text-sm leading-6 text-indigo-50">{display(finding.interpretation ?? finding.observation ?? finding.analytical_signal ?? "No narrative supplied.")}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {(strengths.length || limitations.length || risks.length || controls.length) ? (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.06] p-4">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-200">Strengths</div>
-                <div className="mt-3 space-y-2 text-sm leading-6 text-emerald-50">{strengths.length ? strengths.map((item, index) => <div key={index}>• {display(item)}</div>) : <div>None recorded.</div>}</div>
-              </div>
-              <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] p-4">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-200">Limitations</div>
-                <div className="mt-3 space-y-2 text-sm leading-6 text-amber-50">{limitations.length ? limitations.map((item, index) => <div key={index}>• {display(item)}</div>) : <div>None recorded.</div>}</div>
-              </div>
-              <div className="rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] p-4">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-200">Observed risks</div>
-                <div className="mt-3 space-y-2 text-sm leading-6 text-rose-50">{risks.length ? risks.map((item, index) => <div key={index}>• {display(item)}</div>) : <div>None recorded.</div>}</div>
-              </div>
-              <div className="rounded-2xl border border-sky-400/20 bg-sky-400/[0.06] p-4">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-200">Observed controls</div>
-                <div className="mt-3 space-y-2 text-sm leading-6 text-sky-50">{controls.length ? controls.map((item, index) => <div key={index}>• {display(item)}</div>) : <div>None recorded.</div>}</div>
-              </div>
-            </div>
-          ) : null}
+                </details>
+              ) : null}
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-6 text-slate-600">This public assessment is bounded to the supplied locked snapshot. It does not recalculate TPS, DAS or TVS, independently verify source observations, infer missing evidence, or extend the claim beyond its declared scope. Detailed evidence identifiers and internal diagnostic payloads are not published in this summary.</div>
+            </section>
           </div>
         </div>
       </div>
@@ -1047,10 +1599,6 @@ function RelationshipTopologyPublicSection({
   relationships?: VerificationResponse["relationships"];
 }) {
   const value = relationships ?? {};
-  const sourceNodes = value.source_nodes ?? [];
-  const processingNodes = value.processing_nodes ?? [];
-  const consumers = value.institutional_consumers ?? [];
-  const edges = value.relationship_edges ?? [];
 
   return (
     <details className="group my-7 overflow-hidden rounded-[32px] border-2 border-slate-200 bg-white shadow-sm">
@@ -1060,7 +1608,7 @@ function RelationshipTopologyPublicSection({
             index="05"
             eyebrow="Institutional relationship topology"
             title="How the verified claim connects to its evidence and institutional consumers"
-            description="This is the public projection of the canonical relationship state for the exact locked claim version. It does not recalculate or infer relationships in the browser."
+            description="This is the public projection of the canonical relationship state for the exact locked claim version. Source families, processing owners, consumers and semantic edges are displayed from the materialized state; the browser does not infer relationships."
           />
         </div>
         <div className="mt-5 mr-5 shrink-0 rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600 sm:mr-7">
@@ -1068,192 +1616,8 @@ function RelationshipTopologyPublicSection({
           <span className="hidden group-open:inline">Collapse</span>
         </div>
       </summary>
-      <div className="border-t-2 border-slate-200 bg-[#030817] p-5 sm:p-7">
-        <div className="overflow-hidden rounded-3xl bg-[#030817] text-white shadow-sm">
-        <div className="grid gap-px bg-slate-800 sm:grid-cols-2 xl:grid-cols-4">
-          <StatusPanel label="Source groups" value={sourceNodes.length} detail="Observed acquisition/source nodes." />
-          <StatusPanel label="Processing domains" value={processingNodes.length} detail="Canonical processing ownership." />
-          <StatusPanel label="Relationship edges" value={edges.length} detail="Explicit materialized semantic edges." />
-          <StatusPanel label="Institutional consumers" value={consumers.length} detail="Declared downstream consumer contexts." />
-        </div>
-        <div className="grid gap-4 p-6 sm:p-7 xl:grid-cols-2">
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Source groups</div>
-            <div className="mt-3 flex flex-wrap gap-2">{sourceNodes.length ? sourceNodes.map((node, index) => <span key={index} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-200">{display(node.name ?? node.id ?? `Source ${index + 1}`)}</span>) : <span className="text-sm text-slate-400">None recorded.</span>}</div>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Processing domains</div>
-            <div className="mt-3 flex flex-wrap gap-2">{processingNodes.length ? processingNodes.map((node, index) => <span key={index} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-200">{display(node.name ?? node.id ?? `Domain ${index + 1}`)}</span>) : <span className="text-sm text-slate-400">None recorded.</span>}</div>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Consumers</div>
-            <div className="mt-3 flex flex-wrap gap-2">{consumers.length ? consumers.map((consumer, index) => <span key={index} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-200">{display(consumer)}</span>) : <span className="text-sm text-slate-400">None recorded.</span>}</div>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Relationship edges</div>
-            <div className="mt-3 space-y-2">{edges.length ? edges.slice(0, 12).map((edge, index) => <div key={index} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs leading-5 text-slate-300">{display(edge.relationship ?? edge.type ?? edge.label ?? `${edge.source ?? "Source"} → ${edge.target ?? "Target"}`)}</div>) : <div className="text-sm text-slate-400">No explicit relationship edges recorded.</div>}</div>
-          </div>
-        </div>
-          {value.relationship_summary ? <div className="border-t border-slate-800 px-6 py-5 text-sm leading-6 text-slate-300 sm:px-7">{display(value.relationship_summary)}</div> : null}
-        </div>
-      </div>
-    </details>
-  );
-}
-
-function PublicGovernanceScoringBreakdown({
-  verification,
-  governanceHistory,
-}: {
-  verification: VerificationResponse["verification"];
-  governanceHistory?: VerificationResponse["governance_history"];
-}) {
-  const details = verification.component_details ?? {};
-  const review = details.reviews ?? {};
-  const disputes = details.disputes ?? {};
-  const governance = details.governance ?? {};
-
-  const fallbackReview = governanceHistory?.reviews?.[governanceHistory.reviews.length - 1] ?? null;
-  const reviewScore = review.canonical_score ?? null;
-  const reviewMaximum = review.canonical_maximum ?? null;
-  const disputeScore = disputes.canonical_score ?? null;
-  const disputeMaximum = disputes.canonical_maximum ?? null;
-  const governanceScore = governance.canonical_score ?? null;
-  const governanceMaximum = governance.canonical_maximum ?? null;
-
-  const formatPoints = (scoreValue: unknown, maximumValue: unknown) => {
-    const value = Number(scoreValue);
-    const maximum = Number(maximumValue);
-    if (!Number.isFinite(value)) return "Not publicly exposed";
-    return Number.isFinite(maximum)
-      ? `${value.toFixed(2)} / ${maximum.toFixed(2)}`
-      : value.toFixed(2);
-  };
-
-  const formatCount = (value: unknown) => {
-    const numeric = Number(value);
-    return Number.isFinite(numeric) ? Math.trunc(numeric).toLocaleString("en-US") : "Not publicly exposed";
-  };
-
-  const formatContribution = (value: unknown) => {
-    const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return "Not publicly exposed";
-    return `${numeric >= 0 ? "+" : ""}${numeric.toFixed(2)}`;
-  };
-
-  const assessmentLabel = (value: unknown) => {
-    if (value == null || String(value).trim() === "") return "Not publicly exposed";
-    return display(value).replace(/\b\w/g, (c) => c.toUpperCase());
-  };
-
-  const fallbackAssessment = fallbackReview?.review_assessment?.assessment ?? null;
-  const fallbackConfidence = fallbackReview?.review_assessment?.confidence ?? null;
-
-  const cards = [
-    {
-      title: "INDEPENDENT REVIEW",
-      score: formatPoints(reviewScore, reviewMaximum),
-      fields: [
-        ["Assessment", assessmentLabel(review.primary_assessment ?? fallbackAssessment)],
-        ["Confidence", (review.primary_confidence ?? fallbackConfidence) == null ? "Not publicly exposed" : `${Number(review.primary_confidence ?? fallbackConfidence).toFixed(0)}%`],
-        ["Directional contribution", formatContribution(review.directional_contribution ?? review.average_directional_contribution)],
-        ["Reviews", formatCount(review.review_count ?? review.scored_review_count)],
-      ],
-      note: "TVS canonical assessment-and-confidence contribution. No browser-side score is recalculated.",
-      tone: "border-blue-200 bg-blue-50/60",
-    },
-    {
-      title: "DISPUTE RESOLUTION",
-      score: formatPoints(disputeScore, disputeMaximum),
-      fields: [
-        ["Active disputes", formatCount(disputes.active_disputes ?? disputes.open_disputes)],
-        ["Active penalty", disputes.active_penalty == null ? "Not publicly exposed" : `−${Number(disputes.active_penalty).toFixed(2)}`],
-        ["Resolved", formatCount(disputes.resolved_disputes)],
-        ["Dismissed / withdrawn", formatCount(disputes.dismissed_disputes)],
-      ],
-      note: "TVS canonical active-state contribution for the fixed Dispute Resolution component.",
-      tone: "border-amber-200 bg-amber-50/60",
-    },
-    {
-      title: "CLAIM APPROVAL",
-      score: governanceMaximum == null ? "Governance not publicly exposed" : `Governance ${formatPoints(governanceScore, governanceMaximum)}`,
-      fields: [
-        ["Approved decisions", formatCount(governance.approved_approvals)],
-        ["Directional contribution", formatContribution(governance.approval_contribution)],
-        ["Per approved decision", "+1.00"],
-        ["Scoring scope", "Within Governance / 12"],
-      ],
-      note: "Approval is bounded inside the canonical Governance component; it is not a separate TVS component.",
-      tone: "border-emerald-200 bg-emerald-50/60",
-    },
-    {
-      title: "CLAIM CHALLENGE",
-      score: governanceMaximum == null ? "Governance not publicly exposed" : `Governance ${formatPoints(governanceScore, governanceMaximum)}`,
-      fields: [
-        ["Active challenges", formatCount(governance.active_challenges)],
-        ["Directional contribution", governance.challenge_penalty == null ? "Not publicly exposed" : `−${Number(governance.challenge_penalty).toFixed(2)}`],
-        ["Per active challenge", "−1.50"],
-        ["Scoring scope", "Within Governance / 12"],
-      ],
-      note: "Active challenges reduce the bounded Governance component; workflow state remains canonical.",
-      tone: "border-rose-200 bg-rose-50/60",
-    },
-  ] as const;
-
-  return (
-    <details className="group mt-8 overflow-hidden rounded-[32px] border-2 border-slate-200 bg-white shadow-sm">
-      <summary className="flex cursor-pointer list-none items-start justify-between gap-4 p-2 sm:p-3">
-        <div className="min-w-0 flex-1">
-          <SectionHeading
-            index="07"
-            eyebrow="TVS component detail"
-            title="Governance scoring breakdown"
-            description="Canonical TVS component evidence for Independent Review, Dispute Resolution, Approval and Challenge. The public page only renders the persisted verification result."
-          />
-        </div>
-        <div className="mt-5 mr-5 shrink-0 rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600 sm:mr-7">
-          <span className="group-open:hidden">Expand</span>
-          <span className="hidden group-open:inline">Collapse</span>
-        </div>
-      </summary>
-
-      <div className="border-t-2 border-slate-200 p-5 sm:p-7">
-        <div className="grid gap-4 xl:grid-cols-2">
-          {cards.map((card) => (
-            <article key={card.title} className={`rounded-2xl border p-5 shadow-sm ${card.tone}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                    TVS canonical component
-                  </div>
-                  <h3 className="mt-2 text-lg font-semibold tracking-tight text-slate-950">
-                    {card.title}
-                  </h3>
-                </div>
-                <div className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-950">
-                  {card.score}
-                </div>
-              </div>
-
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                {card.fields.map(([field, value]) => (
-                  <div key={field} className="rounded-xl border border-slate-200 bg-white/85 p-3">
-                    <div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-slate-500">
-                      {field}
-                    </div>
-                    <div className="mt-1 break-words text-sm font-semibold text-slate-900">
-                      {String(value)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-4 text-xs leading-5 text-slate-600">
-                {card.note}
-              </div>
-            </article>
-          ))}
-        </div>
+      <div className="border-t-2 border-slate-200 bg-[#030817] p-4 sm:p-7">
+        <PublicRelationshipIntelligence relationships={value} />
       </div>
     </details>
   );
@@ -1366,6 +1730,16 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
     performance_version: null,
     registry_snapshot_id: null,
   };
+
+  const analyticsIntelligence = verification.claim_intelligence?.analytics_intelligence;
+  const sourceReportedMetrics = analyticsIntelligence?.source_submitted_observations ?? [];
+  const sourceMetricSummaries = summarizeSourceReportedMetrics(sourceReportedMetrics);
+  const sourceObservationDisclosures = summarizeSourceObservationDisclosures(sourceReportedMetrics);
+  const sourceReportingSources = Array.from(new Set(sourceMetricSummaries.map((summary) => summary.source).filter((source): source is string => Boolean(source))));
+  const sourceReportingStart = sourceMetricSummaries.map((summary) => summary.periodStart).filter((value): value is string => Boolean(value)).sort((left, right) => (publicObservationTimestamp(left) ?? Infinity) - (publicObservationTimestamp(right) ?? Infinity))[0] ?? null;
+  const sourceReportingEnd = sourceMetricSummaries.map((summary) => summary.periodEnd).filter((value): value is string => Boolean(value)).sort((left, right) => (publicObservationTimestamp(right) ?? -Infinity) - (publicObservationTimestamp(left) ?? -Infinity))[0] ?? null;
+  const sourceMetricCounts = analyticsIntelligence?.counts ?? {};
+  const sourceReportedValueCount = sourceMetricCounts.source_metric_disclosed_eligible_values ?? sourceReportedMetrics.length;
 
   const relationshipGraphOutputs = claimOutputs.computed.filter(
     publicRelationshipGraphOutput,
@@ -1572,9 +1946,18 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                     verification.scope.period_end,
                   )}
                 />
-                <DefinitionPanel label="Evidence classes" value={tags(verification.scope.evidence_types)} />
-                <DefinitionPanel label="Asset classes" value={tags(verification.scope.asset_classes)} />
-                <DefinitionPanel label="Symbols" value={tags(verification.scope.symbols)} />
+                <ExpandableDefinitionPanel
+                  label="Evidence classes"
+                  values={verification.scope.evidence_types}
+                />
+                <ExpandableDefinitionPanel
+                  label="Asset classes"
+                  values={verification.scope.asset_classes}
+                />
+                <ExpandableDefinitionPanel
+                  label="Symbols"
+                  values={verification.scope.symbols}
+                />
               </div>
             </section>
 
@@ -1583,9 +1966,9 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                 <div className="min-w-0 flex-1">
                   <SectionHeading
                     index="03"
-                    eyebrow="Claim-derived outputs"
-                    title="Claim-specific analytical outputs"
-                    description="Only outputs materially computed for this exact claim version are disclosed here. Values are read from canonical DAS/TPS state; this page does not calculate them."
+                    eyebrow="Analytics intelligence"
+                    title="Already-computed metrics and analytical outputs"
+                    description="Computed metric values, units, calculation ownership and available visualization context are read from the exact locked claim version. Source-submitted measurements remain separate; this page does not recalculate or infer metric values."
                   />
                 </div>
                 <div className="mt-5 mr-5 shrink-0 rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600 sm:mr-7">
@@ -1596,31 +1979,36 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
 
               <div className="border-t-2 border-slate-200 p-5 sm:p-7">
                 <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
-                <div className="grid gap-px bg-slate-200 sm:grid-cols-4">
+                <div className="grid gap-px bg-slate-200 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
                   <StatusPanel
-                    label="Output state"
-                    value={outputStateLabel(
-                      claimOutputs.computed_count,
-                      claimOutputs.declared_count,
-                    )}
-                    detail={`${claimOutputs.computed_count} computed of ${claimOutputs.declared_count} declared.`}
+                    label="TTL-calculated outputs"
+                    value={claimOutputs.computed.length}
+                    detail={`${claimOutputs.computed.length} materialized values from TPS/DAS.`}
+                  />
+                  <StatusPanel
+                    label="Declared analytical outputs"
+                    value={claimOutputs.declared_count}
+                    detail="Claim-version output contract population."
+                  />
+                  <StatusPanel
+                    label="Source metric records"
+                    value={sourceMetricCounts.source_metric_records ?? sourceReportedMetrics.length}
+                    detail="Claim-scoped IEC source metric inventory."
+                  />
+                  <StatusPanel
+                    label="Eligible source values disclosed"
+                    value={sourceReportedValueCount}
+                    detail="Eligible supporting observations with disclosed values."
                   />
                   <StatusPanel
                     label="Analytical coverage"
                     value={ratio(claimOutputs.analytical_coverage_ratio)}
-                    detail="Claim-level materialization coverage."
+                    detail="Claim-level TPS/DAS output materialization coverage."
                   />
                   <StatusPanel
                     label="Authoritative sources"
-                    value={claimOutputs.sources.length
-                      ? claimOutputs.sources.join(" · ")
-                      : "Not materialized"}
-                    detail="Canonical subsystem ownership."
-                  />
-                  <StatusPanel
-                    label="Output scope"
-                    value="CLAIM VERSION"
-                    detail={display(claimOutputs.selection_basis)}
+                    value={[...new Set([...claimOutputs.sources, ...(sourceReportedMetrics.length ? ["IEC · SOURCE-REPORTED"] : [])])].join(" · ") || "Not materialized"}
+                    detail="Calculation and source-reporting ownership."
                   />
                 </div>
 
@@ -1667,13 +2055,17 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                 ) : null}
 
                 {claimOutputs.computed.length ? (
-                  <div className="p-6 sm:p-7">
-                    {isIdentityClaimType(verification.claim.claim_type) ? (
-                      <IdentityClaimOutputs
-                        computed={claimOutputs.computed}
-                      />
-                    ) : (
-                      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="space-y-6 p-6 sm:p-7">
+                    <section>
+                      <div className="flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Already-materialized metric values</div>
+                          <h3 className="mt-1 text-lg font-semibold tracking-tight text-slate-950">Computed outputs for this claim version</h3>
+                          <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-600">These values are read directly from the locked claim's canonical DAS/TPS output projection. TTL does not recompute them here; missing values are not replaced with zeros or inferred from source-reported observations.</p>
+                        </div>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] text-emerald-800">{claimOutputs.computed.length} computed outputs</span>
+                      </div>
+                      <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                         {claimOutputs.computed.map((output) => (
                           <MetricOutputCard
                             key={`${output.source_system}-${output.key}`}
@@ -1682,7 +2074,16 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                           />
                         ))}
                       </div>
-                    )}
+                    </section>
+                    {isIdentityClaimType(verification.claim.claim_type) && claimOutputs.computed.some((output) => ["subjects", "accounts", "ownership", "account_scope", "authority", "account_operating_state"].includes(output.key.trim().toLowerCase())) ? (
+                      <details className="group rounded-2xl border border-slate-200 bg-white">
+                        <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-5 py-4">
+                          <div><div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Supplementary structured outputs</div><div className="mt-1 text-sm font-semibold text-slate-950">Identity-specific records and account context</div><div className="mt-1 text-xs text-slate-600">Structured rows are shown only when the exact output is present in the computed set.</div></div>
+                          <span className="rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-600"><span className="group-open:hidden">Expand detail</span><span className="hidden group-open:inline">Collapse detail</span></span>
+                        </summary>
+                        <div className="border-t border-slate-200 p-4 sm:p-5"><IdentityClaimOutputs computed={claimOutputs.computed} /></div>
+                      </details>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="p-6 sm:p-7">
@@ -1692,79 +2093,132 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                       </div>
                       <div className="mt-2 text-sm leading-7 text-slate-700">
                         No claim-specific DAS or TPS output is currently in COMPUTED state
-                        for this locked version. TTL preserves the canonical output states
-                        and does not substitute zeros or infer values from unrelated evidence.
+                        for this locked version. Source-reported observations, when eligible and disclosed, are listed separately below. TTL does not substitute zeros or infer calculated values from source observations.
                       </div>
                     </div>
                   </div>
                 )}
 
-                {claimOutputs.unavailable.length ? (
-                  <div className="border-t-2 border-slate-200 bg-slate-50 px-6 py-5 sm:px-7">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                      Declared outputs not currently available
+                <section className="border-t border-slate-200 bg-slate-50/60 p-6 sm:p-7">
+                  <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">B. IEC / external source observations</div>
+                      <h3 className="mt-1 text-lg font-semibold tracking-tight text-slate-950">Source observation intelligence</h3>
+                      <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-600">A concise summary of distinct source-reported metric series. Each row shows the latest disclosed value, comparable observed range, observation count and reporting window. Detailed observation records and technical source metadata remain available in the Internal Claim View. Values remain source-reported and are never averaged or recalculated.</p>
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {claimOutputs.unavailable.map((output) => (
-                        <span
-                          key={`${output.source_system}-${output.key}`}
-                          className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900"
-                        >
-                          {display(output.label)}
-                        </span>
-                      ))}
-                    </div>
+                    <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] text-amber-900">{sourceMetricSummaries.length} metric series · {sourceReportedMetrics.length} observations</span>
+                  </div>
+
+                  {sourceMetricSummaries.length ? (
+                    <>
+                      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+                        <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Distinct metric series</div><div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{sourceMetricSummaries.length.toLocaleString("en-US")}</div></div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Disclosed observations</div><div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{sourceReportedMetrics.length.toLocaleString("en-US")}</div></div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Reporting sources</div><div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{sourceReportingSources.length.toLocaleString("en-US")}</div></div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Reporting window</div><div className="mt-1 text-sm font-semibold leading-5 text-slate-950 xl:whitespace-nowrap xl:text-[13px]">{formatSourceSummaryWindow(sourceReportingStart, sourceReportingEnd)}</div></div>
+                      </div>
+
+                      {(sourceObservationDisclosures.syntheticReferenceData || sourceObservationDisclosures.environments.length || sourceObservationDisclosures.allNotIndependentlyVerified) ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5">
+                          <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-amber-950">Disclosure</span>
+                          {sourceObservationDisclosures.syntheticReferenceData ? <span className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-900">Synthetic reference data</span> : null}
+                          {sourceObservationDisclosures.environments.map((environment) => <span key={environment} className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-900">{display(environment)} environment</span>)}
+                          {sourceObservationDisclosures.allNotIndependentlyVerified ? <span className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-900">Not independently verified</span> : null}
+                        </div>
+                      ) : null}
+
+                      <div
+                        role="table"
+                        aria-label="Source-reported metric summary"
+                        className="mt-4 w-full overflow-hidden rounded-xl border border-slate-200 bg-white font-sans"
+                      >
+                        <div role="rowgroup">
+                          <div
+                            role="row"
+                            className="hidden bg-slate-100 text-[9px] font-semibold uppercase leading-4 tracking-[0.08em] text-slate-600 xl:grid xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(5.25rem,0.65fr)_minmax(0,1.3fr)] xl:gap-3"
+                          >
+                            <div role="columnheader" className="min-w-0 break-words px-3 py-3 [overflow-wrap:anywhere]">Metric / reporting source</div>
+                            <div role="columnheader" className="min-w-0 break-words px-2.5 py-3 [overflow-wrap:anywhere]">Latest reported value</div>
+                            <div role="columnheader" className="min-w-0 break-words px-2.5 py-3 [overflow-wrap:anywhere]">Observed range</div>
+                            <div role="columnheader" className="min-w-0 break-words px-2 py-3 [overflow-wrap:anywhere]">Observations</div>
+                            <div role="columnheader" className="min-w-0 break-words px-3 py-3 [overflow-wrap:anywhere]">Reporting time</div>
+                          </div>
+                        </div>
+                        <div role="rowgroup" className="divide-y divide-slate-200">
+                          {sourceMetricSummaries.map((summary) => (
+                            <div
+                              key={summary.seriesKey}
+                              role="row"
+                              className="grid min-w-0 w-full grid-cols-1 gap-3 p-3 hover:bg-slate-50/70 sm:p-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(5.25rem,0.65fr)_minmax(0,1.3fr)] xl:gap-3 xl:px-3 xl:py-3"
+                            >
+                              <div role="cell" className="grid min-w-0 grid-cols-[minmax(112px,0.72fr)_minmax(0,1.28fr)] gap-3 xl:block xl:px-3 xl:py-3">
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500 xl:hidden">Metric / reporting source</span>
+                                <div className="min-w-0">
+                                  <div className="break-words text-sm font-semibold leading-5 text-slate-950 [overflow-wrap:anywhere]">{display(summary.title || summary.metric)}</div>
+                                  <div className="mt-1 break-words text-[10px] text-slate-500 [overflow-wrap:anywhere]">{humanizePublicSource(summary.source)}</div>
+                                  <div className="mt-1 text-[9px] uppercase tracking-[0.1em] text-amber-800">IEC · Source-reported</div>
+                                  <div className="mt-1 break-words text-[9px] text-slate-500 [overflow-wrap:anywhere]">{display(summary.verificationState)}</div>
+                                </div>
+                              </div>
+                              <div role="cell" className="grid min-w-0 grid-cols-[minmax(112px,0.72fr)_minmax(0,1.28fr)] gap-3 xl:block xl:px-2.5 xl:py-3">
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500 xl:hidden">Latest reported value</span>
+                                <div className="min-w-0">
+                                  <div className="break-words text-sm font-medium leading-5 tabular-nums text-slate-950 [overflow-wrap:anywhere]">{summary.valueAmbiguous ? "Multiple values · ordering unavailable" : formatSourceReportedValue(summary.latest.value, summary.unit)}</div>
+                                  <div className="mt-1 break-words text-[9px] leading-4 text-slate-500 [overflow-wrap:anywhere]">{summary.latestDetermined ? "Latest by measurement time" : "Reported value · latest time not established"}</div>
+                                </div>
+                              </div>
+                              <div role="cell" className="grid min-w-0 grid-cols-[minmax(112px,0.72fr)_minmax(0,1.28fr)] gap-3 xl:block xl:px-2.5 xl:py-3">
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500 xl:hidden">Observed range</span>
+                                <div className="min-w-0 break-words text-sm font-medium leading-5 tabular-nums text-slate-800 [overflow-wrap:anywhere]">
+                                  {summary.hasObservedRange && summary.observedMinimum !== null && summary.observedMaximum !== null
+                                    ? `${formatSourceReportedValue(summary.observedMinimum, summary.unit)} – ${formatSourceReportedValue(summary.observedMaximum, summary.unit)}`
+                                    : summary.observedMinimum !== null
+                                      ? formatSourceReportedValue(summary.observedMinimum, summary.unit)
+                                      : "Not comparable"}
+                                </div>
+                              </div>
+                              <div role="cell" className="grid min-w-0 grid-cols-[minmax(112px,0.72fr)_minmax(0,1.28fr)] gap-3 xl:block xl:px-2 xl:py-3">
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500 xl:hidden">Observations</span>
+                                <div className="min-w-0 text-sm font-medium leading-5 tabular-nums text-slate-800">{summary.observationCount.toLocaleString("en-US")}</div>
+                              </div>
+                              <div role="cell" className="grid min-w-0 grid-cols-[minmax(112px,0.72fr)_minmax(0,1.28fr)] gap-3 xl:block xl:px-3 xl:py-3">
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500 xl:hidden">Reporting time</span>
+                                <div className="min-w-0 break-words text-sm font-medium leading-5 text-slate-800 [overflow-wrap:anywhere]">{formatSourceSummaryDate(summary.periodEnd ?? summary.periodStart)}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-6 text-slate-600">No eligible source-reported metric values are disclosed in this locked claim projection. Unmapped, excluded, undisclosed or out-of-scope candidates are not promoted into this public summary.</div>
+                  )}
+                  {analyticsIntelligence?.source_observations_truncated ? <p className="mt-3 text-xs text-slate-500">The public display is capped at 250 eligible source observations. The aggregate count reflects the complete claim-scoped projection.</p> : null}
+                </section>
+
+                {(claimOutputs.unavailable.length || claimOutputs.insufficient.length || claimOutputs.not_applicable.length) ? (
+                  <div className="border-t border-slate-200 bg-slate-50 px-6 py-4 sm:px-7">
+                    <details>
+                      <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                        Output availability summary <span className="ml-1 text-xs font-normal text-slate-500">({claimOutputs.unavailable.length} unavailable · {claimOutputs.insufficient.length} insufficient · {claimOutputs.not_applicable.length} not applicable)</span>
+                      </summary>
+                      <div className="mt-4 grid gap-3 lg:grid-cols-3">
+                        {claimOutputs.unavailable.length ? <div className="rounded-xl border border-amber-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-amber-800">Unavailable</div><div className="mt-2 flex flex-wrap gap-1.5">{claimOutputs.unavailable.map((output) => <span key={`${output.source_system}-${output.key}`} className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] text-amber-900">{display(output.label)}</span>)}</div></div> : null}
+                        {claimOutputs.insufficient.length ? <div className="rounded-xl border border-amber-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-amber-800">Insufficient</div><div className="mt-2 flex flex-wrap gap-1.5">{claimOutputs.insufficient.map((output) => <span key={`${output.source_system}-${output.key}`} className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] text-amber-900">{display(output.label)}</span>)}</div></div> : null}
+                        {claimOutputs.not_applicable.length ? <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Not applicable</div><div className="mt-2 flex flex-wrap gap-1.5">{claimOutputs.not_applicable.map((output) => <span key={`${output.source_system}-${output.key}`} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-700">{display(output.label)}</span>)}</div></div> : null}
+                      </div>
+                    </details>
                   </div>
                 ) : null}
 
-                {claimOutputs.insufficient.length ? (
-                  <div className="border-t-2 border-slate-200 bg-amber-50 px-6 py-5 sm:px-7">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-800">
-                      Declared outputs currently insufficient
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {claimOutputs.insufficient.map((output) => (
-                        <span
-                          key={`${output.source_system}-${output.key}`}
-                          title={output.reason ? display(output.reason) : undefined}
-                          className="rounded-full border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900"
-                        >
-                          {display(output.label)}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                {claimOutputs.not_applicable.length ? (
-                  <div className="border-t-2 border-slate-200 bg-white px-6 py-5 sm:px-7">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                      Declared outputs marked not applicable
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {claimOutputs.not_applicable.map((output) => (
-                        <span
-                          key={`${output.source_system}-${output.key}`}
-                          className="rounded-full border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700"
-                        >
-                          {display(output.label)}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="border-t-2 border-slate-200 px-6 py-4 text-xs leading-6 text-slate-500 sm:px-7">
-                  Selection basis: {display(claimOutputs.selection_basis)}.
-                  {claimOutputs.registry_snapshot_id
-                    ? ` Evidence Registry snapshot: ${claimOutputs.registry_snapshot_id}.`
-                    : ""}
+                <div className="border-t border-slate-200 px-6 py-4 text-xs leading-6 text-slate-500 sm:px-7">
+                  Values shown above are taken from the locked public projection. Unavailable outputs are not replaced by zero and do not imply that the underlying real-world condition is absent.
                 </div>
                 </div>
               </div>
             </details>
 
-            <ClaimIntelligencePublicSection intelligence={verification.claim_intelligence} />
+            <ClaimIntelligencePublicSection intelligence={verification.claim_intelligence} claimOutputs={claimOutputs} />
 
             <RelationshipTopologyPublicSection relationships={verification.relationships} />
 
@@ -1818,11 +2272,6 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                 ) : null}
               </div>
             </section>
-
-            <PublicGovernanceScoringBreakdown
-              verification={verification.verification}
-              governanceHistory={verification.governance_history}
-            />
 
             {verification.governance_history ? (
               <GovernanceHistorySection history={verification.governance_history} />
@@ -2133,7 +2582,7 @@ function identityCompactValues(
 
       const scalar = Object.entries(item)
         .filter(([, field]) => field !== null && field !== undefined && field !== "")
-        .map(([field, fieldValue]) => `${display(field)}: ${formatStructuredMetric(fieldValue)}`)
+        .map(([field, fieldValue]) => `${display(field)}: ${structuredMetricText(fieldValue)}`)
         .join(" · ");
 
       if (scalar) values.push(scalar);
@@ -2448,16 +2897,7 @@ function IdentityObservationTable({
   rows: IdentityObservationRow[];
   columns: [string, string, string];
 }) {
-  const status = outputStatus(output ?? {
-    key: "",
-    label: title,
-    value: null,
-    source_system: "DAS",
-    domain: "",
-    methodology: "",
-    required_inputs: [],
-    source_evidence: [],
-  });
+  const status = output ? outputStatus(output) : "NOT MATERIALIZED";
 
   return (
     <div className="overflow-hidden rounded-3xl border border-slate-300 bg-white shadow-sm">
@@ -2853,69 +3293,35 @@ function MetricOutputCard({
 }) {
   const isDas = output.source_system === "DAS";
   const sourceClass = isDas
-    ? "border-indigo-300 bg-indigo-50 text-indigo-800"
-    : "border-emerald-300 bg-emerald-50 text-emerald-800";
+    ? "border-indigo-200 bg-indigo-50 text-indigo-800"
+    : "border-emerald-200 bg-emerald-50 text-emerald-800";
   const measurement = publicMeasurementForOutput(claimOutputs, output);
-  const structured =
-    isStructuredMetricKey(output.key) ||
-    isRecord(output.value) ||
-    Array.isArray(output.value);
+  const summary = summarizePublicMetricOutput(output);
 
   return (
-    <div
-      className={`min-w-0 overflow-hidden rounded-2xl border-2 border-slate-300 bg-white p-5 shadow-[0_4px_14px_rgba(15,23,42,0.06)] transition hover:-translate-y-0.5 hover:shadow-md ${
-        structured ? "sm:col-span-2 xl:col-span-3" : ""
-      }`}
-    >
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <div className="min-w-0 break-words text-[10px] font-semibold uppercase tracking-[0.17em] text-slate-500">
-          {display(output.label)}
-        </div>
-        <span
-          className={`shrink-0 rounded-full border px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] ${sourceClass}`}
-        >
-          {display(output.source_system)}
-        </span>
-      </div>
+    <article className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
+      <header className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0 break-words text-sm font-semibold text-slate-950">{display(output.label)}</div>
+        <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] ${sourceClass}`}>{display(output.source_system)}</span>
+      </header>
 
-      <div
-        className={`mt-4 min-w-0 overflow-hidden break-words font-semibold leading-7 tracking-tight text-slate-950 ${
-          structured ? "text-sm" : "min-h-[2.5rem] text-lg sm:text-xl"
-        }`}
-      >
-        {formatPublicMetricValue(output.value, measurement)}
+      <div className="mt-4 rounded-xl bg-slate-50 p-4">
+        <div className="text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500">Materialized value</div>
+        <div className="mt-1 break-words text-lg font-semibold leading-7 tracking-tight text-slate-950">
+          {summary.structured ? summary.headline : formatPublicMetricValue(output.value, measurement)}
+        </div>
+        {summary.structured && summary.detail ? <p className="mt-2 break-words text-xs leading-5 text-slate-600">{summary.detail}</p> : null}
       </div>
 
       <div className="mt-3 flex min-w-0 flex-wrap gap-2">
-        <span className="rounded-full border-2 border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-emerald-700">
-          COMPUTED
-        </span>
-        {output.domain ? (
-          <span className="max-w-full rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.12em] text-slate-500">
-            <span className="block max-w-full break-words">
-              {display(output.domain)}
-            </span>
-          </span>
-        ) : null}
-        {measurement?.unit ? (
-          <span className="max-w-full rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.12em] text-slate-500">
-            {humanizeMeasurementUnit(measurement.unit)}
-          </span>
-        ) : null}
-        {measurement?.currency ? (
-          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">
-            {measurement.currency}
-          </span>
-        ) : null}
+        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-emerald-800">Computed by owner</span>
+        {measurement?.unit ? <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.12em] text-slate-600">{humanizeMeasurementUnit(measurement.unit)}</span> : null}
+        {measurement?.currency ? <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-600">{measurement.currency}</span> : null}
       </div>
-
-      {output.methodology ? (
-        <div className="mt-4 min-w-0 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">
-          <span className="font-semibold text-slate-700">Method:</span>{" "}
-          <span className="break-words">{output.methodology}</span>
-        </div>
-      ) : null}
-    </div>
+      <div className="mt-3 border-t border-slate-100 pt-3 text-[11px] leading-5 text-slate-500">
+        {output.methodology ? "Calculation method is recorded by the owning system." : "Calculation method was not supplied in the public projection."}
+      </div>
+    </article>
   );
 }
 
@@ -2933,6 +3339,46 @@ function DefinitionPanel({
       </div>
       <div className="mt-2 text-sm leading-7 text-slate-800">{value}</div>
     </div>
+  );
+}
+
+function ExpandableDefinitionPanel({
+  label,
+  values,
+}: {
+  label: string;
+  values: string[];
+}) {
+  const itemCount = values.filter((value) => typeof value === "string" && value.trim()).length;
+
+  return (
+    <details className="group min-w-0 overflow-hidden rounded-2xl border-2 border-slate-300 bg-slate-50 shadow-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 marker:content-none [&::-webkit-details-marker]:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-600">
+        <div className="min-w-0">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+            {label}
+          </div>
+          <div className="mt-2 text-sm font-semibold text-slate-950">
+            {itemCount.toLocaleString("en-US")} {itemCount === 1 ? "item" : "items"}
+          </div>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+          <span className="group-open:hidden">Expand</span>
+          <span className="hidden group-open:inline">Collapse</span>
+          <svg
+            aria-hidden="true"
+            className="h-3.5 w-3.5 transition-transform duration-200 group-open:rotate-180"
+            viewBox="0 0 16 16"
+            fill="none"
+          >
+            <path d="m3.5 6 4.5 4 4.5-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      </summary>
+      <div className="max-h-72 overflow-y-auto border-t border-slate-200 bg-white p-5">
+        {tags(values)}
+      </div>
+    </details>
   );
 }
 

@@ -133,6 +133,13 @@ from .registry import (
     connection_registry,
 )
 
+from .workspace_isolation import connections_for_workspace
+from .credential_references import (
+    CredentialReferenceError,
+    prepare_desktop_connection_credentials,
+    resolve_connection_credentials,
+)
+
 from .persistence import (
     BaseConnectionPersistence,
 )
@@ -1233,7 +1240,10 @@ class ProviderConnectionsService:
 
         desktop_statistics = desktop_runtime.statistics
 
-        connections = self.registry.connections()
+        connections = connections_for_workspace(
+            self.registry.connections(),
+            workspace_id,
+        )
 
         desktop_connections = [
             c
@@ -1471,13 +1481,14 @@ class ProviderConnectionsService:
 
     def engines(
         self,
+        workspace_id: int,
     ) -> list[dict[str, Any]]:
         """
         Return every acquisition engine currently managed by the
         Provider Connections domain.
         """
 
-        overview = self.overview()
+        overview = self.overview(workspace_id)
 
         desktop = overview.engines["desktop"]
 
@@ -1637,7 +1648,10 @@ class ProviderConnectionsService:
 
             }
 
-            for connection in self.registry.connections()
+            for connection in connections_for_workspace(
+                self.registry.connections(),
+                workspace_id,
+            )
 
         ]
 
@@ -2410,13 +2424,16 @@ class ProviderConnectionsService:
                 "evidence_hash",
                 None,
             )
+            evidence_metadata = getattr(evidence, "metadata", None)
+            workspace_metadata = getattr(evidence_metadata, "workspace", None)
+            evidence_workspace_id = getattr(workspace_metadata, "workspace_id", None)
             provider_reference = (
                 self._gateway_provider_reference(
                     evidence,
                 )
             )
 
-            if not evidence_hash or not provider_reference:
+            if not evidence_hash or evidence_workspace_id is None or not provider_reference:
                 skipped += 1
                 continue
 
@@ -2424,6 +2441,7 @@ class ProviderConnectionsService:
                 database_evidence_registry_persistence
                 .get_by_evidence_hash(
                     str(evidence_hash).strip(),
+                    workspace_id=int(evidence_workspace_id),
                 )
             )
 
@@ -2849,25 +2867,32 @@ class ProviderConnectionsService:
 
     def activity(
         self,
-    ):
-        """
-        Provider Connection runtime activity.
-        """
+        workspace_id: int,
+    ) -> dict[str, int]:
+        """Return activity counts for one workspace only.
 
-        statistics = self.registry.statistics()
+        Registry-wide aggregate statistics are intentionally not used here:
+        the in-process registry contains connections belonging to multiple
+        workspaces.
+        """
+        self._load_workspace_connections(workspace_id)
+        connections = connections_for_workspace(
+            self.registry.connections(),
+            workspace_id,
+        )
 
         return {
-
-            "total": statistics.total,
-
-            "connected": statistics.connected,
-
-            "disconnected": statistics.disconnected,
-
-            "failed": statistics.failed,
-
-            "synchronizing": statistics.synchronizing,
-
+            "total": len(connections),
+            "connected": sum(bool(connection.connected) for connection in connections),
+            "disconnected": sum(not bool(connection.connected) for connection in connections),
+            "failed": sum(
+                getattr(connection.status, "value", connection.status) == ConnectionStatus.FAILED.value
+                for connection in connections
+            ),
+            "synchronizing": sum(
+                getattr(connection.status, "value", connection.status) == ConnectionStatus.SYNCHRONIZING.value
+                for connection in connections
+            ),
         }
 
     # ============================================================
@@ -3156,12 +3181,11 @@ class ProviderConnectionsService:
         by the persisted engine.
         """
 
-        credentials = (
-            connection.configuration.get(
-                "credentials",
-                {},
-            )
-        )
+        # Resolve server-side credentials in process memory. New reference-only
+        # MT5 configurations contain no inline secret values. Legacy non-MT5
+        # configurations remain readable while their onboarding contracts are
+        # migrated. Resolution failures fail closed and are not logged with data.
+        credentials = resolve_connection_credentials(connection.configuration or {})
 
         provider_key = str(connection.provider).strip().lower()
 
@@ -4415,7 +4439,8 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
     ) -> DesktopConnectionResponse:
         """
         Validate a Desktop Provider Connection.
@@ -4439,6 +4464,15 @@ class ProviderConnectionsService:
         self._ensure_desktop_engine_running()
 
         provider_key = provider.strip().lower()
+
+        # Validate the same credential-source contract as connection creation.
+        # This does not claim to verify a live provider session; the canonical
+        # connection lifecycle performs actual connection establishment.
+        prepare_desktop_connection_credentials(
+            provider=provider,
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
 
         if provider_key in {"metatrader 4", "mt4"}:
             return self._desktop_response(
@@ -5383,7 +5417,8 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
     ) -> DesktopConnectionCreateResponse:
         """
         Create and persist a Desktop Provider Connection.
@@ -5395,10 +5430,14 @@ class ProviderConnectionsService:
 
         self._ensure_desktop_engine_running()
 
-        desktop_credentials = dict(credentials)
-        connection_name = " ".join(connection_name.strip().split())
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
+        desktop_credentials, persisted_credential_config = prepare_desktop_connection_credentials(
+            provider=provider,
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
+        connection_name = " ".join(connection_name.strip().split())
 
         bridge_definition = get_bridge_definition(provider)
         # Bridge-capable Desktop providers use the common onboarding lifecycle
@@ -5470,7 +5509,7 @@ class ProviderConnectionsService:
             engine="desktop_trading_engine",
             environment=ConnectionEnvironment(environment.lower()),
             configuration={
-                "credentials": desktop_credentials,
+                **persisted_credential_config,
                 "bridge": bridge_configuration,
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),

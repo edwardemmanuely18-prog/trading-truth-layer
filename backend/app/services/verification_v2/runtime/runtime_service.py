@@ -16,6 +16,10 @@ from .models import (
     VerificationSnapshot,
 )
 from ..verification_context import build_verification_context
+from app.services.source_native_contract_v2 import (
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    SourceNativeMappingCatalog,
+)
 from ..verification_engine import (
     TradingVerificationEngine,
 )
@@ -46,6 +50,7 @@ class TVSRuntime:
         cache: VerificationSnapshotCache | None = None,
         engine: TradingVerificationEngine | None = None,
         max_seconds: float = 1.0,
+        source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
     ) -> None:
         self.cache = (
             cache
@@ -60,6 +65,7 @@ class TVSRuntime:
         self.max_seconds = float(
             max_seconds
         )
+        self.source_native_mapping_catalog = source_native_mapping_catalog or DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
 
     def verify_snapshot(
         self,
@@ -128,6 +134,7 @@ class TVSRuntime:
             das_result=das_result,
             normalized_calculation_context=normalized_calculation_context,
             evidence_reasoning_context=evidence_reasoning_context,
+            source_native_mapping_catalog=self.source_native_mapping_catalog,
         )
 
         context_ready = perf_counter()

@@ -4,6 +4,23 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+from app.services.evidence_contract_v2.registry import institutional_supporting_record_types
+
+from .evidence_taxonomy import canonical_evidence_type
+from .requirement_metric_alternative_policy import (
+    METRIC_ALTERNATIVE_CATALOG_VERSION,
+    catalog_rule_matches_candidate,
+    get_requirement_metric_alternative_rule,
+    resolve_requirement_metric_keys,
+)
+from .source_metric_intelligence import source_metric_keys_for_claim
+from .authority_ontology import AUTHORITY_ONTOLOGY_VERSION
+from .requirement_policy import (
+    REQUIREMENT_POLICY_VERSION,
+    evaluate_requirement_profile,
+    requirement_profile_summary_matches,
+    resolve_authority_requirement,
+)
 from .models import (
     CanonicalClaim,
     CanonicalSnapshotBundle,
@@ -48,7 +65,13 @@ class ClaimLifecycleGate:
     ClaimOperationsEngine.transition().
     """
 
-    VERSION = "1.0"
+    VERSION = "2.5"
+
+    # Requirement-level alternative evidence is accepted only when the claim
+    # profile explicitly allow-lists the source metric key and the Registry
+    # materialization emits the complete, approved resolution contract below.
+    # This is intentionally not a global alias table.
+    METRIC_ALTERNATIVE_POLICY_VERSION = "TTL-REQUIREMENT-ALTERNATIVES-V3"
 
     _POSITIVE_TVS_STATES = {
         # Canonical current TVS V2 establishment state.
@@ -107,6 +130,19 @@ class ClaimLifecycleGate:
         required_actions: list[str] = []
 
         self._check_transition_shape(claim, target, checks, blockers)
+        if snapshot is not None:
+            # Publish the evidence that is present in the current materialized
+            # snapshot so lifecycle diagnostics do not imply the claim has no
+            # evidence merely because it has unmet primary requirements. This
+            # check is intentionally non-blocking: supporting IEC records and
+            # source-reported metrics do not automatically satisfy mandatory
+            # raw evidence, verification, authority or disclosure requirements.
+            self._add_institutional_evidence_awareness(
+                claim=claim,
+                evidence=getattr(snapshot, "evidence", None),
+                checks=checks,
+                blockers=blockers,
+            )
 
         if target is ClaimLifecycle.VERIFIED:
             self._evaluate_verify(
@@ -177,6 +213,96 @@ class ClaimLifecycleGate:
         if required and not passed:
             blockers.append(f"{key}: {detail}")
 
+    @staticmethod
+    def _institutional_evidence_summary(
+        evidence: Any,
+        claim_type: ClaimType,
+    ) -> tuple[str, str]:
+        """Describe claim-relevant IEC raw records and source metrics in Plane B.
+
+        Eligible per-class counts take precedence. If only observed inventory
+        counts are available, describe them as observed but eligibility-unproven.
+        The summary never changes required-evidence matching or a lifecycle result.
+        """
+        configured = institutional_supporting_record_types(claim_type)
+        relevant_types = {canonical_evidence_type(value) for value in configured}
+        relevant_types.add("SOURCE_METRIC")
+
+        def normalized_counts(raw: Any) -> dict[str, int]:
+            if not isinstance(raw, Mapping):
+                return {}
+            counts: dict[str, int] = {}
+            for key, value in raw.items():
+                canonical = canonical_evidence_type(key)
+                if canonical not in relevant_types:
+                    continue
+                try:
+                    count = max(0, int(value or 0))
+                except (TypeError, ValueError):
+                    continue
+                if count:
+                    counts[canonical] = max(counts.get(canonical, 0), count)
+            return counts
+
+        eligible = normalized_counts(getattr(evidence, "eligible_evidence_type_counts", {}))
+        observed = normalized_counts(getattr(evidence, "evidence_type_counts", {}))
+        def format_counts(values: Mapping[str, int]) -> str:
+            labels = {
+                "ACCOUNT_IDENTITY": "Account identity",
+                "LEGAL_ENTITY": "Legal entity",
+                "OWNERSHIP_RECORD": "Ownership record",
+                "SOURCE_METRIC": "Source metric",
+            }
+            return ", ".join(
+                f"{labels.get(key, key.replace('_', ' ').title())}: {values[key]}"
+                for key in sorted(values)
+            )
+
+        if eligible:
+            return (
+                "SUPPORTING_EVIDENCE_OBSERVED",
+                "Eligible claim-scoped institutional evidence is present in the materialized summary: "
+                f"{format_counts(eligible)}. These records contribute as claim-specific supporting context; "
+                "source metrics remain producer-attributed and do not replace primary evidence requirements.",
+            )
+        if observed:
+            return (
+                "SUPPORTING_EVIDENCE_ELIGIBILITY_UNCONFIRMED",
+                "The materialized inventory reports institutional evidence/source metrics: "
+                f"{format_counts(observed)}, but eligible per-class counts are not established in this snapshot. "
+                "The lifecycle gate will not treat observed counts alone as eligible or sufficient evidence.",
+            )
+        return (
+            "NO_INSTITUTIONAL_SUPPORT_REPORTED",
+            "No claim-relevant institutional supporting records or source metrics are represented in the "
+            "materialized evidence summary. This does not prove that no source records exist upstream; "
+            "the canonical snapshot must include them before lifecycle assessment can use them.",
+        )
+
+    def _add_institutional_evidence_awareness(
+        self,
+        *,
+        claim: CanonicalClaim,
+        evidence: Any,
+        checks: list[LifecycleGateCheck],
+        blockers: list[str],
+    ) -> None:
+        status, detail = self._institutional_evidence_summary(
+            evidence,
+            claim.specification.claim_type,
+        )
+        self._add_check(
+            checks,
+            blockers,
+            key="institutional_supporting_evidence",
+            label="IEC raw evidence and source metrics",
+            passed=status == "SUPPORTING_EVIDENCE_OBSERVED",
+            required=False,
+            status=status,
+            detail=detail,
+            source="EVIDENCE_REGISTRY",
+        )
+
     def _check_transition_shape(
         self,
         claim: CanonicalClaim,
@@ -201,6 +327,381 @@ class ClaimLifecycleGate:
             ),
             source="UCS",
         )
+
+    @staticmethod
+    def _normalized_token(value: Any) -> str:
+        return str(getattr(value, "value", value) or "").strip().upper().replace("-", "_").replace(" ", "_")
+
+    @classmethod
+    def _metric_alternative_is_approved(
+        cls,
+        *,
+        candidate: Mapping[str, Any],
+        target_requirement: str,
+        claim_type: ClaimType,
+        allowed_metric_keys: set[str],
+        requirement: Any,
+        profile_allowed_metric_keys: set[str] | None = None,
+        profile_policy_error: str | None = None,
+    ) -> tuple[bool, str]:
+        """Validate one pre-resolved IEC source-metric alternative.
+
+        The lifecycle gate does not perform semantic matching from names. It
+        consumes a materialized, versioned decision attached to the target
+        requirement and independently checks its audit fields against either an
+        exact approved mapping-to-target binding or the legacy exact-pair catalog.
+        A profile key allow-list narrows the mapping route only in strict mode.
+
+        Required candidate fields:
+          resolution_policy_version, alternative_type, claim_type,
+          target_requirement, target_semantic_type, source_metric_key,
+          native_key, mapping_status, mapping_version, mapping_fingerprint,
+          approved_requirement_targets when using the generic mapping-bound path,
+          evidence_id, source_system_id, source_schema_version,
+          metric_definition_id (or quantity_dimension), source_reported_value,
+          scope_eligible=True, period_covered=True.
+        """
+        if cls._normalized_token(candidate.get("resolution_policy_version")) != cls._normalized_token(cls.METRIC_ALTERNATIVE_POLICY_VERSION):
+            return False, "alternative resolution policy version is missing or unsupported"
+        alternative_type = cls._normalized_token(candidate.get("alternative_type") or candidate.get("evidence_type"))
+        if alternative_type != "SOURCE_METRIC":
+            return False, "alternative is not an eligible source-produced metric"
+        if cls._normalized_token(candidate.get("claim_type")) != cls._normalized_token(claim_type):
+            return False, "alternative is not explicitly scoped to this claim type"
+        if canonical_evidence_type(candidate.get("target_requirement")) != target_requirement:
+            return False, "alternative target requirement does not match the missing requirement"
+        # The source metric's own semantic class remains SOURCE_METRIC. Its
+        # separate ``target_requirement`` relationship identifies the canonical
+        # requirement it may satisfy; that relationship is accepted only when
+        # either a current server-approved MappingRule explicitly binds it to the
+        # target or the versioned catalog authorizes the exact pair, and the
+        # profile has not disabled or explicitly narrowed that permission.
+        # Requiring target_semantic_type == target_requirement would confuse the
+        # metric's evidence class with the claim requirement and reject legitimate
+        # governed alternatives.
+        if canonical_evidence_type(candidate.get("target_semantic_type")) != "SOURCE_METRIC":
+            return False, "candidate semantic type is not SOURCE_METRIC"
+
+        metric_key = str(candidate.get("source_metric_key") or candidate.get("canonical_metric_key") or candidate.get("metric_key") or candidate.get("native_key") or "").strip().lower()
+        if not metric_key:
+            return False, "canonical/native source metric identity is missing"
+
+        declared_targets = {
+            cls._normalized_token(value)
+            for value in (candidate.get("approved_requirement_targets") or ())
+            if cls._normalized_token(value)
+        }
+        mapping_target_authorized = (
+            cls._normalized_token(candidate.get("authorization_basis")) == "APPROVED_SOURCE_NATIVE_REQUIREMENT_TARGET"
+            and target_requirement in declared_targets
+        )
+        if profile_policy_error:
+            return False, profile_policy_error
+        if profile_allowed_metric_keys is not None and metric_key not in profile_allowed_metric_keys:
+            return False, "metric key is outside the explicit claim-specific profile allow-list"
+
+        if mapping_target_authorized:
+            if cls._normalized_token(candidate.get("evidence_role")) not in {"REQUIRED", "REQUIREMENT_ALTERNATIVE"}:
+                return False, "target-bound mapping does not carry REQUIRED or REQUIREMENT_ALTERNATIVE role"
+        else:
+            if metric_key not in allowed_metric_keys:
+                return False, "metric key is not allow-listed by this required claim-profile entry or governed catalog"
+            catalog_rule = get_requirement_metric_alternative_rule(
+                claim_type,
+                target_requirement,
+                claim_metric_keys=source_metric_keys_for_claim(claim_type),
+            )
+            catalog_ok, catalog_reason = catalog_rule_matches_candidate(
+                rule=catalog_rule,
+                candidate=dict(candidate),
+                claim_type=claim_type,
+                target_requirement=target_requirement,
+                metric_key=metric_key,
+            )
+            if not catalog_ok:
+                return False, catalog_reason
+        if cls._normalized_token(candidate.get("mapping_status")) != "APPROVED":
+            return False, "semantic mapping is not approved"
+        if not str(candidate.get("mapping_version") or "").strip():
+            return False, "approved mapping version is missing"
+        if not str(candidate.get("mapping_fingerprint") or "").strip():
+            return False, "approved mapping fingerprint is missing"
+        if candidate.get("mapping_current") is not True:
+            return False, "mapping was not confirmed current at requirement-resolution time"
+        if not str(candidate.get("evidence_id") or candidate.get("registry_object_id") or "").strip():
+            return False, "Registry evidence identity is missing"
+        if not str(candidate.get("source_system_id") or "").strip():
+            return False, "source system identity is missing"
+        if not str(candidate.get("source_schema_version") or "").strip():
+            return False, "source schema version is missing"
+        if not str(candidate.get("metric_definition_id") or candidate.get("quantity_dimension") or "").strip():
+            return False, "metric definition or quantity dimension is missing"
+        # Zero is a valid source-reported metric value, so only None is rejected.
+        if candidate.get("source_reported_value") is None:
+            return False, "source-reported metric value is missing"
+        if candidate.get("scope_eligible") is not True:
+            return False, "metric has not passed explicit claim-scope eligibility"
+        if candidate.get("period_covered") is not True:
+            return False, "metric has not established required-period coverage"
+
+        freshness = cls._normalized_token(candidate.get("freshness_status"))
+        if freshness in {"STALE", "EXPIRED", "INVALID", "OUT_OF_PERIOD"}:
+            return False, f"metric freshness/period state is {freshness}"
+        if bool(getattr(requirement, "freshness_required", False)) and freshness not in {
+            "FRESH", "CURRENT", "VALID", "IN_PERIOD", "NOT_STALE"
+        }:
+            return False, "required freshness has not been explicitly established for the metric"
+
+        authority_requirement = cls._normalized_token(getattr(requirement, "authority", "NOT_REQUIRED"))
+        if authority_requirement == "REQUIRED":
+            authority_status = cls._normalized_token(candidate.get("source_authority_status"))
+            authority_basis = candidate.get("source_authority_basis_id") or candidate.get("authority_basis_id")
+            if authority_status not in {"ESTABLISHED", "VERIFIED", "AUTHORIZED", "QUALIFIED", "CANONICAL_SUPPLIED"} or not str(authority_basis or "").strip():
+                return False, "the requirement's source-authority basis is not established for the metric"
+
+        if bool(getattr(requirement, "reconciliation_required", False)):
+            reconciliation = cls._normalized_token(candidate.get("reconciliation_status"))
+            if reconciliation not in cls._POSITIVE_RECONCILIATION:
+                return False, "the requirement's reconciliation condition is not satisfied by the metric"
+
+        if cls._normalized_token(candidate.get("conflict_status")) in {"CONFLICT", "CONFLICTED", "UNRESOLVED", "AMBIGUOUS"}:
+            return False, "the alternative metric has an unresolved conflict state"
+        return True, "approved, scoped and period-eligible source metric matches the explicit requirement contract"
+
+    @classmethod
+    def _resolve_required_metric_alternatives(
+        cls,
+        *,
+        evidence: Any,
+        requirement_profile: Any,
+        requirement_decisions: tuple[Any, ...],
+        claim_type: ClaimType,
+        missing_required: tuple[Any, ...],
+        missing_count: int,
+    ) -> dict[str, Any]:
+        """Resolve only explicitly permitted, materialized metric alternatives.
+
+        A profile must place ``source_metric_keys`` on the *target required
+        EvidenceRequirement*. A standalone SUPPORTING SOURCE_METRIC requirement
+        does not imply that the metric may replace AUTHENTICATION, CONNECTION,
+        or any other primary class. The Registry must attach an
+        ``approved_alternative_evidence`` list to that target requirement's
+        ``requirement_status`` row using the schema described in
+        ``_metric_alternative_is_approved``.
+        """
+        raw_status = getattr(evidence, "requirement_status", {}) or {}
+        if not isinstance(raw_status, Mapping):
+            raw_status = {}
+        status_by_type: dict[str, Mapping[str, Any]] = {}
+        for raw_key, raw_value in raw_status.items():
+            if isinstance(raw_value, Mapping):
+                status_by_type[canonical_evidence_type(raw_key)] = raw_value
+
+        decisions_by_type: dict[str, list[Any]] = {}
+        for decision in requirement_decisions:
+            decisions_by_type.setdefault(decision.canonical_evidence_type, []).append(decision)
+        active_required = {
+            key for key, decisions in decisions_by_type.items()
+            if any(getattr(item, "required", None) is True for item in decisions)
+        }
+
+        missing_keys = {
+            canonical_evidence_type(item) for item in missing_required
+            if str(item or "").strip()
+        }
+        # Requirement statuses can be more precise than the aggregate missing list.
+        status_missing = {
+            key for key, status in status_by_type.items()
+            if key in active_required and bool(status.get("required_missing", False))
+        }
+        reported_missing = missing_keys | status_missing
+        resolved: dict[str, str] = {}
+        rejected: list[str] = []
+        requirements = tuple(getattr(requirement_profile, "requirements", ()) or ()) if requirement_profile is not None else ()
+        requirements_by_type: dict[str, list[Any]] = {}
+        for requirement in requirements:
+            key = canonical_evidence_type(getattr(requirement, "evidence_type", ""))
+            requirements_by_type.setdefault(key, []).append(requirement)
+
+        for target in sorted(reported_missing & active_required):
+            target_status = status_by_type.get(target, {})
+            target_states = {
+                cls._normalized_token(target_status.get(name))
+                for name in ("availability_state", "requirement_state", "requirement_result", "state", "status")
+                if target_status.get(name) is not None
+            }
+            missing_target_states = {
+                "MISSING", "UNAVAILABLE", "NOT_OBSERVED", "EXPECTED_BUT_NOT_ACQUIRED",
+                "EXPECTED_NOT_REPRESENTED", "UNSATISFIED", "NOT_SATISFIED", "MISSING_REQUIRED",
+                "UNMET", "NO_ELIGIBLE_EVIDENCE",
+            }
+            positive_requirement_states = {
+                "SUPPORTED", "SATISFIED", "MATCHED", "PASSED", "RESOLVED", "FULLY_SUPPORTED",
+                "VERIFIED", "ESTABLISHED", "COMPLETED", "COMPLETE",
+            }
+            explicitly_missing = bool(target_status.get("required_missing", False)) or bool(
+                target_states & missing_target_states
+            )
+            if target_states & positive_requirement_states or not explicitly_missing:
+                rejected.append(
+                    f"{target}: alternative not applied because the canonical requirement state is not explicitly missing"
+                )
+                continue
+            declared = requirements_by_type.get(target, [])
+            # Multiple declarations for one canonical requirement are treated
+            # conservatively: every active required declaration must explicitly
+            # permit the candidate key.
+            active_declarations = [
+                item for item in declared
+                if any(
+                    getattr(decision, "required", None) is True
+                    for decision in decisions_by_type.get(target, ())
+                    if decision.requirement_key == str(getattr(item, "evidence_type", "") or target)
+                )
+            ] or declared
+            allowed_metric_key_tuple, catalog_rule, permission_source = resolve_requirement_metric_keys(
+                claim_type,
+                target,
+                active_declarations,
+                claim_metric_keys=source_metric_keys_for_claim(claim_type),
+            )
+            allowed_keys = set(allowed_metric_key_tuple)
+
+            # Independently re-check any requirement-level opt-out or explicit
+            # source-metric narrowing. An approved mapping target avoids a global
+            # metric-name catalog, but it never overrides a profile-level denial.
+            explicit_key_sets: list[set[str]] = []
+            profile_modes: set[str] = set()
+            for declaration in active_declarations:
+                mode = cls._normalized_token(getattr(declaration, "source_metric_alternatives_mode", ""))
+                if mode:
+                    profile_modes.add(mode)
+                raw_keys = getattr(declaration, "source_metric_keys", ()) or ()
+                if isinstance(raw_keys, str):
+                    raw_keys = (raw_keys,)
+                keys = {str(value).strip().lower() for value in raw_keys if str(value).strip()}
+                if keys:
+                    explicit_key_sets.append(keys)
+            strict_modes = {"REQUIRE_EXPLICIT_ALLOWLIST", "STRICT_EXPLICIT"}
+            profile_allowed_keys = (
+                set.intersection(*explicit_key_sets)
+                if explicit_key_sets and bool(profile_modes & strict_modes)
+                else None
+            )
+            disabled_modes = {"DISABLED", "DENY", "NONE", "NO_ALTERNATIVES", "METRIC_ALTERNATIVES_DISABLED"}
+            allowed_modes = {
+                "CATALOG_DEFAULTS", "INHERIT_CATALOG", "CATALOG_POLICY", "GOVERNED_MAPPING",
+                "MAPPING_BOUND", "REQUIRE_EXPLICIT_ALLOWLIST", "STRICT_EXPLICIT",
+            }
+            unknown_modes = profile_modes - disabled_modes - allowed_modes
+            if profile_modes & disabled_modes:
+                profile_policy_error = "metric alternatives EXPLICITLY_DISABLED by the claim requirement profile"
+            elif unknown_modes:
+                profile_policy_error = "unrecognized claim-specific metric alternative mode: " + ", ".join(sorted(unknown_modes))
+            elif profile_modes & {"REQUIRE_EXPLICIT_ALLOWLIST", "STRICT_EXPLICIT"} and not explicit_key_sets:
+                profile_policy_error = "claim-specific metric allow-list is required but empty"
+            else:
+                profile_policy_error = None
+
+            candidates = target_status.get("approved_alternative_evidence", ()) or ()
+            producer_diagnostics = target_status.get("source_metric_alternative_resolution", {})
+            if isinstance(producer_diagnostics, Mapping):
+                diagnostic_rows = producer_diagnostics.get("rejected_candidates", ()) or ()
+                if isinstance(diagnostic_rows, str):
+                    diagnostic_rows = (diagnostic_rows,)
+                if isinstance(diagnostic_rows, (list, tuple)):
+                    rejected.extend(
+                        f"{target}: producer diagnostic {str(item)}"
+                        for item in diagnostic_rows if str(item or "").strip()
+                    )
+            if isinstance(candidates, Mapping):
+                candidates = (candidates,)
+            if not isinstance(candidates, (list, tuple)):
+                rejected.append(f"{target}: alternative-evidence declaration has an invalid shape")
+                continue
+            if not allowed_keys and not candidates:
+                rejected.append(
+                    f"{target}: no catalog allow-list or approved target-bound mapping candidate is available ({permission_source})"
+                )
+            valid_candidate_key: str | None = None
+            valid_candidate: Mapping[str, Any] | None = None
+            for candidate in candidates:
+                if not isinstance(candidate, Mapping):
+                    rejected.append(f"{target}: non-structured alternative candidate ignored")
+                    continue
+                # A target-level conflict or unresolved/unknown assessment state
+                # prevents an alternative from papering over the underlying issue.
+                non_substitutable_states = {
+                    "CONFLICT", "CONFLICTED", "AMBIGUOUS", "UNRESOLVED", "UNKNOWN",
+                    "MAPPING_UNRESOLVED", "UNRESOLVED_MAPPING", "POLICY_CONFLICT",
+                }
+                if target_states & non_substitutable_states or target_status.get("conflicts"):
+                    rejected.append(f"{target}: target requirement has unresolved or conflicting state")
+                    continue
+                ok, reason = cls._metric_alternative_is_approved(
+                    candidate=candidate,
+                    target_requirement=target,
+                    claim_type=claim_type,
+                    allowed_metric_keys=allowed_keys,
+                    requirement=active_declarations[0],
+                    profile_allowed_metric_keys=profile_allowed_keys,
+                    profile_policy_error=profile_policy_error,
+                )
+                if ok:
+                    valid_candidate = candidate
+                    valid_candidate_key = str(candidate.get("source_metric_key") or candidate.get("metric_key")).strip().lower()
+                    break
+                rejected.append(f"{target}: {reason}")
+            if not valid_candidate_key and not allowed_keys:
+                has_exact_target_binding = any(
+                    isinstance(candidate, Mapping)
+                    and cls._normalized_token(candidate.get("authorization_basis")) == "APPROVED_SOURCE_NATIVE_REQUIREMENT_TARGET"
+                    and target in {
+                        cls._normalized_token(value)
+                        for value in (candidate.get("approved_requirement_targets") or ())
+                        if cls._normalized_token(value)
+                    }
+                    for candidate in candidates
+                )
+                if not has_exact_target_binding and not any("no effective metric-alternative permission" in item for item in rejected if item.startswith(f"{target}:")):
+                    rejected.append(
+                        f"{target}: no effective metric-alternative permission is available under the shared catalog/profile policy ({permission_source})"
+                    )
+            if valid_candidate_key and valid_candidate is not None:
+                minimum_independent = max(
+                    int(getattr(item, "min_independent_sources", 0) or 0)
+                    for item in active_declarations
+                )
+                if minimum_independent > 0:
+                    try:
+                        independent_count = int(
+                            target_status.get("independent_source_count", valid_candidate.get("independent_source_count", 0))
+                        )
+                    except (TypeError, ValueError):
+                        independent_count = 0
+                    if independent_count < minimum_independent:
+                        rejected.append(
+                            f"{target}: resolved metric evidence represents {independent_count} independent source(s); "
+                            f"the requirement needs {minimum_independent}"
+                        )
+                        continue
+                resolved[target] = valid_candidate_key
+
+        base_missing_count = max(int(missing_count or 0), len(reported_missing))
+        resolved_count = len(resolved)
+        effective_missing_count = max(0, base_missing_count - resolved_count)
+        remaining_missing_keys = tuple(sorted(reported_missing - set(resolved)))
+        unidentified_missing_count = max(0, effective_missing_count - len(remaining_missing_keys))
+        return {
+            "policy_version": cls.METRIC_ALTERNATIVE_POLICY_VERSION,
+            "resolved_requirements": resolved,
+            "resolved_count": resolved_count,
+            "reported_missing": tuple(sorted(reported_missing)),
+            "remaining_missing": remaining_missing_keys,
+            "unidentified_missing_count": unidentified_missing_count,
+            "effective_missing_count": effective_missing_count,
+            "rejected_candidates": tuple(dict.fromkeys(rejected)),
+        }
 
     def _evaluate_verify(
         self,
@@ -235,37 +736,194 @@ class ClaimLifecycleGate:
 
         evidence = snapshot.evidence
         rules = claim.specification.sufficiency_rules
+        governance_metadata = (
+            snapshot.governance_metadata
+            if isinstance(getattr(snapshot, "governance_metadata", None), Mapping)
+            else {}
+        )
+        authority_materialization = governance_metadata.get("authority_materialization")
+        if not isinstance(authority_materialization, Mapping):
+            authority_materialization = {}
 
-        missing_required = tuple(getattr(evidence, "missing_required", ()) or ())
-        missing_count = int(
+        # Evaluate every declared evidence requirement using the same shared
+        # policy engine as materialization. Mandatory records remain governed by
+        # the canonical Registry summary below; this check verifies that the
+        # profile itself is current and that unknown requirement levels are not
+        # silently treated as optional. Conditional requirements lacking an
+        # explicit activation remain visible as unresolved and are never counted
+        # as satisfied or mandatory by inference.
+        specification = claim.specification
+        requirement_profile = getattr(specification, "evidence_requirements", None)
+        requirement_activations = getattr(evidence, "requirement_status", {}) or {}
+        requirement_decisions = evaluate_requirement_profile(
+            requirement_profile,
+            activations=requirement_activations if isinstance(requirement_activations, Mapping) else {},
+        )
+        invalid_requirement_policy = tuple(
+            decision for decision in requirement_decisions
+            if decision.state in {"UNRESOLVED_REQUIREMENT_LEVEL", "UNRESOLVED_LIFECYCLE_ENFORCEMENT"}
+        )
+        conditional_unresolved = tuple(
+            decision for decision in requirement_decisions
+            if decision.state == "CONDITION_UNRESOLVED"
+        )
+        stored_requirement_summary = authority_materialization.get("requirement_profile_summary")
+        summary_is_current = requirement_profile_summary_matches(
+            stored_requirement_summary,
+            requirement_profile,
+            activations=requirement_activations if isinstance(requirement_activations, Mapping) else {},
+        )
+        self._add_check(
+            checks,
+            blockers,
+            key="requirement_policy_consistency",
+            label="Canonical requirement policy",
+            passed=summary_is_current and not invalid_requirement_policy,
+            required=True,
+            status=(
+                "PASSED" if summary_is_current and not invalid_requirement_policy
+                else "UNRESOLVED_REQUIREMENT_POLICY"
+            ),
+            detail=(
+                "The current snapshot contains the same versioned requirement evaluation used by the lifecycle gate."
+                if summary_is_current and not invalid_requirement_policy
+                else (
+                    "The requirement-profile evaluation is missing, stale, or inconsistent with the current canonical profile. "
+                    "Refresh the canonical materialization before lifecycle authorization."
+                    if not summary_is_current
+                    else "The profile contains an unrecognized requirement level or lifecycle-enforcement mode; policy must be resolved before lifecycle authorization."
+                )
+            ),
+            source="REQUIREMENT_POLICY",
+        )
+        if not summary_is_current:
+            required_actions.append("Refresh the canonical snapshot under the current requirement policy.")
+        if invalid_requirement_policy:
+            required_actions.append("Correct unrecognized evidence requirement levels in the canonical claim profile.")
+        if conditional_unresolved:
+            labels = ", ".join(item.canonical_evidence_type for item in conditional_unresolved)
+            warnings.append(
+                "Conditional evidence applicability remains unresolved for " + labels + ". "
+                "These requirements were not counted as satisfied or as active mandatory requirements; "
+                "resolve their activation policy where the claim assertion depends on them."
+            )
+            self._add_check(
+                checks,
+                blockers,
+                key="conditional_requirement_applicability",
+                label="Conditional evidence applicability",
+                passed=False,
+                required=False,
+                status="CONDITION_UNRESOLVED",
+                detail=(
+                    "Conditional requirements lack an explicit activation decision: " + labels + ". "
+                    "The gate preserves this as unresolved rather than inferring applicability from record absence."
+                ),
+                source="REQUIREMENT_POLICY",
+            )
+
+        missing_required_raw = tuple(getattr(evidence, "missing_required", ()) or ())
+        missing_count_raw = int(
             getattr(evidence, "missing_required_requirement_count", 0) or 0
         )
+        metric_alternative_resolution = self._resolve_required_metric_alternatives(
+            evidence=evidence,
+            requirement_profile=requirement_profile,
+            requirement_decisions=requirement_decisions,
+            claim_type=specification.claim_type,
+            missing_required=missing_required_raw,
+            missing_count=missing_count_raw,
+        )
+        resolved_metric_requirements = set(
+            metric_alternative_resolution["resolved_requirements"].keys()
+        )
+        missing_required = tuple(
+            value for value in missing_required_raw
+            if canonical_evidence_type(value) not in resolved_metric_requirements
+        )
+        missing_count = int(metric_alternative_resolution["effective_missing_count"])
+        resolved_metric_count = int(metric_alternative_resolution["resolved_count"])
+        # This flag is consumed by the coverage calculation below even when the
+        # materialization reports no missing requirements. Initialize it on every
+        # execution path; a clean requirement state must not raise UnboundLocalError.
+        alternative_applied = resolved_metric_count > 0
+
+        if metric_alternative_resolution["reported_missing"] or missing_count_raw:
+            alternative_rejected = tuple(metric_alternative_resolution["rejected_candidates"])
+            resolved_description = ", ".join(
+                f"{requirement} via approved metric {metric_key}"
+                for requirement, metric_key in sorted(metric_alternative_resolution["resolved_requirements"].items())
+            )
+            details = []
+            if resolved_description:
+                details.append("Applied: " + resolved_description + ".")
+            if alternative_rejected:
+                details.append("Rejected candidates: " + "; ".join(alternative_rejected) + ".")
+                warnings.append(
+                    "One or more source-metric alternatives did not meet the governed requirement contract; "
+                    "those candidates were not counted as satisfying required evidence."
+                )
+            if not details:
+                details.append(
+                    "No approved requirement-level source-metric alternative was materialized. "
+                    "Raw required evidence remains authoritative unless the target requirement explicitly permits an alternative."
+                )
+            self._add_check(
+                checks,
+                blockers,
+                key="required_evidence_alternative_resolution",
+                label="Governed source-metric alternatives",
+                passed=alternative_applied,
+                required=False,
+                status=(
+                    "APPROVED_ALTERNATIVES_APPLIED" if alternative_applied
+                    else "ALTERNATIVE_CANDIDATES_REJECTED" if alternative_rejected
+                    else "NO_APPROVED_ALTERNATIVES"
+                ),
+                detail=" ".join(details),
+                source="REQUIREMENT_POLICY",
+            )
+
+        remaining_missing_labels = list(metric_alternative_resolution["remaining_missing"])
+        unidentified_missing_count = int(metric_alternative_resolution["unidentified_missing_count"])
+        missing_description_parts = remaining_missing_labels[:]
+        if unidentified_missing_count:
+            missing_description_parts.append(
+                f"{unidentified_missing_count} additional unresolved requirement(s)"
+            )
+        missing_detail = ", ".join(missing_description_parts) or str(missing_count)
+
         self._add_check(
             checks,
             blockers,
             key="required_evidence",
             label="Required evidence",
-            passed=(missing_count == 0 and not missing_required),
+            passed=(missing_count == 0),
             detail=(
-                "All required evidence obligations are satisfied."
-                if missing_count == 0 and not missing_required
-                else f"Missing required evidence: {', '.join(missing_required) or str(missing_count)}."
+                "All required evidence obligations are satisfied under the active requirement policy."
+                if missing_count == 0
+                else f"Missing required evidence after governed alternative resolution: {missing_detail}."
             ),
             source="EVIDENCE_REGISTRY",
         )
-        if missing_count or missing_required:
-            required_actions.append("Resolve missing required evidence.")
+        if missing_count:
+            required_actions.append("Resolve missing required evidence or provide an approved, claim-specific alternative that satisfies the requirement contract.")
 
-        matched = int(getattr(evidence, "matched_required_requirement_count", 0) or 0)
+        matched_raw = int(getattr(evidence, "matched_required_requirement_count", 0) or 0)
         required_count = int(getattr(evidence, "required_requirement_count", 0) or 0)
+        effective_required_denominator = max(required_count, missing_count_raw, matched_raw + missing_count_raw)
+        matched = min(effective_required_denominator, matched_raw + resolved_metric_count) if effective_required_denominator else matched_raw + resolved_metric_count
         if required_count:
             self._add_check(
                 checks,
                 blockers,
                 key="required_requirement_matching",
                 label="Required requirement matching",
-                passed=(matched >= required_count),
-                detail=f"{matched}/{required_count} required requirements matched.",
+                passed=(matched >= required_count and missing_count == 0),
+                detail=(
+                    f"{matched}/{required_count} required requirements matched; "
+                    f"{resolved_metric_count} explicitly approved source-metric alternative(s) applied."
+                ),
                 source="EVIDENCE_REGISTRY",
             )
 
@@ -281,10 +939,22 @@ class ClaimLifecycleGate:
         )
         if observed_coverage is None:
             observed_coverage = getattr(evidence, "coverage_ratio", None)
+        if alternative_applied and effective_required_denominator > 0:
+            # Recompute the lower bound after adding only specifically resolved
+            # obligations. The original materialized coverage may predate these
+            # alternatives; a generic Registry population ratio never grants credit.
+            alternative_coverage = min(1.0, matched / effective_required_denominator)
+            if observed_coverage is None:
+                observed_coverage = alternative_coverage
+            else:
+                try:
+                    observed_coverage = max(float(observed_coverage), alternative_coverage)
+                except (TypeError, ValueError):
+                    observed_coverage = alternative_coverage
         if minimum_coverage is not None:
             active_required_count = max(
                 required_count,
-                int(getattr(evidence, "missing_required_requirement_count", 0) or 0),
+                effective_required_denominator if alternative_applied else missing_count,
             )
             if active_required_count == 0:
                 self._add_check(
@@ -336,7 +1006,8 @@ class ClaimLifecycleGate:
 
         if getattr(rules, "block_on_unknown", False):
             unknown = self._requirement_states(
-                evidence, {"UNKNOWN", "UNRESOLVED", "AMBIGUOUS"}
+                evidence, {"UNKNOWN", "UNRESOLVED", "AMBIGUOUS"},
+                ignored_requirements=resolved_metric_requirements,
             )
             self._add_check(
                 checks,
@@ -354,7 +1025,8 @@ class ClaimLifecycleGate:
 
         if getattr(rules, "block_on_unobservable_required", False):
             unobservable = self._requirement_states(
-                evidence, {"UNOBSERVABLE", "NOT_OBSERVABLE"}
+                evidence, {"UNOBSERVABLE", "NOT_OBSERVABLE"},
+                ignored_requirements=resolved_metric_requirements,
             )
             self._add_check(
                 checks,
@@ -372,7 +1044,8 @@ class ClaimLifecycleGate:
 
         if getattr(rules, "block_on_stale_required", False):
             stale = self._requirement_states(
-                evidence, {"STALE", "EXPIRED"}
+                evidence, {"STALE", "EXPIRED"},
+                ignored_requirements=resolved_metric_requirements,
             )
             freshness = str(
                 getattr(evidence, "freshness_status", "") or ""
@@ -469,26 +1142,61 @@ class ClaimLifecycleGate:
             elif is_transparency and explicit_negative:
                 required_actions.append("Resolve the explicit Registry reconciliation failure.")
 
-        # Authority applicability is controlled by the canonical Plane-A
-        # authority contract, not by a stale/derived sufficiency flag alone.
-        # This matters for claims whose canonical authority contract is
-        # explicitly NOT_REQUIRED: they must not become blocked merely because
-        # an older or inconsistent SufficiencyRule still carries
-        # require_authority=True. Conversely, if the canonical contract does
-        # require authority, the gate remains fail-closed even if the derived
-        # sufficiency flag is inconsistent.
-        authority_model = getattr(
-            claim.specification,
-            "authority_model",
-            None,
+        # One shared requirement-policy evaluator is authoritative across the
+        # claim profile, materialization snapshot and lifecycle authorization.
+        # Template vocabulary alone cannot make authority a universal gate.
+        specification = claim.specification
+        authority_model = getattr(specification, "authority_model", None)
+        authority_decision = resolve_authority_requirement(
+            authority_model,
+            getattr(specification, "evidence_requirements", None),
+            getattr(specification, "sufficiency_rules", None),
         )
-        canonical_authority_required = bool(
-            getattr(authority_model, "required_authority_classes", ())
-            or getattr(authority_model, "required_authority_types", ())
-            or getattr(authority_model, "independent_authority_required", False)
+        snapshot_policy_version = str(
+            authority_materialization.get("requirement_policy_version") or ""
+        )
+        snapshot_ontology_version = str(
+            authority_materialization.get("authority_ontology_version") or ""
         )
 
-        if not canonical_authority_required:
+        if snapshot_policy_version != REQUIREMENT_POLICY_VERSION or snapshot_ontology_version != AUTHORITY_ONTOLOGY_VERSION:
+            self._add_check(
+                checks,
+                blockers,
+                key="requirement_policy_freshness",
+                label="Canonical requirement policy snapshot",
+                passed=False,
+                required=True,
+                status="STALE_POLICY_SNAPSHOT",
+                detail=(
+                    "The snapshot was evaluated under a different or unknown requirement-policy "
+                    "version. Refresh the canonical materialization before lifecycle authorization. "
+                    f"Snapshot policy: {snapshot_policy_version or 'NOT RECORDED'}; "
+                    f"current policy: {REQUIREMENT_POLICY_VERSION}; "
+                    f"snapshot authority ontology: {snapshot_ontology_version or 'NOT RECORDED'}; "
+                    f"current authority ontology: {AUTHORITY_ONTOLOGY_VERSION}."
+                ),
+                source="REQUIREMENT_POLICY",
+            )
+            required_actions.append("Refresh the canonical claim snapshot under the current requirement policy.")
+        elif authority_decision.required is None:
+            self._add_check(
+                checks,
+                blockers,
+                key="authority_basis",
+                label="Authority applicability",
+                passed=False,
+                required=True,
+                status=authority_decision.state,
+                detail=authority_decision.reason,
+                source=authority_decision.source,
+            )
+            required_actions.append("Resolve the conflicting or unresolved authority requirement policy.")
+        elif authority_decision.required is False:
+            # The authority vocabulary may still be useful context, but absence
+            # of a basis cannot block a claim whose current requirement profile
+            # does not activate authority. This is an evaluated policy result,
+            # not an inferred positive authority assertion.
             self._add_check(
                 checks,
                 blockers,
@@ -496,66 +1204,45 @@ class ClaimLifecycleGate:
                 label="Authority basis",
                 passed=True,
                 required=False,
-                status="NOT_APPLICABLE",
-                detail=(
-                    "Authority is not required by the canonical claim contract; "
-                    "no source-specific authority basis is required for this "
-                    "lifecycle transition."
+                status=(
+                    "CONDITIONAL_NOT_ACTIVATED"
+                    if authority_decision.applicability == "CONDITIONAL"
+                    else "NOT_APPLICABLE"
                 ),
-                source="UCS",
+                detail=authority_decision.reason,
+                source=authority_decision.source,
             )
-        elif getattr(rules, "require_authority", False) or canonical_authority_required:
+        else:
             authority_status = self._authority_materialization_status(
-                snapshot.governance_metadata
+                governance_metadata
             )
-
-            # Compliance currently has no authoritative regulator/compliance
-            # producer in TTL. For the current Compliance evidence contract,
-            # absence of a source-specific authority basis is informational,
-            # not a lifecycle blocker. An explicitly materialized negative or
-            # conflicted authority result remains subject to the normal gate.
-            if is_compliance and authority_status in {
-                "",
-                "UNESTABLISHED",
-                "NOT_MATERIALIZED",
-            }:
-                self._add_check(
-                    checks,
-                    blockers,
-                    key="authority_basis",
-                    label="Authority basis",
-                    passed=True,
-                    required=False,
-                    status="INFORMATIONAL",
-                    detail=(
-                        "No source-specific regulatory authority basis is currently "
-                        "materialized. Compliance verification uses the current TTL "
-                        "acquisition evidence contract; regulatory authority remains "
-                        "preferred future context."
-                    ),
-                    source="GOVERNANCE",
+            passed = authority_status in {
+                "MATERIALIZED",
+                "ESTABLISHED",
+                "COMPLETED",
+                "SATISFIED",
+                "CANONICAL_SUPPLIED",
+            }
+            # An explicit partial/conflicted authority state is never silently
+            # downgraded merely because a source uses an alias label.
+            self._add_check(
+                checks,
+                blockers,
+                key="authority_basis",
+                label="Authority basis",
+                passed=passed,
+                required=True,
+                status=authority_status or "UNESTABLISHED",
+                detail=(
+                    f"{authority_decision.reason} Authority materialization status: "
+                    f"{authority_status or 'NOT RESOLVED'}."
+                ),
+                source="GOVERNANCE",
+            )
+            if not passed:
+                required_actions.append(
+                    "Materialize the source-specific authority basis using an approved native-terminology mapping where applicable."
                 )
-            else:
-                # ESTABLISHED is the canonical state for a source-specific
-                # authority basis that has actually been resolved.
-                passed = authority_status in {
-                    "MATERIALIZED",
-                    "ESTABLISHED",
-                    "COMPLETED",
-                    "SATISFIED",
-                    "CANONICAL_SUPPLIED",
-                }
-                self._add_check(
-                    checks,
-                    blockers,
-                    key="authority_basis",
-                    label="Authority basis",
-                    passed=passed,
-                    detail=f"Authority materialization status: {authority_status or 'NOT RESOLVED'}.",
-                    source="GOVERNANCE",
-                )
-                if not passed:
-                    required_actions.append("Materialize the source-specific authority basis.")
 
         independent_required = int(
             getattr(rules, "minimum_independent_sources", 0) or 0
@@ -990,11 +1677,16 @@ class ClaimLifecycleGate:
     def _requirement_states(
         evidence: Any,
         states: set[str],
+        *,
+        ignored_requirements: set[str] | None = None,
     ) -> tuple[str, ...]:
         raw = getattr(evidence, "requirement_status", {}) or {}
         hits: list[str] = []
+        ignored = {canonical_evidence_type(item) for item in (ignored_requirements or set())}
         if isinstance(raw, Mapping):
             for requirement, status in raw.items():
+                if canonical_evidence_type(requirement) in ignored:
+                    continue
                 if not isinstance(status, Mapping):
                     continue
                 state = str(

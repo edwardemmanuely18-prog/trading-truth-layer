@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 
-TPS_SCHEMA_VERSION = "2.8"
+TPS_SCHEMA_VERSION = "2.9"
 
 
 
@@ -104,6 +104,10 @@ DERIVED_OUTPUT_KEYS: tuple[str, ...] = (
     "periodic_returns",
     "equity_growth",
     "return_stability",
+    "equity_series_max_drawdown",
+    "equity_series_max_drawdown_ratio",
+    "return_series_max_drawdown_ratio",
+    "price_series_volatility",
 )
 
 
@@ -313,6 +317,12 @@ class PerformanceContext:
     collateral: tuple[Any, ...] = ()
     payments: tuple[Any, ...] = ()
 
+    # Institutional/IEC source objects and producer-reported metrics are first-
+    # class inventory items, never implicit trade lifecycle records or TPS outputs.
+    institutional_source_records: tuple[Any, ...] = ()
+    source_metrics: tuple[Any, ...] = ()
+    unmapped_source_evidence: tuple[Any, ...] = ()
+
     # Upstream context state
     evidence_profile: PerformanceEvidenceProfile = field(
         default_factory=PerformanceEvidenceProfile
@@ -329,6 +339,11 @@ class PerformanceContext:
     # Shared CNS context supplied by Claim Operations. TPS does not create
     # or refresh currency normalization in the governed V2 path.
     normalized_calculation_context: Any | None = None
+
+    # Canonical, approved point/period observations mapped for TPS series
+    # interpretation. Appended to preserve the positional order of the
+    # pre-existing public PerformanceContext constructor fields.
+    time_series_observations: tuple[Any, ...] = ()
 
     @property
     def workspace_id(self) -> int:
@@ -387,14 +402,47 @@ class PerformanceContext:
             *self.payments,
         )
 
+    def source_native_inventory(self) -> tuple[Any, ...]:
+        """Return producer-owned / unmapped objects without reclassifying them."""
+        return (*self.institutional_source_records, *self.source_metrics, *self.unmapped_source_evidence)
+
     def all_evidence_objects(self) -> tuple[Any, ...]:
-        return (
+        """Return unique evidence objects, not repeated semantic collection views.
+
+        The same IEC evidence ID can be present in the source-native inventory
+        and in one approved TPS projection collection. Preserve every anonymous
+        object, but count identified evidence only once.
+        """
+        candidates = (
             *self.trading_objects(),
             *self.market_objects(),
             *self.account_financial_objects(),
             *self.financial_infrastructure_objects(),
             *self.supplementary_evidence_objects(),
+            *self.time_series_observations,
+            *self.source_native_inventory(),
         )
+        seen_ids: set[str] = set()
+        unique: list[Any] = []
+        for item in candidates:
+            def read_identifier(name: str) -> Any:
+                if isinstance(item, Mapping):
+                    return item.get(name)
+                return getattr(item, name, None)
+
+            evidence_id = (
+                read_identifier("canonical_evidence_id")
+                or read_identifier("source_evidence_id")
+                or read_identifier("evidence_id")
+                or read_identifier("id")
+            )
+            if evidence_id is not None:
+                normalized_id = str(evidence_id)
+                if normalized_id in seen_ids:
+                    continue
+                seen_ids.add(normalized_id)
+            unique.append(item)
+        return tuple(unique)
 
 
 @dataclass(slots=True, frozen=True)
@@ -402,7 +450,9 @@ class ProfitabilityMetrics:
     net_profit: float = 0.0
     gross_profit: float = 0.0
     gross_loss: float = 0.0
-    profit_factor: float = 0.0
+    # None means the ratio is not mathematically computable (for example,
+    # positive gross profit with no observed gross loss).
+    profit_factor: float | None = None
     expectancy: float = 0.0
 
 
@@ -415,15 +465,15 @@ class WinLossMetrics:
     win_rate: float = 0.0
     loss_rate: float = 0.0
 
-    average_win: float = 0.0
-    average_loss: float = 0.0
-    payoff_ratio: float = 0.0
+    average_win: float | None = None
+    average_loss: float | None = None
+    payoff_ratio: float | None = None
 
 
 @dataclass(slots=True, frozen=True)
 class RiskMetrics:
-    max_drawdown: float = 0.0
-    recovery_factor: float = 0.0
+    max_drawdown: float | None = None
+    recovery_factor: float | None = None
 
     # Risk-adjusted return statistics.
     #

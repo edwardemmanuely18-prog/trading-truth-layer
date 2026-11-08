@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, replace
 from uuid import uuid4
 from datetime import datetime, timezone
 import inspect
+import re
 from time import perf_counter, sleep
 from threading import Event, Thread
 from typing import Any, Callable, Mapping
@@ -23,7 +24,14 @@ from .claim_service import (
     CanonicalIntegrationEnvelope,
     ClaimOperationsService,
 )
+from .analytical_change_observations import build_analytical_change_observations
 from .claim_context import ClaimContextBuilder
+from .authority_ontology import AUTHORITY_ONTOLOGY_VERSION, normalize_authority_instrument, normalize_authority_type
+from .requirement_policy import (
+    REQUIREMENT_POLICY_VERSION,
+    requirement_profile_summary,
+    resolve_authority_requirement,
+)
 from .audit_service import UCSSAuditService
 from .downstream_materialization import DownstreamMaterializationService
 from .evidence_taxonomy import (
@@ -65,9 +73,15 @@ from app.services.performance_v2.models import (
     PerformancePeriodType,
 )
 from app.services.performance_v2.performance_service import TPSService
+from app.services.performance_v2.registry_adapter import TPSRegistryAdapter
 from app.services.analytics_v2.analytics_service import DASService
+from app.services.analytics_v2.registry_adapter import DASRegistryAdapter
 from app.services.analytics_v2.models import AnalyticsScope
 from app.services.verification_v2.runtime.runtime_service import TVSRuntime
+from app.services.source_native_contract_v2 import (
+    DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG,
+    SourceNativeMappingCatalog,
+)
 import app.services.currency_v2 as currency_v2
 from app.services.currency_v2 import (
     CurrencyNormalizationMode,
@@ -75,7 +89,130 @@ from app.services.currency_v2 import (
 )
 from app.services.evidence_reasoning_v2 import EvidenceReasoningService
 from app.services.temporal_trust_v2 import TemporalTrustService
+from app.services.trust_intelligence_v2 import TrustIntelligenceService
+from app.services.trust_intelligence_v2.pillar_intelligence import build_workspace_pillar_claim_history
 from .claim_integrity_monitor import ClaimIntegrityMonitorV2
+from .source_metric_intelligence import (
+    build_requirement_metric_alternatives,
+    build_source_metric_inventory,
+)
+
+
+def _registry_item_value(item: Any, *names: str) -> Any:
+    """Read evidence metadata without flattening source-native keys over canonical fields."""
+    for name in names:
+        value = item.get(name) if isinstance(item, Mapping) else getattr(item, name, None)
+        if value is not None:
+            return value
+    for container_name in (
+        "metadata", "canonical_payload", "provenance_payload", "custom_fields",
+        "source_metric", "institutional_source_fields", "institutional_source_scope",
+    ):
+        container = item.get(container_name) if isinstance(item, Mapping) else getattr(item, container_name, None)
+        if container is None:
+            continue
+        for name in names:
+            value = container.get(name) if isinstance(container, Mapping) else getattr(container, name, None)
+            if value is not None:
+                return value
+    return None
+
+
+# Graph projections are created by TrustIntelligenceService from canonical TI
+# state, retained Temporal Trust history and source-owned event records.  The
+# compact UCS analytics adapter below enriches population summaries, but it is
+# not a graph projector.  Keep these graph-bearing fields when the compact
+# adapter is merged into the original canonical TI elite projection.
+_TI_ELITE_GRAPH_FIELDS: tuple[str, ...] = (
+    "institutional_trust_state_timeline",
+    "trust_pillar_matrix",
+    "trust_composition_graph",
+    "trust_layer_composition_graph",
+    "trust_verification_composition_graph",
+    "trust_analytical_composition_graph",
+    "trust_driver_graph",
+    "trust_state_determination_trace_graph",
+    "trust_driver_interaction_graph",
+    "trust_layer_driver_heatmap",
+    "trust_stability_timeline",
+    "verification_coverage_graph",
+    "pillar_coverage_heatmap_graph",
+    "capital_allocation_readiness_state_graph",
+    "confidence_evidence_quality_graph",
+    "cross_pillar_dependency_graph",
+    "pillar_intelligence_relationship_graph",
+    "analytical_relationship_graph",
+    "workspace_claim_lineage_graph",
+    "pillar_trust_state_evolution_graph",
+    "revalidation_graph",
+    "current_trust_state_timeline",
+    "trust_intelligence_trust_state_timeline",
+    "historical_trust_state_timeline",
+    "trust_trend_timeline",
+    "trust_observations",
+)
+
+
+def _merge_ti_elite_analytics_with_canonical_graphs(
+    compact_analytics: Mapping[str, Any] | None,
+    canonical_elite_analytics: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge compact population analytics without discarding canonical graphs.
+
+    ``to_claim_projection`` has already built source-owned TI graph projections.
+    ``_build_trust_intelligence_elite_analytics`` adds the UCS cross-pillar
+    population summary but does not reproduce those graphs.  Graph fields from
+    the canonical projection therefore take precedence; compact summary fields
+    remain authoritative for the additional UCS population view.
+    """
+    merged = dict(compact_analytics or {})
+    canonical = dict(canonical_elite_analytics or {})
+
+    for key in _TI_ELITE_GRAPH_FIELDS:
+        if key in canonical:
+            merged[key] = canonical[key]
+
+    canonical_graphs = canonical.get("graphs")
+    if isinstance(canonical_graphs, Mapping):
+        merged["graphs"] = dict(canonical_graphs)
+
+    # Preserve the canonical semantic subdomain registry if the compact
+    # adapter does not define a replacement.  The top-level TI projection also
+    # retains its own subdomains sibling; this keeps both materializer shapes
+    # compatible for readers on older projection generations.
+    for key in ("subdomains", "subdomain_contract_version", "output_metadata"):
+        if key in canonical and key not in merged:
+            merged[key] = canonical[key]
+
+    return merged
+
+
+def _registry_semantic_types(registry_context: Any) -> set[str]:
+    """Resolve allow-listed institutional record types/metric keys from Registry rows."""
+    if not isinstance(registry_context, Mapping):
+        return set()
+    evidence = registry_context.get("evidence")
+    if not isinstance(evidence, Mapping):
+        return set()
+    semantics: set[str] = set()
+    for collection_type, items in evidence.items():
+        fallback_type = str(getattr(collection_type, "value", collection_type)).strip()
+        for item in tuple(items or ()):
+            raw_type = _registry_item_value(item, "evidence_type", "type", "kind") or fallback_type
+            source_record_type = _registry_item_value(
+                item, "institutional_source_record_type", "source_record_type", "record_type"
+            )
+            metric_key = _registry_item_value(item, "source_metric_key", "metric_key")
+            semantics.update(
+                str(value).strip().lower()
+                for value in semantic_types_for_evidence_type(
+                    raw_type,
+                    institutional_source_record_type=source_record_type,
+                    source_metric_key=metric_key,
+                )
+                if str(value).strip()
+            )
+    return semantics
 
 
 class ClaimMaterializationError(RuntimeError):
@@ -191,19 +328,29 @@ class ClaimMaterializationService:
         # until the real Investigation Center domain contract is integrated.
         investigation_service: Any | None = None,
         currency_normalization_service: Any | None = None,
+        source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
     ) -> None:
         self.claim_service = claim_service
+        self.source_native_mapping_catalog = source_native_mapping_catalog or DEFAULT_SOURCE_NATIVE_MAPPING_CATALOG
         # Keep CNS as an explicit injectable dependency while resolving the
         # package-level configured service at materialization time when no
         # override is supplied. This avoids freezing a mutable module-level
         # service reference during Python import.
         self.currency_normalization_service = currency_normalization_service
-        self.tps_service = tps_service or TPSService()
-        self.das_service = das_service or DASService()
-        self.tvs_runtime = tvs_runtime or TVSRuntime()
+        # One server-owned catalog is injected into all default downstream
+        # adapters. Custom injected services must be constructed with this same
+        # catalog by their owner; source payloads are never a catalog source.
+        catalog = self.source_native_mapping_catalog
+        self.tps_service = tps_service or TPSService(
+            registry_adapter=TPSRegistryAdapter(source_native_mapping_catalog=catalog)
+        )
+        self.das_service = das_service or DASService(
+            registry_adapter=DASRegistryAdapter(source_native_mapping_catalog=catalog)
+        )
+        self.tvs_runtime = tvs_runtime or TVSRuntime(source_native_mapping_catalog=catalog)
         self.eligibility_resolver = (
             eligibility_resolver
-            or ClaimEvidenceEligibilityResolver()
+            or ClaimEvidenceEligibilityResolver(source_native_mapping_catalog=catalog)
         )
         # V2 governance and audit evidence are supplied by their owning
         # producers. The orchestrator never fabricates history or opens a new
@@ -871,6 +1018,42 @@ class ClaimMaterializationService:
 
         return tuple(normalized_rows)
 
+    @classmethod
+    def lifecycle_reuse_inputs(cls, snapshot_bundle: Any | None) -> dict[str, Any]:
+        """Return reusable TPS/DAS outputs from a persisted canonical snapshot.
+
+        The raw calculation products are stored in AnalyticsState.performance
+        and CanonicalSnapshotBundle.das_result. The compact PerformanceStateSummary
+        is intentionally not used as a substitute for the raw TPS result because
+        TVS may consume richer component/context fields.
+        """
+        if snapshot_bundle is None:
+            return {}
+
+        analytics = cls._read_value(snapshot_bundle, "analytics", default=None)
+        tps_result = cls._read_value(analytics, "performance", default=None)
+        das_result = cls._read_value(snapshot_bundle, "das_result", default=None)
+        calculation_run_id = cls._read_value(
+            snapshot_bundle,
+            "calculation_run_id",
+            default=None,
+        )
+        if calculation_run_id is None or not str(calculation_run_id).strip():
+            # Without the original calculation-run identity, reusing calculation
+            # products would create false lineage. Let the canonical engines run.
+            return {}
+        if tps_result is None and das_result is None:
+            # A run identifier without any persisted calculation product is not
+            # reusable lineage. Generate a fresh run for the recomputation.
+            return {}
+
+        return {
+            "reuse_existing_calculations": True,
+            "existing_tps_result": tps_result,
+            "existing_das_result": das_result,
+            "existing_calculation_run_id": str(calculation_run_id).strip(),
+        }
+
     def materialize(
         self,
         *,
@@ -885,7 +1068,22 @@ class ClaimMaterializationService:
         generated_at: str | None = None,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
         require_temporal_trust: bool = True,
+        reuse_existing_calculations: bool = False,
+        existing_tps_result: Any | None = None,
+        existing_das_result: Any | None = None,
+        existing_calculation_run_id: str | None = None,
     ) -> ClaimMaterializationResult:
+        """Materialize the claim's canonical Plane-B state.
+
+        Lifecycle transitions may request a fresh, lifecycle-aware TVS result
+        while reusing the exact persisted TPS/DAS calculation outputs from the
+        current claim snapshot. Registry evidence is re-read from the canonical
+        Registry, eligibility and CNS/reasoning context are re-established, and
+        TVS/downstream projections are regenerated for the transitioned claim.
+        The source acquisition providers and TPS/DAS calculation engines are
+        not re-run when their prior canonical outputs and calculation-run ID are
+        available.
+        """
         started = perf_counter()
         generated = generated_at or self._now_iso()
 
@@ -1062,6 +1260,7 @@ class ClaimMaterializationService:
             for raw_type in returned_registry_types
             for semantic_type in semantic_types_for_evidence_type(raw_type)
         }
+        returned_semantic_types.update(_registry_semantic_types(registry_context))
         expected_semantic_types = {
             semantic_type
             for raw_type in expected_requirement_types
@@ -1397,6 +1596,7 @@ class ClaimMaterializationService:
             for raw_type in diagnostic_returned_types
             for semantic_type in semantic_types_for_evidence_type(raw_type)
         }
+        diagnostic_returned_semantic_types.update(_registry_semantic_types(registry_context))
         missing_registry_types = sorted(
             expected_semantic_types - diagnostic_returned_semantic_types
         )
@@ -1443,11 +1643,12 @@ class ClaimMaterializationService:
             stage_count=13,
             message="Governance complete",        )
 
+        # Trust Intelligence synthesis is deliberately deferred until the full
+        # canonical cross-pillar projection, Evidence Reasoning, TVS and Temporal
+        # Trust state are available. Claim Operations remains the orchestration
+        # boundary; TrustIntelligenceService owns the synthesis methodology.
         if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
-            trust_intelligence = self._build_trust_intelligence_input(
-                registry_context=registry_context,
-                governance_history=persisted_governance_history,
-            )
+            trust_intelligence = {}
 
         # The combined audit projection above is the single Plane-B audit-event
         # surface. Do not reconstruct it from Governance history a second time:
@@ -1488,11 +1689,67 @@ class ClaimMaterializationService:
         )
 
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "eligibility"}, flush=True)
-        eligibility = self.eligibility_resolver.resolve(
+        eligibility = self._resolve_evidence_eligibility_for_claim(
+            claim=claim,
             claim_type=resolved_claim_type,
             scope=resolved_scope,
             registry_context=registry_context,
         )
+
+        if resolved_claim_type is ClaimType.DUE_DILIGENCE:
+            def _count_exclusion_reasons(records: Any) -> dict[str, int]:
+                counts: dict[str, int] = {}
+                for item in records or ():
+                    evidence_type = str(getattr(item, "evidence_type", "") or "").strip().upper()
+                    if evidence_type != "EVIDENCE_RECORD":
+                        continue
+                    for reason in getattr(item, "excluded_reasons", ()) or ():
+                        key = str(reason)
+                        counts[key] = counts.get(key, 0) + 1
+                return dict(sorted(counts.items()))
+
+            print(
+                "[UCS DEBUG][MATERIALIZE][DD_EVIDENCE_RECORD_REQUIREMENT]",
+                {
+                    "matched_requirement_keys": tuple(
+                        getattr(eligibility, "matched_requirement_keys", ()) or ()
+                    ),
+                    "missing_required_requirements": tuple(
+                        getattr(eligibility, "missing_required_requirements", ()) or ()
+                    ),
+                    "mapped_evidence_record_count": self._count_semantic_evidence_bucket(
+                        getattr(eligibility, "claim_evidence", {}) or {},
+                        "EVIDENCE_RECORD",
+                    ),
+                    "eligible_evidence_record_count": self._count_semantic_evidence_bucket(
+                        getattr(eligibility, "eligible_evidence", {}) or {},
+                        "EVIDENCE_RECORD",
+                    ),
+                    "excluded_evidence_record_count": self._count_semantic_evidence_bucket(
+                        getattr(eligibility, "excluded_evidence", {}) or {},
+                        "EVIDENCE_RECORD",
+                    ),
+                    "evidence_record_exclusion_reasons": _count_exclusion_reasons(
+                        getattr(eligibility, "records", ())
+                    ),
+                    "registry_projection_alias_resolution": (
+                        (getattr(eligibility, "metadata", {}) or {}).get(
+                            "registry_projection_alias_diagnostics", {}
+                        )
+                        if isinstance(getattr(eligibility, "metadata", {}), Mapping)
+                        else {}
+                    ),
+                    "population_counts_exclude_projection_aliases": True,
+                    "projection": (
+                        (registry_context.get("metadata") or {}).get(
+                            "due_diligence_evidence_record_projection", {}
+                        )
+                        if isinstance(registry_context, Mapping)
+                        else {}
+                    ),
+                },
+                flush=True,
+            )
 
         eligibility_elapsed = perf_counter() - phase_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "eligibility", "elapsed_seconds": round(eligibility_elapsed, 6), "counts": dict(eligibility.counts)}, flush=True)
@@ -1626,8 +1883,27 @@ class ClaimMaterializationService:
         # Pass the governance producer's already-persisted process records into
         # DAS as an explicit claim-scoped analytical input. Raw acquisition
         # evidence remains untouched; these are derived governance records.
-        calculation_run_id = f"calc:{uuid4().hex}"
+        reuse_calculation_run = bool(
+            reuse_existing_calculations
+            and existing_calculation_run_id
+            and str(existing_calculation_run_id).strip()
+        )
+        calculation_run_id = (
+            str(existing_calculation_run_id).strip()
+            if reuse_calculation_run
+            else f"calc:{uuid4().hex}"
+        )
         registry_snapshot_id = self._registry_snapshot_id(registry_context)
+        print(
+            "[UCS DEBUG][MATERIALIZE][LIFECYCLE_CALCULATION_REUSE]",
+            {
+                "enabled": reuse_calculation_run,
+                "calculation_run_id": calculation_run_id,
+                "tps_candidate_present": existing_tps_result is not None,
+                "das_candidate_present": existing_das_result is not None,
+            },
+            flush=True,
+        )
         provider_source_context_ids = self._extract_provider_source_context_ids(
             registry_for_engines
         )
@@ -1670,13 +1946,19 @@ class ClaimMaterializationService:
                 if self.currency_normalization_service is not None
                 else currency_v2.currency_normalization_service
             ),
+            source_native_mapping_catalog=self.source_native_mapping_catalog,
             scope_metadata={
                 "consumer": "ClaimOperations",
+                "claim_type": resolved_claim_type.value,
+                "source_native_mapping_catalog": self.source_native_mapping_catalog.describe(),
                 "calculation_scope": "claim",
                 "calculation_run_id": calculation_run_id,
                 "registry_snapshot_id": registry_snapshot_id,
                 "provider_source_context_ids": provider_source_context_ids,
                 "engine_versions": engine_versions,
+                "institutional_source_environment_context": dict(
+                    (registry_for_engines.get("metadata") or {}).get("institutional_source_environment_context", {})
+                ) if isinstance(registry_for_engines, Mapping) and isinstance((registry_for_engines.get("metadata") or {}).get("institutional_source_environment_context", {}), Mapping) else {},
             },
         )
         normalized_calculation_context = normalized_projection.normalization_context
@@ -1996,63 +2278,107 @@ class ClaimMaterializationService:
         # TPS consumes the shared CNS context first, then DAS consumes the same context.
         tps_result = None
         tps_elapsed = 0.0
+        tps_reused = False
         if resolved_claim_type in self.TPS_REQUIRED_CLAIM_TYPES:
+            if reuse_calculation_run and existing_tps_result is not None:
+                tps_result = existing_tps_result
+                tps_reused = True
+                self._emit_progress(
+                    progress_callback,
+                    status="RUNNING",
+                    phase="tps",
+                    progress_percent=50,
+                    stage_index=7,
+                    stage_count=13,
+                    message="Reusing the persisted TPS result from the current calculation run",
+                )
+                print(
+                    "[UCS DEBUG][MATERIALIZE][PHASE_REUSED]",
+                    {"phase": "tps", "calculation_run_id": calculation_run_id},
+                    flush=True,
+                )
+            else:
+                phase_started = perf_counter()
+                self._emit_progress(
+                    progress_callback,
+                    status="RUNNING",
+                    phase="tps",
+                    progress_percent=42,
+                    stage_index=7,
+                    stage_count=13,
+                    message="Running Trading Performance",
+                )
+
+                print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "tps"}, flush=True)
+                tps_scope = self._build_tps_scope(claim=claim, scope=resolved_scope)
+                tps_result = self.tps_service.compute_claim_performance_from_calculation_context(
+                    scope=tps_scope,
+                    normalized_calculation_context=normalized_calculation_context,
+                )
+                tps_elapsed = perf_counter() - phase_started
+                print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "tps", "elapsed_seconds": round(tps_elapsed, 6)}, flush=True)
+                self._emit_progress(
+                    progress_callback,
+                    status="RUNNING",
+                    phase="tps",
+                    progress_percent=50,
+                    stage_index=7,
+                    stage_count=13,
+                    message="Trading Performance complete",
+                )
+
+        das_scope = self._build_das_scope(claim=claim, scope=resolved_scope)
+        das_reused = False
+        # A lifecycle run can reuse the persisted DAS result rather than invoke
+        # the analytics engine. Initialize the phase timer on both paths; the
+        # recomputation branch below replaces zero with its measured duration.
+        das_elapsed = 0.0
+        if reuse_calculation_run and existing_das_result is not None:
+            das_result = existing_das_result
+            das_reused = True
+            self._emit_progress(
+                progress_callback,
+                status="RUNNING",
+                phase="das",
+                progress_percent=58,
+                stage_index=8,
+                stage_count=13,
+                message="Reusing the persisted DAS result from the current calculation run",
+            )
+            print(
+                "[UCS DEBUG][MATERIALIZE][PHASE_REUSED]",
+                {"phase": "das", "calculation_run_id": calculation_run_id},
+                flush=True,
+            )
+        else:
             phase_started = perf_counter()
             self._emit_progress(
                 progress_callback,
                 status="RUNNING",
-                phase="tps",
-                progress_percent=42,
-                stage_index=7,
+                phase="das",
+                progress_percent=50,
+                stage_index=8,
                 stage_count=13,
-                message="Running Trading Performance",
+                message="Running Domain Analytics",
             )
 
-            print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "tps"}, flush=True)
-            tps_scope = self._build_tps_scope(claim=claim, scope=resolved_scope)
-            tps_result = self.tps_service.compute_claim_performance_from_calculation_context(
-                scope=tps_scope,
+            print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "das"}, flush=True)
+            das_result = self.das_service.compute_from_calculation_context(
+                scope=das_scope,
                 normalized_calculation_context=normalized_calculation_context,
+                registry_context_override=registry_for_das,
             )
-            tps_elapsed = perf_counter() - phase_started
-            print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "tps", "elapsed_seconds": round(tps_elapsed, 6)}, flush=True)
+            das_elapsed = perf_counter() - phase_started
+            print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "das", "elapsed_seconds": round(das_elapsed, 6), "computed_output_count": self._read_value(das_result, "computed_output_count", default=0)}, flush=True)
             self._emit_progress(
                 progress_callback,
                 status="RUNNING",
-                phase="tps",
-                progress_percent=50,
-                stage_index=7,
+                phase="das",
+                progress_percent=58,
+                stage_index=8,
                 stage_count=13,
-                message="Trading Performance complete",            )
-
-        das_scope = self._build_das_scope(claim=claim, scope=resolved_scope)
-        phase_started = perf_counter()
-        self._emit_progress(
-            progress_callback,
-            status="RUNNING",
-            phase="das",
-            progress_percent=50,
-            stage_index=8,
-            stage_count=13,
-            message="Running Domain Analytics",
-        )
-
-        print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "das"}, flush=True)
-        das_result = self.das_service.compute_from_calculation_context(
-            scope=das_scope,
-            normalized_calculation_context=normalized_calculation_context,
-            registry_context_override=registry_for_das,
-        )
-        das_elapsed = perf_counter() - phase_started
-        print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "das", "elapsed_seconds": round(das_elapsed, 6), "computed_output_count": getattr(das_result, "computed_output_count", 0)}, flush=True)
-        self._emit_progress(
-            progress_callback,
-            status="RUNNING",
-            phase="das",
-            progress_percent=58,
-            stage_index=8,
-            stage_count=13,
-            message="Domain Analytics complete",        )
+                message="Domain Analytics complete",
+            )
 
         phase_started = perf_counter()
         self._emit_progress(
@@ -2390,7 +2716,8 @@ class ClaimMaterializationService:
 
             # Re-run eligibility once after TVS so the canonical evidence matrix
             # reflects the final claim-scoped inputs that actually exist.
-            eligibility = self.eligibility_resolver.resolve(
+            eligibility = self._resolve_evidence_eligibility_for_claim(
+                claim=claim,
                 claim_type=resolved_claim_type,
                 scope=resolved_scope,
                 registry_context=registry_for_verification,
@@ -2410,6 +2737,7 @@ class ClaimMaterializationService:
         observed_scope = self._build_observed_evidence_scope(
             registry_context=registry_for_verification,
             eligibility=eligibility,
+            scope=resolved_scope,
             generated_at=generated,
         )
         authority_materialization = self._build_authority_materialization(
@@ -2420,6 +2748,9 @@ class ClaimMaterializationService:
         analytics = self._build_analytics_state(
             tps_result=tps_result,
             das_result=das_result,
+            registry_context=registry_for_verification,
+            eligibility=eligibility,
+            claim_type=resolved_claim_type,
             generated_at=generated,
         )
 
@@ -2438,6 +2769,9 @@ class ClaimMaterializationService:
             version_number=version_number,
             claim_type=resolved_claim_type,
             generated_at=generated,
+            requirement_profile=getattr(getattr(claim, "specification", None), "evidence_requirements", None),
+            claim_scope=resolved_scope,
+            source_metric_inventory=analytics.source_metric_inventory,
         )
         evidence_summary = self.claim_service._adapt_registry_snapshot(
             canonical_evidence_context
@@ -2514,6 +2848,190 @@ class ClaimMaterializationService:
                     flush=True,
                 )
 
+
+        if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
+            ti_metadata = dict(registry_context.get("metadata") or {}) if isinstance(registry_context, Mapping) else {}
+            dependency_states = ti_metadata.get("cross_pillar_dependency_states")
+            if not isinstance(dependency_states, Mapping):
+                dependency_states = {}
+            history: tuple[Mapping[str, Any], ...] = ()
+            temporal_history_events: tuple[Mapping[str, Any], ...] = ()
+            workspace_claim_monitoring: dict[str, Any] = {}
+            try:
+                workspace_claims = self.claim_service.list_claims(workspace_id=workspace_id)
+                claim_projections = self.claim_service.load_workspace_trust_intelligence_claim_projections(
+                    workspace_id=workspace_id
+                )
+                workspace_pillar_claims, workspace_claim_monitoring = build_workspace_pillar_claim_history(
+                    claims=workspace_claims,
+                    projections=claim_projections,
+                )
+                # Keep the full pillar claim profiles in the monitoring envelope
+                # so the persisted TI snapshot can trace every claim/version.
+                workspace_claim_monitoring["pillar_intelligence"] = workspace_pillar_claims
+            except Exception as exc:
+                print(
+                    "[UCS DEBUG][TI][WORKSPACE_CLAIM_MONITORING_FALLBACK]",
+                    {"workspace_id": workspace_id, "error_type": type(exc).__name__, "error": str(exc)},
+                    flush=True,
+                )
+
+            if self.temporal_trust_service is not None:
+                try:
+                    history = self.temporal_trust_service.list_trust_intelligence_state_history(
+                        workspace_id=workspace_id,
+                        claim_id=claim_id,
+                        version_number=version_number,
+                    )
+                except Exception as exc:
+                    print(
+                        "[UCS DEBUG][TI][HISTORY_FALLBACK]",
+                        {"error_type": type(exc).__name__, "error": str(exc)},
+                        flush=True,
+                    )
+                try:
+                    temporal_history_events = self.temporal_trust_service.list_trust_intelligence_events(
+                        workspace_id=workspace_id,
+                        claim_id=claim_id,
+                        version_number=version_number,
+                    )
+                except Exception as exc:
+                    print(
+                        "[UCS DEBUG][TI][EVENT_HISTORY_FALLBACK]",
+                        {"error_type": type(exc).__name__, "error": str(exc)},
+                        flush=True,
+                    )
+            ti_result = TrustIntelligenceService.from_dependency_projection(
+                dependency_states=dependency_states,
+                historical_states=history,
+                events=temporal_history_events,
+                temporal_state=temporal_state,
+                generated_at=generated,
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                workspace_claim_monitoring=workspace_claim_monitoring,
+            )
+            trust_intelligence = TrustIntelligenceService.to_claim_projection(
+                ti_result,
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                generated_at=generated,
+            )
+            trust_intelligence["dependency_manifest"] = tuple(
+                dict(item) for item in trust_intelligence.get("canonical_state", {}).get("dependency_manifest", ())
+                if isinstance(item, Mapping)
+            )
+            trust_intelligence["temporal_context"] = dict(
+                trust_intelligence.get("canonical_state", {}).get("temporal_context") or {}
+            )
+            trust_intelligence["historical_states"] = tuple(dict(item) for item in history)
+
+            # Materialize the bounded institutional analytical projection that
+            # consumes the canonical 11-pillar dependency state. This method is
+            # deliberately a read-model adapter: it does not recalculate DAS,
+            # TPS, TVS or Trust Intelligence state. The function existed as part
+            # of the TI contract but was previously never wired into the actual
+            # materialization path, which left the persisted TI analytics
+            # projection incomplete even when every lower-pillar DAS snapshot
+            # was available.
+            try:
+                canonical_elite_analytics = trust_intelligence.get("elite_analytics")
+                compact_elite_analytics = self._build_trust_intelligence_elite_analytics(
+                    registry_context=(
+                        registry_context
+                        if isinstance(registry_context, Mapping)
+                        else {}
+                    ),
+                    trust_intelligence=trust_intelligence,
+                    generated_at=generated,
+                )
+                trust_intelligence["elite_analytics"] = (
+                    _merge_ti_elite_analytics_with_canonical_graphs(
+                        compact_elite_analytics,
+                        canonical_elite_analytics
+                        if isinstance(canonical_elite_analytics, Mapping)
+                        else {},
+                    )
+                )
+            except Exception as exc:
+                print(
+                    "[UCS DEBUG][TI][ANALYTICS_PROJECTION_WARNING]",
+                    {
+                        "workspace_id": workspace_id,
+                        "claim_id": claim_id,
+                        "version_number": version_number,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc),
+                    },
+                    flush=True,
+                )
+                raise ClaimMaterializationError(
+                    "Trust Intelligence analytical projection could not be materialized."
+                ) from exc
+
+            ti_elite_analytics = trust_intelligence.get("elite_analytics")
+            if isinstance(ti_elite_analytics, Mapping):
+                ti_analytics_distribution = ti_elite_analytics.get(
+                    "analytics_materialization_distribution", {}
+                )
+                print(
+                    "[UCS DEBUG][TI][ANALYTICS_PROJECTION_READY]",
+                    {
+                        "workspace_id": workspace_id,
+                        "claim_id": claim_id,
+                        "version_number": version_number,
+                        "distribution": dict(ti_analytics_distribution)
+                        if isinstance(ti_analytics_distribution, Mapping)
+                        else {},
+                    },
+                    flush=True,
+                )
+
+            print(
+                "[UCS DEBUG][TI][CANONICAL_SYNTHESIS]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "state": ti_result.state.current_state,
+                    "confidence": ti_result.state.confidence,
+                    "readiness": ti_result.state.readiness.state,
+                    "stability": ti_result.state.stability,
+                    "trend": ti_result.state.trend,
+                    "pillars": len(ti_result.state.pillar_states),
+                    "history_count": len(history),
+                    "revalidation_required": bool(ti_result.state.revalidation_triggers),
+                },
+                flush=True,
+            )
+
+        authoring_contract: Mapping[str, Any] | None = None
+        authoring_loader = getattr(self.claim_service, "get_claim_authoring_contract", None)
+        if not callable(authoring_loader):
+            authoring_contract = {"_authoring_contract_read_status": "NOT_SUPPORTED"}
+        else:
+            try:
+                authoring_contract = authoring_loader(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                )
+                if authoring_contract is None:
+                    authoring_contract = {"_authoring_contract_read_status": "NOT_FOUND"}
+                elif isinstance(authoring_contract, Mapping):
+                    authoring_contract = {**authoring_contract, "_authoring_contract_read_status": "AVAILABLE"}
+            except Exception as exc:
+                # Preserve the fact that the authoring contract could not be
+                # read. Do not falsely report that no submitted question exists.
+                authoring_contract = {"_authoring_contract_read_status": "READ_FAILED"}
+                print(
+                    "[UCS DEBUG][MATERIALIZE][AUTHORING_CONTRACT_WARNING]",
+                    {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "error_type": type(exc).__name__},
+                    flush=True,
+                )
+
         downstream = self.downstream_service.materialize(
             claim=claim,
             evidence=evidence_summary,
@@ -2526,6 +3044,7 @@ class ClaimMaterializationService:
             evidence_reasoning_context=evidence_reasoning_context,
             temporal_state=temporal_state,
             normalized_calculation_context=persisted_calculation_context,
+            authoring_contract=authoring_contract,
             snapshot_id=composite_id,
             generated_at=generated,
         )
@@ -2535,13 +3054,14 @@ class ClaimMaterializationService:
         relationships = downstream.relationships
         public_trust = downstream.public_trust
         governance_history = downstream.governance_history
-        trust_intelligence = dict(downstream.trust_intelligence)
+        downstream_trust_intelligence = dict(downstream.trust_intelligence)
         if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
-            trust_intelligence["elite_analytics"] = self._build_trust_intelligence_elite_analytics(
-                registry_context=registry_context,
-                trust_intelligence=trust_intelligence,
-                generated_at=generated,
-            )
+            trust_intelligence = {
+                **downstream_trust_intelligence,
+                **dict(trust_intelligence),
+            }
+        else:
+            trust_intelligence = downstream_trust_intelligence
 
         # Claim Intelligence interpretation is attached to AnalyticsState as
         # metadata only; TPS/DAS remain the calculation owners.
@@ -2620,6 +3140,19 @@ class ClaimMaterializationService:
                         "investigation_boundary": dict(scan.get("investigation_boundary") or {}),
                     }
 
+        # Persist the same versioned generic requirement evaluation consumed by
+        # lifecycle authorization. Conditional applicability is driven only by an
+        # explicit Registry requirement-status decision; record absence alone is
+        # not interpreted as an inactive condition.
+        # Persist the same normalized requirement profile consumed by lifecycle
+        # authorization. Legacy claims may have an empty/absent Plane-A vector;
+        # ClaimContextBuilder supplies the canonical claim-type profile in that
+        # case. The eligibility resolver below uses this same normalized profile.
+        requirement_context = ClaimContextBuilder.from_existing_claim(claim)
+        authority_materialization["requirement_profile_summary"] = requirement_profile_summary(
+            requirement_context.evidence_requirements,
+            activations=getattr(evidence_summary, "requirement_status", {}),
+        )
         base_governance_metadata = dict(
             base_governance_metadata,
             authority_materialization=authority_materialization,
@@ -2725,12 +3258,69 @@ class ClaimMaterializationService:
         )
 
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "persistence"}, flush=True)
+
+        # Read the exact prior canonical version before the current snapshot is
+        # persisted. The comparison is read-only and never recalculates metrics.
+        prior_bundle_for_change_observation = None
+        if self.temporal_trust_service is not None and version_number > 1:
+            try:
+                prior_bundle_for_change_observation = self.claim_service.get_snapshot_bundle(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number - 1,
+                )
+            except Exception as exc:
+                print(
+                    "[UCS DEBUG][MATERIALIZE][ANALYTICAL_CHANGE_PRIOR_READ_WARNING]",
+                    {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "error_type": type(exc).__name__, "error": str(exc)[:300]},
+                    flush=True,
+                )
+
         self.claim_service.save_snapshot(
             workspace_id=workspace_id,
             claim_id=claim_id,
             version_number=version_number,
             bundle=bundle,
         )
+
+        # Write idempotent, observation-only analytical changes into the
+        # Temporal Trust ledger. These records preserve actual source timestamps
+        # and values but do not classify materiality or create revalidation.
+        if self.temporal_trust_service is not None:
+            try:
+                change_observations = build_analytical_change_observations(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                    claim_type=resolved_claim_type.value,
+                    bundle=bundle,
+                    prior_bundle=prior_bundle_for_change_observation,
+                )
+                recorded_change_events = self.temporal_trust_service.record_observed_analytical_changes(
+                    workspace_id=workspace_id,
+                    observations=change_observations,
+                )
+                print(
+                    "[UCS DEBUG][MATERIALIZE][ANALYTICAL_CHANGE_OBSERVATIONS]",
+                    {
+                        "workspace_id": workspace_id,
+                        "claim_id": claim_id,
+                        "version_number": version_number,
+                        "candidate_observations": len(change_observations),
+                        "recorded_or_already_present": len(recorded_change_events),
+                    },
+                    flush=True,
+                )
+            except Exception as exc:
+                try:
+                    self.temporal_trust_service.db.rollback()
+                except Exception:
+                    pass
+                print(
+                    "[UCS DEBUG][MATERIALIZE][ANALYTICAL_CHANGE_OBSERVATION_WARNING]",
+                    {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "error_type": type(exc).__name__, "error": str(exc)[:300]},
+                    flush=True,
+                )
 
         self._emit_progress(
             progress_callback,
@@ -2755,6 +3345,35 @@ class ClaimMaterializationService:
                     bundle=bundle,
                     progress_callback=progress_callback,
                 )
+                if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
+                    canonical_state = trust_intelligence.get("canonical_state") if isinstance(trust_intelligence, Mapping) else None
+                    if isinstance(canonical_state, Mapping):
+                        temporal_context = canonical_state.get("temporal_context") or {}
+                        try:
+                            self.temporal_trust_service.record_trust_intelligence_state_observation(
+                                workspace_id=workspace_id,
+                                claim_id=claim_id,
+                                version_number=version_number,
+                                state_id=str(canonical_state.get("state_id") or ""),
+                                current_trust_state=str(canonical_state.get("current_state") or "UNKNOWN"),
+                                confidence=str(canonical_state.get("confidence") or "LIMITED"),
+                                readiness=str((canonical_state.get("readiness") or {}).get("state") or "UNKNOWN"),
+                                trend=str(canonical_state.get("trend") or "INSUFFICIENT_HISTORY"),
+                                stability=str(canonical_state.get("stability") or "NO_PRIOR_GOVERNED_TRUST_STATE"),
+                                methodology_version=str(canonical_state.get("methodology_version") or TrustIntelligenceService.METHODOLOGY_VERSION),
+                                generated_at=generated,
+                                prior_state=temporal_context.get("prior_state"),
+                                metadata={
+                                    "snapshot_id": composite_id,
+                                    "claim_type": resolved_claim_type.value,
+                                },
+                            )
+                        except Exception as exc:
+                            print(
+                                "[UCS DEBUG][TI][STATE_HISTORY_WARNING]",
+                                {"error_type": type(exc).__name__, "error": str(exc)},
+                                flush=True,
+                            )
                 self._emit_progress(
                     progress_callback,
                     status="RUNNING",
@@ -2850,29 +3469,32 @@ class ClaimMaterializationService:
                 in self.TPS_REQUIRED_CLAIM_TYPES,
                 "tps_available": tps_result is not None,
                 "das_available": das_result is not None,
+                "tps_reused_from_prior_calculation": tps_reused,
+                "das_reused_from_prior_calculation": das_reused,
+                "calculation_run_id": calculation_run_id,
                 "das_computed_output_count": (
-                    getattr(das_result, "computed_output_count", 0)
+                    self._read_value(das_result, "computed_output_count", default=0)
                     if das_result is not None
                     else 0
                 ),
                 "das_unavailable_output_count": (
-                    len(getattr(das_result, "unavailable_outputs", {}))
+                    len(self._read_value(das_result, "unavailable_outputs", default={}) or {})
                     if das_result is not None
                     else 0
                 ),
                 "das_domains_executed": tuple(
-                    getattr(
-                        getattr(das_result, "metadata", None),
+                    self._read_value(
+                        self._read_value(das_result, "metadata", default=None),
                         "domains_executed",
-                        (),
+                        default=(),
                     )
                     or ()
                 ),
                 "das_analytics_version": (
-                    getattr(
-                        getattr(das_result, "metadata", None),
+                    self._read_value(
+                        self._read_value(das_result, "metadata", default=None),
                         "calculation_version",
-                        None,
+                        default=None,
                     )
                     if das_result is not None
                     else None
@@ -2972,6 +3594,25 @@ class ClaimMaterializationService:
                         ids.add(str(value).strip())
         return tuple(sorted(ids))
 
+
+    @staticmethod
+    def _count_semantic_evidence_bucket(
+        collections: Any,
+        evidence_type: str,
+    ) -> int:
+        """Count a semantic class across canonical type or storage-bucket keys."""
+        if not isinstance(collections, Mapping):
+            return 0
+        expected_type = canonical_evidence_type(evidence_type).upper()
+        expected_storage = storage_collection_key(evidence_type).casefold()
+        for key, values in collections.items():
+            key_token = str(getattr(key, "value", key) or "").strip()
+            if (
+                canonical_evidence_type(key_token).upper() == expected_type
+                or key_token.casefold() == expected_storage
+            ):
+                return len(values or ())
+        return 0
 
     @staticmethod
     def _read_value(obj: Any, *names: str, default: Any = None) -> Any:
@@ -3081,38 +3722,36 @@ class ClaimMaterializationService:
         registry_context: Mapping[str, Any],
         eligibility: ClaimEvidenceEligibilityResult,
     ) -> list[Any]:
-        """
-        Return evidence mapped to the claim, including objects excluded by
-        later scope eligibility.
+        """Return unique objects that crossed the canonical claim eligibility gate.
 
-        Eligibility remains authoritative for whether an object may be used
-        operationally. Materialization must nevertheless retain mapped
-        evidence and its exclusion reason for downstream verification.
+        Registry candidates and claim-mapped-but-excluded rows remain available
+        through the evidence reconciliation state. They must not be presented as
+        the observed eligible scope.
         """
         selected: list[Any] = []
-
-        claim_evidence = getattr(
-            eligibility,
-            "claim_evidence",
-            {},
-        )
-        if isinstance(claim_evidence, Mapping):
-            for values in claim_evidence.values():
-                if isinstance(values, (list, tuple)):
+        eligible_evidence = getattr(eligibility, "eligible_evidence", {})
+        if isinstance(eligible_evidence, Mapping):
+            for values in eligible_evidence.values():
+                if isinstance(values, (list, tuple, set)):
                     selected.extend(values)
 
-        if selected:
-            return selected
-
-        evidence = registry_context.get("claim_evidence")
-        if not isinstance(evidence, Mapping):
-            evidence = registry_context.get("evidence", {})
-        if isinstance(evidence, Mapping):
-            for values in evidence.values():
-                if isinstance(values, (list, tuple)):
-                    selected.extend(values)
-
-        return selected
+        unique: list[Any] = []
+        seen: set[tuple[str, str]] = set()
+        for item in selected:
+            evidence_id = cls._read_evidence_value(
+                item, "canonical_evidence_id", "evidence_id", "id", "external_id", default=None
+            )
+            raw_type = cls._read_evidence_value(
+                item, "evidence_type", "type", "kind", "source_record_type", default="UNKNOWN"
+            )
+            canonical_type = canonical_evidence_type(raw_type)
+            dedupe_value = str(evidence_id).strip() if evidence_id is not None and str(evidence_id).strip() else f"object:{id(item)}"
+            key = (canonical_type, dedupe_value)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        return unique
 
     @classmethod
     def _preserve_explicit_authority_context(
@@ -3240,6 +3879,9 @@ class ClaimMaterializationService:
                 bases.append(
                     {
                         "authority_type": authority_type,
+                        "native_authority_type": basis_mapping.get("native_authority_type") or authority_type,
+                        "authority_instrument": basis_mapping.get("authority_instrument"),
+                        "native_authority_instrument": basis_mapping.get("native_authority_instrument"),
                         "source_id": source_id,
                         "source_name": source_name,
                         "basis": basis_text,
@@ -3302,6 +3944,9 @@ class ClaimMaterializationService:
             bases.append(
                 {
                     "authority_type": authority_type,
+                    "native_authority_type": basis_mapping.get("native_authority_type") or authority_type,
+                    "authority_instrument": basis_mapping.get("authority_instrument"),
+                    "native_authority_instrument": basis_mapping.get("native_authority_instrument"),
                     "source_id": source_id,
                     "source_name": source_name,
                     "basis": basis_text,
@@ -3362,28 +4007,32 @@ class ClaimMaterializationService:
         requirement flags in the evidence matrix.
         """
         specification = getattr(claim, "specification", None)
-        canonical_authority = getattr(
-            specification,
-            "authority_model",
-            None,
-        )
+        canonical_authority = getattr(specification, "authority_model", None)
+        claim_type = getattr(specification, "claim_type", None)
+        evidence_requirements = getattr(specification, "evidence_requirements", None)
+        supplied_sufficiency = getattr(specification, "sufficiency_rules", None)
 
         if canonical_authority is None:
             canonical_authority = AuthorityModel()
-        else:
-            # Plane B must consume the same normalized claim-type authority
-            # contract used by the lifecycle gate. Do not let a legacy persisted
-            # required/preferred inversion re-materialize as UNESTABLISHED.
-            claim_type = getattr(specification, "claim_type", None)
-            if claim_type is not None:
-                # Plane B must consume the current canonical claim-type
-                # authority contract. This is a compatibility normalization for
-                # legacy persisted Plane A vectors; explicit source-specific
-                # authority bases remain preserved as observed context.
-                canonical_authority = ClaimContextBuilder.normalize_existing_authority(
+        if claim_type is not None:
+            canonical_authority = ClaimContextBuilder.normalize_existing_authority(
+                claim_type,
+                canonical_authority,
+                evidence_requirements,
+                supplied_sufficiency,
+            )
+            # The current evidence requirement profile is the source of truth for
+            # derived sufficiency flags. This repairs stale legacy flags before
+            # the same policy decision is written into Plane B.
+            if evidence_requirements is not None:
+                effective_sufficiency = ClaimContextBuilder._default_sufficiency_rules(
                     claim_type,
-                    canonical_authority,
+                    evidence_requirements,
                 )
+            else:
+                effective_sufficiency = supplied_sufficiency
+        else:
+            effective_sufficiency = supplied_sufficiency
 
         raw_context = (
             registry_context.get("authority_context")
@@ -3402,32 +4051,50 @@ class ClaimMaterializationService:
         elif not isinstance(raw_bases, (list, tuple)):
             raw_bases = ()
 
-        # Only explicit, source-specific authority basis records qualify.
+        # Only explicit, source-specific authority basis records with a governed
+        # canonical holder type qualify. Unknown native terminology is preserved
+        # as diagnostic metadata, but does not silently satisfy authority.
         bases: list[dict[str, Any]] = []
+        unqualified_bases: list[dict[str, Any]] = []
         for raw_basis in raw_bases:
             if not isinstance(raw_basis, Mapping):
                 continue
 
-            authority_type = raw_basis.get("authority_type")
+            native_authority_type = raw_basis.get("native_authority_type") or raw_basis.get("authority_type")
+            authority_type = normalize_authority_type(raw_basis.get("authority_type") or native_authority_type)
+            native_instrument = (
+                raw_basis.get("native_authority_instrument")
+                or raw_basis.get("authority_instrument")
+                or raw_basis.get("instrument_type")
+                or raw_basis.get("document_type")
+            )
+            authority_instrument = normalize_authority_instrument(native_instrument)
             source_id = raw_basis.get("source_id")
             source_name = raw_basis.get("source_name")
             basis_text = raw_basis.get("basis")
 
-            # Lifecycle authority must remain fail-closed. A basis qualifies
-            # only when it contains the same minimum explicit source-specific
-            # fields required by Evidence Reasoning: authority type, basis text,
-            # and an identifiable source. Partial records are diagnostic data,
-            # not lifecycle-authorizing evidence.
-            if not (
-                authority_type
-                and basis_text
-                and (source_id or source_name)
-            ):
+            # Lifecycle authority remains fail-closed: type aliases must resolve
+            # through the governed ontology, and the record must contain basis
+            # text plus an identifiable source. Instrument labels (e.g. Board
+            # Resolution or Account Mandate) are retained but do not create a
+            # holder type or an authority basis by themselves.
+            if not (authority_type and basis_text and (source_id or source_name)):
+                unqualified_bases.append({
+                    "native_authority_type": native_authority_type,
+                    "native_authority_instrument": native_instrument,
+                    "source_id": source_id,
+                    "source_name": source_name,
+                    "has_basis_text": bool(basis_text),
+                    "reason": "UNMAPPED_AUTHORITY_TYPE_OR_INCOMPLETE_SOURCE_BASIS",
+                })
                 continue
 
             bases.append(
                 {
                     "authority_type": authority_type,
+                    "native_authority_type": native_authority_type,
+                    "authority_instrument": authority_instrument,
+                    "native_authority_instrument": native_instrument,
                     "source_id": source_id,
                     "source_name": source_name,
                     "basis": basis_text,
@@ -3483,27 +4150,24 @@ class ClaimMaterializationService:
             )
             or ()
         )
-        authority_required = bool(
-            required_authority_classes or required_authority_types
+        authority_decision = resolve_authority_requirement(
+            canonical_authority,
+            evidence_requirements,
+            effective_sufficiency,
         )
+        authority_required = authority_decision.required is True
 
-        # Materialization completion and authority establishment remain
-        # distinct states. When the claim's canonical contract does not require
-        # authority, the absence of authority bases is NOT a missing control.
-        # The snapshot must therefore carry NOT_REQUIRED rather than allowing a
-        # generic fallback to UNESTABLISHED to become a lifecycle blocker.
-        #
-        # When authority is required, the status remains fail-closed:
-        # explicit qualifying bases establish it; otherwise the persisted
-        # state remains UNESTABLISHED.
-        if not authority_required:
-            materialized_status = "NOT_REQUIRED"
+        # Requirement applicability, source declarations, and materialization
+        # state are independent dimensions. A template's authority vocabulary is
+        # not a mandatory gate unless the shared requirement evaluator activates it.
+        if authority_decision.required is None:
+            materialized_status = "UNRESOLVED"
+        elif bases:
+            materialized_status = "ESTABLISHED"
+        elif authority_required:
+            materialized_status = "UNESTABLISHED"
         else:
-            materialized_status = (
-                "ESTABLISHED"
-                if bases
-                else str(canonical_status or "UNESTABLISHED")
-            )
+            materialized_status = "NOT_REQUIRED"
 
         return {
             # True means the authority-materialization phase completed and the
@@ -3512,6 +4176,15 @@ class ClaimMaterializationService:
             "materialized": True,
             "status": materialized_status,
             "authority_basis_required": authority_required,
+            "authority_applicability": authority_decision.applicability,
+            "authority_requirement_state": authority_decision.state,
+            "authority_requirement_source": authority_decision.source,
+            "authority_requirement_reason": authority_decision.reason,
+            "authority_requirement_conflicts": authority_decision.conflicts,
+            "requirement_policy_version": REQUIREMENT_POLICY_VERSION,
+            "authority_ontology_version": AUTHORITY_ONTOLOGY_VERSION,
+            "unqualified_authority_basis_count": len(unqualified_bases),
+            "unqualified_authority_bases": tuple(unqualified_bases),
             "authority_bases": tuple(bases),
             "source": "EVIDENCE_REGISTRY_V2",
             "authority_context_source": "EVIDENCE_REASONING_V2",
@@ -3606,283 +4279,529 @@ class ClaimMaterializationService:
         *,
         registry_context: Mapping[str, Any],
         eligibility: ClaimEvidenceEligibilityResult,
+        scope: ClaimScope,
         generated_at: str,
     ) -> ObservedEvidenceScope:
-        """Materialize the complete observed scope for the exact claim.
+        """Build the observed scope from objects eligible for this exact claim.
 
-        The Evidence Registry may expose a precomputed ``observed_scope``
-        projection. That projection is authoritative for values it explicitly
-        supplies, but it may be partial. Because the materialization boundary
-        already possesses the exact claim-mapped evidence selected by the
-        eligibility resolver, missing observed-scope dimensions are completed
-        from those claim-mapped evidence objects.
-
-        This preserves the Plane A / Plane B boundary:
-
-        * ``ClaimScope`` remains the declared Plane A contract.
-        * ``ObservedEvidenceScope`` remains materialized Plane B state.
-        * No observed value is written back into the declared claim scope.
-        * Excluded claim-mapped evidence remains observable in the materialized
-          scope, because the scope describes the evidence universe belonging to
-          this claim rather than silently dropping records at the eligibility
-          boundary.
+        The declared ClaimScope remains the contractual boundary. The observed
+        period is the min/max evidence coverage/event time among *eligible*
+        objects and may be narrower than the declared period; it is not copied
+        from Registry-wide rollups or registration timestamps. Mapped-but-excluded
+        and unmapped candidates remain represented by EvidenceStateSummary.
         """
-        source = (
-            registry_context.get("observed_scope")
-            if isinstance(registry_context, Mapping)
-            else None
-        )
-        source = source if isinstance(source, Mapping) else {}
-
         objects = cls._iter_evidence_objects(
             registry_context=registry_context,
             eligibility=eligibility,
         )
 
-        def collect(*names: str) -> tuple[str, ...]:
+        def raw_value(obj: Any, *names: str) -> Any:
+            return cls._read_evidence_value(obj, *names, default=None)
+
+        def collect(*names: str, canonical: bool = False) -> tuple[str, ...]:
+            """Collect explicitly named scope facts from scalar or list-valued fields.
+
+            Registry records may expose a dimension as either a scalar (``symbol``),
+            a list of scalars (``symbols``), or a list of typed records (for example
+            ``members=[{"member_id": "..."}]``). Only the requested aliases are
+            read from nested records; arbitrary mapping values are never promoted
+            into identity, asset, account, or member scope.
+            """
             values: set[str] = set()
+
+            def add_candidate(candidate: Any, *, depth: int = 0) -> None:
+                if candidate is None:
+                    return
+                if isinstance(candidate, (list, tuple, set)):
+                    for nested in candidate:
+                        add_candidate(nested, depth=depth + 1)
+                    return
+                if isinstance(candidate, Mapping):
+                    if depth >= 3:
+                        return
+                    for alias in names:
+                        nested_value = raw_value(candidate, alias)
+                        if nested_value is not None and nested_value is not candidate:
+                            add_candidate(nested_value, depth=depth + 1)
+                    return
+                rendered = str(getattr(candidate, "value", candidate)).strip()
+                if not rendered:
+                    return
+                if canonical:
+                    rendered = canonical_evidence_type(rendered)
+                values.add(rendered)
+
             for obj in objects:
-                value = cls._read_evidence_value(
-                    obj,
-                    *names,
-                    default=None,
-                )
-                candidates = (
-                    value
-                    if isinstance(value, (list, tuple, set))
-                    else (value,)
-                )
-                for candidate in candidates:
-                    if candidate is None or isinstance(candidate, Mapping):
-                        continue
-                    rendered = str(
-                        getattr(candidate, "value", candidate)
-                    ).strip()
-                    if rendered:
-                        values.add(rendered)
+                # Iterate every alias rather than stopping at the first present
+                # field; plural and singular representations can both carry facts.
+                for name in names:
+                    value = raw_value(obj, name)
+                    if value is not None:
+                        add_candidate(value)
             return tuple(sorted(values))
 
-        def source_values(*keys: str) -> tuple[str, ...]:
-            values: list[str] = []
-            for key in keys:
-                value = source.get(key)
-                if isinstance(value, (list, tuple, set)):
-                    values.extend(
-                        str(item).strip()
-                        for item in value
-                        if item is not None and str(item).strip()
-                    )
-                elif value is not None and str(value).strip():
-                    values.append(str(value).strip())
-            return tuple(dict.fromkeys(values))
+        def parse_time(value: Any) -> datetime | None:
+            if value is None:
+                return None
+            if isinstance(value, datetime):
+                parsed = value
+            else:
+                rendered = str(value).strip()
+                if not rendered:
+                    return None
+                try:
+                    parsed = datetime.fromisoformat(rendered.replace("Z", "+00:00"))
+                except ValueError:
+                    try:
+                        parsed = datetime.fromisoformat(rendered[:10])
+                    except ValueError:
+                        return None
+            # Preserve timezone-naive source values as naive. The caller may use
+            # them for calendar-period coverage, but must not label them UTC.
+            return parsed
 
-        def merged_values(
-            *source_keys: str,
-            evidence_keys: tuple[str, ...],
-        ) -> tuple[str, ...]:
-            explicit = source_values(*source_keys)
-            observed = collect(*evidence_keys)
-            if explicit and observed:
-                return tuple(dict.fromkeys(explicit + observed))
-            return explicit or observed
+        def scope_bound(value: Any, *, upper: bool, tzinfo: Any) -> datetime | None:
+            if value is None:
+                return None
+            rendered = value.isoformat() if isinstance(value, datetime) else str(value).strip()
+            if len(rendered) == 10:
+                try:
+                    from datetime import date, time
+                    calendar_date = date.fromisoformat(rendered)
+                    bound_time = time.max if upper else time.min
+                    return datetime.combine(calendar_date, bound_time, tzinfo=tzinfo)
+                except ValueError:
+                    return None
+            parsed = parse_time(value)
+            if parsed is None:
+                return None
+            if tzinfo is not None and parsed.tzinfo is not None:
+                return parsed.astimezone(tzinfo)
+            return parsed
 
-        def parse_time(value: Any) -> str | None:
+        def timezone_aware(value: datetime | None) -> bool:
+            return bool(value is not None and value.tzinfo is not None and value.utcoffset() is not None)
+
+        def safely_before(left: datetime, right: datetime) -> bool | None:
+            if timezone_aware(left) != timezone_aware(right):
+                return None
+            return left < right
+
+        def clipped_interval_start(start: datetime | None, end: datetime | None) -> datetime | None:
+            if start is None:
+                return None
+            bound = scope_bound(scope.period_start, upper=False, tzinfo=start.tzinfo)
+            comparison = safely_before(start, bound) if bound is not None else None
+            if bound is not None and comparison is None:
+                return None
+            if comparison is True:
+                start = bound
+            upper = scope_bound(scope.period_end, upper=True, tzinfo=start.tzinfo)
+            past_upper = (safely_before(upper, start) if upper is not None else None)
+            if past_upper is True:
+                return None
+            after_end = safely_before(end, start) if end is not None else None
+            if after_end is True:
+                return None
+            return start
+
+        def clipped_interval_end(start: datetime | None, end: datetime | None) -> datetime | None:
+            if end is None:
+                return None
+            lower = scope_bound(scope.period_start, upper=False, tzinfo=end.tzinfo)
+            before_lower = safely_before(end, lower) if lower is not None else None
+            if lower is not None and before_lower is None:
+                return None
+            if before_lower is True:
+                return None
+            upper = scope_bound(scope.period_end, upper=True, tzinfo=end.tzinfo)
+            past_upper = safely_before(upper, end) if upper is not None else None
+            if past_upper is True:
+                end = upper
+            before_start = safely_before(end, start) if start is not None else None
+            if before_start is True:
+                return None
+            return end
+
+        def point_in_scope(point: datetime) -> bool:
+            lower = scope_bound(scope.period_start, upper=False, tzinfo=point.tzinfo)
+            upper = scope_bound(scope.period_end, upper=True, tzinfo=point.tzinfo)
+            # If a timestamp and a full boundary cannot be compared without
+            # inventing a timezone, omit it from the aggregate observed window.
+            before_lower = safely_before(point, lower) if lower is not None else False
+            after_upper = safely_before(upper, point) if upper is not None else False
+            if before_lower is None or after_upper is None:
+                return False
+            return not (before_lower or after_upper)
+
+        # The resolver is expected to exclude points outside claim scope. This
+        # projection independently refuses to report an out-of-window point if a
+        # legacy/incorrect eligibility result still contains it. Coverage intervals
+        # are clipped to the claim window, so a March--October report cannot make
+        # the October claim's observed start appear to be March.
+        observed_times: list[datetime] = []
+        date_only_source_values = False
+        unqualified_source_instants = False
+
+        def is_date_only_value(value: Any) -> bool:
+            rendered = value.isoformat() if hasattr(value, "isoformat") else str(value or "").strip()
+            return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", rendered))
+
+        start_keys = (
+            "source_metric_period_start", "coverage_period_start",
+            "evidence_period_start", "iean_period_start",
+            "effective_period_start", "period_start",
+        )
+        end_keys = (
+            "source_metric_period_end", "coverage_period_end",
+            "evidence_period_end", "iean_period_end",
+            "effective_period_end", "period_end",
+        )
+        event_keys = (
+            "effective_at", "event_time", "timestamp", "occurred_at",
+            "executed_at", "execution_time", "trade_time", "deal_time",
+            "measurement_time", "source_metric_reported_at",
+            "reported_at", "observed_at", "snapshot_time",
+            "as_of_period", "as_of",
+        )
+        for obj in objects:
+            start_raw = raw_value(obj, *start_keys)
+            end_raw = raw_value(obj, *end_keys)
+            for raw_temporal_value in (start_raw, end_raw):
+                if raw_temporal_value is None:
+                    continue
+                parsed_temporal_value = parse_time(raw_temporal_value)
+                if is_date_only_value(raw_temporal_value):
+                    date_only_source_values = True
+                elif parsed_temporal_value is not None and not timezone_aware(parsed_temporal_value):
+                    unqualified_source_instants = True
+            start = parse_time(start_raw)
+            end = parse_time(end_raw)
+            if start is not None or end is not None:
+                clipped_start = clipped_interval_start(start, end)
+                clipped_end = clipped_interval_end(start, end)
+                if clipped_start is not None:
+                    observed_times.append(clipped_start)
+                if clipped_end is not None:
+                    observed_times.append(clipped_end)
+                continue
+            point = None
+            point_raw = None
+            for key in event_keys:
+                point_raw = raw_value(obj, key)
+                point = parse_time(point_raw)
+                if point is not None:
+                    break
+            if point is not None and point_in_scope(point):
+                observed_times.append(point)
+                if is_date_only_value(point_raw):
+                    date_only_source_values = True
+                elif not timezone_aware(point):
+                    unqualified_source_instants = True
+
+        def utc_iso(value: datetime) -> str:
+            if not timezone_aware(value):
+                return value.isoformat()
+            return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+        aware_observed_times = [value for value in observed_times if timezone_aware(value)]
+        naive_observed_times = [value for value in observed_times if not timezone_aware(value)]
+        period_timezone_state = (
+            "MIXED_EXPLICIT_AND_UNQUALIFIED_TIME"
+            if aware_observed_times and unqualified_source_instants else
+            "MIXED_DATE_ONLY_AND_EXPLICIT_TIME"
+            if aware_observed_times and date_only_source_values else
+            "EXPLICIT_TIMEZONE_NORMALIZED_TO_UTC"
+            if aware_observed_times else
+            "MIXED_DATE_ONLY_AND_UNQUALIFIED_TIME"
+            if date_only_source_values and unqualified_source_instants else
+            "TIMEZONE_NOT_PROVIDED_BY_SOURCE"
+            if unqualified_source_instants else
+            "DATE_ONLY_NO_INSTANT"
+            if date_only_source_values else
+            "NO_OBSERVED_TIME"
+        )
+        if (aware_observed_times and (unqualified_source_instants or date_only_source_values)) or (date_only_source_values and unqualified_source_instants):
+            # Mixed temporal precision cannot be ordered as a single instant
+            # axis. Expose only a calendar-date envelope and state the limit.
+            observed_dates = [value.date() for value in observed_times]
+            period_start = min(observed_dates).isoformat()
+            period_end = max(observed_dates).isoformat()
+        elif date_only_source_values and not unqualified_source_instants and not aware_observed_times and observed_times:
+            # Date-only source semantics remain dates; never synthesize midnight.
+            observed_dates = [value.date() for value in observed_times]
+            period_start = min(observed_dates).isoformat()
+            period_end = max(observed_dates).isoformat()
+        elif observed_times:
+            ordered_times = aware_observed_times or naive_observed_times
+            period_start = utc_iso(min(ordered_times))
+            period_end = utc_iso(max(ordered_times))
+        else:
+            period_start = None
+            period_end = None
+
+        # Real source identifiers are kept separate from canonical Registry
+        # object identifiers. This prevents a list of evidence IDs being counted
+        # as hundreds of distinct source systems.
+        source_ids = collect(
+            "institutional_source_connection_id", "source_connection_id",
+            "source_node_id", "source_id", "source_system_id",
+        )
+        if not source_ids:
+            source_ids = collect("provider_name", "provider")
+        registry_ids = collect(
+            "canonical_evidence_id", "evidence_id", "id", "external_id"
+        )
+        provider_names = collect("provider_name", "provider")
+        evidence_types = collect(
+            "evidence_type", "source_record_type",
+            "institutional_source_record_type", "type", "kind",
+            canonical=True,
+        )
+
+        # Build a compact timeline projection from claim-eligible Registry objects.
+        # This is not a synthetic event log: records are included only when the
+        # source supplies event/observation time or an explicit evidence period.
+        # Registry lifecycle timestamps are exposed separately as ingestion time.
+        def rendered_time(value: Any) -> str | None:
             if value is None:
                 return None
             if isinstance(value, datetime):
                 return value.isoformat()
-            rendered = str(value).strip()
-            return rendered or None
+            text = str(value).strip()
+            return text or None
 
-        explicit_start = parse_time(source.get("period_start"))
-        explicit_end = parse_time(source.get("period_end"))
+        def time_quality(value: Any) -> str:
+            rendered = rendered_time(value)
+            if not rendered:
+                return "NOT_SUPPLIED"
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", rendered):
+                return "DATE_ONLY_NO_INSTANT"
+            try:
+                parsed = value if isinstance(value, datetime) else datetime.fromisoformat(rendered.replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                return "UNPARSEABLE_SOURCE_TIME"
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                return "TIMEZONE_NOT_PROVIDED_BY_SOURCE"
+            return "EXPLICIT_TIMEZONE"
 
-        times: list[str] = []
+        def normalized_instant(value: Any) -> str | None:
+            # Never treat an unqualified source timestamp as UTC. The original
+            # value remains visible with an explicit timezone-quality state.
+            if not value or time_quality(value) != "EXPLICIT_TIMEZONE":
+                return None
+            try:
+                parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+                return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+        def scalar_context(value: Any, *aliases: str) -> str | None:
+            candidate = raw_value(value, *aliases)
+            if isinstance(candidate, Mapping):
+                candidate = candidate.get("name") or candidate.get("provider_name") or candidate.get("source_system_id")
+            if candidate is None or isinstance(candidate, (list, tuple, set, dict)):
+                return None
+            text = str(getattr(candidate, "value", candidate)).strip()
+            return text[:160] if text else None
+
+        source_event_time_keys = (
+            "effective_at", "event_time", "occurred_at", "executed_at",
+            "execution_time", "trade_time", "deal_time", "measurement_time",
+            "source_metric_reported_at", "reported_at", "timestamp", "as_of",
+        )
+        observed_time_keys = ("observed_at", "snapshot_time", "source_native_observed_at")
+        period_start_keys = (
+            "source_metric_period_start", "coverage_period_start", "evidence_period_start",
+            "iean_period_start", "effective_period_start", "period_start", "as_of_period",
+        )
+        period_end_keys = (
+            "source_metric_period_end", "coverage_period_end", "evidence_period_end",
+            "iean_period_end", "effective_period_end", "period_end",
+        )
+        timeline_candidates: list[dict[str, Any]] = []
+        records_without_source_time = 0
+        timestamp_without_timezone = 0
+        date_only_temporal_values = 0
+        explicit_timezone_timestamps = 0
+        period_only_records = 0
+        source_metric_event_count = 0
         for obj in objects:
-            value = cls._read_evidence_value(
-                obj,
-                "timestamp",
-                "event_time",
-                "occurred_at",
-                "created_at",
-                "opened_at",
-                "closed_at",
-                "executed_at",
-                "deal_time",
-                "updated_at",
-                "synchronized_at",
-                default=None,
+            evidence_id_value = raw_value(obj, "canonical_evidence_id", "evidence_id", "id", "external_id")
+            evidence_id = str(evidence_id_value).strip() if evidence_id_value is not None and str(evidence_id_value).strip() else None
+            raw_type = raw_value(obj, "evidence_type", "source_record_type", "institutional_source_record_type", "type", "kind")
+            canonical_type = canonical_evidence_type(raw_type) or "UNKNOWN"
+            source_event_raw = None
+            source_event_key = None
+            for candidate_key in source_event_time_keys:
+                candidate_value = raw_value(obj, candidate_key)
+                if rendered_time(candidate_value):
+                    source_event_raw = candidate_value
+                    source_event_key = candidate_key
+                    break
+            source_observed_raw = None
+            source_observed_key = None
+            for candidate_key in observed_time_keys:
+                candidate_value = raw_value(obj, candidate_key)
+                if rendered_time(candidate_value):
+                    source_observed_raw = candidate_value
+                    source_observed_key = candidate_key
+                    break
+            period_start_raw = next((raw_value(obj, key) for key in period_start_keys if rendered_time(raw_value(obj, key))), None)
+            period_end_raw = next((raw_value(obj, key) for key in period_end_keys if rendered_time(raw_value(obj, key))), None)
+            source_time_quality = time_quality(source_event_raw)
+            observed_time_quality = time_quality(source_observed_raw)
+            if source_event_raw is not None and source_time_quality == "EXPLICIT_TIMEZONE":
+                explicit_timezone_timestamps += 1
+            elif source_event_raw is not None and source_time_quality == "TIMEZONE_NOT_PROVIDED_BY_SOURCE":
+                timestamp_without_timezone += 1
+            elif source_event_raw is not None and source_time_quality == "DATE_ONLY_NO_INSTANT":
+                date_only_temporal_values += 1
+            if source_observed_raw is not None:
+                if observed_time_quality == "EXPLICIT_TIMEZONE":
+                    explicit_timezone_timestamps += 1
+                elif observed_time_quality == "TIMEZONE_NOT_PROVIDED_BY_SOURCE":
+                    timestamp_without_timezone += 1
+                elif observed_time_quality == "DATE_ONLY_NO_INSTANT":
+                    date_only_temporal_values += 1
+            if not source_event_raw and not source_observed_raw and not period_start_raw and not period_end_raw:
+                records_without_source_time += 1
+                continue
+            time_basis = (
+                "SOURCE_EVENT_TIME" if source_event_raw is not None else
+                "SOURCE_OBSERVATION_TIME" if source_observed_raw is not None else
+                "SOURCE_REPORTED_PERIOD"
             )
-            parsed = parse_time(value)
-            if parsed is not None:
-                times.append(parsed)
+            source_metric_key = scalar_context(obj, "source_metric_key", "native_key", "metric_key", "metric_name") if canonical_type == "SOURCE_METRIC" else None
+            metric_value = None
+            metric_unit = None
+            metric_dimension = None
+            if canonical_type == "SOURCE_METRIC":
+                metric_value_candidate = raw_value(obj, "source_metric_value", "source_reported_value", "metric_value", "value")
+                if isinstance(metric_value_candidate, (str, int, float, bool)):
+                    metric_value = str(metric_value_candidate)[:100]
+                metric_unit = scalar_context(obj, "source_metric_unit", "source_reported_unit", "metric_unit", "unit")
+                metric_dimension = scalar_context(obj, "source_metric_quantity_dimension", "quantity_dimension")
+                source_metric_event_count += 1
+            if not source_event_raw and not source_observed_raw and (period_start_raw or period_end_raw):
+                period_only_records += 1
+            source_system = scalar_context(obj, "institutional_source_system_id", "source_system_id", "source_system")
+            source_connection = scalar_context(obj, "institutional_source_connection_id", "source_connection_id")
+            source_schema = scalar_context(obj, "institutional_source_schema_version", "source_schema_version")
+            source_name = source_metric_key or scalar_context(obj, "institutional_source_record_type", "source_record_type", "record_type") or canonical_type.replace("_", " ").title()
+            registered_raw = raw_value(obj, "registered_at", "received_at", "ingested_at", "metadata.received_at")
+            if registered_raw is None:
+                registered_raw = raw_value(obj, "registered_at", "received_at", "ingested_at")
+            event = {
+                "event_id": f"CIL-EVIDENCE:{evidence_id}" if evidence_id else f"CIL-EVIDENCE-UNIDENTIFIED:{len(timeline_candidates) + 1}",
+                "registry_object_id": evidence_id,
+                "title": f"Source metric: {source_name}" if canonical_type == "SOURCE_METRIC" else f"{source_name} evidence",
+                "category": "SOURCE_METRIC_REPORT" if canonical_type == "SOURCE_METRIC" else "SOURCE_EVIDENCE_OBSERVATION",
+                "evidence_type": canonical_type,
+                "source_system_id": source_system,
+                "source_connection_id": source_connection,
+                "source_schema_version": source_schema,
+                "source_event_time": rendered_time(source_event_raw),
+                "source_event_time_field": source_event_key,
+                "source_event_time_utc": normalized_instant(source_event_raw),
+                "source_event_timezone_state": source_time_quality if source_event_raw is not None else "NOT_SUPPLIED",
+                "source_observed_at": rendered_time(source_observed_raw),
+                "source_observed_at_field": source_observed_key,
+                "source_observed_at_utc": normalized_instant(source_observed_raw),
+                "source_observation_timezone_state": observed_time_quality if source_observed_raw is not None else "NOT_SUPPLIED",
+                "evidence_period_start": rendered_time(period_start_raw),
+                "evidence_period_start_timezone_state": time_quality(period_start_raw) if period_start_raw is not None else "NOT_SUPPLIED",
+                "evidence_period_end": rendered_time(period_end_raw),
+                "evidence_period_end_timezone_state": time_quality(period_end_raw) if period_end_raw is not None else "NOT_SUPPLIED",
+                "ingested_at": rendered_time(registered_raw),
+                "temporal_basis": time_basis,
+                "temporal_confidence": "SOURCE_DECLARED" if source_event_raw is not None or source_observed_raw is not None else "PERIOD_DECLARED",
+                "eligibility_state": "ELIGIBLE_IN_MATERIALIZED_SCOPE",
+                "claim_type": str(getattr(scope, "claim_type", "") or "") or None,
+                "source_metric_key": source_metric_key,
+                "source_metric_value": metric_value,
+                "source_metric_unit": metric_unit,
+                "source_metric_dimension": metric_dimension,
+                "claim_period_start": scope.period_start,
+                "claim_period_end": scope.period_end,
+                "display_timezone": scalar_context(registry_context, "workspace_timezone", "display_timezone"),
+            }
+            timeline_candidates.append(event)
 
-        # Preserve an explicit Registry period, filling only a missing bound
-        # from the claim-mapped evidence. Do not manufacture dates when neither
-        # the Registry nor the evidence contains a time value.
-        period_start = explicit_start or (min(times) if times else None)
-        period_end = explicit_end or (max(times) if times else None)
+        def timeline_sort_key(event: Mapping[str, Any]) -> tuple[int, str, str]:
+            instant = event.get("source_event_time_utc") or event.get("source_observed_at_utc")
+            if instant:
+                return (0, str(instant), str(event.get("event_id") or ""))
+            raw_time = event.get("source_event_time") or event.get("source_observed_at") or event.get("evidence_period_start") or ""
+            return (1, str(raw_time), str(event.get("event_id") or ""))
 
-        evidence_types = merged_values(
-            "evidence_types",
-            evidence_keys=("evidence_type",),
-        )
-
-        explicit_source_count = source.get("source_count")
-        try:
-            normalized_source_count = (
-                int(explicit_source_count)
-                if explicit_source_count is not None
-                else None
-            )
-        except (TypeError, ValueError):
-            normalized_source_count = None
-
-        derived_source_values = merged_values(
-            "source_ids",
-            evidence_keys=(
-                "source_id",
-                "canonical_evidence_id",
-                "evidence_id",
-                "provider_name",
-            ),
-        )
-        source_count = (
-            normalized_source_count
-            if normalized_source_count is not None and normalized_source_count > 0
-            else len(derived_source_values)
-        )
-
-        explicit_resolution = source.get("resolution_status")
-        resolution_status = (
-            str(explicit_resolution).strip()
-            if explicit_resolution is not None
-            else ""
-        )
-        if not resolution_status:
-            resolution_status = "OBSERVED" if objects else "UNOBSERVED"
-
-        explicit_notes = source.get("scope_notes")
-        scope_notes = (
-            str(explicit_notes).strip()
-            if explicit_notes is not None and str(explicit_notes).strip()
-            else None
-        )
-        if scope_notes is None:
-            scope_notes = (
-                "Observed from claim-mapped Evidence Registry records; "
-                "excluded records remain represented by eligibility state."
-                if objects
-                else "No claim-mapped Evidence Registry records were available."
-            )
-
+        timeline_candidates.sort(key=timeline_sort_key)
+        timeline_limit = 2000
+        timeline_events = timeline_candidates[:timeline_limit]
+        display_timezone = scalar_context(registry_context, "workspace_timezone", "display_timezone")
+        if not display_timezone:
+            metadata_context = registry_context.get("metadata") if isinstance(registry_context, Mapping) else None
+            if isinstance(metadata_context, Mapping):
+                display_timezone = scalar_context(metadata_context, "workspace_timezone", "display_timezone")
+        timeline_summary = {
+            "eligible_registry_objects": len(objects),
+            "records_with_timeline_temporal_basis": len(timeline_candidates),
+            "timeline_events_emitted": len(timeline_events),
+            "timeline_events_omitted_by_projection_limit": max(0, len(timeline_candidates) - len(timeline_events)),
+            "records_without_source_event_observation_or_period_time": records_without_source_time,
+            "timestamp_values_without_explicit_timezone": timestamp_without_timezone,
+            "date_only_temporal_values": date_only_temporal_values,
+            "timestamp_values_with_explicit_timezone": explicit_timezone_timestamps,
+            "period_only_records": period_only_records,
+            "source_metric_timeline_records": source_metric_event_count,
+            "timeline_limit": timeline_limit,
+            "lifecycle_timestamps_used_as_event_time": False,
+        }
         return ObservedEvidenceScope(
             period_start=period_start,
             period_end=period_end,
-            entity_ids=merged_values(
-                "entity_ids",
-                evidence_keys=("entity_id", "original_entity_id"),
+            entity_ids=collect("entity_id", "original_entity_id"),
+            account_ids=collect(
+                "broker_account_id", "account_id", "account_number",
+                "account_name", "broker_account_name",
             ),
-            account_ids=merged_values(
-                "account_ids",
-                evidence_keys=(
-                    "broker_account_id",
-                    "account_id",
-                    "account_number",
-                    "account_name",
-                    "broker_account_name",
-                ),
+            member_ids=collect("member_id", "member_ids", "member_name", "member_names"),
+            asset_classes=collect(
+                "asset_class", "asset_classes", "asset_type",
+                "instrument_type", "security_type", "product_type",
             ),
-            member_ids=merged_values(
-                "member_ids",
-                evidence_keys=(
-                    "member_id",
-                    "member_ids",
-                    "member_name",
-                    "member_names",
-                ),
+            symbols=collect("symbol", "asset", "instrument", "symbols"),
+            strategies=collect("strategy", "strategy_tag", "strategy_name", "strategies"),
+            currencies=collect("currency", "account_currency", "base_currency", "quote_currency", "currencies"),
+            jurisdictions=collect(
+                "jurisdiction", "jurisdictions", "country", "region",
+                "country_code", "jurisdiction_code", "legal_jurisdiction",
+                "regulatory_jurisdiction",
             ),
-            asset_classes=merged_values(
-                "asset_classes",
-                evidence_keys=(
-                    "asset_class",
-                    "asset_classes",
-                    "asset_type",
-                    "instrument_type",
-                    "security_type",
-                    "product_type",
-                ),
-            ),
-            symbols=merged_values(
-                "symbols",
-                evidence_keys=("symbol", "asset", "instrument", "symbols"),
-            ),
-            strategies=merged_values(
-                "strategies",
-                evidence_keys=(
-                    "strategy",
-                    "strategy_tag",
-                    "strategy_name",
-                    "strategies",
-                ),
-            ),
-            currencies=merged_values(
-                "currencies",
-                evidence_keys=(
-                    "currency",
-                    "account_currency",
-                    "base_currency",
-                    "quote_currency",
-                    "currencies",
-                ),
-            ),
-            jurisdictions=merged_values(
-                "jurisdictions",
-                evidence_keys=(
-                    "jurisdiction",
-                    "jurisdictions",
-                    "country",
-                    "region",
-                    "country_code",
-                    "jurisdiction_code",
-                    "legal_jurisdiction",
-                    "regulatory_jurisdiction",
-                ),
-            ),
-            source_ids=merged_values(
-                "source_ids",
-                evidence_keys=(
-                    "source_id",
-                    "canonical_evidence_id",
-                    "evidence_id",
-                    "source_ids",
-                ),
-            ),
-            provider_names=merged_values(
-                "provider_names",
-                evidence_keys=("provider_name", "provider"),
-            ),
-            provider_platforms=merged_values(
-                "provider_platforms",
-                evidence_keys=("provider_platform", "platform_name"),
-            ),
-            broker_servers=merged_values(
-                "broker_servers",
-                evidence_keys=("broker_server", "server_name"),
-            ),
+            source_ids=source_ids,
+            registry_evidence_ids=registry_ids,
+            provider_names=provider_names,
+            provider_platforms=collect("provider_platform", "platform_name"),
+            broker_servers=collect("broker_server", "server_name"),
             evidence_types=evidence_types,
-            evidence_count=(
-                int(source.get("evidence_count"))
-                if source.get("evidence_count") is not None
-                and str(source.get("evidence_count")).strip().isdigit()
-                else len(objects)
+            evidence_count=len(objects),
+            source_count=len(source_ids),
+            resolution_status="OBSERVED" if objects else "UNOBSERVED",
+            scope_notes=(
+                f"Observed from {len(objects)} unique Registry objects that passed claim eligibility. "
+                "The observed period is derived from eligible evidence event/coverage timestamps clipped to the declared claim window; "
+                "Registry-wide rollups and registration timestamps are excluded. "
+                + ("Mixed timezone-qualified and unqualified timestamps are shown only as a calendar-date envelope; precise ordering is unresolved. " if period_timezone_state == "MIXED_EXPLICIT_AND_UNQUALIFIED_TIME" else "")
+                + ("Date-only values and timestamp observations are shown only as a calendar-date envelope; precise ordering is unresolved. " if period_timezone_state in {"MIXED_DATE_ONLY_AND_EXPLICIT_TIME", "MIXED_DATE_ONLY_AND_UNQUALIFIED_TIME"} else "")
+                + ("The source supplied calendar dates without a time of day; no midnight instant is inferred. " if period_timezone_state == "DATE_ONLY_NO_INSTANT" else "")
+                + f"Declared claim period: {scope.period_start or 'open'} to {scope.period_end or 'open'}."
             ),
-            source_count=source_count,
-            resolution_status=resolution_status,
-            scope_notes=scope_notes,
-            generated_at=parse_time(source.get("generated_at")) or generated_at,
+            generated_at=generated_at,
+            period_timezone_state=period_timezone_state,
+            timeline_events=tuple(timeline_events),
+            timeline_summary=timeline_summary,
+            display_timezone=display_timezone,
         )
-
 
     @classmethod
     def _build_analytics_state(
@@ -3890,9 +4809,17 @@ class ClaimMaterializationService:
         *,
         tps_result: Any | None,
         das_result: Any | None,
+        registry_context: Any | None = None,
+        eligibility: ClaimEvidenceEligibilityResult | None = None,
+        claim_type: ClaimType | None = None,
         generated_at: str,
     ) -> AnalyticsState:
-        """Adapt already-computed TPS/DAS outputs into claim analytics state."""
+        """Adapt TPS/DAS outputs and inventory eligible IEC source metrics.
+
+        Source metrics are preserved as source-reported candidates. This method
+        does not compute or approve a source-native mapping and does not let an
+        ineligible metric into the claim's disclosed value inventory.
+        """
         metric_rows: list[Mapping[str, Any]] = []
         metric_contexts: dict[str, Mapping[str, Any]] = {}
 
@@ -3973,33 +4900,42 @@ class ClaimMaterializationService:
         limitations: list[str] = []
 
         if das_result is not None:
-            for key, output in (getattr(das_result, "outputs", {}) or {}).items():
-                value = cls._read_value(output, "value", default=None)
-                state = cls._read_value(output, "state", default=None)
-                state_value = getattr(state, "value", state)
-                domain_outputs[str(key)] = value
-                domain_output_states[str(key)] = str(state_value or "UNKNOWN").upper()
-                output_metadata = cls._read_value(output, "metadata", default={})
-                normalized_output_metadata = {
-                    **(dict(output_metadata) if isinstance(output_metadata, Mapping) else {}),
-                    "source": "DAS",
-                    "state": str(state_value or "UNKNOWN").upper(),
-                    "methodology": cls._read_value(output, "methodology", default=None),
-                    "required_inputs": tuple(cls._read_value(output, "required_inputs", default=()) or ()),
-                    "source_evidence": tuple(cls._read_value(output, "source_evidence", default=()) or ()),
-                    "limitations": tuple(cls._read_value(output, "limitations", default=()) or ()),
-                }
-                domain_output_metadata[str(key)] = normalized_output_metadata
-                metric_contexts[str(key)] = normalized_output_metadata
-            meta = getattr(das_result, "metadata", None)
+            das_outputs = cls._read_value(das_result, "outputs", default={}) or {}
+            if isinstance(das_outputs, Mapping):
+                for key, output in das_outputs.items():
+                    value = cls._read_value(output, "value", default=None)
+                    state = cls._read_value(output, "state", default=None)
+                    state_value = getattr(state, "value", state)
+                    domain_outputs[str(key)] = value
+                    domain_output_states[str(key)] = str(state_value or "UNKNOWN").upper()
+                    output_metadata = cls._read_value(output, "metadata", default={})
+                    normalized_output_metadata = {
+                        **(dict(output_metadata) if isinstance(output_metadata, Mapping) else {}),
+                        "source": "DAS",
+                        "state": str(state_value or "UNKNOWN").upper(),
+                        "methodology": cls._read_value(output, "methodology", default=None),
+                        "required_inputs": tuple(cls._read_value(output, "required_inputs", default=()) or ()),
+                        "source_evidence": tuple(cls._read_value(output, "source_evidence", default=()) or ()),
+                        "limitations": tuple(cls._read_value(output, "limitations", default=()) or ()),
+                    }
+                    domain_output_metadata[str(key)] = normalized_output_metadata
+                    metric_contexts[str(key)] = normalized_output_metadata
+            meta = cls._read_value(das_result, "metadata", default=None)
             domains_executed = tuple(cls._read_value(meta, "domains_executed", default=()) or ())
             analytics_version = cls._read_value(meta, "calculation_version", "analytics_version", default=None)
             registry_snapshot_id = cls._read_value(meta, "registry_snapshot_id", "snapshot_id", default=None)
             analytical_coverage_ratio = cls._read_value(meta, "analytical_coverage_ratio", default=None)
-            for item in getattr(das_result, "warnings", ()) or ():
+            for item in cls._read_value(das_result, "warnings", default=()) or ():
                 warnings.append(str(cls._read_value(item, "message", default=item)))
-            for item in getattr(das_result, "limitations", ()) or ():
+            for item in cls._read_value(das_result, "limitations", default=()) or ():
                 limitations.append(str(cls._read_value(item, "message", default=item)))
+
+        source_metric_inventory: Mapping[str, Any] = {}
+        if eligibility is not None and claim_type is not None:
+            source_metric_inventory = build_source_metric_inventory(
+                eligibility,
+                claim_type=claim_type,
+            )
 
         counts = {
             "COMPUTED": sum(v == "COMPUTED" for v in domain_output_states.values()),
@@ -4022,10 +4958,12 @@ class ClaimMaterializationService:
             domain_output_states=domain_output_states,
             domain_output_metadata=domain_output_metadata,
             metric_contexts=metric_contexts,
+            source_metric_inventory=source_metric_inventory,
             # Total declared DAS outputs, not only computed outputs. Keeping
             # the full denominator is required to distinguish COMPUTED from
             # INSUFFICIENT/UNAVAILABLE/NOT_APPLICABLE states.
             domain_output_count=len(domain_output_states),
+            domain_computed_count=counts["COMPUTED"],
             domain_unavailable_count=counts["UNAVAILABLE"],
             domain_insufficient_count=counts["INSUFFICIENT"],
             domain_not_applicable_count=counts["NOT_APPLICABLE"],
@@ -4177,6 +5115,118 @@ class ClaimMaterializationService:
         )
 
 
+    def _resolve_evidence_eligibility_for_claim(
+        self,
+        *,
+        claim: Any,
+        claim_type: ClaimType,
+        scope: ClaimScope,
+        registry_context: Any,
+    ) -> Any:
+        """Resolve evidence eligibility using the saved, canonical temporal contract.
+
+        Temporal scope is deliberately loaded from the claim's persisted
+        authoring contract. Collapsed period_start/period_end values cannot
+        distinguish a one-day PERIOD from an AS_OF assessment, so the
+        materializer must not infer the mode from ClaimScope alone.
+        """
+        resolver = self.eligibility_resolver
+        resolve_fn = resolver.resolve
+        kwargs: dict[str, Any] = {
+            "claim_type": claim_type,
+            "scope": scope,
+            "registry_context": registry_context,
+        }
+
+        requirement_profile = ClaimContextBuilder.from_existing_claim(claim).evidence_requirements
+        try:
+            parameters = inspect.signature(resolve_fn).parameters
+            supports_kwargs = any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            )
+            supports_profile = "requirement_profile" in parameters or supports_kwargs
+            supports_temporal_scope = "temporal_scope" in parameters or supports_kwargs
+        except (TypeError, ValueError):
+            supports_profile = False
+            supports_temporal_scope = False
+
+        if supports_profile:
+            kwargs["requirement_profile"] = requirement_profile
+
+        temporal_scope: Mapping[str, Any] | None = None
+        temporal_scope_source = "LEGACY_INTERVAL_FALLBACK"
+        authoring_contract_status = "NOT_SUPPORTED"
+        identity = getattr(getattr(claim, "specification", None), "identity", None)
+        authoring_loader = getattr(self.claim_service, "get_claim_authoring_contract", None)
+        if callable(authoring_loader) and identity is not None:
+            try:
+                contract = authoring_loader(
+                    workspace_id=getattr(identity, "workspace_id", None),
+                    claim_id=getattr(identity, "claim_id", None),
+                    version_number=getattr(identity, "version_number", None),
+                )
+                if isinstance(contract, Mapping):
+                    authoring_contract_status = "AVAILABLE"
+                    candidate = contract.get("temporal_scope")
+                    if isinstance(candidate, Mapping):
+                        temporal_scope = dict(candidate)
+                        temporal_scope_source = "PERSISTED_AUTHORING_CONTRACT"
+                    else:
+                        temporal_scope_source = "AUTHORING_CONTRACT_WITHOUT_TEMPORAL_SCOPE"
+                else:
+                    authoring_contract_status = "NOT_FOUND"
+                    temporal_scope_source = "AUTHORING_CONTRACT_NOT_FOUND"
+            except Exception as exc:
+                authoring_contract_status = "READ_FAILED"
+                temporal_scope_source = "AUTHORING_CONTRACT_READ_FAILED"
+                print(
+                    "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE_WARNING]",
+                    {
+                        "claim_id": getattr(identity, "claim_id", None),
+                        "version_number": getattr(identity, "version_number", None),
+                        "error_type": type(exc).__name__,
+                        "fallback": "STRICT_LEGACY_INTERVAL",
+                    },
+                    flush=True,
+                )
+
+        if supports_temporal_scope:
+            kwargs["temporal_scope"] = temporal_scope
+
+        print(
+            "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE]",
+            {
+                "workspace_id": getattr(identity, "workspace_id", None),
+                "claim_id": getattr(identity, "claim_id", None),
+                "version_number": getattr(identity, "version_number", None),
+                "claim_type": getattr(claim_type, "value", claim_type),
+                "mode": (temporal_scope or {}).get("mode"),
+                # AS_OF and LOOKBACK use their authored as-of anchor. PERIOD
+                # uses the claim's explicit interval; a stale as_of_date field
+                # in the authoring payload must not be mistaken for its window.
+                "as_of_date": (
+                    (temporal_scope or {}).get("as_of_date")
+                    if str((temporal_scope or {}).get("mode") or "").strip().upper() in {"AS_OF", "LOOKBACK"}
+                    else None
+                ),
+                "authored_as_of_date_ignored_for_mode": (
+                    (temporal_scope or {}).get("as_of_date")
+                    if str((temporal_scope or {}).get("mode") or "").strip().upper() not in {"AS_OF", "LOOKBACK"}
+                    else None
+                ),
+                "period_start": getattr(scope, "period_start", None),
+                "period_end": getattr(scope, "period_end", None),
+                "lookback_value": (temporal_scope or {}).get("lookback_value"),
+                "lookback_unit": (temporal_scope or {}).get("lookback_unit"),
+                "source": temporal_scope_source,
+                "authoring_contract_status": authoring_contract_status,
+                "resolver_supports_temporal_scope": supports_temporal_scope,
+            },
+            flush=True,
+        )
+        return resolve_fn(**kwargs)
+
     @staticmethod
     def _claim_evidence_universe_types() -> tuple[str, ...]:
         """Return the canonical evidence vocabulary declared by all claim types."""
@@ -4241,6 +5291,10 @@ class ClaimMaterializationService:
         # envelope and let the Claim Operations projection layer add the exact
         # lower-pillar claim/version inputs.
         if claim_type is ClaimType.TRUST_INTELLIGENCE:
+            # Trust Intelligence is cross-pillar only and intentionally has no
+            # direct provider/Registry evidence query. Its source snapshot and
+            # integrity disclosure are built later from the actual canonical
+            # lower-pillar claim/version projections, never from an empty scan.
             return {
                 "evidence": {},
                 "records": (),
@@ -4337,16 +5391,38 @@ class ClaimMaterializationService:
 
         context = loader(workspace_id, **kwargs)
 
-        # Transparency and Integrity use semantic projections of the actual
-        # durable Registry records. The persisted registry does not necessarily
-        # contain literal ``evidence_record``, ``provenance`` or ``hash`` rows, so
-        # project those classes one-for-one from the concrete registered records.
-        # The projection deliberately excludes large canonical payload bodies from
-        # the downstream snapshot while preserving the evidence identity and the
-        # explicit provenance/hash facts needed by the Integrity contract.
-        if claim_type in (ClaimType.TRANSPARENCY, ClaimType.INTEGRITY) and isinstance(context, Mapping):
+        # Build a bounded semantic projection of the actual durable Registry
+        # records for the V2 transparency integrity observation. The projection
+        # is claim/version-scoped, excludes canonical payload bodies, and does not
+        # alter the evidence classes used by non-Transparency/non-Integrity claims.
+        if isinstance(context, Mapping) and claim_type is not ClaimType.TRUST_INTELLIGENCE:
             evidence = dict(context.get("evidence") or {})
             records = tuple(context.get("records") or ())
+            due_diligence_projection: dict[str, Any] | None = None
+
+            # The raw claim-scoped Registry rows are available only at this
+            # boundary. The common Registry loader removes ``records`` below to
+            # prevent large payloads entering UCS snapshots. Project the DD
+            # EVIDENCE_RECORD class here, before that deliberate removal.
+            if claim_type is ClaimType.DUE_DILIGENCE:
+                _dd_evidence_records, due_diligence_projection = (
+                    ClaimMaterializationService._project_due_diligence_evidence_records(
+                        evidence=evidence,
+                        registry_records=records,
+                        workspace_id=workspace_id,
+                        claim_id=claim_id,
+                        version_number=version_number,
+                    )
+                )
+                # Make the loader-to-augmenter handoff explicit. The projector
+                # also normalizes/mutates the local evidence mapping, but the
+                # returned bounded projection is the authoritative handoff value.
+                evidence["evidence_record"] = tuple(_dd_evidence_records)
+                due_diligence_projection = {
+                    **dict(due_diligence_projection),
+                    "projection_source": "CLAIM_SCOPED_REGISTRY_FETCH",
+                    "registry_fetch_returned_record_count": len(records),
+                }
 
             evidence_records: list[dict[str, Any]] = []
             provenance_records: list[dict[str, Any]] = []
@@ -4420,7 +5496,7 @@ class ClaimMaterializationService:
                         "hash": str(evidence_hash),
                     })
 
-            if evidence_records:
+            if evidence_records and claim_type in (ClaimType.TRANSPARENCY, ClaimType.INTEGRITY):
                 evidence["evidence_record"] = tuple(evidence_records)
 
             # Integrity needs explicit semantic provenance and hash objects. These
@@ -4457,6 +5533,58 @@ class ClaimMaterializationService:
             metadata = dict(context.get("metadata") or {})
             metadata["registry_projection_claim_type"] = claim_type.value
             metadata["registry_projection_record_count"] = len(evidence_records)
+            metadata["claim_registry_record_count"] = len(records)
+            if due_diligence_projection is not None:
+                metadata["due_diligence_evidence_record_projection"] = {
+                    **dict(due_diligence_projection),
+                    "evidence_record_count": len(
+                        evidence.get("evidence_record", ()) or ()
+                    ),
+                }
+                print(
+                    "[UCS DEBUG][MATERIALIZE][DD_EVIDENCE_RECORD_LOADER_PROJECTION]",
+                    {
+                        **{
+                            key: metadata["due_diligence_evidence_record_projection"].get(key)
+                            for key in (
+                                "projection_source",
+                                "registry_fetch_returned_record_count",
+                                "registry_records_received",
+                                "registry_records_projected",
+                                "merged_evidence_record_count",
+                                "duplicate_registry_id_count",
+                                "skipped_missing_registry_id_count",
+                                "skipped_workspace_mismatch_count",
+                                "evidence_record_count",
+                            )
+                        },
+                        "evidence_record_bucket_count": len(
+                            evidence.get("evidence_record", ()) or ()
+                        ),
+                    },
+                    flush=True,
+                )
+
+            # This observation is used only as a transparency disclosure artifact
+            # for every Registry-backed claim type. It is kept separate from the
+            # Integrity component context so expanding transparency coverage does
+            # not silently change Integrity component scoring for other domains.
+            transparency_integrity_scan = ClaimIntegrityMonitorV2().scan(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                claim_type=claim_type.value,
+                registry_snapshot_id=str(source_id) if source_id else None,
+                scope=scope,
+                evidence_records=evidence_records,
+                provenance_records=provenance_records,
+                hash_records=hash_records,
+            )
+            context = dict(context)
+            context["transparency_integrity_scan"] = transparency_integrity_scan
+            metadata["transparency_integrity_scan_available"] = True
+            metadata["transparency_integrity_scan_id"] = transparency_integrity_scan["scan_id"]
+            metadata["transparency_integrity_scan_status"] = transparency_integrity_scan["status"]
 
             if claim_type is ClaimType.TRANSPARENCY:
                 metadata["transparency_requirement_types"] = (
@@ -4466,9 +5594,8 @@ class ClaimMaterializationService:
                 metadata["transparency_registry_projection"] = True
                 metadata["transparency_registry_record_count"] = len(records)
                 metadata["transparency_registry_snapshot_id"] = source_id
-                context = dict(context)
 
-            else:
+            elif claim_type is ClaimType.INTEGRITY:
                 metadata["integrity_requirement_types"] = (
                     "evidence_record",
                     "provenance",
@@ -4481,38 +5608,22 @@ class ClaimMaterializationService:
                 metadata["integrity_provenance_record_count"] = len(provenance_records)
                 metadata["integrity_hash_record_count"] = len(hash_records)
 
-                # Integrity Scan is a claim-scoped subsystem-derived requirement.
-                # It must be materialized before eligibility so the required
-                # evidence obligation is satisfied from a canonical producer,
-                # rather than being marked missing and repaired later in DAS.
-                if claim_type is ClaimType.INTEGRITY:
-                    integrity_scan = ClaimIntegrityMonitorV2().scan(
-                        workspace_id=workspace_id,
-                        claim_id=claim_id,
-                        version_number=version_number,
-                        claim_type=claim_type.value,
-                        registry_snapshot_id=str(source_id) if source_id else None,
-                        scope=scope,
-                        evidence_records=evidence_records,
-                        provenance_records=provenance_records,
-                        hash_records=hash_records,
-                    )
-                    evidence["integrity_scan"] = (integrity_scan,)
-                    metadata["integrity_scan_available"] = True
-                    metadata["integrity_scan_id"] = integrity_scan["scan_id"]
-                    metadata["integrity_scan_status"] = integrity_scan["status"]
-                    metadata["integrity_scan_alert_count"] = int(
-                        integrity_scan.get("alert_counts", {}).get("total", 0) or 0
-                    )
-                    metadata["integrity_scan_owner"] = ClaimIntegrityMonitorV2.SOURCE_ENGINE
-                    metadata["integrity_scan_version"] = ClaimIntegrityMonitorV2.VERSION
-                else:
-                    metadata["integrity_scan_available"] = False
+                # Integrity Scan remains an eligible subsystem-derived evidence
+                # object only for the Integrity claim type. The same scan is
+                # surfaced separately as a disclosure artifact for all types.
+                evidence["integrity_scan"] = (transparency_integrity_scan,)
+                metadata["integrity_scan_available"] = True
+                metadata["integrity_scan_id"] = transparency_integrity_scan["scan_id"]
+                metadata["integrity_scan_status"] = transparency_integrity_scan["status"]
+                metadata["integrity_scan_alert_count"] = int(
+                    transparency_integrity_scan.get("alert_counts", {}).get("total", 0) or 0
+                )
+                metadata["integrity_scan_owner"] = ClaimIntegrityMonitorV2.SOURCE_ENGINE
+                metadata["integrity_scan_version"] = ClaimIntegrityMonitorV2.VERSION
 
                 # Evidence Graph remains a separate supporting requirement and
                 # is intentionally not synthesized from the Integrity Monitor.
                 metadata["evidence_graph_available"] = False
-                context = dict(context)
 
             # Never carry the full hydrated Registry record list into the
             # persistent UCS snapshot. The semantic projections above retain the
@@ -4688,19 +5799,13 @@ class ClaimMaterializationService:
         claim: Any,
         governance_metadata: Mapping[str, Any],
     ) -> dict[str, Any]:
-        """Build the claim-owned current governance context consumed by TVS.
+        """Build the current claim-owned governance context consumed by TVS.
 
-        TVS Stability needs canonical lifecycle/governance facts to score the
-        current claim state. Claim Operations is authoritative for those facts.
-
-        This projection deliberately does NOT invent historical governance:
-        - no synthetic ``claim_versions`` collection;
-        - no inferred unlock events;
-        - no synthetic audit timeline;
-        - no reviews/disputes/challenges/approvals.
-
-        Historical governance records remain absent unless supplied by their
-        owning governance-history producer.
+        The governance producer contributes approvals, challenges and other
+        independently sourced governance facts. The persisted claim definition
+        remains authoritative for the *current* lifecycle state and timestamps.
+        A producer's cached lifecycle fields must never overwrite the state that
+        was just persisted by the lifecycle transition.
         """
         specification = getattr(claim, "specification", None)
         identity = getattr(specification, "identity", None)
@@ -4719,8 +5824,7 @@ class ClaimMaterializationService:
             else {}
         )
 
-        context: dict[str, Any] = {
-            **canonical_governance,
+        claim_owned_context: dict[str, Any] = {
             "lifecycle": lifecycle_value,
             "visibility": visibility_value,
             "version": (
@@ -4758,56 +5862,39 @@ class ClaimMaterializationService:
             "published_by": getattr(claim, "published_by", None),
             "locked_by": getattr(claim, "locked_by", None),
             "source": "CANONICAL_CLAIM_DEFINITION",
-        }
-
-        # Keep the canonical lineage representation available as a structured
-        # current-state fact. It is evidence of lineage, not a fabricated
-        # historical event stream.
-        if lineage is not None:
-            context.setdefault(
-                "lineage",
+            # A missing current lineage is authoritative too; do not retain a
+            # stale producer-supplied lineage object in that case.
+            "lineage": (
                 {
                     "root_claim_id": getattr(lineage, "root_claim_id", None),
                     "parent_claim_id": getattr(lineage, "parent_claim_id", None),
                     "version_number": getattr(lineage, "version_number", None),
-                    "previous_claim_hash": getattr(
-                        lineage,
-                        "previous_claim_hash",
-                        None,
-                    ),
+                    "previous_claim_hash": getattr(lineage, "previous_claim_hash", None),
                     "claim_hash": getattr(lineage, "claim_hash", None),
-                },
-            )
+                }
+                if lineage is not None
+                else None
+            ),
+        }
 
-        # Preserve any explicitly supplied governance-history records as-is.
-        # They are owned by the V2 governance producer and are never synthesized
-        # from current lifecycle state.
+        # Producer governance is additive. Merge it first, then re-apply the
+        # claim-owned current-state fields so cached governance payloads cannot
+        # regress lifecycle-sensitive TVS inputs to DRAFT/VERIFIED/PUBLISHED.
+        context: dict[str, Any] = dict(canonical_governance)
+        supplied_tvs_context = governance_metadata.get("governance_tvs_context")
+        if isinstance(supplied_tvs_context, Mapping):
+            producer_governance = supplied_tvs_context.get("governance_context")
+            if isinstance(producer_governance, Mapping):
+                context.update(dict(producer_governance))
+
+        context.update(claim_owned_context)
+
+        # Preserve explicitly supplied governance-history records as-is. They
+        # are owned by the governance producer and are never synthesized from
+        # current lifecycle fields.
         supplied_history = governance_metadata.get("governance_history")
         if isinstance(supplied_history, Mapping):
-            context["governance_history"] = dict(
-                supplied_history
-            )
-
-        # Preserve the producer's structured governance context for scoring
-        # inputs such as approvals and challenges, while keeping current claim
-        # lifecycle facts authoritative here.
-        supplied_tvs_context = governance_metadata.get(
-            "governance_tvs_context"
-        )
-        if isinstance(
-            supplied_tvs_context,
-            Mapping,
-        ):
-            producer_governance = supplied_tvs_context.get(
-                "governance_context"
-            )
-            if isinstance(
-                producer_governance,
-                Mapping,
-            ):
-                context.update(
-                    dict(producer_governance)
-                )
+            context["governance_history"] = dict(supplied_history)
 
         return {
             key: value
@@ -5019,6 +6106,424 @@ class ClaimMaterializationService:
                 else None,
             },
         )
+
+    @classmethod
+    def _project_due_diligence_evidence_records(
+        cls,
+        *,
+        evidence: dict[str, Any],
+        registry_records: Any,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        """Project claim-scoped durable Registry rows into the DD EVIDENCE_RECORD class.
+
+        An empty typed collection is not proof that the Registry query returned no
+        records. Always merge any explicit semantic EVIDENCE_RECORD rows with
+        one-for-one projections of the durable claim-scoped rows. Deduplicate by
+        canonical Registry identity.
+
+        Registry registration time is retained as ``registered_at`` and is never
+        promoted to the source/event ``timestamp`` used for PERIOD eligibility.
+        """
+        existing_records: list[Any] = []
+        for key in tuple(evidence):
+            if str(getattr(key, "value", key)).strip().upper() != "EVIDENCE_RECORD":
+                continue
+            values = evidence.get(key)
+            if isinstance(values, (list, tuple)):
+                existing_records.extend(values)
+
+        raw_records = (
+            tuple(registry_records)
+            if isinstance(registry_records, (list, tuple))
+            else ()
+        )
+        derived_records: list[dict[str, Any]] = []
+        skipped_missing_id = 0
+        skipped_workspace_mismatch = 0
+        registry_type_counts: dict[str, int] = {}
+        timestamp_basis_counts: dict[str, int] = {
+            "SOURCE_EVENT_OR_OBSERVATION": 0,
+            "NO_SOURCE_EVENT_TIMESTAMP": 0,
+        }
+
+        # These are source/event/measurement timestamps accepted by the shared
+        # eligibility resolver. Registry lifecycle timestamps (registered_at,
+        # created_at, synchronized_at, etc.) are intentionally excluded.
+        event_timestamp_fields = (
+            "effective_at", "event_time", "timestamp", "occurred_at",
+            "recorded_at", "trade_time", "execution_time", "executed_at",
+            "deal_time", "opened_at", "closed_at", "measurement_time",
+            "source_metric_reported_at", "reported_at", "observed_at",
+            "snapshot_time", "as_of_period", "as_of",
+            "event_timestamp", "source_event_timestamp", "source_timestamp",
+            "source_event_time", "measurement_timestamp", "event_at",
+            "reported_date", "observed_date", "as_of_date", "business_date",
+            # A document's own issue/statement date is a source-authored temporal
+            # basis for the document itself. Registry registration/ingestion time
+            # remains deliberately excluded.
+            "document_date", "statement_date", "issued_at",
+            "effective_date", "eventTime", "eventTimestamp",
+            "sourceEventTimestamp", "sourceTimestamp", "sourceEventTime",
+            "measurementTimestamp", "eventAt", "reportedAt", "observedAt",
+            "asOfDate", "businessDate", "documentDate", "statementDate",
+            "issuedAt", "effectiveDate", "occurredAt", "recordedAt", "snapshotTime",
+        )
+
+        # Promote only named, bounded canonical scope/provenance fields. The
+        # full metadata and canonical/provenance payload bodies remain owned by
+        # Evidence Registry and are not duplicated in the UCS snapshot.
+        promoted_fields = (
+            "source_adapter_family",
+            "dispatch_family",
+            "acquisition_type",
+            "institutional_source_environment",
+            "institutional_source_environment_label",
+            "institutional_source_environment_classification_version",
+            "institutional_source_connection_id",
+            "source_connection_id",
+            "system_connection_id",
+            "institutional_profile_id",
+            "source_node_id",
+            "institutional_source_system_id",
+            "institutional_source_record_id",
+            "institutional_source_record_type",
+            "institutional_source_schema_version",
+            "psc_id",
+            "source_schema_version",
+            "source_metric_key",
+            "source_metric_id",
+            "source_metric_period_start",
+            "source_metric_period_end",
+            "source_metric_reported_at",
+            "entity_id",
+            "entity_ids",
+            "fund_id",
+            "vehicle_id",
+            "strategy_id",
+            "portfolio_id",
+            "account_id",
+            "account_ids",
+            "member_id",
+            "member_ids",
+            "instrument_id",
+            "symbol",
+            "symbols",
+            "currency",
+            "currencies",
+            "jurisdiction",
+            "jurisdictions",
+            "period_start",
+            "period_end",
+            "evidence_period_start",
+            "evidence_period_end",
+            "iean_period_start",
+            "iean_period_end",
+            "coverage_period_start",
+            "coverage_period_end",
+            "validity_period_start",
+            "validity_period_end",
+            "valid_from",
+            "valid_to",
+            "effective_from",
+            "effective_to",
+            "effective_at",
+            "event_time",
+            "occurred_at",
+            "observed_at",
+            "reported_at",
+            "as_of_date",
+            "issued_at",
+            "document_date",
+            "statement_date",
+            "business_date",
+            "evidence_hash",
+            "evidence_version",
+            "lifecycle",
+            "provider_id",
+            "provider_reference",
+            "verification_status",
+            "verification_state",
+            "verification_status_reason",
+            "evidence_status",
+            "quality_state",
+            "mapping_status",
+            "mapping_state",
+            "evidence_kind",
+            "document_class",
+            "document_type",
+            "record_type",
+            "event_timestamp",
+            "source_event_timestamp",
+            "source_timestamp",
+            "measurement_timestamp",
+            "document_date",
+            "statement_date",
+            "business_date",
+            "issued_at",
+            "broker_account_id",
+            "broker_account_name",
+            "provider_platform",
+            "provider_name",
+            "broker_server",
+        )
+
+        for record in raw_records:
+            canonical_id = cls._read_evidence_value(
+                record,
+                "canonical_evidence_id",
+                "evidence_id",
+                "id",
+                default=None,
+            )
+            if canonical_id is None or not str(canonical_id).strip():
+                skipped_missing_id += 1
+                continue
+
+            record_workspace_id = cls._read_evidence_value(
+                record, "workspace_id", default=None
+            )
+            if record_workspace_id is None or str(record_workspace_id) != str(workspace_id):
+                skipped_workspace_mismatch += 1
+                continue
+
+            source_type = cls._read_evidence_value(
+                record, "evidence_type", "type", "kind", default=None
+            )
+            source_type_value = str(
+                getattr(source_type, "value", source_type) or "UNKNOWN"
+            ).strip().upper()
+            registry_type_counts[source_type_value] = (
+                registry_type_counts.get(source_type_value, 0) + 1
+            )
+
+            raw_metadata = cls._read_evidence_value(
+                record, "metadata", default={}
+            )
+            raw_provider = cls._read_evidence_value(
+                record, "provider", default={}
+            )
+
+            # The projected DD wrapper is a compact eligibility/provenance
+            # reference, not a second copy of the Registry payload. Retain only
+            # bounded metadata fields used by source classification, verification
+            # state and mapping diagnostics.
+            metadata_allowlist = {
+                "source_adapter_family", "dispatch_family", "acquisition_type",
+                "institutional_source_environment", "institutional_source_environment_label",
+                "institutional_source_environment_classification_version",
+                "institutional_source_connection_id", "source_connection_id",
+                "system_connection_id", "institutional_profile_id", "source_node_id",
+                "institutional_source_system_id", "institutional_source_record_id",
+                "institutional_source_record_type", "institutional_source_schema_version",
+                "psc_id", "source_schema_version", "verification_status",
+                "verification_state", "verification_status_reason", "evidence_status",
+                "quality_state", "mapping_status", "mapping_state", "lifecycle",
+                "status", "evidence_kind", "document_class", "document_type",
+                "record_type", "source_engine", "source_system", "source_name",
+                "provider_reference", "native_identifier", "native_key", "metric_key",
+                "source_metric_key", "source_metric_id", "source_metric_period_start",
+                "source_metric_period_end", "source_metric_reported_at",
+                "entity_id", "entity_ids", "fund_id",
+                "vehicle_id", "strategy_id", "portfolio_id", "account_id", "account_ids",
+                "member_id", "member_ids", "instrument_id", "symbol", "symbols",
+                "currency", "currencies", "jurisdiction", "jurisdictions",
+                "period_start", "period_end", "evidence_period_start", "evidence_period_end",
+                "validity_period_start", "validity_period_end", "valid_from", "valid_to",
+                "effective_from", "effective_to", "effective_at", "event_time",
+                "occurred_at", "observed_at", "reported_at", "timestamp", "event_timestamp",
+                "source_event_timestamp", "source_timestamp", "measurement_timestamp",
+                "document_date", "statement_date", "business_date", "as_of_date",
+                "issued_at", "evidence_hash", "evidence_version", "provider_id",
+                "acquisition_status", "source_native_status", "authority_class",
+            }
+
+            def _safe_metadata_value(value: Any) -> Any:
+                value = getattr(value, "value", value)
+                if value is None or isinstance(value, (bool, int, float)):
+                    return value
+                if isinstance(value, str):
+                    return value[:512]
+                if hasattr(value, "isoformat") and callable(value.isoformat):
+                    try:
+                        return value.isoformat()
+                    except Exception:
+                        return None
+                if isinstance(value, (list, tuple, set, frozenset)):
+                    source_values = sorted(value, key=repr) if isinstance(value, (set, frozenset)) else value
+                    safe_values = []
+                    for item in list(source_values)[:100]:
+                        if item is None or isinstance(item, (bool, int, float)):
+                            safe_values.append(item)
+                        elif isinstance(item, str):
+                            safe_values.append(item[:256])
+                    return tuple(safe_values)
+                return None
+
+            metadata_projection: dict[str, Any] = {}
+            if isinstance(raw_metadata, Mapping):
+                for key in metadata_allowlist:
+                    if key in raw_metadata:
+                        safe_value = _safe_metadata_value(raw_metadata.get(key))
+                        if safe_value is not None:
+                            metadata_projection[key] = safe_value
+
+            provider_allowlist = (
+                "provider_name", "provider_platform", "broker_server",
+                "broker_account_id", "broker_account_name", "account_state",
+                "account_currency", "provider_reference",
+            )
+            provider_projection: dict[str, Any] = {}
+            if isinstance(raw_provider, Mapping):
+                for key in provider_allowlist:
+                    safe_value = _safe_metadata_value(raw_provider.get(key))
+                    if safe_value is not None:
+                        provider_projection[key] = safe_value
+
+            projection: dict[str, Any] = {
+                # Use the canonical Registry identity itself. The original
+                # payload remains owned by Evidence Registry and is not copied
+                # into this claim-version evidence-class wrapper.
+                "evidence_id": str(canonical_id),
+                "canonical_evidence_id": str(canonical_id),
+                "registry_evidence_id": str(canonical_id),
+                "registry_evidence_type": source_type_value,
+                "evidence_type": "evidence_record",
+                # Server-owned, direct-only marker used by the DD resolver to
+                # distinguish this bounded semantic alias from arbitrary source
+                # rows or similarly named metadata fields.
+                "_ttl_dd_registry_projection": True,
+                "origin": "REGISTRY_DERIVED",
+                "source_engine": "EVIDENCE_REGISTRY_V2",
+                "source_system": "EVIDENCE_REGISTRY_V2",
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": version_number,
+            }
+
+            # Keep Registry projection ownership separate from source-native
+            # origin/engine declarations. The direct `origin` and `source_engine`
+            # fields above identify this object as a Registry-derived wrapper;
+            # source-native declarations are retained under explicit aliases and
+            # in bounded metadata, never allowed to overwrite the wrapper class.
+            for target_name, source_names in (
+                ("source_native_origin", ("origin", "evidence_origin")),
+                ("source_native_engine", ("source_engine", "engine", "origin_engine")),
+                ("source_native_system", ("source_system", "system")),
+            ):
+                source_value = cls._read_evidence_value(record, *source_names, default=None)
+                if source_value is not None:
+                    safe_source_value = _safe_metadata_value(source_value)
+                    if safe_source_value is not None:
+                        projection[target_name] = safe_source_value
+
+            if metadata_projection:
+                projection["metadata"] = metadata_projection
+            if provider_projection:
+                projection["provider"] = provider_projection
+
+            raw_scope = cls._read_evidence_value(record, "scope", default={})
+            if isinstance(raw_scope, Mapping):
+                scope_allowlist = {
+                    "period_start", "period_end", "entity_ids", "account_ids",
+                    "member_ids", "asset_classes", "symbols", "strategies",
+                    "currencies", "jurisdictions", "source_ids", "source_connection_ids",
+                    "institutional_source_connection_ids",
+                }
+                projected_scope = {}
+                for key in scope_allowlist:
+                    safe_value = _safe_metadata_value(raw_scope.get(key))
+                    if safe_value is not None:
+                        projected_scope[key] = safe_value
+                if projected_scope:
+                    projection["scope"] = projected_scope
+
+            # Preserve Registry registration as availability/provenance data,
+            # not as the date of the underlying event or measurement.
+            registered_at = cls._read_evidence_value(
+                record, "registered_at", "registered_at_utc", default=None
+            )
+            if registered_at is not None:
+                safe_registered_at = _safe_metadata_value(registered_at)
+                if safe_registered_at is not None:
+                    projection["registered_at"] = safe_registered_at
+
+            event_timestamp = cls._read_evidence_value(
+                record, *event_timestamp_fields, default=None
+            )
+            if event_timestamp is not None:
+                safe_event_timestamp = _safe_metadata_value(event_timestamp)
+                if safe_event_timestamp is not None:
+                    projection["timestamp"] = safe_event_timestamp
+                    timestamp_basis_counts["SOURCE_EVENT_OR_OBSERVATION"] += 1
+                else:
+                    timestamp_basis_counts["NO_SOURCE_EVENT_TIMESTAMP"] += 1
+            else:
+                timestamp_basis_counts["NO_SOURCE_EVENT_TIMESTAMP"] += 1
+
+            for field_name in promoted_fields:
+                value = cls._read_evidence_value(
+                    record, field_name, default=None
+                )
+                if value is not None:
+                    safe_value = _safe_metadata_value(value)
+                    if safe_value is not None:
+                        projection[field_name] = safe_value
+
+            derived_records.append(projection)
+
+        def _canonical_identity(item: Any) -> str | None:
+            identity = cls._read_evidence_value(
+                item,
+                "canonical_evidence_id",
+                "registry_evidence_id",
+                "evidence_id",
+                "id",
+                default=None,
+            )
+            if identity is None:
+                return None
+            value = str(identity).strip()
+            if value.startswith("evidence-record:"):
+                value = value[len("evidence-record:"):]
+            return value or None
+
+        merged: list[Any] = []
+        seen: set[str] = set()
+        duplicate_count = 0
+        for item in (*existing_records, *derived_records):
+            identity = _canonical_identity(item)
+            if identity is not None:
+                if identity in seen:
+                    duplicate_count += 1
+                    continue
+                seen.add(identity)
+            merged.append(item)
+
+        # Remove all case/enum aliases before writing one canonical collection;
+        # otherwise the Registry -> resolver normalizer would merge the aliases
+        # a second time and duplicate the projections.
+        for key in tuple(evidence):
+            if str(getattr(key, "value", key)).strip().upper() == "EVIDENCE_RECORD":
+                evidence.pop(key, None)
+        evidence["evidence_record"] = tuple(merged)
+
+        diagnostics = {
+            "registry_records_received": len(raw_records),
+            "existing_semantic_records": len(existing_records),
+            "registry_records_projected": len(derived_records),
+            "merged_evidence_record_count": len(merged),
+            "duplicate_registry_id_count": duplicate_count,
+            "skipped_missing_registry_id_count": skipped_missing_id,
+            "skipped_workspace_mismatch_count": skipped_workspace_mismatch,
+            "registry_evidence_type_counts": dict(sorted(registry_type_counts.items())),
+            "timestamp_basis_counts": timestamp_basis_counts,
+            "registered_at_used_as_event_timestamp": False,
+            "raw_registry_payload_copied": False,
+        }
+        return tuple(merged), diagnostics
 
     @classmethod
     def _augment_due_diligence_cross_pillar_context(
@@ -5292,51 +6797,28 @@ class ClaimMaterializationService:
                 evidence[evidence_type] = (projection,)
             selected.append(projection)
 
-        # Preserve existing semantic EVIDENCE_RECORD objects when Registry
-        # supplies them. Otherwise map the actual durable registry records
-        # returned by this claim-scoped query one-for-one into the semantic
-        # evidence_record class. This is a projection of real registry objects,
-        # not synthetic evidence.
-        raw_evidence_records = None
-        for key in ("evidence_record", "EVIDENCE_RECORD"):
-            value = evidence.get(key)
-            if isinstance(value, (list, tuple)):
-                raw_evidence_records = tuple(value)
-                break
-        if raw_evidence_records is None:
-            raw_records = envelope.get("records")
-            if isinstance(raw_records, (list, tuple)):
-                derived_records: list[dict[str, Any]] = []
-                for record in raw_records:
-                    canonical_id = cls._read_evidence_value(
-                        record, "canonical_evidence_id", "evidence_id", "id", default=None
-                    )
-                    if canonical_id is None:
-                        continue
-                    source_type = cls._read_evidence_value(
-                        record, "evidence_type", "type", "kind", default=None
-                    )
-                    derived_records.append(
-                        {
-                            "evidence_id": f"evidence-record:{canonical_id}",
-                            "canonical_evidence_id": str(canonical_id),
-                            "evidence_type": "evidence_record",
-                            "origin": "REGISTRY_DERIVED",
-                            "source_engine": "EVIDENCE_REGISTRY_V2",
-                            "source_system": "EVIDENCE_REGISTRY_V2",
-                            "workspace_id": workspace_id,
-                            "claim_id": claim_id,
-                            "version_number": version_number,
-                            "registry_evidence_id": str(canonical_id),
-                            "registry_evidence_type": str(source_type or "").upper(),
-                            "registry_record": record,
-                            "registered_at": cls._read_evidence_value(record, "registered_at", default=None),
-                            "observed_at": cls._read_evidence_value(record, "observed_at", default=None),
-                            "timestamp": cls._read_evidence_value(record, "timestamp", "observed_at", "registered_at", default=None),
-                        }
-                    )
-                raw_evidence_records = tuple(derived_records)
-        evidence["evidence_record"] = tuple(raw_evidence_records or ())
+        # EVIDENCE_RECORD is projected at the Registry loader boundary before
+        # the hydrated ``records`` payload is stripped. Reuse that bounded
+        # projection here. For caller-supplied/preloaded contexts that bypass the
+        # loader, retain the compatibility path that projects any records still
+        # present in the envelope.
+        prior_projection = metadata.get("due_diligence_evidence_record_projection")
+        if (
+            isinstance(prior_projection, Mapping)
+            and prior_projection.get("projection_source") == "CLAIM_SCOPED_REGISTRY_FETCH"
+        ):
+            evidence_records = tuple(evidence.get("evidence_record", ()) or ())
+            evidence_record_projection = dict(prior_projection)
+        else:
+            evidence_records, evidence_record_projection = (
+                cls._project_due_diligence_evidence_records(
+                    evidence=evidence,
+                    registry_records=envelope.get("records"),
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                )
+            )
         evidence["verification_result"] = tuple(verification_results)
 
         metadata["claim_inputs"] = tuple(selected)
@@ -5344,6 +6826,54 @@ class ClaimMaterializationService:
         metadata["cross_pillar_claim_count"] = len(selected)
         metadata["cross_pillar_analytics"] = cross_pillar_analytics
         metadata["evidence_records_enumerated"] = True
+        if (
+            isinstance(prior_projection, Mapping)
+            and prior_projection.get("projection_source") == "CLAIM_SCOPED_REGISTRY_FETCH"
+        ):
+            # Preserve the immutable Registry-loader diagnostic exactly. The
+            # augmentation stage must not overwrite the Registry-fetch count
+            # with a later collection length (which can differ in fixtures or
+            # if a downstream projection is intentionally narrowed).
+            metadata["due_diligence_evidence_record_projection"] = dict(
+                evidence_record_projection
+            )
+            try:
+                loader_projection_count = int(
+                    evidence_record_projection.get(
+                        "evidence_record_count",
+                        evidence_record_projection.get("merged_evidence_record_count", 0),
+                    )
+                    or 0
+                )
+            except (TypeError, ValueError):
+                loader_projection_count = None
+            metadata["due_diligence_evidence_record_augmentation"] = {
+                "evidence_record_count_received": len(evidence_records),
+                "loader_evidence_record_count": loader_projection_count,
+                "count_matches_loader_projection": (
+                    loader_projection_count == len(evidence_records)
+                    if loader_projection_count is not None
+                    else None
+                ),
+            }
+            print(
+                "[UCS DEBUG][MATERIALIZE][DD_EVIDENCE_RECORD_AUGMENTATION]",
+                {
+                    "loader_evidence_record_count": loader_projection_count,
+                    "evidence_record_count_received": len(evidence_records),
+                    "count_matches_loader_projection": (
+                        loader_projection_count == len(evidence_records)
+                        if loader_projection_count is not None
+                        else None
+                    ),
+                },
+                flush=True,
+            )
+        else:
+            metadata["due_diligence_evidence_record_projection"] = {
+                **dict(evidence_record_projection),
+                "evidence_record_count": len(evidence_records),
+            }
         metadata["verification_results_enumerated"] = True
         metadata["verification_result_count"] = len(verification_results)
         metadata["verification_results"] = tuple(verification_results)
@@ -5700,6 +7230,16 @@ class ClaimMaterializationService:
             else:
                 snapshot_state = "CURRENT"
 
+            dependency_analytics = cls._read_value(snapshot, "analytics", default={})
+            dependency_verification = cls._read_value(snapshot, "verification", default={})
+            dependency_claim_intelligence = cls._read_value(snapshot, "claim_intelligence", default={})
+            if not isinstance(dependency_analytics, Mapping):
+                dependency_analytics = {}
+            if not isinstance(dependency_verification, Mapping):
+                dependency_verification = {}
+            if not isinstance(dependency_claim_intelligence, Mapping):
+                dependency_claim_intelligence = {}
+
             cross_pillar_dependency_states[claim_type_value] = {
                 "claim_id": source_claim_id,
                 "version_number": source_version,
@@ -5708,6 +7248,30 @@ class ClaimMaterializationService:
                 "snapshot_generated_at": snapshot_generated_at,
                 "snapshot_state": snapshot_state,
                 "snapshot_materialized": snapshot_materialized,
+                "projection_version": cls._read_value(snapshot, "projection_version", default=None),
+                "freshness_state": {
+                    "CURRENT": "CURRENT",
+                    "STALE": "STALE",
+                    "MISSING": "MISSING",
+                    "PROJECTION_ERROR": "ERROR",
+                    "UNRESOLVED": "UNRESOLVED",
+                }.get(snapshot_state, snapshot_state),
+                # Analytics availability is populated from the dedicated TI
+                # dependency projection below. It is deliberately kept as a
+                # first-class dependency attribute so Trust Intelligence does
+                # not need to infer DAS availability from output payload shape.
+                "analytics_materialized": False,
+                "analytics_snapshot_available": False,
+                "analytics_available": False,
+                "analytics": dependency_analytics,
+                "verification": dependency_verification,
+                "claim_intelligence": dependency_claim_intelligence,
+                "scope": (
+                    dict(dependency_claim_intelligence.get("context", {}).get("scope") or {})
+                    if isinstance(dependency_claim_intelligence.get("context"), Mapping)
+                    and isinstance(dependency_claim_intelligence.get("context", {}).get("scope"), Mapping)
+                    else {}
+                ),
             }
 
             timestamp = (
@@ -5815,11 +7379,79 @@ class ClaimMaterializationService:
             analytics_metadata = cls._read_value(
                 analytics, "domain_output_metadata", default={}
             )
-            if (
-                isinstance(analytics_outputs, Mapping)
-                or isinstance(analytics_states, Mapping)
-            ):
+            nested_analytics_available = bool(
+                cls._read_value(analytics, "available", default=False)
+            )
+            # ClaimOperations exposes the dedicated projection as a compact
+            # envelope. Newer persistence versions also expose the availability
+            # marker at the envelope level. Read both forms so TI remains
+            # compatible with already-materialized snapshots and does not fall
+            # back to output-shape inference when an explicit marker exists.
+            envelope_analytics_available = bool(
+                cls._read_value(snapshot, "analytics_available", default=False)
+            )
+            envelope_analytics_snapshot_available = bool(
+                cls._read_value(
+                    snapshot,
+                    "analytics_snapshot_available",
+                    default=False,
+                )
+            )
+            analytics_available = bool(
+                nested_analytics_available
+                or envelope_analytics_available
+                or envelope_analytics_snapshot_available
+            )
+            analytics_content_present = bool(
+                isinstance(analytics, Mapping)
+                and (
+                    bool(analytics_outputs)
+                    or bool(analytics_states)
+                    or bool(analytics_metadata)
+                    or cls._read_value(
+                        analytics,
+                        "analytical_coverage_ratio",
+                        default=None,
+                    )
+                    is not None
+                    or cls._read_value(
+                        analytics,
+                        "analytics_version",
+                        default=None,
+                    )
+                    is not None
+                )
+            )
+            analytics_projection_present = bool(
+                analytics_available or analytics_content_present
+            )
+            analytics_snapshot_available = bool(
+                envelope_analytics_snapshot_available
+                or analytics_available
+                or analytics_content_present
+            )
+            analytics_materialized = bool(
+                analytics_snapshot_available
+                and snapshot_state == "CURRENT"
+            )
+            dependency_state = cross_pillar_dependency_states[claim_type_value]
+            dependency_state.update(
+                {
+                    "analytics_materialized": analytics_materialized,
+                    "analytics_snapshot_available": analytics_snapshot_available,
+                    "analytics_available": analytics_available,
+                    "analytics_state": (
+                        "AVAILABLE" if analytics_snapshot_available else
+                        "UNAVAILABLE" if snapshot_state == "CURRENT" else snapshot_state
+                    ),
+                    "analytics_output_count": len(analytics_outputs)
+                    if isinstance(analytics_outputs, Mapping)
+                    else 0,
+                }
+            )
+            if analytics_projection_present:
                 cross_pillar_analytics[claim_type_value] = {
+                    "available": analytics_available,
                     "domain_outputs": (
                         dict(analytics_outputs)
                         if isinstance(analytics_outputs, Mapping)
@@ -5847,11 +7479,13 @@ class ClaimMaterializationService:
                         analytics, "registry_snapshot_id", default=None
                     ),
                 }
-                projection["analytics_materialized"] = snapshot_state == "CURRENT"
-                projection["analytics_snapshot_available"] = True
+                projection["analytics_materialized"] = analytics_materialized
+                projection["analytics_snapshot_available"] = analytics_snapshot_available
+                projection["analytics_available"] = analytics_available
             else:
                 projection["analytics_materialized"] = False
                 projection["analytics_snapshot_available"] = False
+                projection["analytics_available"] = False
 
             verification = cls._read_value(
                 snapshot, "verification", default=None
@@ -5888,6 +7522,35 @@ class ClaimMaterializationService:
             # provider evidence or re-run TVS.
             dependency_state = cross_pillar_dependency_states.get(claim_type_value)
             if isinstance(dependency_state, dict):
+                authority_model = getattr(specification, "authority_model", None)
+                authority_status = getattr(authority_model, "status", "NOT_REQUIRED")
+                authority_status = getattr(authority_status, "value", authority_status)
+                authority_status = str(authority_status or "NOT_REQUIRED").strip().upper()
+                temporal_posture = (
+                    dependency_claim_intelligence.get("temporal_posture")
+                    if isinstance(dependency_claim_intelligence.get("temporal_posture"), Mapping)
+                    else {}
+                )
+                revalidation_state = (
+                    "REVALIDATION_REQUIRED"
+                    if bool(temporal_posture.get("revalidation_required"))
+                    else str(temporal_posture.get("current_state") or "NOT_ESTABLISHED").strip().upper()
+                )
+                evidence_posture = (
+                    dependency_claim_intelligence.get("evidence_posture")
+                    if isinstance(dependency_claim_intelligence.get("evidence_posture"), Mapping)
+                    else {}
+                )
+                required_coverage = evidence_posture.get("required_coverage")
+                if snapshot_state != "CURRENT":
+                    coverage_state = snapshot_state
+                elif isinstance(required_coverage, (int, float)):
+                    coverage_state = "COMPLETE" if float(required_coverage) >= 1.0 else "PARTIAL"
+                elif analytics_snapshot_available or verification_available or bool(evidence_posture):
+                    coverage_state = "SUPPORTED"
+                else:
+                    coverage_state = "NOT_REPORTED"
+                dependency_health = dependency_state.get("dependency_state") or dependency_state.get("dependency_health") or snapshot_state
                 dependency_state.update(
                     {
                         "verification_available": verification_available,
@@ -5899,6 +7562,21 @@ class ClaimMaterializationService:
                         ),
                         "certificate_id": certificate_id,
                         "verification_verified_at": verification_verified_at,
+                        "authority_state": authority_status,
+                        "revalidation_state": revalidation_state,
+                        "coverage_state": coverage_state,
+                        "dependency_state": dependency_health,
+                        "provenance": {
+                            "source_system": "CANONICAL_UCS_TRUST_PROJECTION",
+                            "source_projection_version": dependency_state.get("projection_version"),
+                            "snapshot_id": snapshot_id,
+                            "generated_at": snapshot_generated_at,
+                            "claim_state_owner": "CLAIM_OPERATIONS",
+                            "verification_owner": "TVS",
+                            "analytics_owner": "DAS / TPS",
+                            "temporal_owner": "TEMPORAL_TRUST",
+                            "authority_owner": "CLAIM_OPERATIONS",
+                        },
                     }
                 )
 
@@ -6015,9 +7693,77 @@ class ClaimMaterializationService:
         metadata["verification_results_enumerated"] = True
         metadata["verification_result_count"] = len(verification_results)
 
+        # Trust Intelligence has no direct provider/Registry evidence universe.
+        # Run the same deterministic Integrity Monitor over its enumerated
+        # canonical lower-pillar claim/version projections instead. This scan is
+        # separate from the Integrity component's evidence context and is only a
+        # Transparency disclosure artifact. Empty dependency sets remain UNKNOWN.
+        cross_pillar_integrity_evidence: list[dict[str, Any]] = []
+        cross_pillar_integrity_provenance: list[dict[str, Any]] = []
+        cross_pillar_integrity_hashes: list[dict[str, Any]] = []
+        for projection in selected:
+            source_claim_id = projection.get("source_claim_id") or projection.get("claim_id")
+            source_version = projection.get("version_number")
+            if source_claim_id is None or source_version is None:
+                continue
+            canonical_id = f"cross-pillar-claim:{workspace_id}:{source_claim_id}:{source_version}"
+            lineage_projection = projection.get("lineage")
+            lineage_projection = lineage_projection if isinstance(lineage_projection, Mapping) else {}
+            claim_hash = lineage_projection.get("claim_hash")
+            base = {
+                "canonical_evidence_id": canonical_id,
+                "evidence_id": canonical_id,
+                "workspace_id": workspace_id,
+                "source_claim_id": source_claim_id,
+                "source_version_number": source_version,
+                "claim_type": projection.get("claim_type"),
+                "snapshot_id": projection.get("snapshot_id"),
+                "snapshot_state": projection.get("snapshot_state"),
+            }
+            cross_pillar_integrity_evidence.append({
+                **base,
+                "evidence_hash": claim_hash,
+                "provider": "UCS_CLAIM_OPERATIONS",
+            })
+            cross_pillar_integrity_provenance.append({
+                **base,
+                "provenance": {
+                    "source_system": "UCS_CLAIM_OPERATIONS",
+                    "source_claim_id": source_claim_id,
+                    "source_version_number": source_version,
+                    "snapshot_id": projection.get("snapshot_id"),
+                    "snapshot_state": projection.get("snapshot_state"),
+                },
+            })
+            if claim_hash:
+                cross_pillar_integrity_hashes.append({
+                    **base,
+                    "hash": str(claim_hash),
+                })
+
+        transparency_integrity_scan = ClaimIntegrityMonitorV2().scan(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            claim_type=ClaimType.TRUST_INTELLIGENCE.value,
+            registry_snapshot_id=None,
+            # Cross-pillar source scopes have already been bounded by UCS to
+            # the current workspace and selected lower-pillar claim versions.
+            scope=None,
+            evidence_records=cross_pillar_integrity_evidence,
+            provenance_records=cross_pillar_integrity_provenance,
+            hash_records=cross_pillar_integrity_hashes,
+        )
+        metadata["transparency_integrity_scan_available"] = bool(
+            transparency_integrity_scan.get("scanned_record_count", 0)
+        )
+        metadata["transparency_integrity_scan_id"] = transparency_integrity_scan["scan_id"]
+        metadata["transparency_integrity_scan_status"] = transparency_integrity_scan["status"]
+
         envelope["evidence"] = evidence
         envelope["metadata"] = metadata
         envelope["cross_pillar_claims"] = tuple(selected)
+        envelope["transparency_integrity_scan"] = transparency_integrity_scan
         return envelope
 
     @classmethod
@@ -6047,6 +7793,13 @@ class ClaimMaterializationService:
             if key != (0, 0) and str(item.get("snapshot_state") or "").upper() == "CURRENT":
                 verification_by_claim[key] = item
 
+        cross_pillar_analytics = metadata.get("cross_pillar_analytics")
+        cross_pillar_analytics = (
+            dict(cross_pillar_analytics)
+            if isinstance(cross_pillar_analytics, Mapping)
+            else {}
+        )
+
         pillar_states: dict[str, Mapping[str, Any]] = {}
         for item in selected:
             claim_type = str(item.get("claim_type") or "").upper()
@@ -6057,7 +7810,19 @@ class ClaimMaterializationService:
                 int(item.get("version_number") or 0),
             )
             verification = verification_by_claim.get(key, {})
+            analytics_projection = (
+                cross_pillar_analytics.get(claim_type)
+                or cross_pillar_analytics.get(claim_type.lower())
+                or {}
+            )
+            analytics_projection_available = (
+                bool(analytics_projection.get("available"))
+                if isinstance(analytics_projection, Mapping)
+                else False
+            )
             pillar_states[claim_type.lower()] = {
+                "claim_id": item.get("source_claim_id") or item.get("claim_id"),
+                "version_number": item.get("version_number"),
                 "verification_band": verification.get("verification_band"),
                 "verification_state": verification.get("verification_state"),
                 "claim_status": item.get("claim_status"),
@@ -6066,7 +7831,34 @@ class ClaimMaterializationService:
                 "snapshot_state": item.get("snapshot_state"),
                 "snapshot_id": item.get("snapshot_id"),
                 "snapshot_generated_at": item.get("snapshot_generated_at"),
-                "analytics_materialized": item.get("analytics_materialized", False),
+                "analytics_materialized": bool(
+                    item.get("analytics_materialized")
+                    or item.get("analytics_available")
+                    or analytics_projection_available
+                    or (
+                        isinstance(analytics_projection, Mapping)
+                        and (
+                            analytics_projection.get("domain_outputs")
+                            or analytics_projection.get("domain_output_states")
+                            or analytics_projection.get("domain_output_metadata")
+                            or analytics_projection.get("analytical_coverage_ratio") is not None
+                            or analytics_projection.get("analytics_version")
+                        )
+                    )
+                ),
+                "analytics_snapshot_available": bool(
+                    item.get("analytics_snapshot_available")
+                    or item.get("analytics_available")
+                    or analytics_projection_available
+                    or (
+                        isinstance(analytics_projection, Mapping)
+                        and (
+                            analytics_projection.get("domain_outputs")
+                            or analytics_projection.get("domain_output_states")
+                            or analytics_projection.get("domain_output_metadata")
+                        )
+                    )
+                ),
             }
 
         events: list[Mapping[str, Any] | str] = []
@@ -6234,8 +8026,26 @@ class ClaimMaterializationService:
             verification_state_distribution[verification_state] = (
                 verification_state_distribution.get(verification_state, 0) + 1
             )
+            analytics_projection = (
+                metadata.get("cross_pillar_analytics", {}).get(claim_type)
+                if isinstance(metadata.get("cross_pillar_analytics"), Mapping)
+                else None
+            )
             analytics_state = "MATERIALIZED" if (
-                item.get("analytics_materialized") or dep.get("analytics_materialized")
+                item.get("analytics_materialized")
+                or item.get("analytics_available")
+                or dep.get("analytics_materialized")
+                or dep.get("analytics_available")
+                or (
+                    isinstance(analytics_projection, Mapping)
+                    and (
+                        analytics_projection.get("available")
+                        or analytics_projection.get("domain_outputs")
+                        or analytics_projection.get("domain_output_states")
+                        or analytics_projection.get("domain_output_metadata")
+                        or analytics_projection.get("analytical_coverage_ratio") is not None
+                    )
+                )
             ) else "UNAVAILABLE"
             analytics_distribution[analytics_state] = analytics_distribution.get(analytics_state, 0) + 1
             dependency_health = snapshot_state
@@ -6282,7 +8092,27 @@ class ClaimMaterializationService:
                     ),
                     "analytics_materialized": bool(
                         item.get("analytics_materialized")
+                        or item.get("analytics_available")
                         or dep.get("analytics_materialized")
+                        or dep.get("analytics_available")
+                        or (
+                            isinstance(analytics_projection, Mapping)
+                            and analytics_projection.get("available") is True
+                        )
+                    ),
+                    "analytics_snapshot_available": bool(
+                        item.get("analytics_snapshot_available")
+                        or item.get("analytics_available")
+                        or dep.get("analytics_snapshot_available")
+                        or dep.get("analytics_available")
+                        or (
+                            isinstance(analytics_projection, Mapping)
+                            and (
+                                analytics_projection.get("available")
+                                or analytics_projection.get("domain_outputs")
+                                or analytics_projection.get("domain_output_states")
+                            )
+                        )
                     ),
                 }
             )
@@ -6645,7 +8475,10 @@ class ClaimMaterializationService:
             domain_outputs=outputs,
             domain_output_states=states,
             domain_output_metadata=metadata,
-            domain_output_count=computed_count,
+            # Keep total-output denominator semantics aligned with the regular
+            # DAS path. `domain_computed_count` is the computed numerator.
+            domain_output_count=total,
+            domain_computed_count=computed_count,
             domain_unavailable_count=unavailable_count,
             domain_insufficient_count=insufficient_count,
             domain_not_applicable_count=not_applicable_count,
@@ -6669,6 +8502,9 @@ class ClaimMaterializationService:
         version_number: int,
         claim_type: ClaimType,
         generated_at: str,
+        requirement_profile: Any = None,
+        claim_scope: Any = None,
+        source_metric_inventory: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Build one authoritative post-eligibility Evidence Registry projection.
 
@@ -6707,16 +8543,29 @@ class ClaimMaterializationService:
 
         claim_evidence = getattr(eligibility, "claim_evidence", {}) or {}
         eligible_evidence = getattr(eligibility, "eligible_evidence", {}) or {}
-        claim_type_counts = {
-            str(key).upper(): len(value)
-            for key, value in claim_evidence.items()
-            if isinstance(value, (list, tuple, set))
-        }
-        eligible_type_counts = {
-            str(key).upper(): len(value)
-            for key, value in eligible_evidence.items()
-            if isinstance(value, (list, tuple, set))
-        }
+
+        def canonical_type_counts(buckets: Mapping[str, Any]) -> dict[str, int]:
+            object_ids_by_type: dict[str, set[str]] = {}
+            for raw_type, values in buckets.items():
+                if not isinstance(values, (list, tuple, set)):
+                    continue
+                canonical_type = canonical_evidence_type(raw_type)
+                if not canonical_type:
+                    continue
+                seen_ids = object_ids_by_type.setdefault(canonical_type, set())
+                for record in values:
+                    evidence_id = cls._read_evidence_value(
+                        record, "canonical_evidence_id", "evidence_id", "id", "external_id", default=None
+                    )
+                    # Stable IDs deduplicate singular/plural/legacy aliases. If
+                    # Registry supplied no ID, preserve a distinct object count
+                    # rather than silently merging unrelated records.
+                    stable_id = str(evidence_id).strip() if evidence_id is not None and str(evidence_id).strip() else f"__object__:{id(record)}"
+                    seen_ids.add(stable_id)
+            return {key: len(values) for key, values in sorted(object_ids_by_type.items())}
+
+        claim_type_counts = canonical_type_counts(claim_evidence)
+        eligible_type_counts = canonical_type_counts(eligible_evidence)
 
         coverage = metadata.get("coverage")
         if not isinstance(coverage, Mapping):
@@ -6724,7 +8573,6 @@ class ClaimMaterializationService:
         requirement_status = metadata.get("requirement_status")
         if not isinstance(requirement_status, Mapping):
             requirement_status = profile.get("requirement_status") if isinstance(profile.get("requirement_status"), Mapping) else {}
-
         missing_required = tuple(
             metadata.get("missing_required", ())
             or profile.get("missing_required", ())
@@ -6735,6 +8583,19 @@ class ClaimMaterializationService:
             or profile.get("conflicts", ())
             or ()
         )
+        # Materialize requirement-level source-metric alternatives from the same
+        # claim-scoped inventory used by analytics. The producer reads the exact
+        # claim profile and never infers equivalence from a native metric name.
+        alternative_projection = build_requirement_metric_alternatives(
+            claim_type=claim_type,
+            requirement_profile=requirement_profile,
+            requirement_status=requirement_status,
+            source_metric_inventory=source_metric_inventory,
+            claim_scope=claim_scope,
+            missing_required=missing_required,
+        )
+        requirement_status = alternative_projection.get("requirement_status", requirement_status)
+        alternative_summary = alternative_projection.get("summary", {})
 
         providers = metadata.get("providers")
         if not providers:
@@ -6749,8 +8610,9 @@ class ClaimMaterializationService:
             observed_scope = {}
         observed_scope = dict(observed_scope)
         observed_scope.setdefault("source_count", len(set(providers)))
-        observed_scope["evidence_count"] = registered
-        observed_scope.setdefault("resolution_status", "OBSERVED" if registered else "UNOBSERVED")
+        observed_scope.setdefault("generated_at", generated_at)
+        observed_scope["evidence_count"] = int(getattr(eligibility, "eligible_count", eligible) or eligible)
+        observed_scope.setdefault("resolution_status", "OBSERVED" if eligible else "UNOBSERVED")
 
         # Small, auditable dependency manifest. Only canonical IDs are retained;
         # no payloads or full record objects cross the UCS persistence boundary.
@@ -6786,6 +8648,21 @@ class ClaimMaterializationService:
         manifest["unmapped_count"] = unmapped
 
         evidence_profile = dict(profile)
+        source_provenance = envelope.get("provenance") or {}
+        if not isinstance(source_provenance, Mapping):
+            source_provenance = {}
+        # Keep the Registry's own context-generation timestamp distinct from the
+        # TTL evidence-projection timestamp. The Evidence Registry read service
+        # currently emits this timestamp as provenance.generated_at_utc; prefer
+        # explicit registry_generated_at fields when a producer supplies them,
+        # then use that Registry-owned context timestamp as the compatibility
+        # fallback. Never substitute TTL generated_at or per-record registered_at.
+        registry_generated_at = (
+            profile.get("registry_generated_at")
+            or envelope.get("registry_generated_at")
+            or source_provenance.get("registry_generated_at")
+            or source_provenance.get("generated_at_utc")
+        )
         # Remove record-level structures before handing the canonical projection
         # to UCS. Those structures are useful to Eligibility and the engine
         # projections but have no place in the durable snapshot.
@@ -6812,19 +8689,24 @@ class ClaimMaterializationService:
                 "non_eligible_or_unmapped_count": non_eligible_or_unmapped,
                 "excluded_count": excluded,
                 "generated_at": generated_at,
+                "registry_generated_at": registry_generated_at,
                 "evidence_types": sorted(claim_type_counts.keys()),
                 "evidence_type_count": len(claim_type_counts),
                 "evidence_type_counts": claim_type_counts,
+                "eligible_evidence_type_counts": eligible_type_counts,
                 "eligible_evidence_count": eligible,
                 "eligible_evidence_types": sorted(eligible_type_counts.keys()),
-                "eligible_evidence_type_counts": eligible_type_counts,
                 "providers": sorted(dict.fromkeys(providers)),
                 "provider_count": len(set(providers)),
                 "required_evidence_types": tuple(metadata.get("required_evidence_types", profile.get("required_evidence_types", ())) or ()),
                 "required_requirement_count": int(counts.get("required_requirements", metadata.get("required_requirement_count", 0)) or 0),
-                "matched_required_requirement_count": int(
-                    counts.get("mapped_required_requirements", metadata.get("matched_required_requirement_count", 0))
-                    or 0
+                "mapped_required_requirement_count": int(
+                    counts.get("mapped_required_requirements", metadata.get("mapped_required_requirement_count", 0)) or 0
+                ),
+                "matched_required_requirement_count": max(
+                    int(counts.get("required_requirements", metadata.get("required_requirement_count", 0)) or 0)
+                    - int(counts.get("missing_required_requirements", len(missing_required)) or 0),
+                    0,
                 ),
                 "missing_required_requirement_count": int(
                     counts.get("missing_required_requirements", len(missing_required))
@@ -6832,48 +8714,60 @@ class ClaimMaterializationService:
                 ),
                 "missing_required": list(missing_required),
                 "requirement_status": dict(requirement_status),
+                "requirement_metric_alternative_summary": dict(alternative_summary) if isinstance(alternative_summary, Mapping) else {},
                 "conflicts": list(conflicts),
                 "conflict_count": int(metadata.get("conflict_count", len(conflicts)) or len(conflicts)),
             }
         )
         required_count = int(evidence_profile.get("required_requirement_count", 0) or 0)
-        matched_required_count = int(evidence_profile.get("matched_required_requirement_count", 0) or 0)
+        missing_required_count = min(
+            required_count,
+            max(int(evidence_profile.get("missing_required_requirement_count", 0) or 0), 0),
+        )
+        matched_required_count = max(required_count - missing_required_count, 0)
+        mapped_required_count = min(
+            required_count,
+            max(int(evidence_profile.get("mapped_required_requirement_count", 0) or 0), 0),
+        )
         required_coverage = (matched_required_count / required_count) if required_count > 0 else None
+        requirement_mapping_coverage = (mapped_required_count / required_count) if required_count > 0 else None
         object_coverage = (eligible / registered) if registered > 0 else None
         mapped_coverage = (mapped / registered) if registered > 0 else None
-        required_types = tuple(
-            canonical_evidence_type(v) for v in (evidence_profile.get("required_evidence_types") or ()) if str(v).strip()
-        )
-        observed_type_set = {canonical_evidence_type(v) for v in claim_type_counts}
-        required_type_set = {v for v in required_types if v}
-        observed_required_types = tuple(sorted(observed_type_set & required_type_set))
-        class_coverage = (len(observed_required_types) / len(required_type_set)) if required_type_set else None
-        eligible_type_set = {canonical_evidence_type(v) for v in (eligible_type_counts or {})}
-        eligible_required_types = tuple(sorted(eligible_type_set & required_type_set))
-        eligible_class_coverage = (len(eligible_required_types) / len(required_type_set)) if required_type_set else None
+        coverage_class_source = coverage if isinstance(coverage, Mapping) else {}
+        class_coverage = coverage_class_source.get("evidence_class_coverage_ratio")
+        eligible_class_coverage = coverage_class_source.get("eligible_evidence_class_coverage_ratio")
+        observed_required_class_count = coverage_class_source.get("observed_required_evidence_class_count")
+        eligible_required_class_count = coverage_class_source.get("eligible_required_evidence_class_count")
+        required_class_count = coverage_class_source.get("required_evidence_class_count")
         evidence_profile["coverage"] = {
             **dict(coverage),
+            "requirement_mapping_coverage_ratio": requirement_mapping_coverage,
             "required_evidence_coverage_ratio": required_coverage,
             "object_coverage_ratio": object_coverage,
             "eligible_object_coverage_ratio": object_coverage,
             "mapped_object_coverage_ratio": mapped_coverage,
             "evidence_class_coverage_ratio": class_coverage,
             "eligible_evidence_class_coverage_ratio": eligible_class_coverage,
-            "observed_required_evidence_class_count": len(observed_required_types),
-            "eligible_required_evidence_class_count": len(eligible_required_types),
-            "required_evidence_class_count": len(required_type_set),
-            "basis": "registered=observed Registry population; mapped=objects mapped to at least one canonical requirement; eligible=objects crossing downstream eligibility; required coverage=matched required requirements / required requirements; class coverage=required evidence classes observed / required evidence classes.",
+            "observed_required_evidence_class_count": observed_required_class_count,
+            "eligible_required_evidence_class_count": eligible_required_class_count,
+            "required_evidence_class_count": required_class_count,
+            "basis": "registered=claim-scoped Registry objects; mapped=objects mapped to at least one canonical requirement; eligible=objects crossing downstream eligibility; requirement mapping coverage=required concepts with a mapped representation / active required concepts; required evidence coverage=required concepts with eligible supporting evidence / active required concepts; class coverage is based on governed semantic requirement resolution, not raw Registry class-name equality.",
             "denominators": {
                 "registered_objects": registered,
                 "mapped_objects": mapped,
                 "eligible_objects": eligible,
                 "required_requirements": required_count,
-                "required_evidence_classes": len(required_types),
-                "observed_required_evidence_classes": len(observed_required_types),
-                "eligible_required_evidence_classes": len(eligible_required_types),
+                "required_evidence_classes": required_class_count,
+                "observed_required_evidence_classes": observed_required_class_count,
+                "eligible_required_evidence_classes": eligible_required_class_count,
             },
         }
+        evidence_profile["mapped_required_requirement_count"] = mapped_required_count
+        evidence_profile["requirement_mapping_coverage_ratio"] = requirement_mapping_coverage
+        evidence_profile["matched_required_requirement_count"] = matched_required_count
+        evidence_profile["missing_required_requirement_count"] = missing_required_count
         evidence_profile["required_evidence_coverage_ratio"] = required_coverage
+        evidence_profile["coverage_ratio"] = required_coverage
         evidence_profile["object_coverage_ratio"] = object_coverage
         evidence_profile["eligible_object_coverage_ratio"] = object_coverage
         evidence_profile["evidence_class_coverage_ratio"] = class_coverage
@@ -6887,6 +8781,10 @@ class ClaimMaterializationService:
         }
 
         return {
+            # The snapshot generation time is distinct from source-reported
+            # event/report timestamps. ClaimService hydrates this canonical field.
+            "generated_at": generated_at,
+            "registry_generated_at": registry_generated_at,
             "workspace_id": int(envelope.get("workspace_id") or 0),
             "claim_id": claim_id,
             "version_number": version_number,
@@ -6997,6 +8895,27 @@ class ClaimMaterializationService:
         envelope["eligible_evidence_records"] = tuple(
             eligible_evidence_records
         )
+
+        # Optional source metrics need a separate TVS support channel. They are
+        # intentionally not added to eligible_evidence_records or claim evidence:
+        # an in-scope metric can lack an ordinary UCS requirement match while
+        # still being eligible for the separately governed, positive-only bonus.
+        # The TVS scorer independently enforces exact approved mapping, mapping
+        # version/fingerprint, target type, claim applicability, finite value,
+        # quantity dimension, and scope. Out-of-scope or unresolved metrics fail
+        # closed here and can never enter this channel.
+        source_metric_support_records: list[Any] = []
+        for record in eligibility.records:
+            record_type = canonical_evidence_type(getattr(record, "evidence_type", None))
+            metadata = getattr(record, "metadata", {}) or {}
+            if record_type != "SOURCE_METRIC" or not isinstance(metadata, Mapping):
+                continue
+            if metadata.get("source_metric_scope_eligible") is not True:
+                continue
+            supplemental_metadata = dict(metadata)
+            supplemental_metadata["source_metric_scoring_channel"] = "OPTIONAL_SUPPORTING_METRIC"
+            source_metric_support_records.append(replace(record, metadata=supplemental_metadata))
+        envelope["source_metric_support_records"] = tuple(source_metric_support_records)
 
         envelope["evidence"] = dict(
             eligibility.claim_evidence
@@ -7261,13 +9180,17 @@ class ClaimMaterializationService:
         )
 
         required_count = eligibility.counts["required_requirements"]
+        mapped_required = int(eligibility.counts.get("mapped_required_requirements", 0) or 0)
         missing_count = eligibility.counts["missing_required_requirements"]
         matched_required = max(required_count - missing_count, 0)
+        requirement_mapping_coverage = mapped_required / required_count if required_count > 0 else None
 
         # This is requirement-presence coverage, not a fabricated object-level
         # ratio. Preserve the basis in the payload so consumers can distinguish
         # it from a registry-computed object coverage metric.
         profile["required_requirement_count"] = required_count
+        profile["mapped_required_requirement_count"] = mapped_required
+        profile["requirement_mapping_coverage_ratio"] = requirement_mapping_coverage
         profile["matched_required_requirement_count"] = matched_required
         profile["missing_required_requirement_count"] = missing_count
         coverage_meta = eligibility.metadata.get("coverage", {})
@@ -7278,6 +9201,7 @@ class ClaimMaterializationService:
             if required_count > 0
             else None
         )
+        profile["requirement_mapping_coverage_ratio"] = requirement_mapping_coverage
         profile["object_coverage_ratio"] = coverage_meta.get("object_coverage_ratio")
         profile["evidence_class_coverage_ratio"] = coverage_meta.get("evidence_class_coverage_ratio")
         profile["eligible_evidence_class_coverage_ratio"] = coverage_meta.get(
@@ -7304,6 +9228,7 @@ class ClaimMaterializationService:
         )
         profile["coverage"] = {
             "coverage_ratio": profile["coverage_ratio"],
+            "requirement_mapping_coverage_ratio": profile["requirement_mapping_coverage_ratio"],
             "object_coverage_ratio": profile["object_coverage_ratio"],
             "evidence_class_coverage_ratio": profile["evidence_class_coverage_ratio"],
             "eligible_evidence_class_coverage_ratio": profile["eligible_evidence_class_coverage_ratio"],
@@ -7320,6 +9245,43 @@ class ClaimMaterializationService:
         envelope["evidence_profile"] = profile
 
         metadata = dict(envelope.get("metadata") or {})
+        observed_scope_context = envelope.get("observed_scope")
+        observed_scope_context = dict(observed_scope_context) if isinstance(observed_scope_context, Mapping) else {}
+        institutional_environment_context = {
+            "environments": tuple(observed_scope_context.get("institutional_source_environments") or ()),
+            "source_labels": tuple(observed_scope_context.get("institutional_source_environment_labels") or ()),
+            "counts": dict(observed_scope_context.get("institutional_source_environment_counts") or {}),
+            "unknown_count": int(observed_scope_context.get("institutional_source_environment_unknown_count", 0) or 0),
+            "institutional_source_object_count": int(observed_scope_context.get("institutional_source_object_count", 0) or 0),
+            "institutional_source_evidence_count": int(observed_scope_context.get("institutional_source_evidence_count", 0) or 0),
+            "institutional_source_raw_evidence_count": int(observed_scope_context.get("institutional_source_raw_evidence_count", 0) or 0),
+            "institutional_source_metric_count": int(observed_scope_context.get("institutional_source_metric_count", 0) or 0),
+            "mixed_environments": bool(observed_scope_context.get("mixed_institutional_source_environments", False)),
+            "state": str(observed_scope_context.get("institutional_source_environment_state") or "NOT_OBSERVED"),
+            "classification_version": "1.0",
+            "meaning": "Observed source deployment environment metadata only; not an authority or claim-sufficiency verdict.",
+        }
+        metadata["institutional_source_environment_context"] = institutional_environment_context
+        # This helper is static, so catalog lineage must come from the
+        # server-owned eligibility result rather than an instance reference or
+        # an untrusted descriptor carried by the Registry envelope.
+        catalog_descriptor = eligibility.metadata.get("source_native_mapping_catalog")
+        metadata.pop("source_native_mapping_catalog_state", None)
+        if isinstance(catalog_descriptor, Mapping):
+            metadata["source_native_mapping_catalog"] = dict(catalog_descriptor)
+        else:
+            # Fail closed: never promote envelope-supplied catalog details when
+            # the eligibility resolver did not provide an authoritative descriptor.
+            metadata.pop("source_native_mapping_catalog", None)
+            metadata["source_native_mapping_catalog_state"] = (
+                "NOT_PROVIDED_BY_ELIGIBILITY_RESOLVER"
+            )
+        environment_warnings = list(envelope.get("warnings") or ())
+        if institutional_environment_context["mixed_environments"]:
+            environment_warnings.append("INSTITUTIONAL_SOURCE_ENVIRONMENT_MIXED")
+        elif institutional_environment_context["unknown_count"]:
+            environment_warnings.append("INSTITUTIONAL_SOURCE_ENVIRONMENT_UNKNOWN")
+        envelope["warnings"] = tuple(dict.fromkeys(str(item) for item in environment_warnings))
         metadata.update(
             {
                 "claim_evidence_eligibility": {
@@ -7329,6 +9291,9 @@ class ClaimMaterializationService:
                     "required_requirements": eligibility.counts["required_requirements"],
                     "missing_required_requirements": eligibility.missing_required_requirements,
                     "claim_scoped": True,
+                    "source_native_contract_version": eligibility.metadata.get("source_native_contract_version"),
+                    "source_native_mapping_catalog": eligibility.metadata.get("source_native_mapping_catalog"),
+                    "source_native_mapping_decisions": eligibility.metadata.get("source_native_mapping_decisions", ()),
                     "required_evidence_types": eligibility.metadata.get(
                         "required_evidence_types", ()
                     ),
@@ -7502,6 +9467,7 @@ class ClaimMaterializationService:
         result["analytics_state"] = {
             "available": analytics.available,
             "domain_output_count": analytics.domain_output_count,
+            "domain_computed_count": analytics.domain_computed_count,
             "domain_output_states": dict(analytics.domain_output_states),
         }
         result["institutional_signals"] = {

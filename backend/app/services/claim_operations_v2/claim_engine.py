@@ -40,6 +40,9 @@ from .models import (
 )
 
 
+_HASH_COMPATIBILITY_UNSET = object()
+
+
 class ClaimOperationsEngine:
     """
     Canonical UCS V2 claim engine.
@@ -747,12 +750,62 @@ class ClaimOperationsEngine:
             return value.value
 
         if is_dataclass(value):
-            return {
-                field.name: ClaimOperationsEngine._normalize(
-                    getattr(value, field.name)
+            # V16 added optional policy/terminology fields to existing canonical
+            # dataclasses. Older persisted claims were hashed before those fields
+            # existed, so serializing their default None values would make every
+            # legacy claim appear corrupted even though its stored payload had
+            # not changed. Keep the old hash schema when these additive fields
+            # are unset, while including every explicitly populated value.
+            legacy_unset_fields = {
+                "EvidenceRequirementProfile": {
+                    "authority_applicability",
+                    "authority_requirement_reason",
+                },
+                "AuthorityModel": {"applicability"},
+                "AuthorityBasis": {
+                    "native_authority_type",
+                    "authority_instrument",
+                    "native_authority_instrument",
+                },
+            }.get(type(value).__name__, set())
+            persisted_hash_fields = getattr(value, "_persisted_hash_fields", None)
+            persisted_hash_values = {
+                name: (original, normalized_value)
+                for name, original, normalized_value in (
+                    getattr(value, "_persisted_hash_values", None) or ()
                 )
-                for field in fields(value)
             }
+            normalized = {}
+            for field in fields(value):
+                if field.metadata.get("canonical_hash") is False:
+                    continue
+                field_value = getattr(value, field.name)
+                legacy_value = persisted_hash_values.get(field.name)
+                if legacy_value is not None:
+                    original_value, expected_normalized_value = legacy_value
+                    current_value = getattr(field_value, "value", field_value)
+                    if current_value == expected_normalized_value:
+                        # Verify the immutable historical representation, while
+                        # current domain logic continues to consume the canonical enum.
+                        field_value = original_value
+                if field.name in legacy_unset_fields and field_value is None:
+                    continue
+                compatibility_default = field.metadata.get(
+                    "hash_compatibility_default",
+                    _HASH_COMPATIBILITY_UNSET,
+                )
+                if (
+                    persisted_hash_fields is not None
+                    and compatibility_default is not _HASH_COMPATIBILITY_UNSET
+                    and field.name not in persisted_hash_fields
+                    and field_value == compatibility_default
+                ):
+                    # An additive field absent from the persisted JSON must stay
+                    # absent from its historical hash. If it later becomes
+                    # non-default, it is included and therefore hash-protected.
+                    continue
+                normalized[field.name] = ClaimOperationsEngine._normalize(field_value)
+            return normalized
 
         if isinstance(value, Mapping):
             return {

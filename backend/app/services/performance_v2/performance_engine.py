@@ -25,6 +25,7 @@ from .models import (
     WorkspacePerformanceMetrics,
 )
 from .performance_context import validate_performance_context
+from .temporal_interpretation import analyze_temporal_evidence
 
 
 # Python syntax workaround avoided below by defining the actual import cleanly.
@@ -129,6 +130,13 @@ def _text(obj: Any, names: Sequence[str]) -> str | None:
 
 
 
+
+
+def risk_drawdown_is_zero_or_unknown(context: PerformanceContext) -> bool:
+    """Return true when trade/equity evidence exists but no valid drawdown is established."""
+    return bool(context.trades or context.equities or context.time_series_observations)
+
+
 _OUTPUT_UNIT_SPECS: dict[str, dict[str, Any]] = {
     # Counts / frequencies
     "trade_count": {"unit": "COUNT", "evidence_basis": ("TRADE",)},
@@ -147,7 +155,15 @@ _OUTPUT_UNIT_SPECS: dict[str, dict[str, Any]] = {
     "expectancy": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
     "average_win": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
     "average_loss": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE",)},
-    "max_drawdown": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE", "EQUITY")},
+    "max_drawdown": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE", "EQUITY", "TIME_SERIES_OBSERVATION")},
+    "equity_curve": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("EQUITY", "TIME_SERIES_OBSERVATION")},
+    "periodic_returns": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("EQUITY", "TIME_SERIES_OBSERVATION")},
+    "equity_growth": {"unit": "RATE", "display_unit": "%", "evidence_basis": ("EQUITY", "TIME_SERIES_OBSERVATION")},
+    "return_stability": {"unit": "RATIO", "evidence_basis": ("EQUITY", "TIME_SERIES_OBSERVATION")},
+    "equity_series_max_drawdown": {"unit": "CURRENCY", "evidence_basis": ("TIME_SERIES_OBSERVATION",)},
+    "equity_series_max_drawdown_ratio": {"unit": "RATIO", "evidence_basis": ("TIME_SERIES_OBSERVATION",)},
+    "return_series_max_drawdown_ratio": {"unit": "RATIO", "evidence_basis": ("TIME_SERIES_OBSERVATION",)},
+    "price_series_volatility": {"unit": "RETURN_STDDEV", "evidence_basis": ("TIME_SERIES_OBSERVATION",)},
     "drawdown": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("TRADE", "EQUITY")},
     "gross_exposure": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("POSITION",)},
     "net_exposure": {"unit": "CURRENCY", "currency_source": "reporting_currency", "evidence_basis": ("POSITION",)},
@@ -269,7 +285,7 @@ class TradingPerformanceEngine:
     The engine consumes PerformanceContext only.
     """
 
-    VERSION = "2.8"
+    VERSION = "2.9"
 
     def compute(
         self,
@@ -502,7 +518,7 @@ class TradingPerformanceEngine:
         profit_factor = (
             gross_profit / gross_loss
             if gross_loss > 0
-            else 0.0
+            else None
         )
 
         expectancy = (
@@ -534,12 +550,12 @@ class TradingPerformanceEngine:
         average_win = (
             sum(wins) / winning_count
             if winning_count
-            else 0.0
+            else None
         )
         average_loss = (
             abs(sum(losses)) / losing_count
             if losing_count
-            else 0.0
+            else None
         )
 
         return WinLossMetrics(
@@ -560,8 +576,8 @@ class TradingPerformanceEngine:
             average_loss=average_loss,
             payoff_ratio=(
                 average_win / average_loss
-                if average_loss > 0
-                else 0.0
+                if average_win is not None and average_loss is not None and average_loss > 0
+                else None
             ),
         )
 
@@ -593,13 +609,78 @@ class TradingPerformanceEngine:
         stamped.sort(key=lambda entry: (entry[2], entry[0]))
         return [item for _, item, _ in stamped]
 
+    @classmethod
+    def _ordered_records_with_status(
+        cls,
+        records: Iterable[Any],
+        timestamp_names: Sequence[str],
+    ) -> tuple[list[Any], str]:
+        """Order path-sensitive evidence only when the sequence is established.
+
+        Complete timestamps take precedence. A complete, unique explicit
+        sequence number is an acceptable fallback. Incomplete evidence is
+        returned in its received order for diagnostics only; callers must not
+        calculate path-dependent metrics from that order.
+        """
+        items = list(records)
+        if len(items) < 2:
+            return items, "SINGLE_OR_EMPTY_SEQUENCE"
+
+        stamped = [
+            (index, item, cls._timestamp(item, timestamp_names))
+            for index, item in enumerate(items)
+        ]
+        sequenced: list[tuple[int, Any, int]] = []
+        for index, item in enumerate(items):
+            raw = _read_path(item, "observation_sequence")
+            if raw is None:
+                raw = _read_path(item, "event_sequence")
+            if raw is None:
+                raw = _read_path(item, "sequence_number")
+            if raw is None or isinstance(raw, bool):
+                sequenced = []
+                break
+            try:
+                sequence = int(raw)
+            except (TypeError, ValueError, OverflowError):
+                sequenced = []
+                break
+            sequenced.append((index, item, sequence))
+
+        has_unique_sequence = (
+            len(sequenced) == len(items)
+            and len({entry[2] for entry in sequenced}) == len(items)
+        )
+
+        if all(timestamp is not None for _, _, timestamp in stamped):
+            # A timestamp tie is not a fully ordered event sequence. Use an
+            # explicit unique source sequence to resolve ties; never let
+            # Registry retrieval order silently determine a path-dependent
+            # result such as drawdown or latest state.
+            timestamp_values = [timestamp for _, _, timestamp in stamped]
+            if len(set(timestamp_values)) == len(timestamp_values):
+                stamped.sort(key=lambda entry: (entry[2], entry[0]))
+                return [item for _, item, _ in stamped], "TIMESTAMP_ORDERED"
+            if has_unique_sequence:
+                sequence_by_index = {index: sequence for index, _item, sequence in sequenced}
+                stamped.sort(key=lambda entry: (entry[2], sequence_by_index[entry[0]], entry[0]))
+                return [item for _, item, _ in stamped], "TIMESTAMP_AND_SEQUENCE_ORDERED"
+            return items, "CHRONOLOGY_AMBIGUOUS_DUPLICATE_TIMESTAMP"
+
+        if has_unique_sequence:
+            sequenced.sort(key=lambda entry: (entry[2], entry[0]))
+            return [item for _, item, _ in sequenced], "SEQUENCE_ORDERED"
+
+        return items, "CHRONOLOGY_INCOMPLETE"
+
     def _calculate_risk(
         self,
         context: PerformanceContext,
     ) -> RiskMetrics:
-        # Risk statistics are path-dependent. Preserve source evidence order only
-        # when chronology cannot be established; otherwise use the canonical
-        # observation timestamps before calculating drawdown/return statistics.
+        # Risk statistics are path-dependent. Source/Registry arrival order is
+        # never an acceptable substitute for event chronology. Incomplete or
+        # ambiguous sequences may support non-path-dependent counts, but not
+        # drawdown, recovery or latest-state calculations.
         #
         # For claim-scoped performance, the trade population is the governed
         # performance population. Workspace-level equity snapshots can contain
@@ -607,14 +688,15 @@ class TradingPerformanceEngine:
         # trading risk statistics.
         claim_trade_path = bool(getattr(context.scope, "is_claim_scope", False))
 
-        ordered_trades = self._chronological_records(
+        ordered_trades, trade_order_state = self._ordered_records_with_status(
             context.trades,
             (
                 "closed_at",
                 "close_time",
                 "exit_time",
-                "timestamp",
                 "event_time",
+                "executed_at",
+                "timestamp",
                 "opened_at",
                 "open_time",
                 "entry_time",
@@ -625,27 +707,32 @@ class TradingPerformanceEngine:
 
         running = 0.0
         peak = 0.0
-        max_drawdown = 0.0
+        max_drawdown: float | None = 0.0 if pnl and not trade_order_state.startswith("CHRONOLOGY_") else None
 
-        for value in pnl:
-            running += value
-            peak = max(peak, running)
-            max_drawdown = max(
-                max_drawdown,
-                peak - running,
-            )
+        if max_drawdown is not None:
+            for value in pnl:
+                running += value
+                peak = max(peak, running)
+                max_drawdown = max(
+                    max_drawdown,
+                    peak - running,
+                )
 
-        ordered_equities = self._chronological_records(
+        ordered_equities, equity_order_state = self._ordered_records_with_status(
             context.equities,
             (
                 "timestamp",
                 "as_of",
+                "observation_time",
                 "observed_at",
+                "snapshot_time",
                 "event_time",
                 "created_at",
                 "updated_at",
             ),
         )
+        if equity_order_state.startswith("CHRONOLOGY_"):
+            ordered_equities = []
         equity_values = [
             value
             for item in ordered_equities
@@ -670,22 +757,27 @@ class TradingPerformanceEngine:
                     equity_peak - value,
                 )
 
-            max_drawdown = max(
-                max_drawdown,
-                equity_drawdown,
+            max_drawdown = (
+                equity_drawdown
+                if max_drawdown is None
+                else max(max_drawdown, equity_drawdown)
             )
 
-        ordered_margins = self._chronological_records(
+        ordered_margins, margin_order_state = self._ordered_records_with_status(
             context.margins,
             (
                 "timestamp",
                 "as_of",
+                "observation_time",
                 "observed_at",
+                "snapshot_time",
                 "event_time",
                 "created_at",
                 "updated_at",
             ),
         )
+        if margin_order_state.startswith("CHRONOLOGY_"):
+            ordered_margins = []
         margin_values = [
             value
             for item in ordered_margins
@@ -697,11 +789,14 @@ class TradingPerformanceEngine:
             ) is not None
         ]
 
-        exposure = self._latest_exposure(
-            self._chronological_records(
-                context.positions,
-                ("timestamp", "as_of", "observed_at", "event_time", "created_at", "updated_at"),
-            )
+        ordered_positions, position_order_state = self._ordered_records_with_status(
+            context.positions,
+            ("timestamp", "as_of", "observation_time", "observed_at", "snapshot_time", "event_time", "created_at", "updated_at"),
+        )
+        exposure = (
+            self._latest_exposure(ordered_positions)
+            if not position_order_state.startswith("CHRONOLOGY_")
+            else None
         )
 
         return_series = self._build_return_series(
@@ -709,6 +804,37 @@ class TradingPerformanceEngine:
             pnl=pnl,
             equity_values=equity_values,
         )
+        temporal_profile = analyze_temporal_evidence(context)
+
+        eligible_raw_series = [
+            item for item in temporal_profile.get("series", ())
+            if item.get("origin") == "APPROVED_MAPPED_RAW_SERIES"
+            and item.get("state") in {"READY_FOR_SERIES_ANALYSIS", "PARTIAL_SCOPE_COVERAGE"}
+            and isinstance(item.get("calculated_outputs"), Mapping)
+        ]
+        # A single canonical return/equity series can support non-annualized
+        # risk statistics. Multiple independent series are not silently pooled.
+        if len(eligible_raw_series) == 1:
+            series_item = eligible_raw_series[0]
+            calculated = series_item.get("calculated_outputs") or {}
+            if series_item.get("canonical_semantic") == "RETURN":
+                observed_returns = calculated.get("observed_returns")
+                if isinstance(observed_returns, list) and len(observed_returns) >= 2:
+                    return_series = [float(value) for value in observed_returns]
+            elif series_item.get("canonical_semantic") == "EQUITY":
+                observed_returns = calculated.get("periodic_returns")
+                if isinstance(observed_returns, list) and len(observed_returns) >= 2:
+                    return_series = [float(value) for value in observed_returns]
+                # Use the independently ordered, in-scope equity path when no
+                # valid trade chronology exists. Preserve drawdown currency basis.
+                if trade_order_state.startswith("CHRONOLOGY_") or not pnl:
+                    series_drawdown = calculated.get("max_drawdown_amount")
+                    if isinstance(series_drawdown, (int, float)):
+                        max_drawdown = float(series_drawdown)
+                if not equity_values:
+                    observed_equity = calculated.get("observed_equity_values")
+                    if isinstance(observed_equity, list) and observed_equity:
+                        latest_equity = float(observed_equity[-1])
 
         volatility, sharpe, sortino = self._calculate_risk_adjusted_metrics(
             return_series
@@ -718,8 +844,8 @@ class TradingPerformanceEngine:
             max_drawdown=max_drawdown,
             recovery_factor=(
                 sum(pnl) / max_drawdown
-                if max_drawdown > 0
-                else 0.0
+                if max_drawdown is not None and max_drawdown > 0
+                else None
             ),
             volatility=volatility,
             sharpe=sharpe,
@@ -877,17 +1003,20 @@ class TradingPerformanceEngine:
         )
 
         def select_anchor(records: Sequence[Any], value_names: Sequence[str]) -> float | None:
-            ordered = cls._chronological_records(
+            ordered, order_state = cls._ordered_records_with_status(
                 records,
                 (
+                    "observation_time",
+                    "observed_at",
                     "timestamp",
                     "as_of",
-                    "observed_at",
                     "event_time",
                     "created_at",
                     "updated_at",
                 ),
             )
+            if len(ordered) > 1 and order_state.startswith("CHRONOLOGY_"):
+                return None
             candidates: list[tuple[datetime | None, float]] = []
             for item in ordered:
                 value = _number(item, value_names)
@@ -1008,6 +1137,19 @@ class TradingPerformanceEngine:
             context.equities,
             ("equity", "value", "market_value", "financial.equity", "financial.value", "financial.market_value"),
         )
+        equity_from_temporal_series = False
+        if equity is None:
+            temporal_series = [
+                item for item in analyze_temporal_evidence(context).get("series", ())
+                if item.get("origin") == "APPROVED_MAPPED_RAW_SERIES"
+                and item.get("canonical_semantic") == "EQUITY"
+                and item.get("state") in {"READY_FOR_SERIES_ANALYSIS", "PARTIAL_SCOPE_COVERAGE", "SINGLE_OBSERVATION"}
+                and item.get("latest_observation_value") is not None
+            ]
+            # Do not pool separate accounts or portfolios into one capital value.
+            if len(temporal_series) == 1:
+                equity = float(temporal_series[0]["latest_observation_value"])
+                equity_from_temporal_series = True
         buying_power = self._latest(
             context.buying_power,
             ("buying_power", "available", "available_balance", "financial.buying_power", "financial.available", "financial.available_balance"),
@@ -1022,7 +1164,7 @@ class TradingPerformanceEngine:
         )
 
         capital_return = None
-        if balance and balance != 0 and equity is not None:
+        if not equity_from_temporal_series and balance and balance != 0 and equity is not None:
             capital_return = (equity - balance) / abs(balance)
 
         return CapitalMetrics(
@@ -1095,9 +1237,21 @@ class TradingPerformanceEngine:
             ) is not None
         ]
 
+        latest_exposure = values[-1] if values else None
+        if latest_exposure is None:
+            temporal_series = [
+                item for item in analyze_temporal_evidence(context).get("series", ())
+                if item.get("origin") == "APPROVED_MAPPED_RAW_SERIES"
+                and item.get("canonical_semantic") == "EXPOSURE"
+                and item.get("state") in {"READY_FOR_SERIES_ANALYSIS", "PARTIAL_SCOPE_COVERAGE", "SINGLE_OBSERVATION"}
+                and item.get("latest_observation_value") is not None
+            ]
+            if len(temporal_series) == 1:
+                latest_exposure = float(temporal_series[0]["latest_observation_value"])
+
         return ExposureMetrics(
             open_position_count=len(context.positions),
-            latest_exposure=(values[-1] if values else None),
+            latest_exposure=latest_exposure,
             gross_exposure=(sum(abs(value) for value in values) if values else None),
             net_exposure=(sum(values) if values else None),
         )
@@ -1169,7 +1323,7 @@ class TradingPerformanceEngine:
         profit_factor = (
             gross_profit / gross_loss
             if gross_loss > 0
-            else 0.0
+            else None
         )
 
         total_trades = sum(
@@ -1185,23 +1339,23 @@ class TradingPerformanceEngine:
             for item in win_loss_values
         )
         average_win_numerator = sum(
-            item.average_win * item.winning_trades
+            (item.average_win or 0.0) * item.winning_trades
             for item in win_loss_values
         )
         average_loss_numerator = sum(
-            item.average_loss * item.losing_trades
+            (item.average_loss or 0.0) * item.losing_trades
             for item in win_loss_values
         )
 
         average_win = (
             average_win_numerator / winning
             if winning
-            else 0.0
+            else None
         )
         average_loss = (
             average_loss_numerator / losing
             if losing
-            else 0.0
+            else None
         )
 
         expectancy = (
@@ -1236,8 +1390,8 @@ class TradingPerformanceEngine:
             average_loss=average_loss,
             payoff_ratio=(
                 average_win / average_loss
-                if average_loss > 0
-                else 0.0
+                if average_win is not None and average_loss is not None and average_loss > 0
+                else None
             ),
         )
 
@@ -1246,10 +1400,11 @@ class TradingPerformanceEngine:
             for ctx in contexts
         ]
 
-        max_drawdown = max(
-            (item.max_drawdown for item in risk_values),
-            default=0.0,
-        )
+        computable_drawdowns = [
+            item.max_drawdown for item in risk_values
+            if item.max_drawdown is not None
+        ]
+        max_drawdown = max(computable_drawdowns) if computable_drawdowns else None
 
         workspace_returns: list[float] = []
 
@@ -1289,8 +1444,8 @@ class TradingPerformanceEngine:
             max_drawdown=max_drawdown,
             recovery_factor=(
                 net_profit / max_drawdown
-                if max_drawdown > 0
-                else 0.0
+                if max_drawdown is not None and max_drawdown > 0
+                else None
             ),
             volatility=volatility,
             sharpe=sharpe,
@@ -1763,6 +1918,7 @@ class TradingPerformanceEngine:
                 "prices": len(context.prices),
                 "quotes": len(context.quotes),
                 "market_data": len(context.market_data),
+                "time_series_observations": len(context.time_series_observations),
             }
         else:
             observations = {
@@ -1779,6 +1935,7 @@ class TradingPerformanceEngine:
                 "equities": len(context.equities),
                 "margins": len(context.margins),
                 "buying_power": len(context.buying_power),
+                "time_series_observations": len(context.time_series_observations),
             }
 
         unavailable = sorted(
@@ -1819,8 +1976,18 @@ class TradingPerformanceEngine:
             "period_end": cls._serialize_scope_datetime(scope.period_end),
         }
 
+        temporal_summary = analyze_temporal_evidence(context).get("summary", {})
+
         return {
             "available_observations": observations,
+            "temporal_series_support": {
+                "interpreted_series_count": temporal_summary.get("interpreted_series_count", 0),
+                "series_with_calculated_outputs": temporal_summary.get("series_with_calculated_outputs", 0),
+                "mapped_raw_series_point_count": temporal_summary.get("mapped_raw_series_point_count", 0),
+                "approved_source_metric_series_point_count": temporal_summary.get("approved_source_metric_series_point_count", 0),
+                "temporal_coverage_start": temporal_summary.get("temporal_coverage_start"),
+                "temporal_coverage_end": temporal_summary.get("temporal_coverage_end"),
+            },
             "missing_analytical_inputs": sorted(set(missing_inputs)),
             "unsupported_outputs": [],
             "unavailable_outputs": unavailable,
@@ -1880,6 +2047,7 @@ class TradingPerformanceEngine:
         ]
 
         outputs: dict[str, Any] = {key: None for key in DERIVED_OUTPUT_KEYS}
+        temporal_profile = analyze_temporal_evidence(context)
 
         # ------------------------------------------------------------------
         # TRADE / PROFITABILITY
@@ -1898,7 +2066,7 @@ class TradingPerformanceEngine:
                 "average_win": win_loss.average_win if trades else None,
                 "average_loss": win_loss.average_loss if trades else None,
                 "payoff_ratio": win_loss.payoff_ratio if trades else None,
-                "max_drawdown": risk.max_drawdown if (trades or context.equities) else None,
+                "max_drawdown": risk.max_drawdown if (trades or context.equities or context.time_series_observations) else None,
                 "recovery_factor": risk.recovery_factor if trades else None,
                 "volatility": risk.volatility,
                 "sharpe": risk.sharpe,
@@ -2738,6 +2906,39 @@ class TradingPerformanceEngine:
                 outputs["return_stability"] = cls._sample_std(periodic_returns)
             outputs["equity_curve"] = list(equity_values)
 
+        # A single approved canonical temporal series can independently support
+        # TPS series outputs. Independent series are not pooled across accounts,
+        # portfolios or scopes merely because they share a metric name.
+        eligible_raw_series = [
+            item for item in temporal_profile.get("series", ())
+            if item.get("origin") == "APPROVED_MAPPED_RAW_SERIES"
+            and item.get("state") in {"READY_FOR_SERIES_ANALYSIS", "PARTIAL_SCOPE_COVERAGE"}
+            and isinstance(item.get("calculated_outputs"), Mapping)
+        ]
+        if len(eligible_raw_series) == 1:
+            series_item = eligible_raw_series[0]
+            calculated = series_item.get("calculated_outputs") or {}
+            if series_item.get("canonical_semantic") == "EQUITY":
+                observed_equity = calculated.get("observed_equity_values")
+                observed_returns = calculated.get("periodic_returns")
+                if isinstance(observed_equity, list) and len(observed_equity) >= 2:
+                    outputs["equity_curve"] = observed_equity
+                if isinstance(observed_returns, list) and observed_returns:
+                    outputs["periodic_returns"] = observed_returns
+                outputs["equity_growth"] = calculated.get("cumulative_return")
+                outputs["return_stability"] = calculated.get("non_annualized_return_volatility")
+                outputs["equity_series_max_drawdown"] = calculated.get("max_drawdown_amount")
+                outputs["equity_series_max_drawdown_ratio"] = calculated.get("max_drawdown_ratio")
+            elif series_item.get("canonical_semantic") == "RETURN":
+                observed_returns = calculated.get("observed_returns")
+                if isinstance(observed_returns, list) and len(observed_returns) >= 2:
+                    outputs["periodic_returns"] = observed_returns
+                    outputs["equity_growth"] = calculated.get("cumulative_return")
+                    outputs["return_stability"] = calculated.get("non_annualized_return_volatility")
+                    outputs["return_series_max_drawdown_ratio"] = calculated.get("max_drawdown_ratio")
+            elif series_item.get("canonical_semantic") == "PRICE":
+                outputs["price_series_volatility"] = calculated.get("non_annualized_price_return_volatility")
+
         return {key: outputs.get(key) for key in DERIVED_OUTPUT_KEYS}
 
     @classmethod
@@ -2777,6 +2978,7 @@ class TradingPerformanceEngine:
             market_data=tuple(x for c in contexts for x in c.market_data),
             balances=tuple(x for c in contexts for x in c.balances),
             equities=tuple(x for c in contexts for x in c.equities),
+            time_series_observations=tuple(x for c in contexts for x in c.time_series_observations),
             margins=tuple(x for c in contexts for x in c.margins),
             buying_power=tuple(x for c in contexts for x in c.buying_power),
             cash_balances=tuple(x for c in contexts for x in c.cash_balances),
@@ -2949,6 +3151,7 @@ class TradingPerformanceEngine:
             "MARGIN": bool(context.margins),
             "BUYING_POWER": bool(context.buying_power),
             "CASH_BALANCE": bool(context.cash_balances),
+            "TIME_SERIES_OBSERVATION": bool(context.time_series_observations),
         }
         present.update(
             {
@@ -2998,6 +3201,21 @@ class TradingPerformanceEngine:
                         "observation is not available for the order population. "
                         "Partial order/execution linkage is not treated as a complete "
                         "fill-rate denominator."
+                    )
+                elif key == "profit_factor" and context.trades:
+                    reason = (
+                        "Profit Factor is not mathematically finite because the supplied "
+                        "trade population contains no losing P&L observations."
+                    )
+                elif key == "payoff_ratio" and context.trades:
+                    reason = (
+                        "Payoff Ratio is not mathematically finite because the supplied "
+                        "trade population contains no losing trade observations."
+                    )
+                elif key == "recovery_factor" and context.trades and risk_drawdown_is_zero_or_unknown(context):
+                    reason = (
+                        "Recovery Factor is not computable because maximum drawdown is "
+                        "zero or its temporal ordering could not be established."
                     )
                 elif key == "fill_quality":
                     reason = (
@@ -3073,13 +3291,17 @@ class TradingPerformanceEngine:
             else None
         )
 
-        max_drawdown = float(risk.max_drawdown or 0.0)
+        max_drawdown = float(risk.max_drawdown) if risk.max_drawdown is not None else None
         tolerance = max(abs(gross_loss_from_pnl) * 1e-9, 1e-9)
+        ordered_trades, chronology_state = self._ordered_records_with_status(
+            context.trades,
+            ("closed_at", "close_time", "exit_time", "event_time", "executed_at", "timestamp", "opened_at", "open_time", "entry_time", "created_at"),
+        )
 
         if not claim_trade_path:
             integrity_state = "NOT_APPLICABLE"
             bound_status = "NOT_APPLICABLE"
-        elif not pnl:
+        elif not pnl or max_drawdown is None or chronology_state.startswith("CHRONOLOGY_"):
             integrity_state = "INSUFFICIENT"
             bound_status = "INSUFFICIENT"
         elif max_drawdown <= gross_loss_from_pnl + tolerance:
@@ -3104,8 +3326,9 @@ class TradingPerformanceEngine:
             "net_pnl_from_pnl": net_pnl_from_pnl,
             "reported_max_drawdown": max_drawdown,
             "claim_max_drawdown_bound": gross_loss_from_pnl if claim_trade_path else None,
+            "trade_chronology_state": chronology_state,
             "bound_status": bound_status,
-            "bound_excess": max(0.0, max_drawdown - gross_loss_from_pnl) if claim_trade_path else None,
+            "bound_excess": max(0.0, max_drawdown - gross_loss_from_pnl) if claim_trade_path and max_drawdown is not None else None,
             "calculation_run_id": calculation_run_id,
             "registry_snapshot_id": context.evidence_profile.registry_snapshot_id,
             "equity_path_excluded": claim_trade_path,
@@ -3135,6 +3358,7 @@ class TradingPerformanceEngine:
             registry_snapshot_id=context.evidence_profile.registry_snapshot_id,
             metadata={
                 **dict(context.metadata),
+                "temporal_interpretation": analyze_temporal_evidence(context),
                 **dict(metadata_overrides or {}),
             },
             derived_output_metadata=output_metadata,
@@ -3187,25 +3411,43 @@ class TradingPerformanceEngine:
 
         return values
 
-    @staticmethod
+    @classmethod
     def _latest(
+        cls,
         objects: Iterable[Any],
         names: Sequence[str],
     ) -> float | None:
+        items = list(objects)
+        if len(items) > 1:
+            items, order_state = cls._ordered_records_with_status(
+                items,
+                ("observation_time", "observed_at", "snapshot_time", "as_of", "timestamp", "event_time", "created_at", "updated_at"),
+            )
+            if order_state.startswith("CHRONOLOGY_"):
+                return None
         values = [
             value
-            for item in objects
+            for item in items
             if (value := _number(item, names)) is not None
         ]
         return values[-1] if values else None
 
-    @staticmethod
+    @classmethod
     def _latest_exposure(
+        cls,
         positions: Iterable[Any],
     ) -> float | None:
+        items = list(positions)
+        if len(items) > 1:
+            items, order_state = cls._ordered_records_with_status(
+                items,
+                ("observation_time", "observed_at", "snapshot_time", "as_of", "timestamp", "event_time", "created_at", "updated_at"),
+            )
+            if order_state.startswith("CHRONOLOGY_"):
+                return None
         values = [
             value
-            for item in positions
+            for item in items
             if (
                 value := _number(
                     item,
@@ -3258,8 +3500,10 @@ class TradingPerformanceEngine:
 
     @staticmethod
     def _performance_band(
-        profit_factor: float,
+        profit_factor: float | None,
     ) -> str:
+        if profit_factor is None:
+            return "NOT_COMPUTABLE"
         if profit_factor <= 0:
             return "No Data"
         if profit_factor >= 2.0:

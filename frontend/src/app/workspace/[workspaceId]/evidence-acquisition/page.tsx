@@ -10,6 +10,7 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import Link from "next/link";
 
 import {
 
@@ -179,6 +180,16 @@ export default function EvidenceAcquisitionOverviewPage() {
                         infrastructures operating across the global capital
                         markets.
                     </p>
+
+                    <div className="mt-5 flex flex-wrap gap-3">
+                        <Link
+                            href={`/workspace/${workspaceId}/institutional-evidence-connectivity`}
+                            className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+                        >
+                            Institutional Evidence Connectivity <span aria-hidden="true">→</span>
+                        </Link>
+                        <span className="self-center text-xs text-slate-500">Institution topology, source authorization and capability context</span>
+                    </div>
 
                 </div>
 

@@ -1607,6 +1607,34 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
+function humanizeEnumToken(value: string): string {
+  // Only presentation is changed. Source-native payloads and JSON views retain
+  // their exact values. Identifier-like strings and lowercase metric keys do
+  // not match this uppercase enum-token pattern.
+  if (!/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(value)) {
+    return value;
+  }
+
+  const acronyms = new Set(["API", "HTTP", "HTTPS", "JSON", "XML", "URL", "UTC", "FX", "OMS", "EMS", "TTL", "UCS", "UEA", "TVS", "VAR", "MT4", "MT5", "IBKR", "PnL".toUpperCase()]);
+  return value.split("_").map((part) =>
+    acronyms.has(part)
+      ? part
+      : part.charAt(0) + part.slice(1).toLowerCase(),
+  ).join(" ");
+}
+
+function fieldDisplayValue(value: unknown, label: string): string {
+  const shown = displayValue(value);
+  if (typeof value !== "string") return shown;
+
+  // Preserve technical identifiers and provider-defined keys exactly as shown.
+  if (/\b(id|key|hash|symbol|ticker|reference|identifier|token|secret)\b/i.test(label)) {
+    return shown;
+  }
+
+  return humanizeEnumToken(value);
+}
+
 function formatTimestamp(value: unknown): string {
   if (!hasValue(value)) {
     return "Not captured";
@@ -1809,7 +1837,7 @@ function Field({
 }) {
   const shown = formatter
     ? formatter(value)
-    : displayValue(value);
+    : fieldDisplayValue(value, label);
 
   const missing = !hasValue(value);
 
@@ -2061,6 +2089,632 @@ function detailSectionsFor(
   );
 }
 
+function isInstitutionalSourceEvidence(
+  record: V2EvidenceRegistryDetail,
+  evidenceType: string,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): boolean {
+  const roots: unknown[] = [
+    record.metadata,
+    canonical,
+    canonical?.metadata,
+    canonical?.custom_fields,
+    provenance,
+    provenance?.metadata,
+  ];
+  const adapterFamily = String(
+    readFirst(roots, [
+      "source_adapter_family",
+      "dispatch_family",
+      "metadata.source_adapter_family",
+      "metadata.dispatch_family",
+    ]) ?? "",
+  ).trim().toUpperCase();
+  const acquisitionType = String(
+    readFirst(roots, [
+      "acquisition_type",
+      "metadata.acquisition_type",
+    ]) ?? "",
+  ).trim().toUpperCase();
+
+  return (
+    adapterFamily === "INSTITUTIONAL_SOURCE_ADAPTER" ||
+    acquisitionType.startsWith("INSTITUTIONAL_SOURCE") ||
+    evidenceType.trim().toUpperCase() === "INSTITUTIONAL_SOURCE_RECORD"
+  );
+}
+
+function environmentStateFromValue(raw: unknown): string | null {
+  const token = String(raw ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  if (["PRODUCTION", "PROD", "PROD_LIVE", "LIVE", "REAL"].includes(token)) {
+    return "LIVE";
+  }
+  if ([
+    "DEMO", "PAPER", "PAPER_TRADING", "DEMO_TRADING", "TEST", "TESTING",
+    "QA", "QUALITY_ASSURANCE", "INTEGRATION_TEST", "SIT", "FIT", "UAT",
+    "SANDBOX", "STAGE", "STAGING", "PREPROD", "PRE_PROD", "DEVELOPMENT",
+    "DEV", "LOCAL_DEV", "SIM", "SIMULATED", "SIMULATION",
+  ].includes(token)) {
+    return "DEMO";
+  }
+  return null;
+}
+
+function institutionalEnvironmentState(
+  record: V2EvidenceRegistryDetail,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): string | null {
+  const roots: unknown[] = [
+    record,
+    record.metadata,
+    canonical,
+    canonical?.metadata,
+    canonical?.custom_fields,
+    provenance,
+    provenance?.metadata,
+  ];
+  // Prefer explicit source deployment labels across every payload root before
+  // consulting generic `environment` or account-state fields. Registry
+  // metadata may say `institutional`, which is not the source's deployment
+  // environment and must not mask a source-native TEST/DEMO/LIVE label.
+  const sourceSpecificPaths = [
+    "source_identity.environment",
+    "institutional_source_environment",
+    "institutional_source_environment_label",
+    "source_environment",
+    "source_environment_label",
+    "source_metric.source_environment",
+    "source_metric.source_environment_label",
+    "source_metric.source_native_payload.source_environment_label",
+    "source_metric.source_native_payload.source_identity.environment",
+    "institutional_source_raw_payload.source_identity.environment",
+    "institutional_source_raw_payload.environment",
+    "source_native_payload.source_identity.environment",
+    "source_native_payload.environment",
+    "metadata.institutional_source_environment",
+    "metadata.institutional_source_environment_label",
+    "metadata.source_environment",
+    "metadata.source_environment_label",
+    "metadata.source_metric.source_environment",
+    "metadata.source_metric.source_environment_label",
+    "metadata.source_metric.source_native_payload.source_environment_label",
+    "metadata.source_metric.source_native_payload.source_identity.environment",
+    "metadata.institutional_source_raw_payload.source_identity.environment",
+    "custom_fields.institutional_source_environment",
+    "custom_fields.institutional_source_environment_label",
+    "custom_fields.source_environment",
+    "custom_fields.source_metric.source_environment",
+    "custom_fields.source_metric.source_environment_label",
+    "custom_fields.source_metric.source_native_payload.source_identity.environment",
+  ];
+  for (const path of sourceSpecificPaths) {
+    for (const root of roots) {
+      const candidate = readPath(root, path);
+      const normalized = environmentStateFromValue(candidate);
+      if (normalized) return normalized;
+    }
+  }
+
+  // Backward-compatible fallback for non-IEC records whose canonical contract
+  // uses a direct environment value. Generic INSTITUTIONAL account state is
+  // deliberately not normalized to LIVE or DEMO.
+  const genericPaths = [
+    "environment",
+    "metadata.environment",
+    "custom_fields.environment",
+    "provider.environment",
+    "provider.account_environment",
+  ];
+  for (const path of genericPaths) {
+    for (const root of roots) {
+      const normalized = environmentStateFromValue(readPath(root, path));
+      if (normalized) return normalized;
+    }
+  }
+  return null;
+}
+
+function evidenceCurrencyValue(
+  record: V2EvidenceRegistryDetail,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): unknown {
+  const canonicalValue = canonicalFieldValue(
+    "currency",
+    record,
+    canonical,
+    provenance,
+  );
+  if (hasValue(canonicalValue)) {
+    return canonicalValue;
+  }
+  return record.provider.account_currency;
+}
+
+function sourceNativeDetailPayload(
+  record: V2EvidenceRegistryDetail,
+  canonical: UnknownRecord | null,
+  provenance: UnknownRecord | null,
+): UnknownRecord {
+  const roots: unknown[] = [
+    canonical,
+    canonical?.custom_fields,
+    canonical?.metadata,
+    canonical?.raw_payload,
+    provenance,
+    provenance?.metadata,
+    record.metadata,
+    record,
+  ];
+  const pick = (paths: readonly string[]) => readFirst(roots, paths);
+
+  const metric = pick([
+    "custom_fields.source_metric",
+    "source_metric",
+    "metadata.source_metric",
+    "custom_fields.metric",
+  ]);
+  const rawPayload = pick([
+    "raw_payload",
+    "institutional_source_raw_payload",
+    "source_native_payload",
+    "custom_fields.institutional_source_raw_payload",
+    "custom_fields.source_metric.source_native_payload",
+    "source_metric.source_native_payload",
+    "metadata.institutional_source_raw_payload",
+    "metadata.source_native_payload",
+  ]);
+  const sourceFields = pick([
+    "institutional_source_fields",
+    "custom_fields.institutional_source_fields",
+    "metadata.institutional_source_fields",
+    "fields",
+  ]);
+  const sourceScope = pick([
+    "institutional_source_scope",
+    "custom_fields.institutional_source_scope",
+    "metadata.institutional_source_scope",
+    "scope",
+    "custom_fields.source_metric.scope",
+    "source_metric.scope",
+  ]);
+  const sourceSystem = pick([
+    "institutional_source_system_id",
+    "metadata.institutional_source_system_id",
+    "source_system_id",
+    "metadata.source_system_id",
+  ]);
+  const sourceRecordType = pick([
+    "institutional_source_record_type",
+    "metadata.institutional_source_record_type",
+    "custom_fields.institutional_source_record_type",
+    "record_type",
+    "source_record_type",
+  ]);
+  const sourceRecordId = pick([
+    "institutional_source_record_id",
+    "metadata.institutional_source_record_id",
+    "source_record_id",
+    "provider_reference",
+  ]);
+  const schemaVersion = pick([
+    "institutional_source_schema_version",
+    "source_schema_version",
+    "metadata.institutional_source_schema_version",
+    "metadata.source_schema_version",
+    "schema_version",
+  ]);
+  const sourceEnvironment = pick([
+    "source_identity.environment",
+    "institutional_source_environment",
+    "institutional_source_environment_label",
+    "source_environment",
+    "source_environment_label",
+    "source_metric.source_environment",
+    "source_metric.source_environment_label",
+    "source_metric.source_native_payload.source_identity.environment",
+    "source_metric.source_native_payload.source_environment_label",
+    "institutional_source_raw_payload.source_identity.environment",
+    "institutional_source_raw_payload.environment",
+    "source_native_payload.source_identity.environment",
+    "source_native_payload.environment",
+    "metadata.institutional_source_environment",
+    "metadata.institutional_source_environment_label",
+    "metadata.source_environment",
+    "metadata.source_environment_label",
+    "metadata.source_metric.source_environment",
+    "metadata.source_metric.source_environment_label",
+    "metadata.source_metric.source_native_payload.source_identity.environment",
+    "custom_fields.institutional_source_environment",
+    "custom_fields.institutional_source_environment_label",
+    "custom_fields.source_metric.source_environment",
+    "custom_fields.source_metric.source_environment_label",
+    "custom_fields.source_metric.source_native_payload.source_identity.environment",
+  ]);
+  const metricLineage = {
+    input_basis: pick([
+      "source_metric_input_basis",
+      "custom_fields.source_metric.input_basis",
+      "source_metric.input_basis",
+    ]),
+    input_evidence_refs: pick([
+      "source_metric_input_evidence_refs",
+      "custom_fields.source_metric.input_evidence_refs",
+      "source_metric.input_evidence_refs",
+    ]),
+    source_input_refs: pick([
+      "source_metric_source_input_refs",
+      "custom_fields.source_metric.source_input_refs",
+      "source_metric.source_input_refs",
+    ]),
+    limitations: pick([
+      "source_metric_limitations",
+      "custom_fields.source_metric.limitations",
+      "source_metric.limitations",
+    ]),
+  };
+
+  const sourceIdentity: UnknownRecord = {};
+  const identityEntries: Array<[string, unknown]> = [
+    ["source_system_id", sourceSystem ?? record.provider.provider_name],
+    ["native_record_type", sourceRecordType],
+    ["native_record_id", sourceRecordId],
+    ["schema_version", schemaVersion],
+    ["environment", sourceEnvironment],
+    ["currency", evidenceCurrencyValue(record, canonical, provenance)],
+  ];
+  for (const [key, value] of identityEntries) {
+    if (value !== undefined && value !== null) sourceIdentity[key] = value;
+  }
+
+  const document: UnknownRecord = {
+    source_identity: sourceIdentity,
+    scope: sourceScope,
+    fields: sourceFields,
+    raw_payload: rawPayload,
+    source_metric: metric,
+    metric_lineage: metricLineage,
+    registry_metadata: record.metadata,
+    canonical_payload: canonical,
+    provenance_payload: provenance,
+  };
+  return Object.fromEntries(
+    Object.entries(document).filter(([, value]) => value !== undefined && value !== null),
+  );
+}
+
+type DynamicDetailEntry = {
+  path: string;
+  value: unknown;
+};
+
+/**
+ * Render strict ISO date/time values as readable, timezone-aware timestamps in
+ * the user's browser timezone. The underlying Registry/JSON value is untouched.
+ */
+function formatDynamicDetailValue(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+
+  const text = value.trim();
+  const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
+  if (isoDateTime.test(text)) {
+    return formatTimestamp(text);
+  }
+
+  // Date-only values must not shift a day when displayed in a local timezone.
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const match = text.match(isoDate);
+  if (match) {
+    const [, year, month, day] = match;
+    const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    if (!Number.isNaN(date.getTime())) {
+      return new Intl.DateTimeFormat("en-GB", {
+        year: "numeric",
+        month: "short",
+        day: "2-digit",
+        timeZone: "UTC",
+      }).format(date);
+    }
+  }
+
+  return value;
+}
+
+/**
+ * Registry evidence-completeness diagnostics remain available in the complete
+ * JSON/audit view. They are intentionally omitted from flattened user-facing
+ * detail cards because the same technical block is duplicated under metadata
+ * and provenance/metadata.
+ */
+function isTechnicalCompletenessDetailPath(path: string): boolean {
+  const normalized = path
+    .toLowerCase()
+    .replace(/\[\d+\]/g, "")
+    .replace(/[^a-z0-9]+/g, "_");
+  const hasMetadataContext = normalized.includes("metadata") || normalized.includes("provenance");
+  if (!hasMetadataContext) {
+    return false;
+  }
+  if (normalized.includes("evidence_completeness")) {
+    return true;
+  }
+  return /(^|_)(completeness_version|completeness_contract)(_|$)/.test(normalized);
+}
+
+function flattenDetailEntries(
+  value: unknown,
+  prefix = "",
+  entries: DynamicDetailEntry[] = [],
+  depth = 0,
+): DynamicDetailEntry[] {
+  if (value === null || value === undefined || value === "") {
+    return entries;
+  }
+  if (depth > 9) {
+    entries.push({ path: prefix || "Value", value });
+    return entries;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      entries.push({ path: prefix || "Value", value: "[]" });
+      return entries;
+    }
+    const containsStructuredValues = value.some(
+      (item) => isRecord(item) || Array.isArray(item),
+    );
+    if (!containsStructuredValues) {
+      entries.push({
+        path: prefix || "Value",
+        value: value.map((item) => displayValue(formatDynamicDetailValue(item))).join(", "),
+      });
+      return entries;
+    }
+    value.forEach((item, index) => {
+      flattenDetailEntries(
+        item,
+        `${prefix || "Value"}[${index + 1}]`,
+        entries,
+        depth + 1,
+      );
+    });
+    return entries;
+  }
+  if (isRecord(value)) {
+    const pairs = Object.entries(value);
+    if (pairs.length === 0) {
+      entries.push({ path: prefix || "Value", value: "{}" });
+      return entries;
+    }
+    for (const [key, child] of pairs) {
+      const childPath = prefix ? `${prefix}.${key}` : key;
+      flattenDetailEntries(child, childPath, entries, depth + 1);
+    }
+    return entries;
+  }
+  entries.push({ path: prefix || "Value", value });
+  return entries;
+}
+
+function readableDetailPath(path: string): string {
+  return path
+    .replace(/\[(\d+)\]/g, " #$1")
+    .split(".")
+    .map((part) =>
+      part
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (character) => character.toUpperCase()),
+    )
+    .join(" / ");
+}
+
+function omitNestedDetailKeys(
+  value: unknown,
+  omittedKeys: ReadonlySet<string>,
+  depth = 0,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => omitNestedDetailKeys(item, omittedKeys, depth + 1));
+  }
+  if (!isRecord(value) || depth > 12) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !omittedKeys.has(key))
+      .map(([key, child]) => [key, omitNestedDetailKeys(child, omittedKeys, depth + 1)]),
+  );
+}
+
+function DynamicDetailGroup({
+  title,
+  value,
+  emptyMessage = "No non-empty values were returned for this section.",
+  omittedKeys = [],
+}: {
+  title: string;
+  value: unknown;
+  emptyMessage?: string;
+  omittedKeys?: readonly string[];
+}) {
+  const displayable = omitNestedDetailKeys(value, new Set(omittedKeys));
+  const entries = flattenDetailEntries(displayable).filter(
+    (entry) => !isTechnicalCompletenessDetailPath(`${title}.${entry.path}`),
+  );
+
+  if (entries.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+        {title}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {entries.map((entry, index) => {
+          const normalizedPath = entry.path.toLowerCase();
+          const mono = /(^|[._])(id|key|hash|ref|reference|version|type)$/.test(normalizedPath)
+            || normalizedPath.includes("evidence_ref")
+            || normalizedPath.includes("record_id")
+            || normalizedPath.includes("metric_id")
+            || normalizedPath.includes("source_system_id")
+            || normalizedPath.includes("source_node_id");
+          return (
+            <Field
+              key={`${entry.path}-${index}`}
+              label={readableDetailPath(entry.path)}
+              value={formatDynamicDetailValue(entry.value)}
+              mono={mono}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function InstitutionalSourceDetailSection({
+  evidenceType,
+  record,
+  canonical,
+  provenance,
+}: {
+  evidenceType: string;
+  record: V2EvidenceRegistryDetail;
+  canonical: UnknownRecord | null;
+  provenance: UnknownRecord | null;
+}) {
+  const sourcePayload = sourceNativeDetailPayload(record, canonical, provenance);
+  const roots: unknown[] = [
+    sourcePayload,
+    record.metadata,
+    canonical,
+    canonical?.metadata,
+    canonical?.custom_fields,
+    provenance,
+    provenance?.metadata,
+    record,
+  ];
+  const metricKey = readFirst(roots, [
+    "source_metric_key",
+    "source_metric.metric_key",
+    "custom_fields.source_metric.metric_key",
+    "metadata.source_metric_key",
+  ]);
+  const metricValue = readFirst(roots, [
+    "source_metric_value",
+    "source_metric.value",
+    "custom_fields.source_metric.value",
+    "metadata.source_metric_value",
+  ]);
+  const metricUnit = readFirst(roots, [
+    "source_metric_unit",
+    "source_metric.unit",
+    "custom_fields.source_metric.unit",
+    "metadata.source_metric_unit",
+  ]);
+  const nativeType = readFirst(roots, [
+    "source_identity.native_record_type",
+    "institutional_source_record_type",
+    "source_record_type",
+    "metadata.institutional_source_record_type",
+    "custom_fields.institutional_source_record_type",
+    "record_type",
+  ]) ?? (evidenceType.trim().toUpperCase() === "SOURCE_METRIC" ? "SOURCE_METRIC" : undefined);
+  const nativeId = readFirst(roots, [
+    "source_identity.native_record_id",
+    "institutional_source_record_id",
+    "source_record_id",
+    "source_metric.source_metric_id",
+    "source_metric.source_metric_id",
+    "custom_fields.source_metric.source_metric_id",
+    "provider_reference",
+  ]);
+  const environment = institutionalEnvironmentState(record, canonical, provenance)
+    ?? environmentStateFromValue(readPath(sourcePayload, "source_identity.environment"));
+  const isMetric = evidenceType.trim().toUpperCase() === "SOURCE_METRIC";
+
+  const canonicalInternal = omitNestedDetailKeys(canonical, new Set([
+    "institutional_source_fields",
+    "institutional_source_raw_payload",
+    "source_native_payload",
+    "source_metric",
+  ]));
+  const sourceMetric = isRecord(sourcePayload.source_metric)
+    ? omitNestedDetailKeys(sourcePayload.source_metric, new Set(["source_native_payload"]))
+    : sourcePayload.source_metric;
+
+  return (
+    <Section title="Details">
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        <Field label="Native Record Type / Metric Type" value={nativeType} />
+        <Field label="Native Record / Metric ID" value={nativeId ?? readFirst([record], ["provider_reference"])} mono />
+        <Field label="Environment" value={environment} />
+        <Field label="Currency" value={evidenceCurrencyValue(record, canonical, provenance)} />
+        {isMetric && (
+          <>
+            <Field label="Source Metric Key" value={metricKey} mono />
+            <Field label="Source Metric Value" value={metricValue} />
+            <Field label="Source Metric Unit" value={metricUnit} />
+          </>
+        )}
+      </div>
+
+      <div className="mt-6 space-y-4">
+        <DynamicDetailGroup
+          title="Source Identity and Scope"
+          value={{
+            source_identity: sourcePayload.source_identity,
+            scope: sourcePayload.scope,
+          }}
+        />
+        {sourcePayload.fields !== undefined && sourcePayload.fields !== null && (
+          <DynamicDetailGroup title="Source Field Projection" value={sourcePayload.fields} />
+        )}
+        {sourcePayload.raw_payload !== undefined && sourcePayload.raw_payload !== null && (
+          <DynamicDetailGroup title="Complete Source-Native Payload Fields" value={sourcePayload.raw_payload} />
+        )}
+        {isMetric && sourceMetric !== undefined && sourceMetric !== null && (
+          <DynamicDetailGroup title="Source-Reported Metric and Methodology" value={sourceMetric} />
+        )}
+        {sourcePayload.metric_lineage !== undefined && sourcePayload.metric_lineage !== null && (
+          <DynamicDetailGroup title="Metric Input Lineage and Limitations" value={sourcePayload.metric_lineage} />
+        )}
+        {canonicalInternal !== undefined && canonicalInternal !== null && (
+          <DynamicDetailGroup
+            title="TTL Canonical, Normalized and Internal Fields"
+            value={canonicalInternal}
+          />
+        )}
+        {record.metadata !== undefined && record.metadata !== null && (
+          <DynamicDetailGroup title="Registry, Acquisition and Synchronization Metadata" value={record.metadata} />
+        )}
+        {provenance !== undefined && provenance !== null && (
+          <DynamicDetailGroup title="Provenance, Integrity and Computed Quality Details" value={provenance} />
+        )}
+      </div>
+
+      <details className="mt-5 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+        <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.12em] text-slate-600">
+          Complete registered source document (JSON)
+        </summary>
+        <p className="mb-3 mt-3 text-xs leading-5 text-slate-500">
+          Exact structured Registry response used for this view. This preserves the full payload, including nested fields that are not repeated as individual summary cards.
+        </p>
+        <JsonViewer value={sourcePayload} />
+      </details>
+    </Section>
+  );
+}
 function canonicalFieldValue(
   field: string,
   record: V2EvidenceRegistryDetail,
@@ -2812,6 +3466,21 @@ function canonicalFieldValue(
       "platform",
     ],
     currency: [
+      "source_metric_currency",
+      "metadata.source_metric_currency",
+      "custom_fields.source_metric.currency",
+      "source_metric.currency",
+      "institutional_source_fields.currency",
+      "metadata.institutional_source_fields.currency",
+      "custom_fields.institutional_source_fields.currency",
+      "institutional_source_raw_payload.currency",
+      "metadata.institutional_source_raw_payload.currency",
+      "custom_fields.institutional_source_raw_payload.currency",
+      "raw_payload.currency",
+      "custom_fields.source_metric.source_native_payload.currency",
+      "source_metric.source_native_payload.currency",
+      "institutional_source_scope.currency",
+      "metadata.institutional_source_scope.currency",
       "provider.account_currency",
       "account_currency",
       "currency",
@@ -2823,6 +3492,13 @@ function canonicalFieldValue(
       "custom_fields.currency_display",
     ],
     environment: [
+      "institutional_source_environment",
+      "metadata.institutional_source_environment",
+      "custom_fields.institutional_source_environment",
+      "source_environment",
+      "metadata.source_environment",
+      "institutional_source_environment_label",
+      "metadata.institutional_source_environment_label",
       "metadata.environment",
       "environment",
       "provider.account_state",
@@ -4264,6 +4940,19 @@ function EvidenceContractSections({
   canonical: UnknownRecord | null;
   provenance: UnknownRecord | null;
 }) {
+  if (isInstitutionalSourceEvidence(record, evidenceType, canonical, provenance)) {
+    return (
+      <div className="space-y-6">
+        <InstitutionalSourceDetailSection
+          evidenceType={evidenceType}
+          record={record}
+          canonical={canonical}
+          provenance={provenance}
+        />
+      </div>
+    );
+  }
+
   const sections =
     evidenceType === "CUSTOM"
       ? customEvidenceSections(record, canonical, provenance)
@@ -4488,9 +5177,10 @@ function ProvenanceDashboard({
           <Field
             label="Environment / State"
             value={
-       record.metadata?.environment ??
-       provider.account_state
-     }
+              isInstitutionalSourceEvidence(record, record.evidence_type, canonical, provenance)
+                ? institutionalEnvironmentState(record, canonical, provenance)
+                : (record.metadata?.environment ?? provider.account_state)
+            }
           />
           <Field
             label="Account ID"
@@ -4527,7 +5217,7 @@ function ProvenanceDashboard({
           />
           <Field
             label="Currency"
-            value={provider.account_currency}
+            value={evidenceCurrencyValue(record, canonical, provenance)}
           />
           <Field
             label="Evidence Origin"
@@ -4744,8 +5434,10 @@ function ForensicPayloadViewer({
     platform: record.provider.provider_platform,
     account_id: record.provider.broker_account_id,
     account_name: record.provider.broker_account_name,
-    environment: record.provider.account_state,
-    currency: record.provider.account_currency,
+    environment: isInstitutionalSourceEvidence(record, record.evidence_type, canonical, provenance)
+      ? institutionalEnvironmentState(record, canonical, provenance)
+      : record.provider.account_state,
+    currency: evidenceCurrencyValue(record, canonical, provenance),
     broker_server: readFirst(
       [
         canonical,
@@ -4931,11 +5623,15 @@ function ForensicPayloadViewer({
               />
               <Field
                 label="Environment / State"
-                value={record.provider.account_state}
+                value={
+                  isInstitutionalSourceEvidence(record, record.evidence_type, canonical, provenance)
+                    ? institutionalEnvironmentState(record, canonical, provenance)
+                    : record.provider.account_state
+                }
               />
               <Field
                 label="Currency"
-                value={record.provider.account_currency}
+                value={evidenceCurrencyValue(record, canonical, provenance)}
               />
               <Field
                 label="Broker / Server"
@@ -5430,14 +6126,16 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Environment / State"
                   value={
-                    record.provider.account_state
+                    isInstitutionalSourceEvidence(record, evidenceType, canonicalRecord, provenanceRecord)
+                      ? institutionalEnvironmentState(record, canonicalRecord, provenanceRecord)
+                      : record.provider.account_state
                   }
                 />
 
                 <Field
                   label="Currency"
                   value={
-                    record.provider.account_currency
+                    evidenceCurrencyValue(record, canonicalRecord, provenanceRecord)
                   }
                 />
               </div>

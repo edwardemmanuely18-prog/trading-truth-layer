@@ -24,6 +24,7 @@ from .capabilities import (
     ROLE_MANAGE,
     ROLE_READ,
     WORKSPACE_ADMIN_READ,
+    INTELLIGENCE_READ,
 )
 
 
@@ -73,6 +74,7 @@ LEGACY_ROLE_TO_V2_RESPONSIBILITIES: Final[dict[str, frozenset[str]]] = {
 ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     V2_ROLE_INSTITUTIONAL_GOVERNOR: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IDENTITY_READ,
             IDENTITY_MANAGE,
@@ -96,6 +98,7 @@ ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     ),
     V2_ROLE_EVIDENCE_OFFICER: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IEAN_PARTICIPANT_READ,
             IEAN_PARTICIPANT_MANAGE,
@@ -112,6 +115,7 @@ ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     ),
     V2_ROLE_CLAIM_OPERATIONS_OFFICER: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IEAN_PARTICIPANT_READ,
             IEAN_REQUEST_CREATE,
@@ -121,6 +125,7 @@ ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     ),
     V2_ROLE_VERIFICATION_OFFICER: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IEAN_PARTICIPANT_READ,
             IEAN_REQUEST_READ,
@@ -130,6 +135,7 @@ ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     ),
     V2_ROLE_INTELLIGENCE_ANALYST: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IEAN_PARTICIPANT_READ,
             IEAN_REQUEST_READ,
@@ -138,6 +144,7 @@ ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     ),
     V2_ROLE_INDEPENDENT_REVIEWER: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IEAN_REQUEST_READ,
             IEAN_SUBMISSION_READ,
@@ -146,6 +153,7 @@ ROLE_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
     ),
     V2_ROLE_OBSERVER: frozenset(
         {
+            INTELLIGENCE_READ,
             WORKSPACE_ADMIN_READ,
             IEAN_PARTICIPANT_READ,
         }
@@ -164,6 +172,10 @@ class PolicyDefinition:
 
 
 POLICY_REGISTRY: Final[dict[str, PolicyDefinition]] = {
+    "intelligence.read": PolicyDefinition(
+        name="intelligence.read",
+        required_capabilities=frozenset({INTELLIGENCE_READ}),
+    ),
     "iean.participant.read": PolicyDefinition(
         name="iean.participant.read",
         required_capabilities=frozenset({IEAN_PARTICIPANT_READ}),

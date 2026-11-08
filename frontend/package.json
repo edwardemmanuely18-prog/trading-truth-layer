@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:timeline-window": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-timeline-tests src/components/claim-operations/claimEvidenceIntelligenceContracts.ts src/components/claim-operations/timelineTemporalWindow.ts tests/timelineTemporalWindow.regression.ts && node node_modules/.cache/ttl-timeline-tests/tests/timelineTemporalWindow.regression.js",
+    "test:v2-timezone": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-v2-timezone-tests src/components/claim-operations/v2WorkspaceTimezone.ts tests/v2WorkspaceTimezone.regression.ts && node node_modules/.cache/ttl-v2-timezone-tests/tests/v2WorkspaceTimezone.regression.js"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",
