@@ -155,6 +155,7 @@ function workplanObjectiveOptions(datasets: Record<string, unknown>): IISSelectO
 
 function assignmentOptions(datasets: Record<string, unknown>): IISSelectOption[] {
   return operationalAssignments(datasets).map((assignment) => {
+    const assignmentId = asText(assignment.assignment_id);
     const role = asText(assignment.role).toUpperCase();
     const principalId = asText(assignment.principal_id);
     const name = asText(assignment.display_name ?? assignment.principal_name ?? assignment.full_name);
@@ -165,6 +166,7 @@ function assignmentOptions(datasets: Record<string, unknown>): IISSelectOption[]
 
 function managerAssignmentOptions(datasets: Record<string, unknown>): IISSelectOption[] {
   return caseManagerAssignments(datasets).map((assignment) => {
+    const assignmentId = asText(assignment.assignment_id);
     const principalId = asText(assignment.principal_id);
     const name = asText(assignment.display_name ?? assignment.principal_name ?? assignment.full_name);
     return {

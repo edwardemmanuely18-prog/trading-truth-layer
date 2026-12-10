@@ -9,9 +9,24 @@ MetaTrader 5 Desktop Adapter
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from importlib import import_module
 from typing import Any, Dict, Optional
 
-import MetaTrader5 as mt5
+# MT5 is a Windows desktop integration, not a required dependency of the
+# hosted Linux API. Load it when available without preventing application
+# startup when the native package is absent.
+mt5: Any = None
+try:
+    mt5 = import_module("MetaTrader5")
+except ModuleNotFoundError as exc:
+    if exc.name != "MetaTrader5":
+        raise
+
+_MT5_UNAVAILABLE_MESSAGE = (
+    "MetaTrader 5 desktop integration is unavailable in this runtime. "
+    "The official MetaTrader5 Python package requires Windows and a local "
+    "MT5 terminal. Run MT5 acquisition on the Windows desktop runtime."
+)
 
 from .base_adapter import BaseDesktopAdapter
 
@@ -42,6 +57,9 @@ class MT5Adapter(BaseDesktopAdapter):
         server: Optional[str] = None,
         path: Optional[str] = None,
     ) -> None:
+        if mt5 is None:
+            raise RuntimeError(_MT5_UNAVAILABLE_MESSAGE)
+
         self.login_id = login
         self.password = password
         self.server = server
