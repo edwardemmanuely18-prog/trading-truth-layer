@@ -1,0 +1,1471 @@
+{
+  "content_revision": "2026-11-28",
+  "plans": [
+    {
+      "display_name": "Sandbox",
+      "eyebrow": "Evaluation access",
+      "audience": "Prospective user evaluating TTL; individual trader or small operator testing the product.",
+      "outcome": "A safe, isolated experience of the evidence-to-claim workflow.",
+      "summary": "Experience source-backed evidence, see how records become claims, learn the claim lifecycle and inspect a restricted profile representation.",
+      "workflow_steps": [
+        "Desktop Trading adapter",
+        "Sandbox Evidence Registry",
+        "Trading/Risk claim creation and editing",
+        "Sandbox-only verification lifecycle",
+        "Sandbox profile preview."
+      ],
+      "limits": "Desktop Trading only; Trading and Risk claim workflows; bounded sample and read-only market context. No Gateway, Reporting, Institutional Connectivity, Trust Intelligence, Investigation Centre or External Evidence Network. Sandbox data cannot be published to live public verification.",
+      "upgrade_trigger": "Need all 12 claim types, Gateway sources, core Trust Intelligence, and real operational use.",
+      "services": [
+        {
+          "name": "Desktop Trading Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported desktop trading platforms after adapter validation."
+        },
+        {
+          "name": "Evidence Registry",
+          "availability": "Available",
+          "summary": "Review isolated Sandbox evidence records and their lineage."
+        },
+        {
+          "name": "Claim Operations",
+          "availability": "Available",
+          "summary": "Create and test Trading and Risk claims in the isolated Sandbox lifecycle."
+        },
+        {
+          "name": "Market Environment",
+          "availability": "Limited availability",
+          "summary": "Explore bounded sample and read-only market context."
+        },
+        {
+          "name": "Profile preview",
+          "availability": "Available",
+          "summary": "Inspect a restricted, clearly labelled profile preview; external publication is not included."
+        }
+      ],
+      "price_policy": "Evaluation access. No numeric price is displayed while the commercial classification remains unconfirmed.",
+      "sandbox_claim_summary": "Trading and Risk only; all claim data and verification states remain isolated from production.",
+      "highlights": [
+        "Isolated evidence-to-claim workflow",
+        "Trading and Risk claim workflows",
+        "Restricted profile preview"
+      ]
+    },
+    {
+      "display_name": "Professional",
+      "eyebrow": "Individual operating",
+      "audience": "Independent professional, small trading operation or professional manager.",
+      "outcome": "A complete individual evidence-backed trading and verification operation.",
+      "summary": "A reusable, structured and evidence-backed representation of an individual operation across trading, risk and other supported claim dimensions.",
+      "workflow_steps": [
+        "Desktop + Gateway sources",
+        "acquisition",
+        "Registry",
+        "all 12 claim pillar types",
+        "canonical verification service workflow",
+        "Market Environment core context",
+        "Trust Intelligence Overview",
+        "eligible basic Public Trust Layer outputs."
+      ],
+      "limits": "No Reporting Engine, Institutional Connectivity, full Trust Intelligence, Investigation Centre or External Evidence Network. Financial Engine is reserved until adapters are validated. Capacity allowances are not published until approved.",
+      "upgrade_trigger": "Need reporting connectivity, institutional source governance, advanced Trust Intelligence, team collaboration and expanded disclosure.",
+      "services": [
+        {
+          "name": "Desktop Trading Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported desktop trading platforms after adapter validation."
+        },
+        {
+          "name": "Gateway Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported broker and exchange sources after connector validation."
+        },
+        {
+          "name": "Evidence Registry",
+          "availability": "Available",
+          "summary": "Manage source-backed evidence, provenance and integrity records within plan scope."
+        },
+        {
+          "name": "Claim Operations",
+          "availability": "Available",
+          "summary": "Create and manage claims across all twelve claim pillars through the governed lifecycle."
+        },
+        {
+          "name": "Market Environment",
+          "availability": "Limited availability",
+          "summary": "Use core market context within supported datasets and sources."
+        },
+        {
+          "name": "Trust Intelligence Overview",
+          "availability": "Available",
+          "summary": "Review the internal overview; external Trust Intelligence disclosure is not included."
+        },
+        {
+          "name": "Public Trust Layer profiles",
+          "availability": "Limited availability",
+          "summary": "Basic eligible institution, fund and strategy profile capabilities, subject to publication controls."
+        },
+        {
+          "name": "Financial Engine",
+          "availability": "Reserved / not yet operational",
+          "summary": "No validated financial adapter is currently available."
+        }
+      ],
+      "price_policy": "Approved commercial price; visible only when published or in an explicitly enabled localhost preview. Purchase actions remain disabled in this implementation.",
+      "sandbox_claim_summary": "All twelve claim pillars, subject to canonical verification and domain controls.",
+      "highlights": [
+        "Desktop and Gateway evidence acquisition",
+        "All twelve claim pillars with canonical verification",
+        "Core Market Environment and Trust Intelligence overview"
+      ]
+    },
+    {
+      "display_name": "Firm",
+      "eyebrow": "Multi-user operations",
+      "audience": "Prop firm, trading desk, professional manager or evidence operations team.",
+      "outcome": "Governed multi-source and multi-user evidence operations.",
+      "summary": "A governed source landscape; auditable authorization; wider evidence provenance; collaborative claims; advanced institutional trust analysis; approved reports and external representations.",
+      "workflow_steps": [
+        "Desktop/Gateway/Reporting + Institutional Connectivity",
+        "source identity/topology",
+        "internal system metadata and capability discovery",
+        "scoped read-only authorization grants",
+        "separate General Acquisition request checks",
+        "evidence Registry",
+        "all 12 claim types",
+        "full Trust Intelligence",
+        "advanced external disclosures."
+      ],
+      "limits": "No Investigation Centre or External Evidence Network. Financial Engine remains reserved until adapters are validated. Capacity allowances and integrations are subject to approval and contract.",
+      "upgrade_trigger": "Need investigation and findings workflows, external participant evidence coordination, full institutional Public Trust Layer and multi-workspace authority.",
+      "services": [
+        {
+          "name": "Desktop Trading Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported desktop trading platforms after adapter validation."
+        },
+        {
+          "name": "Gateway Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported broker and exchange sources after connector validation."
+        },
+        {
+          "name": "Reporting Engine",
+          "availability": "Limited availability",
+          "summary": "Use supported reporting paths for eligible sources and records."
+        },
+        {
+          "name": "Institutional Connectivity",
+          "availability": "Limited availability",
+          "summary": "Govern source identity, topology, internal-system metadata, scoped grants and audit; evidence acquisition remains a separate workflow."
+        },
+        {
+          "name": "Evidence Registry",
+          "availability": "Available",
+          "summary": "Govern multi-source evidence, lineage, provenance and integrity."
+        },
+        {
+          "name": "Claim Operations",
+          "availability": "Available",
+          "summary": "Operate across all twelve claim pillars through governed lifecycle controls."
+        },
+        {
+          "name": "Trust Intelligence",
+          "availability": "Available",
+          "summary": "Use the full supported internal assessment and analysis pages."
+        },
+        {
+          "name": "Market Environment",
+          "availability": "Limited availability",
+          "summary": "Use expanded market context, sources and analytics within supported service scope."
+        },
+        {
+          "name": "Public Trust Layer",
+          "availability": "Limited availability",
+          "summary": "Advanced eligible disclosures and selected reports, subject to recipient and publication controls."
+        },
+        {
+          "name": "Financial Engine",
+          "availability": "Reserved / not yet operational",
+          "summary": "No validated financial adapter is currently available."
+        }
+      ],
+      "price_policy": "Approved commercial price; visible only when published or in an explicitly enabled localhost preview. Purchase actions remain disabled in this implementation.",
+      "sandbox_claim_summary": "All twelve claim pillars, subject to canonical verification and domain controls.",
+      "highlights": [
+        "Governed multi-source, multi-user evidence operations",
+        "Reporting and Institutional Connectivity",
+        "Advanced Trust Intelligence and external disclosures"
+      ]
+    },
+    {
+      "display_name": "Institutional",
+      "eyebrow": "Institutional infrastructure",
+      "audience": "Fund, asset manager, institutional trading organization or multi-entity financial institution.",
+      "outcome": "End-to-end institutional evidence, investigation, participant coordination and external trust infrastructure.",
+      "summary": "A connected institutional operating model for source governance, evidence acquisition, claims, investigative diligence, external evidence participation, institutional reporting and controlled disclosure.",
+      "workflow_steps": [
+        "All five engine categories (subject to adapter validation)",
+        "Institutional Connectivity governance",
+        "acquisition",
+        "Registry",
+        "12 claim pillars/canonical verification service",
+        "full Trust Intelligence",
+        "Investigation Centre case intake and investigation",
+        "External Evidence Network external evidence participation",
+        "full Public Trust Layer publication and sharing governance."
+      ],
+      "limits": "Financial adapters are not yet validated. Capacity, service levels and integrations are subject to contract. Some platform capabilities may remain unavailable until their operational readiness is confirmed.",
+      "upgrade_trigger": "Higher negotiated workspaces, seats, data volume, bespoke adapters, security and SLA arrangements rather than a higher engine count.",
+      "services": [
+        {
+          "name": "Desktop Trading Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported desktop trading platforms after adapter validation."
+        },
+        {
+          "name": "Gateway Engine",
+          "availability": "Limited availability",
+          "summary": "Connect supported broker and exchange sources after connector validation."
+        },
+        {
+          "name": "Reporting Engine",
+          "availability": "Limited availability",
+          "summary": "Use supported reporting paths for eligible sources and records."
+        },
+        {
+          "name": "Institutional Connectivity",
+          "availability": "Limited availability",
+          "summary": "Govern institutional source identity, topology, internal-system metadata, scoped grants and audit."
+        },
+        {
+          "name": "Evidence Registry",
+          "availability": "Available",
+          "summary": "Govern institutional evidence, provenance, lineage and integrity."
+        },
+        {
+          "name": "Claim Operations",
+          "availability": "Available",
+          "summary": "Operate across all twelve claim pillars with canonical verification."
+        },
+        {
+          "name": "Trust Intelligence",
+          "availability": "Available",
+          "summary": "Use the full supported institutional assessment and analysis capability."
+        },
+        {
+          "name": "Investigation Centre",
+          "availability": "Limited availability",
+          "summary": "Conduct authorized institutional investigations with case-specific scope and governance."
+        },
+        {
+          "name": "External Evidence Network",
+          "availability": "Limited availability",
+          "summary": "Coordinate eligible external evidence participants under governed request and submission controls."
+        },
+        {
+          "name": "Public Trust Layer",
+          "availability": "Limited availability",
+          "summary": "Full supported profile, claims, provenance, report and publication governance scope, subject to release and recipient controls."
+        },
+        {
+          "name": "Multi-workspace Administration",
+          "availability": "Limited availability",
+          "summary": "Govern organizational and multi-workspace operations subject to approved authority and capacity."
+        },
+        {
+          "name": "Financial Engine",
+          "availability": "Reserved / not yet operational",
+          "summary": "Financial adapters remain unvalidated and are not represented as operational."
+        }
+      ],
+      "price_policy": "Approved commercial price; visible only when published or in an explicitly enabled localhost preview. Purchase actions remain disabled in this implementation.",
+      "sandbox_claim_summary": "All twelve claim pillars, subject to canonical verification and domain controls.",
+      "highlights": [
+        "Institutional evidence acquisition and governance",
+        "Investigation and external participant coordination",
+        "Governed reporting and external trust infrastructure"
+      ]
+    }
+  ],
+  "page_access": [
+    {
+      "domain": "Dashboard",
+      "section": "Overview",
+      "node_type": "Domain page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plans can access the Dashboard page when built. Sandbox sees only widgets derived from its enabled Desktop Trading, Registry, Trading/Risk claims and permitted sample Market Environment data.",
+      "availability": "Reserved / not yet operational",
+      "availability_detail": "This service is part of the planned platform structure but is not yet operational."
+    },
+    {
+      "domain": "Evidence Acquisition",
+      "section": "Overview",
+      "node_type": "UI subdomain",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Navigation and acquisition status are scoped to each plan's allowed engine families.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Acquisition",
+      "section": "Institutional Connectivity",
+      "node_type": "UI subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Firm and Institutional receive the Institutional Connectivity governance control plane; it does not itself acquire evidence.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Acquisition",
+      "section": "Sources",
+      "node_type": "UI subdomain",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Only source identities/adapters and source metadata allowed by the plan's engine entitlements are visible.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Acquisition",
+      "section": "Provider Connections",
+      "node_type": "UI subdomain",
+      "access": {
+        "Sandbox": "Limited access",
+        "Professional": "Limited access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: Desktop Trading only. Professional: Desktop + Gateway. Firm/Institutional: Desktop + Gateway + Reporting; Institutional Connectivity source governance appears through Institutional Connectivity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Acquisition",
+      "section": "Adapter Registry",
+      "node_type": "UI subdomain",
+      "access": {
+        "Sandbox": "Limited access",
+        "Professional": "Limited access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Visible adapter catalogue is filtered to engines included in the plan; reserved/unvalidated adapters are clearly marked unavailable.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Evidence Acquisition",
+      "section": "Diagnostics",
+      "node_type": "UI subdomain",
+      "access": {
+        "Sandbox": "Limited access",
+        "Professional": "Limited access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox/Professional diagnostics restricted to included source families. Firm/Institutional include Reporting and Institutional Connectivity diagnostics.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "Evidence Explorer",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "Trading Records",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "Audit & Integrity",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "Account Records",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "Document Records",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "System Records",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Evidence Registry",
+      "section": "Evidence Package",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All pages are available. Records, fields, export actions and counts are scoped to evidence acquired/authorized under the plan; capacity differs by tier.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Claim Operations",
+      "section": "Overview",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plan tiers can open all Claim Operations pages. Sandbox actions apply only to Trading and Risk claims in an isolated Sandbox lifecycle. Paid plans can operate on all 12 pillar types.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Claim Operations",
+      "section": "Evidence Review",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plan tiers can open all Claim Operations pages. Sandbox actions apply only to Trading and Risk claims in an isolated Sandbox lifecycle. Paid plans can operate on all 12 pillar types.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Claim Operations",
+      "section": "Claim Builder",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plan tiers can open all Claim Operations pages. Sandbox actions apply only to Trading and Risk claims in an isolated Sandbox lifecycle. Paid plans can operate on all 12 pillar types.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Claim Operations",
+      "section": "Schema Registry",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plan tiers can open all Claim Operations pages. Sandbox actions apply only to Trading and Risk claims in an isolated Sandbox lifecycle. Paid plans can operate on all 12 pillar types.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Claim Operations",
+      "section": "Claim Library",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plan tiers can open all Claim Operations pages. Sandbox actions apply only to Trading and Risk claims in an isolated Sandbox lifecycle. Paid plans can operate on all 12 pillar types.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Claim Operations",
+      "section": "Templates",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "All plan tiers can open all Claim Operations pages. Sandbox actions apply only to Trading and Risk claims in an isolated Sandbox lifecycle. Paid plans can operate on all 12 pillar types.",
+      "availability": "Limited availability",
+      "availability_detail": "Availability depends on supported connectors, validated sources and the applicable service scope."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Overview",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Sources",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Connectors",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Datasets",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Series",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Observation",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Releases",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Analytics",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Dimension States",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Acquisition",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Claim Context",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Market Environment",
+      "section": "Audit Events",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox: bounded demonstration/sample and read-only scope. Professional: core usable market context. Firm: advanced sources and analytics. Institutional: full configured/contracted capacity.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Overview",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Cross Pillar State",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Institutional Trust State",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Composition & Readiness",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Stability & Trend",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Material Change",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Revalidation",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Trust Events",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Trust Intelligence",
+      "section": "Decision Context",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional has Overview only. Firm and Institutional have all nine Trust Intelligence pages. Sandbox has no Trust Intelligence access.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Case Portfolio",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only. Full authorized case portfolio within workspace, entity, subject and case scopes.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Intake & Triage",
+      "node_type": "Navigation group",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Group header only; inherits institutional child-page access.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Overview",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Activity & Scope",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Evidence Coordination",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Investigative Analysis",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Governance & Access",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Temporal Reconstruction",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Findings & Conclusion",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Investigation Centre",
+      "section": "Recommendation",
+      "node_type": "Nested page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only; full governed investigation workflow.",
+      "availability": "Limited availability",
+      "availability_detail": "Access is restricted to eligible institutional workflows and authorized investigation case scope."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Fund/Institution & Strategy Profile",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Preview only",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox preview; Professional basic; Firm advanced; Institutional full.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Public Claims & Verification Records",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional basic; Firm expanded; Institutional full; Sandbox unavailable.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Evidence Transparency & Provenance",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional eligible provenance; Firm expanded disclosure; Institutional full authorized transparency.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Trust Intelligence & Disclosure",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Firm and Institutional only; no Trust Intelligence disclosure for Professional or Sandbox.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Institutional Reports, Certificates & Evidence Packages",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional standard claim outputs; Firm expanded claim/evidence reports; Institutional full institutional artifacts.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Publication, Sharing & Disclosure Governance",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Preview only",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox preview only; Professional basic publication; Firm advanced governance; Institutional full governance.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Administration",
+      "section": "Team",
+      "node_type": "Navigation label / uncertain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Treat as a group/container until exact UI behavior is confirmed; inherit Members and Roles visibility.",
+      "availability": "Limited availability",
+      "availability_detail": "This is a navigation group that follows the Members and Roles pages; it is not a separate service."
+    },
+    {
+      "domain": "Administration",
+      "section": "Members",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional basic member management; Firm team management; Institutional multi-workspace membership governance.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Administration",
+      "section": "Roles & Permissions",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional: standard/read-only role profiles and assignment; Firm: governed role configuration; Institutional: full institutional access profiles and governance.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Administration",
+      "section": "Billings",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "View plan, payment, invoices and subscription state. Mutations such as cancel/change payment method require billing-specific actor authorization.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Administration",
+      "section": "Settings",
+      "node_type": "Page",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox workspace settings; single-workspace settings for Professional; team settings for Firm; organizational/multi-workspace settings for Institutional.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Administration",
+      "section": "External Evidence Network",
+      "node_type": "Separate external participant capability",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Not included",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Institutional only: external participant eligibility, evidence request participation and governed submissions.",
+      "availability": "Available",
+      "availability_detail": "Data, actions and outputs remain subject to workspace authorization, source rights and applicable service limits."
+    },
+    {
+      "domain": "Standalone public route",
+      "section": "Standalone Claim Verification",
+      "node_type": "Separate public verification route",
+      "access": {
+        "Sandbox": "Full access",
+        "Professional": "Full access",
+        "Firm": "Full access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Public, claim-specific read access independent of workspace plan; only eligible published records and authorized fields.",
+      "availability": "Available",
+      "availability_detail": "Only eligible published claim records and approved public fields are presented."
+    }
+  ],
+  "engines": [
+    {
+      "name": "Desktop Trading Engine",
+      "provider_scope": "MT5; MT4; eTrader; NinjaTrader; MotiveWave; Sierra Chart",
+      "included_by_plan": {
+        "Sandbox": "Included",
+        "Professional": "Included",
+        "Firm": "Included",
+        "Institutional": "Included"
+      },
+      "availability": "Limited availability",
+      "availability_detail": "Adapter-level activation requires exact supported adapter, version, scopes and validation."
+    },
+    {
+      "name": "Gateway Engine",
+      "provider_scope": "IBKR; Binance; Kraken",
+      "included_by_plan": {
+        "Sandbox": "No access",
+        "Professional": "Included",
+        "Firm": "Included",
+        "Institutional": "Included"
+      },
+      "availability": "Limited availability",
+      "availability_detail": "Each connector must be validated separately; provider availability is not implied by engine entitlement."
+    },
+    {
+      "name": "Financial Engine",
+      "provider_scope": "No validated adapter at present",
+      "included_by_plan": {
+        "Sandbox": "No access",
+        "Professional": "Reserved",
+        "Firm": "Reserved",
+        "Institutional": "Reserved"
+      },
+      "availability": "Reserved / not yet operational",
+      "availability_detail": "Zero validated adapters. Do not advertise as operational or count as current usable delivered value."
+    },
+    {
+      "name": "Reporting Engine",
+      "provider_scope": "MT5; MT4; eTrader; NinjaTrader; MotiveWave; IBKR; Binance; Kraken",
+      "included_by_plan": {
+        "Sandbox": "No access",
+        "Professional": "No access",
+        "Firm": "Included",
+        "Institutional": "Included"
+      },
+      "availability": "Limited availability",
+      "availability_detail": "Reporting capability requires its own ingestion/reporting path; do not equate it with Desktop or Gateway adapters."
+    },
+    {
+      "name": "Institutional Connectivity Engine",
+      "provider_scope": "All adapters from three source engines per the original Institutional Connectivity classification; exact source-engine/provider crosswalk must be reconciled against the implementation script. The Institutional Connectivity UI itself governs identity, topology, internal-system metadata, grants and audit.",
+      "included_by_plan": {
+        "Sandbox": "No access",
+        "Professional": "No access",
+        "Firm": "Included",
+        "Institutional": "Included"
+      },
+      "availability": "Limited availability",
+      "availability_detail": "Institutional Connectivity control-plane governance is separate from General Acquisition execution. The screenshot shows metadata-only registration and source-scoped read-only grants; it does not itself retrieve trading/risk records or write evidence from this page."
+    }
+  ],
+  "claim_pillars": [
+    {
+      "name": "Identity",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Infrastructure",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Financial",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Risk",
+      "sandbox_scope": "ENABLED — Sandbox-only",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Trading",
+      "sandbox_scope": "ENABLED — Sandbox-only",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Governance",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Due Diligence",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Compliance",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Integrity",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Reputation",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Transparency",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    },
+    {
+      "name": "Trust Intelligence",
+      "sandbox_scope": "NOT INCLUDED",
+      "professional_scope": "INCLUDED",
+      "firm_scope": "INCLUDED",
+      "institutional_scope": "INCLUDED"
+    }
+  ],
+  "ptl_subdomains": [
+    {
+      "domain": "Public Trust Layer",
+      "section": "Fund/Institution & Strategy Profile",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Preview only",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox preview; Professional basic; Firm advanced; Institutional full.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Public Claims & Verification Records",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional basic; Firm expanded; Institutional full; Sandbox unavailable.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Evidence Transparency & Provenance",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional eligible provenance; Firm expanded disclosure; Institutional full authorized transparency.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Trust Intelligence & Disclosure",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Not included",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Firm and Institutional only; no Trust Intelligence disclosure for Professional or Sandbox.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Institutional Reports, Certificates & Evidence Packages",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Not included",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Professional standard claim outputs; Firm expanded claim/evidence reports; Institutional full institutional artifacts.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    },
+    {
+      "domain": "Public Trust Layer",
+      "section": "Publication, Sharing & Disclosure Governance",
+      "node_type": "Public Trust Layer subdomain",
+      "access": {
+        "Sandbox": "Preview only",
+        "Professional": "Limited access",
+        "Firm": "Limited access",
+        "Institutional": "Full access"
+      },
+      "scope_summary": "Sandbox preview only; Professional basic publication; Firm advanced governance; Institutional full governance.",
+      "availability": "Limited availability",
+      "availability_detail": "External publication and sharing require approved commercial access, audience controls and a governed release."
+    }
+  ],
+  "profile_read_publish": [
+    {
+      "plan": "Sandbox",
+      "read_mode": "Preview only",
+      "read_capability": "Restricted profile preview",
+      "read_scope": "Sample or strictly isolated Sandbox identity, description, mandate, declared strategy context and illustrative references.",
+      "read_audience": "Sandbox workspace users only.",
+      "publication_mode": "Not included",
+      "publication_capability": "Not included",
+      "publication_scope": "No profile draft, approval, publication, revision, external sharing or recipient grant."
+    },
+    {
+      "plan": "Professional",
+      "read_mode": "Limited access",
+      "read_capability": "Basic approved profile reading",
+      "read_scope": "Approved identity attributes, institution/fund/strategy relationships, mandate, declared-versus-source-reported labels, selected governance context, limited performance/risk summaries and material limitations.",
+      "read_audience": "Public-approved projection or named, purpose-limited recipients with a valid grant.",
+      "publication_mode": "Limited access",
+      "publication_capability": "Limited access",
+      "publication_scope": "Basic eligible institution, fund and strategy profile publication, subject to actor authority, approval, consent, source rights, field scope and a valid snapshot."
+    },
+    {
+      "plan": "Firm",
+      "read_mode": "Limited access",
+      "read_capability": "Advanced approved profile reading",
+      "read_scope": "Expanded evidence coverage, provenance summaries, material history, supported performance/risk context, selected evidence relationships and historical assessment states.",
+      "read_audience": "Authorized allocator or reviewer recipients under explicit recipient, purpose, field, artifact and expiry controls.",
+      "publication_mode": "Limited access",
+      "publication_capability": "Limited access",
+      "publication_scope": "Advanced profile publication in a single workspace, with multi-step review, separation of duties, actor authority and audience controls."
+    },
+    {
+      "plan": "Institutional",
+      "read_mode": "Full access",
+      "read_capability": "Full supported approved profile reading",
+      "read_scope": "Approved screening, evidence assessment and due-diligence projections for supported institution, fund and strategy subjects, with subject, period, method, provenance, limitation and version context.",
+      "read_audience": "Public, authorized allocator, restricted reviewer and institution/manager audiences, each limited to its approved field and resource scope.",
+      "publication_mode": "Full access",
+      "publication_capability": "Full access",
+      "publication_scope": "Full supported publication lifecycle, subject to actor authority, approval separation, consent, source rights, field redaction, recipient purpose/scope, validity and immutable snapshots."
+    }
+  ],
+  "public_disclosures": [
+    "Plan access describes commercial scope; it does not grant actor authority or bypass workspace security.",
+    "Connector availability depends on supported providers, adapter validation, source rights and configured scope.",
+    "Evidence, claim verification and assessment outcomes are governed by their canonical domain services and cannot be purchased or changed through the pricing page.",
+    "Capacity allowances and API request limits are not displayed until the applicable schedules and meters are approved and accepted."
+  ]
+}

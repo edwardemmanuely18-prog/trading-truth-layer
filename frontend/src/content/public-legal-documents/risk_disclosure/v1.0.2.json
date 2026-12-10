@@ -1,0 +1,234 @@
+{
+  "documentKey": "risk_disclosure",
+  "title": "Risk Disclosure",
+  "version": "1.0.2",
+  "locale": "en",
+  "jurisdictionScope": "GLOBAL_PLATFORM_SCOPE",
+  "routePath": "/risk",
+  "lifecycleStatus": "EFFECTIVE",
+  "publishedAt": "2026-11-18T07:36:10Z",
+  "effectiveAt": "2026-11-18T07:36:10Z",
+  "lastUpdatedAt": "2026-11-18T07:36:10Z",
+  "draftPreparedOn": "2026-11-18",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": "1.0.1",
+  "approvalReference": "TTL-OWNER-PUBLICATION-DECISION-2026-11-18-PADDLE-DISCLOSURE-UPDATE-01",
+  "sourceDisposition": "OWNER_ISSUED_PADDLE_BILLING_AND_PAYMENT_DISCLOSURE_UPDATE; BASED_ON_TTL_V2_COMMERCIAL_ENTITLEMENT_SPECIFICATION_AND_PADDLE_PUBLIC_DOCUMENTATION; NO_EXTERNAL_LEGAL_REVIEW_OR_REGULATORY_CERTIFICATION_IS_ASSERTED",
+  "summary": "Risks and limitations relating to TTL's evidence acquisition, canonical records, claim scope, verification, market context, twelve-pillar Trust Intelligence, investigations and controlled disclosure.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "Trading Truth Layer is institutional evidence, verification and trust infrastructure for trading and capital-market information. It receives and processes records and evidence supplied by users or made available through supported external sources, then produces structured records and outputs within defined workflows."
+    },
+    {
+      "type": "paragraph",
+      "text": "TTL outputs are intended to support evidence review, record governance, verification and institutional assessment. They do not eliminate the risks of trading, investing, capital allocation, source data, technology, human judgement or regulatory interpretation."
+    },
+    {
+      "type": "paragraph",
+      "text": "The Platform is infrastructure software. It is not intended to provide brokerage, trade execution, custody, portfolio management, fund management, discretionary investment services or personal financial advice. The actual legal classification of activities may depend on the facts and the laws that apply in a particular jurisdiction."
+    }
+  ],
+  "sections": [
+    {
+      "id": "source-data-risk",
+      "title": "1. Source Data and Evidence Quality",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL receives information from users, supported brokers and trading platforms, financial institutions, administrators, external providers and eligible participants. Depending on the deployed integration, acquisition paths may include the Desktop Trading Engine, Gateway Engine, Financial Engine and Provider Reporting Engine, as well as manual or file-based submission. Institutional Evidence Connectivity (IEC) supports source connectivity and Institutional Evidence Attestation Network (IEAN) supports eligible evidence requests and participant submissions. The available connectors and paths depend on release, configuration, provider permissions and source availability."
+        },
+        {
+          "type": "paragraph",
+          "text": "Source information may be incomplete, inaccurate, duplicated, stale, delayed, revised, inconsistent, incorrectly attributed or unavailable. A successful upload, connection, import, acquisition or ingestion event establishes only that a transfer or processing step occurred. It does not establish that the source was authoritative, that every record was supplied, or that the underlying activity occurred exactly as represented."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users must review source identity, account and reporting-period selection, completeness, missing records, discrepancies and coverage indicators. Original source ownership, provider-specific permissions and the authority of an external participant remain relevant."
+        }
+      ]
+    },
+    {
+      "id": "normalisation",
+      "title": "2. Normalisation, Transformation and Calculation Risk",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may map, classify, normalise or transform source information before it is used in a registered record, claim, verification or analytical workflow. This may include currency treatment, time zones, timestamps, identifiers, units, instrument metadata, cash flows, account fields and other source attributes. The applicable process may depend on reference data, configured rules and methodology versions."
+        },
+        {
+          "type": "paragraph",
+          "text": "Missing or incorrect source values, exchange rates, timestamps, mappings, rounding, revised reference data or assumptions can affect downstream metrics, comparisons, claim materialisation and reports. A normalised value is a derived representation; it does not erase or independently validate the source value or its limitations."
+        },
+        {
+          "type": "paragraph",
+          "text": "An analytical figure is not more reliable than the source coverage and methodology on which it depends. Outputs may change when corrected data, new evidence, revised mappings, updated market observations, different historical vintages or a new methodology version is applied."
+        }
+      ]
+    },
+    {
+      "id": "integrity-provenance",
+      "title": "3. Integrity, Provenance and Cryptographic Evidence",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Evidence Registry is the canonical domain for evidence identity, available source context, provenance, versions, relationships and supported integrity references. A registered record provides a traceable reference for downstream workflows; registration does not mean that the record is complete, authoritative, sufficient for a claim or independently verified."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL may maintain source references, lineage, hashes, fingerprints, timestamps, version history and audit events to help preserve the identity and recorded history of evidence objects. A cryptographic hash can show that a defined byte sequence matches a recorded fingerprint. It does not independently prove the truth of the content, who created it, whether the source was genuine or authoritative, whether the information was complete when acquired, or whether the underlying activity was legitimate."
+        },
+        {
+          "type": "paragraph",
+          "text": "A reliable chronology may distinguish event time, source-record time, acquisition time, processing or observation time, and publication time. Later reconstruction can assist review but must remain distinguishable from information recorded contemporaneously. Provenance and timing are limited to the information and metadata actually captured; missing source identity, signatures, timestamps or supporting records can leave the evidence chain incomplete."
+        }
+      ]
+    },
+    {
+      "id": "verification-scope",
+      "title": "4. Verification Scope and Meaning",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Claim Operations defines the identity, subject, reporting period, scope, methodology, inclusions, exclusions, evidence requirements and lifecycle of a claim. The Trading Verification System (TVS) applies the canonical claim-specific verification process to the defined claim and applicable evidence snapshot and method. TVS is a supporting system, not a separate institutional domain and not the source of truth for every TTL domain."
+        },
+        {
+          "type": "paragraph",
+          "text": "A verification result should be read with its claim scope, subject, period, source references, method, status, coverage, limitations and applicable version. A verified claim or record is not a guarantee that every related trading event, account, statement, broker, strategy, institution or historical period has been independently confirmed."
+        },
+        {
+          "type": "paragraph",
+          "text": "Verification is separate from publication. A Published claim state or public-facing record does not itself create a verification result, expand the claim’s scope or endorse the wider institution. Verification is not automatically an audit opinion, assurance engagement, regulator approval, certification of regulatory compliance or guarantee of future performance."
+        },
+        {
+          "type": "paragraph",
+          "text": "A verification status cannot cure false, missing, manipulated or unauthorised source information. Where evidence is unavailable or insufficient, the output may be incomplete, qualified, limited or unable to support a conclusion."
+        }
+      ]
+    },
+    {
+      "id": "analytics-intelligence",
+      "title": "5. Analytics, Market Context and Trust Intelligence",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Market Environment maintains supported external market and economic observations, classifications, lineage and historical vintages. Relevant observations may include interest rates, inflation, foreign exchange, volatility, credit conditions and other economic or financial series. Coverage, publication timing, revisions, historical vintages and time alignment can differ by source and data series. Chronological association does not establish that a market condition caused a strategy result or institutional event."
+        },
+        {
+          "type": "paragraph",
+          "text": "Trust Intelligence organises institutional assessment across twelve pillars: Identity, Infrastructure, Financial, Trading, Risk, Due Diligence, Governance, Transparency, Compliance, Integrity, Reputation and Trust Intelligence. The model may expose pillar or dimension states, scores or bands, coverage, confidence, readiness, stability, trend and historical change where defined and supported. Pillars may have different evidence coverage and assessment depth. A score, band or composite view is methodology-dependent and is not a universal or objective measure of trustworthiness, integrity, suitability, future returns or likelihood of success. A score, band or composite view must not be treated as a substitute for examination of the underlying dimensions and evidence."
+        },
+        {
+          "type": "paragraph",
+          "text": "Analytics, performance, risk, exposure, financial, capital and market-context observations depend on available source records, account and asset coverage, reference data, calculation methodology and enabled features. Users should inspect scope, source references, date range, freshness, methodology version, coverage and limitations rather than rely on a single figure or summary state."
+        }
+      ]
+    },
+    {
+      "id": "investigation-risk",
+      "title": "6. Investigation and Human Assessment",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Institutional Investigation Centre (IIS) is the governed investigation domain for scoped examination of discrepancies, gaps, anomalies, institutional events and unresolved questions. An investigation may be initiated when a material question arises; it is not limited to a claim that has already been verified or locked. A workflow may record an intake question, authority and scope, evidence coordination, chronology reconstruction, examination, findings and conclusions, actions, reporting and closure or reassessment context."
+        },
+        {
+          "type": "paragraph",
+          "text": "An investigation is not a forced verdict. Depending on the evidence and scope, it may conclude that a matter is supported, partially supported, unresolved or unable to be established. An anomaly, alert, divergence, observation, confidence value or unresolved discrepancy is not, by itself, proof of misconduct, fraud, deception, regulatory breach or wrongdoing."
+        },
+        {
+          "type": "paragraph",
+          "text": "IIS references canonical evidence, Claim Operations and TVS context, Market Environment observations and Trust Intelligence states; it does not create a second evidence repository or overwrite the source records, verification results, market classifications or canonical Trust Intelligence assessments. An approved IIS finding may inform a later governed reassessment, but it does not directly change the canonical state of another domain."
+        },
+        {
+          "type": "paragraph",
+          "text": "The authority, competence and review of people conducting or approving an investigation remain important. IIS outputs do not replace an allocator’s investment decision, a regulated audit, legal investigation, compliance assessment, investment committee or independent professional judgement."
+        }
+      ]
+    },
+    {
+      "id": "public-sharing-risk",
+      "title": "7. Reports and Public Disclosure",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Public Trust Layer (PTL), where available, is the controlled external presentation and disclosure domain. It may present approved institution or strategy profiles, claim-specific verification context, permitted evidence provenance, selected Trust Intelligence disclosure, reports, certificates and evidence packages. It consumes governed outputs from the domains that own them and must not alter the canonical source records or verification, market, assessment or investigation results."
+        },
+        {
+          "type": "paragraph",
+          "text": "Screening, Evidence Assessment and Deeper Due Diligence describe levels of assessment depth, not automatic public-access tiers. Access to private evidence or a restricted disclosure view depends on identity, purpose, explicit authorisation and the applicable record-level disclosure controls. A profile or public verification record does not give every visitor access to raw source records or private workspace information."
+        },
+        {
+          "type": "paragraph",
+          "text": "A report, evidence package or public verification view may contain only a subset of the records and context available in a workspace. Users must review the exact content and audience before authorising external sharing or publication. Publication may expose confidential or personal information. Once information is copied, cached, indexed or redistributed by third parties, TTL may not be able to remove every external copy."
+        }
+      ]
+    },
+    {
+      "id": "third-party",
+      "title": "8. Third-Party and Infrastructure Risks",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL relies on internet connectivity, cloud infrastructure, databases, email services, external platforms and other providers. Provider outages, maintenance, API changes, rate limits, changes to permissions, cyber incidents, data-source revisions or termination of a service can interrupt or affect Platform workflows."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL applies controls designed to manage operational and security risks, but it cannot guarantee uninterrupted operation, uninterrupted source access, absence of defects or complete protection against all threats. Users should maintain appropriate source-system records and business-continuity procedures."
+        },
+        {
+          "type": "paragraph",
+          "text": "Paid access and subscription administration also depend on Paddle as TTL's external billing and payment provider. Checkout availability, payment authorisation, provider service interruptions, fraud controls, disputes, refunds, subscription changes and the timing or reconciliation of provider events may delay or affect transaction confirmation and the resulting TTL access state. A browser redirect or success message is not, by itself, proof that Paddle has confirmed a transaction or that TTL has granted a paid entitlement. TTL relies on its billing controls and verified provider records, but customers should allow for provider and network delays and retain their transaction confirmations."
+        }
+      ]
+    },
+    {
+      "id": "no-advice",
+      "title": "9. No Investment or Financial Advice",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL does not recommend, arrange, execute or manage investments or trades and does not provide personal financial, investment, legal, tax or accounting advice. TTL outputs are not an instruction or recommendation to buy, sell, hold, allocate or withdraw capital."
+        },
+        {
+          "type": "paragraph",
+          "text": "A trader, manager, allocator, investor, broker or institution must independently assess whether information is suitable for its purpose and must obtain professional advice where required. Past trading performance and historical verification do not guarantee future results."
+        }
+      ]
+    },
+    {
+      "id": "user-responsibility",
+      "title": "10. User and Organisation Responsibilities",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users are responsible for the legality, ownership, accuracy, completeness and authorised disclosure of information they submit; the permissions granted to workspace members; the selection of data sources and periods; and compliance with laws and obligations applicable to their activities."
+        },
+        {
+          "type": "paragraph",
+          "text": "Before relying on a TTL output, users should confirm its subject, scope, period, source coverage, methodology version, data freshness, unresolved limitations and intended use. Users should not represent a TTL output as wider or stronger than the documented result supports."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "11. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For questions about this Risk Disclosure or the Platform, contact the Trading Truth Layer (TTL) team:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

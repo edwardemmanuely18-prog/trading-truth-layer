@@ -1,12 +1,10 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "https://trading-truth-layer.onrender.com";
-
-export const API_BASE_URL = API_BASE;
+// Browser requests are intentionally same-origin and proxied by Next.js.
+// No browser access token is stored or attached to API requests.
+export const API_BASE_URL = "";
 const DEV_USER_ID: number | null = null;
-const TOKEN_STORAGE_KEY = "ttl_access_token";
 const ACTIVE_WORKSPACE_STORAGE_KEY = "ttl_active_workspace_id";
 
+import { shouldCoalesceApiGet } from "./iis-actor-session-request-policy";
 import type {
     WorkspaceEntitlements,
 } from "./entitlements";
@@ -15,21 +13,6 @@ const inflightRequests = new Map<
   string,
   Promise<any>
 >();
-
-export function getStoredAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-}
-
-export function setStoredAccessToken(token: string) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-}
-
-export function clearStoredAccessToken() {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-}
 
 export function getStoredActiveWorkspaceId(): number | null {
   if (typeof window === "undefined") return null;
@@ -71,10 +54,17 @@ export type AuthWorkspace = {
 };
 
 export type AuthResponse = {
-  access_token: string;
-  token_type: string;
-  user: AuthUser;
-  workspaces: AuthWorkspace[];
+  status?: string;
+  message?: string;
+  mfa_required?: boolean;
+  mfa_setup_required?: boolean;
+  passkey_available?: boolean;
+  totp_available?: boolean;
+  challenge_token?: string;
+  user?: AuthUser;
+  workspaces?: AuthWorkspace[];
+  recovery_codes?: string[];
+  recovery_codes_notice?: string;
 };
 
 export type MeResponse = {
@@ -82,11 +72,39 @@ export type MeResponse = {
   workspaces: AuthWorkspace[];
 };
 
+export type RegistrationTermsRequirement = {
+  document_key: "terms_of_service";
+  title: string;
+  version: string;
+  content_sha256: string;
+  locale: string;
+  lifecycle_status: string;
+  effective_at: string | null;
+  acceptance_type: "AGREEMENT";
+  acceptance_context: "registration";
+};
+
+export type RegistrationRequirementsResponse = {
+  registration_enabled: boolean;
+  required_acceptances: RegistrationTermsRequirement[];
+  blocked_reason_code: string | null;
+  message: string | null;
+};
+
+export type RegisterTermsAcceptancePayload = {
+  document_key: "terms_of_service";
+  version: string;
+  content_sha256: string;
+  accepted: true;
+};
+
 export type RegisterPayload = {
   email: string;
   name: string;
   password: string;
   workspace_name?: string;
+  age_confirmed: true;
+  terms_acceptance: RegisterTermsAcceptancePayload;
 };
 
 export type LoginPayload = {
@@ -105,6 +123,18 @@ export type ResendVerificationPayload = {
 export type ResetPasswordPayload = {
   token: string;
   password: string;
+  password_confirmation: string;
+};
+
+export type TemporalEventProvenance = {
+  status: "CAPTURED" | "LEGACY_UNVERIFIED" | "NOT_PRESENT";
+  canonical_utc: string | null;
+  source_value: string | null;
+  source_timezone: string | null;
+  source_offset_seconds: number | null;
+  precision: string | null;
+  precision_digits?: number | null;
+  time_basis: string;
 };
 
 export type Trade = {
@@ -115,6 +145,10 @@ export type Trade = {
   side: string;
   opened_at: string;
   closed_at?: string | null;
+  opened_at_temporal?: TemporalEventProvenance;
+  closed_at_temporal?: TemporalEventProvenance;
+  temporal_provenance_status?: "CAPTURED" | "LEGACY_UNVERIFIED";
+  ingested_at_utc?: string | null;
   entry_price: number;
   exit_price?: number | null;
   quantity: number;
@@ -281,6 +315,13 @@ export interface VerifyBrokerConnectionPayload {
 }
 
 
+export type ImportBatchTemporalBasis = {
+  status: "TIME_BASIS_NOT_CAPTURED";
+  canonical_utc: null;
+  source_timezone: null;
+  time_basis: "NOT_RECORDED";
+};
+
 export interface ImportJob {
   id: number;
 
@@ -414,6 +455,7 @@ export type ImportBatch = {
   rows_rejected: number;
   rows_skipped_duplicates: number;
   created_at?: string | null;
+  created_at_temporal?: ImportBatchTemporalBasis;
 };
 
 export type ImportSourceType =
@@ -871,6 +913,43 @@ export type BillingInvoiceResponse = {
 
 };
 
+export type LegacyPublicPlanCatalogItemInput = {
+  code?: unknown;
+  name?: unknown;
+  description?: unknown;
+  recommended_for?: unknown;
+  pricing?: unknown;
+  monthly_price_usd?: unknown;
+  annual_price_usd?: unknown;
+  claims?: unknown;
+  trades?: unknown;
+  members?: unknown;
+  storage_mb?: unknown;
+  infrastructure?: unknown;
+  commercial_services?: unknown;
+  capacity_summary?: unknown;
+  is_public?: unknown;
+};
+
+export type LegacyPublicPlanCatalogItem = {
+  code: string;
+  name: string;
+  description: string;
+  recommended_for: string[];
+  pricing: {
+    monthly: number;
+    annual: number;
+  };
+  claims: number;
+  trades: number;
+  members: number;
+  storage_mb: number;
+  infrastructure: string[];
+  commercial_services: string[];
+  capacity_summary: unknown;
+  is_public: boolean;
+};
+
 export type WorkspaceBillingFoundation = {
   workspace_id: number;
   plan_code: string;
@@ -922,7 +1001,7 @@ export type WorkspaceBillingFoundation = {
     payment_method?: string | null;
   };
   manual_payment_details?: ManualPaymentDetails;
-  public_plans?: Record<string, any>;
+  public_plans?: Record<string, LegacyPublicPlanCatalogItemInput> | LegacyPublicPlanCatalogItemInput[];
   checkout_state: {
     can_start_checkout: boolean;
     mode: string;
@@ -1014,18 +1093,595 @@ export interface WorkspaceGovernanceSnapshot {
   snapshot_type?: string;
 }
 
+export type AdministrationV2DomainKey =
+  | "dashboard"
+  | "evidence_acquisition"
+  | "evidence_registry"
+  | "claim_operations"
+  | "market_environment"
+  | "trust_intelligence"
+  | "iis"
+  | "public_trust_layer"
+  | "administration";
+
+export type AdministrationV2AccessLevel = "no_access" | "read_only" | "operating";
+export type AdministrationV2MembershipStatus = "active" | "suspended" | "revoked";
+export type AdministrationV2ScopeKind =
+  | "workspace" | "institution" | "fund" | "strategy" | "account"
+  | "claim" | "investigation" | "record";
+export type AdministrationV2ElevatedAction = "approve" | "publish" | "lock" | "export" | "administer";
+
+export type AdministrationV2EffectiveAuthorization = {
+  workspace_id: number;
+  membership_id: number;
+  membership_status: AdministrationV2MembershipStatus;
+  assignment_id: number;
+  assignment_version: number;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  elevated_actions: Array<[AdministrationV2DomainKey, AdministrationV2ElevatedAction]>;
+  resource_domain_access: Array<{ domain: AdministrationV2DomainKey; scope_kind: string; resource_kind: string; resource_id: string; access_level: AdministrationV2AccessLevel }>;
+  resource_scoped_actions: Array<[AdministrationV2DomainKey, AdministrationV2ElevatedAction, string, string, string]>;
+  capabilities: string[];
+};
+
+export type AdministrationV2FounderBootstrapStatus = {
+  workspace_id: number; eligible: boolean; completed: boolean; bootstrap_id: number | null;
+  bootstrap_created_at: string | null; assignment_id: number | null; assignment_version: number | null; baseline_code: string | null;
+};
+
+export type AdministrationV2ScopeInput = {
+  scope_kind: AdministrationV2ScopeKind;
+  resource_kind?: string | null;
+  resource_id?: string | null;
+  domain?: AdministrationV2DomainKey | null;
+  effective_at?: string | null;
+  expires_at?: string | null;
+};
+
+export type AdministrationV2ElevatedRequest = {
+  domain: AdministrationV2DomainKey;
+  action: AdministrationV2ElevatedAction;
+  scope?: AdministrationV2ScopeInput;
+  reason: string;
+  expires_at?: string | null;
+};
+
+export type SelfWorkspacePtlApprovalStatusV2 = {
+  eligible: boolean;
+  can_request: boolean;
+  workspace_id: number;
+  membership_id: number;
+  requester_user_id: number;
+  assignment_id: number;
+  assignment_version: number;
+  domain: "public_trust_layer";
+  action: "approve";
+  grant_id: number | null;
+  requested_by_user_id: number | null;
+  status: "pending_approval" | "active" | "rejected" | "revoked" | "expired" | "suspended" | null;
+  expires_at: string | null;
+};
+export type AdministrationV2MemberAccess = {
+  assignment_id: number | null;
+  assignment_version: number | null;
+  assignment_status: string | null;
+  assignment_source?: string | null;
+  baseline_code?: string | null;
+  created_by_user_id?: number | null;
+  created_at?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  reason?: string | null;
+  configured_domain_access?: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grants: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel; status: string; scope?: any }>;
+  scopes: Array<any>;
+  elevated_permissions: Array<{
+    id: number;
+    domain: AdministrationV2DomainKey;
+    action: AdministrationV2ElevatedAction;
+    status: string;
+    reason: string;
+    requested_by_user_id?: number | null;
+    approved_by_user_id?: number | null;
+    granted_by_user_id?: number | null;
+    decided_by_user_id?: number | null;
+    decided_at?: string | null;
+    decision_reason?: string | null;
+    revoked_at?: string | null;
+    revocation_reason?: string | null;
+    scope?: any;
+    requested_at?: string | null;
+    expires_at?: string | null;
+  }>;
+  profile_version_id?: number | null;
+  profile?: { profile_id: number; profile_name: string; profile_code: string; profile_type: string; profile_version_id: number; version_number: number; version_status: string } | null;
+};
+
+export type WorkspaceMemberV2 = {
+  workspace_id: number;
+  membership_id: number;
+  user_id: number;
+  email: string;
+  name: string;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_description?: string | null;
+  membership_status: AdministrationV2MembershipStatus;
+  status_reason?: string | null;
+  membership_version: number;
+  activated_at?: string | null;
+  suspended_at?: string | null;
+  revoked_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  access: AdministrationV2MemberAccess;
+};
+
+export type WorkspaceInviteV2 = {
+  id: number;
+  workspace_id: number;
+  email: string;
+  role: string;
+  status: string;
+  invitation_status: string;
+  full_name?: string | null;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_description?: string | null;
+  configuration_version: number;
+  invited_by_user_id?: number | null;
+  accepted_by_user_id?: number | null;
+  created_at?: string | null;
+  sent_at?: string | null;
+  expires_at?: string | null;
+  accepted_at?: string | null;
+  revoked_at?: string | null;
+  token?: string;
+  invite_link_path?: string;
+  proposed_access?: AdministrationV2MemberAccess;
+};
+
+export type WorkspaceMemberInviteV2Input = {
+  email: string;
+  role?: "member";
+  full_name?: string | null;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_description?: string | null;
+  expires_in_days?: number;
+  // Select either a published profile version with optional explicit overrides,
+  // or a manual nine-domain matrix. The server rejects ambiguous combinations.
+  profile_version_id?: number | null;
+  profile_overrides?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+  domain_access?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+  scopes?: AdministrationV2ScopeInput[];
+  elevated_permissions?: AdministrationV2ElevatedRequest[];
+};
+
+export type WorkspaceMemberAccessReplaceV2Input = {
+  domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+  scopes?: AdministrationV2ScopeInput[];
+  elevated_permissions?: AdministrationV2ElevatedRequest[];
+  reason: string;
+};
+
+export type AdministrationV2ProfileVersion = {
+  id: number;
+  version_key: string;
+  version_number: number;
+  status: "draft" | "published" | "retired" | string;
+  change_reason?: string | null;
+  content_hash?: string | null;
+  created_by_user_id?: number | null;
+  published_by_user_id?: number | null;
+  retired_by_user_id?: number | null;
+  retired_reason?: string | null;
+  created_at?: string | null;
+  published_at?: string | null;
+  retired_at?: string | null;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grant_count: number;
+};
+
+export type AdministrationV2AccessProfile = {
+  id: number;
+  profile_key: string;
+  workspace_id?: number | null;
+  profile_type: "system" | "custom";
+  profile_code: string;
+  name: string;
+  description?: string | null;
+  status: "active" | "archived";
+  created_by_user_id?: number | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  archived_at?: string | null;
+  archived_by_user_id?: number | null;
+  archive_reason?: string | null;
+  latest_version?: AdministrationV2ProfileVersion | null;
+  versions: AdministrationV2ProfileVersion[];
+};
+
+export type AdministrationV2PermissionArchitecture = {
+  workspace_id: number;
+  commercial_role_model?: "owner_only" | "standard_profiles" | "governed_roles" | "institutional_governance" | null;
+  domains: Array<{
+    key: AdministrationV2DomainKey;
+    label: string;
+    description: string;
+    base_levels: Array<{ key: AdministrationV2AccessLevel; label: string; meaning: string }>;
+    operating_actions: string[];
+    boundary: string;
+  }>;
+  actions: Array<{ key: string; label: string; class: string; description: string }>;
+  elevated_permissions: Array<{ key: AdministrationV2ElevatedAction; label: string; description: string }>;
+  principles: string[];
+};
+
+export type AdministrationV2MemberAssignmentHistory = {
+  assignment_id: number;
+  assignment_version: number;
+  assignment_status: string;
+  assignment_source: string;
+  profile_version_id?: number | null;
+  profile?: { profile_id: number; profile_name: string; profile_code: string; profile_type: string; profile_version_id: number; version_number: number; version_status: string } | null;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grants: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel; grant_source: string; status: string; scope?: AdministrationV2ScopeInput | null }>;
+  elevated_permissions: Array<{ domain: AdministrationV2DomainKey; action: AdministrationV2ElevatedAction; status: string; reason: string; scope?: AdministrationV2ScopeInput | null; expires_at?: string | null }>;
+  reason?: string | null;
+  created_by_user_id?: number | null;
+  approved_by_user_id?: number | null;
+  created_at?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+};
+
+export type AdministrationV2MemberAccessAssignment = {
+  workspace_id: number;
+  membership_id: number;
+  user_id: number;
+  name: string;
+  email: string;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_status: AdministrationV2MembershipStatus;
+  assignment_id?: number | null;
+  assignment_version?: number | null;
+  assignment_status?: string | null;
+  assignment_source?: string | null;
+  profile_version_id?: number | null;
+  profile?: { profile_id: number; profile_name: string; profile_code: string; profile_type: string; profile_version_id: number; version_number: number } | null;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grants: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel; grant_source: string; status: string; scope?: AdministrationV2ScopeInput | null }>;
+  elevated_permissions: Array<{
+    id: number;
+    domain: AdministrationV2DomainKey;
+    action: AdministrationV2ElevatedAction;
+    status: string;
+    reason: string;
+    requested_by_user_id?: number | null;
+    approved_by_user_id?: number | null;
+    granted_by_user_id?: number | null;
+    decided_by_user_id?: number | null;
+    decided_at?: string | null;
+    decision_reason?: string | null;
+    revoked_at?: string | null;
+    revocation_reason?: string | null;
+    scope?: AdministrationV2ScopeInput | null;
+    expires_at?: string | null;
+  }>;
+  reason?: string | null;
+  assignment_history: AdministrationV2MemberAssignmentHistory[];
+};
+
 export type WorkspaceInvite = {
   id: number;
   workspace_id: number;
   email: string;
   role: string;
-  token: string;
+  token?: string; // Present only in the one-time create/renew response.
   status: string;
   invited_by_user_id?: number | null;
   accepted_by_user_id?: number | null;
   created_at?: string | null;
   expires_at?: string | null;
   accepted_at?: string | null;
+};
+
+/* ===========================================================
+   Administration V2 — IEAN
+   =========================================================== */
+
+export type IEANParticipantType =
+  | "REVIEWER"
+  | "REFERENCE_PROVIDER"
+  | "COUNTERPARTY_REPRESENTATIVE"
+  | "EXTERNAL_VALIDATOR";
+
+export type IEANParticipantStatus =
+  | "ACTIVE"
+  | "SUSPENDED"
+  | "DISABLED";
+
+export type IEANIdentityAssuranceState =
+  | "DECLARED"
+  | "LINK_POSSESSION_CONFIRMED"
+  | "ORGANIZATION_DECLARED"
+  | "ORGANIZATION_ASSURED";
+
+export type IEANEvidenceClass =
+  | "REVIEW"
+  | "REFERENCE"
+  | "COUNTERPARTY_RECORD"
+  | "EXTERNAL_VALIDATION";
+
+export type IEANRequestStatus =
+  | "DRAFT"
+  | "AUTHORIZED"
+  | "ISSUED"
+  | "ACCEPTED"
+  | "SUBMITTED"
+  | "PRESERVED"
+  | "ASSURED"
+  | "CANONICALIZATION_PENDING"
+  | "REGISTERED"
+  | "DECLINED"
+  | "EXPIRED"
+  | "REVOKED"
+  | "FAILED"
+  | "CANCELLED";
+
+export type IEANInvitationStatus =
+  | "ISSUED"
+  | "ACCEPTED"
+  | "DECLINED"
+  | "EXPIRED"
+  | "REVOKED";
+
+export type IEANSubmissionStatus =
+  | "STARTED"
+  | "SUBMITTED"
+  | "PRESERVED"
+  | "ASSURED"
+  | "CANONICALIZATION_PENDING"
+  | "REGISTERED"
+  | "WITHDRAWN"
+  | "FAILED"
+  | "DUPLICATE"
+  | "OUT_OF_SCOPE";
+
+export type IEANParticipant = {
+  participant_id: string;
+  workspace_id: number;
+  participant_type: IEANParticipantType;
+  name: string;
+  email: string;
+  organization?: string | null;
+  status: IEANParticipantStatus;
+  identity_assurance_state: IEANIdentityAssuranceState;
+};
+
+export type IEANRequestScope = {
+  claim_id: number;
+  claim_version: number;
+  evidence_class: IEANEvidenceClass;
+  subject_reference?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  metadata: Record<string, unknown>;
+};
+
+export type IEANEvidenceRequest = {
+  request_id: string;
+  participant_id: string;
+  scope: IEANRequestScope;
+  purpose: string;
+  instructions?: string | null;
+  status: IEANRequestStatus | string;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  submissions?: IEANSubmission[];
+};
+
+export type IEANRequestDetail = {
+  request: IEANEvidenceRequest;
+  submissions: IEANSubmission[];
+};
+
+export type IEANInvitation = {
+  invitation_id: string;
+  request_id: string;
+  status: IEANInvitationStatus | string;
+  expires_at: string;
+  invitation_url?: string | null;
+  delivery_state?: string | null;
+  delivery?: Record<string, unknown> | null;
+};
+
+export type IEANSubmission = {
+  submission_id: string;
+  request_id: string;
+  participant_id: string;
+  evidence_class?: IEANEvidenceClass | string | null;
+  status: IEANSubmissionStatus | string;
+
+  /**
+   * IEAN-owned processing state before/around UEA canonicalization.
+   * This is descriptive state only; it is not Registry verification authority.
+   */
+  canonicalization_state?: string | null;
+
+  /**
+   * Canonical IEAN submission integrity hash returned by the backend.
+   */
+  content_hash?: string | null;
+
+  /**
+   * Backward compatibility with older API payloads.
+   * New code should consume content_hash.
+   */
+  raw_payload_hash?: string | null;
+
+  /**
+   * Explicit IEAN assurance state returned by the backend.
+   */
+  assurance_state?: string | null;
+
+  canonical_evidence_id?: string | null;
+
+  assurance?: Record<string, unknown> | null;
+  provenance?: Record<string, unknown> | null;
+
+  submitted_at?: string | null;
+  registered_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type IEANParticipantCreatePayload = {
+  participant_type: IEANParticipantType;
+  display_name: string;
+  organization_name?: string | null;
+  email?: string | null;
+  notes?: string | null;
+};
+
+export type IEANParticipantStatusPayload = {
+  status: IEANParticipantStatus;
+};
+
+export type IEANParticipantAssurancePayload = {
+  level: IEANIdentityAssuranceState;
+};
+
+export type IEANRequestCreatePayload = {
+  participant_id: string;
+  claim_id: number;
+  claim_version: number;
+  evidence_class: IEANEvidenceClass;
+  scope?: Record<string, unknown>;
+  purpose: string;
+  instructions?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  expires_in_days?: number;
+};
+
+export type IEANInvitationCreatePayload = {
+  send_email?: boolean;
+};
+
+export type IEANRequestRevocationResponse = {
+  request_id: string;
+  status: IEANRequestStatus | string;
+};
+
+export type IEANSubmissionReviewPayload = {
+  decision: string;
+  note?: string | null;
+};
+
+export type IEANExternalParticipantContext = {
+  participant_id: string;
+  name: string;
+  organization?: string | null;
+  participant_type: IEANParticipantType;
+  identity_assurance_level?: IEANIdentityAssuranceState | null;
+};
+
+export type IEANExternalInvitationContext = {
+  workspace_id?: number;
+  request_id: string;
+  claim_id: number;
+  claim_version: number;
+  evidence_class: IEANEvidenceClass;
+
+  subject_reference?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+
+  scope_metadata?: Record<string, unknown>;
+  scope?: Record<string, unknown>;
+
+  reason?: string | null;
+  instructions?: string | null;
+  purpose?: string | null;
+
+  status: IEANInvitationStatus | string;
+  request_status?: IEANRequestStatus | string;
+
+  expires_at: string;
+
+  participant: IEANExternalParticipantContext;
+};
+
+export type IEANExternalAcceptResponse = {
+  session_id: string;
+  request_id: string;
+  participant_id: string;
+  session_expires_at: string;
+  context: IEANExternalInvitationContext;
+};
+
+export type IEANExternalSessionContext = {
+  session_id: string;
+  participant: {
+    participant_id: string;
+    display_name: string;
+    organization_name?: string | null;
+    participant_type: IEANParticipantType;
+    identity_assurance_level?: IEANIdentityAssuranceState | null;
+  };
+  request: {
+    request_id: string;
+    workspace_id: number;
+    claim_id: number;
+    claim_version: number;
+    evidence_class: IEANEvidenceClass;
+    purpose?: string | null;
+    instructions?: string | null;
+    period_start?: string | null;
+    period_end?: string | null;
+    scope?: Record<string, unknown>;
+    expires_at: string;
+    status: IEANRequestStatus | string;
+  };
+};
+
+export type IEANExternalSubmissionStartResponse = {
+  submission_id: string;
+  request_id: string;
+  status: IEANSubmissionStatus | string;
+};
+
+export type IEANExternalSubmissionFinalizeResponse = {
+  submission_id: string;
+  request_id: string;
+  status: IEANSubmissionStatus | string;
+
+  /**
+   * Deterministic hash of the submitted payload.
+   */
+  content_hash?: string | null;
+
+  /**
+   * Explicit IEAN assurance result.
+   */
+  assurance_state?: string | null;
+
+  /**
+   * IEAN-owned canonicalization processing state.
+   */
+  canonicalization_state?: string | null;
+
+  canonical_evidence_id?: string | null;
+
+  /**
+   * Optional backend processing message.
+   */
+  message?: string | null;
 };
 
 export type ClaimSchema = {
@@ -1126,6 +1782,40 @@ export type ClaimSchemaPreview = {
   };
 };
 
+export type ClaimTemplateBlueprint = {
+  version?: number;
+  claim_type?: string;
+  name?: string;
+  institutional_question?: string;
+  decision_supported?: string;
+  business_context?: string;
+  intended_consumers?: string[];
+  reliance_limitations?: string[];
+
+  temporal_scope?: {
+    mode?: string;
+    period_start?: string | null;
+    period_end?: string | null;
+    as_of_date?: string | null;
+    lookback_value?: number | null;
+    lookback_unit?: string | null;
+  };
+
+  scope_notes?: string;
+
+  account_scope_mode?: "ALL" | "SELECTED";
+  account_ids?: string[];
+
+  scope?: {
+    included_member_ids?: number[];
+    included_symbols?: string[];
+    excluded_trade_ids?: number[];
+    [key: string]: unknown;
+  };
+
+  [key: string]: unknown;
+};
+
 export type ClaimTemplate = {
   id: number;
 
@@ -1133,7 +1823,7 @@ export type ClaimTemplate = {
 
   name: string;
 
-  description: string;
+  description: string | null;
 
   template_type: string;
 
@@ -1148,23 +1838,1859 @@ export type ClaimTemplate = {
   visibility: string;
 
   active: boolean;
+
+  /**
+   * Canonical UCS V2 authored builder payload.
+   * The backend materializes this from the template's
+   * persisted blueprint envelope.
+   */
+  blueprint?: ClaimTemplateBlueprint | null;
+
+  preset_type?: string;
+
+  default_visibility?: string;
+
+  is_active?: boolean;
+
+  is_system?: boolean;
+
+  created_at?: string | null;
+
+  updated_at?: string | null;
 };
 
 export type ClaimTemplateCreatePayload = {
   workspace_id: number;
+
   name: string;
+
   description: string;
+
   template_type: string;
+
   included_member_ids_json: number[];
+
   included_symbols_json: string[];
+
   excluded_trade_ids_json: number[];
+
   methodology_notes: string;
+
   visibility: string;
+
   active: boolean;
+
+  /**
+   * Complete UCS V2 builder state to persist with the template.
+   */
+  blueprint?: ClaimTemplateBlueprint | null;
 };
 
-export type ClaimTemplateUpdatePayload =
-  ClaimTemplateCreatePayload;
+export type ClaimTemplateUpdatePayload = {
+  workspace_id?: number;
+
+  name?: string;
+
+  description?: string;
+
+  template_type?: string;
+
+  included_member_ids_json?: number[];
+
+  included_symbols_json?: string[];
+
+  excluded_trade_ids_json?: number[];
+
+  methodology_notes?: string;
+
+  visibility?: string;
+
+  active?: boolean;
+
+  blueprint?: ClaimTemplateBlueprint;
+};
+
+export type UCSClaimType =
+  | "IDENTITY"
+  | "INFRASTRUCTURE"
+  | "FINANCIAL"
+  | "TRADING"
+  | "RISK"
+  | "GOVERNANCE"
+  | "DUE_DILIGENCE"
+  | "TRANSPARENCY"
+  | "INTEGRITY"
+  | "COMPLIANCE"
+  | "REPUTATION"
+  | "TRUST_INTELLIGENCE"
+  // Legacy compatibility values.
+  // These are retained so existing frontend consumers do not break,
+  // but they are not part of the canonical 12-pillar UCS V2 taxonomy.
+  | "OPERATIONAL"
+  | "NETWORK";
+
+/* ===========================================================
+   TRUST INTELLIGENCE DOMAIN
+   Canonical institutional domain read models.
+   =========================================================== */
+
+export type TrustIntelligenceSubdomainSlug =
+  | "cross-pillar-state"
+  | "institutional-state"
+  | "composition-drivers"
+  | "coverage-confidence-readiness"
+  | "stability-trend"
+  | "material-change"
+  | "revalidation"
+  | "decision-context";
+
+  export type TrustIntelligenceSubdomainDefinition = {
+  slug: TrustIntelligenceSubdomainSlug;
+  label: string;
+  shortLabel: string;
+  description: string;
+};
+
+export const TRUST_INTELLIGENCE_SUBDOMAINS: readonly TrustIntelligenceSubdomainDefinition[] = [
+  {
+    slug: "cross-pillar-state",
+    label: "Cross-Pillar State",
+    shortLabel: "Cross-Pillar",
+    description:
+      "Reconstruct the governed state of the eleven lower pillars from canonical dependencies.",
+  },
+  {
+    slug: "institutional-state",
+    label: "Institutional Trust State",
+    shortLabel: "Institutional State",
+    description:
+      "Define the current institutional trust posture, canonical basis and limitations.",
+  },
+  {
+    slug: "composition-drivers",
+    label: "Composition & Drivers",
+    shortLabel: "Composition",
+    description:
+      "Explain established, developing, limiting and insufficient institutional drivers.",
+  },
+  {
+    slug: "coverage-confidence-readiness",
+    label: "Coverage, Confidence & Readiness",
+    shortLabel: "Coverage & Readiness",
+    description:
+      "Separate information coverage, confidence and institutional readiness.",
+  },
+  {
+    slug: "stability-trend",
+    label: "Stability & Trend",
+    shortLabel: "Stability & Trend",
+    description:
+      "Present current versus historical state, supported transitions and trend context.",
+  },
+  {
+    slug: "material-change",
+    label: "Material Change & Trust Events",
+    shortLabel: "Material Change",
+    description:
+      "Present governed observations of material change and institutional impact.",
+  },
+  {
+    slug: "revalidation",
+    label: "Revalidation",
+    shortLabel: "Revalidation",
+    description:
+      "Present Temporal Trust revalidation requirements, triggers and affected scope.",
+  },
+  {
+    slug: "decision-context",
+    label: "Decision Context",
+    shortLabel: "Decision Context",
+    description:
+      "Present state changes, limitations and institutional reliance context.",
+  },
+];
+
+export function isTrustIntelligenceSubdomainSlug(
+  value: string,
+): value is TrustIntelligenceSubdomainSlug {
+  return TRUST_INTELLIGENCE_SUBDOMAINS.some(
+    (item) => item.slug === value,
+  );
+}
+
+export type TrustIntelligenceDomainMetadata = {
+  source?: string | null;
+  owner?: string | null;
+  verification_owner?: string | null;
+  analytics_owner?: string | null;
+  performance_owner?: string | null;
+  temporal_owner?: string | null;
+  methodology_version?: string | null;
+  generated_at?: string | null;
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceState = {
+  current?: string | null;
+  historical?: string | null;
+  confidence?: string | null;
+  readiness?: string | null;
+  stability?: string | null;
+  trend?: string | null;
+  state_id?: string | null;
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceVerificationContext = {
+  available?: boolean;
+  state?: string | null;
+  band?: string | null;
+  score?: number | null;
+  maximum?: number | null;
+  assessed_score?: number | null;
+  assessed_maximum?: number | null;
+  score_basis?: string | null;
+  certificate_id?: string | null;
+  verified_at?: string | null;
+  component_states?: Record<string, unknown>;
+  component_details?: Record<string, unknown>;
+  notes?: string[];
+  limitations?: string[];
+  owner?: string | null;
+  basis?: string | null;
+};
+
+export type TrustIntelligenceAnalyticalSignal = {
+  key?: string;
+  label?: string;
+  owner?: string | null;
+  state?: string | null;
+  value?: unknown;
+  unit?: string | null;
+  display_unit?: string | null;
+  interpretation?: string | null;
+  methodology?: string | null;
+  timeframe?: Record<string, unknown> | null;
+  evidence_refs?: string[];
+  reasoning_refs?: string[];
+  verification_refs?: string[];
+  limitations?: string[];
+  source_system?: string | null;
+};
+
+export type TrustIntelligencePillarProfile = {
+  pillar?: string;
+  state?: Record<string, unknown>;
+  verification?: TrustIntelligenceVerificationContext;
+  analytics?: {
+    available?: boolean;
+    signal_count?: number;
+    owners?: string[];
+    signals?: TrustIntelligenceAnalyticalSignal[];
+    interpretations?: Record<string, unknown>[];
+    summary?: string | null;
+    families?: string[];
+    limitations?: string[];
+  };
+  evidence?: Record<string, unknown>;
+  timeframe?: Record<string, unknown>;
+  temporal?: Record<string, unknown>;
+  relationships?: Record<string, unknown>[];
+  intelligence_summary?: string | null;
+  claim_confidence?: string | number | null;
+  claim_verdict?: string | null;
+  limitations?: string[];
+  source?: string | null;
+  owners?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type TrustIntelligencePillarRelationship = {
+  source?: string;
+  relationship?: string;
+  relation?: string;
+  target?: string;
+  direction?: string;
+  state?: string | null;
+  basis?: string | null;
+  interpretation?: string | null;
+  timeframe?: Record<string, unknown> | null;
+  score?: number | null;
+  maximum?: number | null;
+  analytics_basis?: string[];
+  verification_basis?: string[];
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceDomainResponse = {
+  workspace_id: number;
+
+  domain?: "TRUST_INTELLIGENCE" | string | null;
+  contract_version?: string | null;
+
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  state?: TrustIntelligenceState | null;
+  canonical_state?: Record<string, unknown> | null;
+
+  pillar_intelligence?: Record<string, TrustIntelligencePillarProfile> | null;
+  pillar_relationships?: TrustIntelligencePillarRelationship[] | null;
+
+  institutional_state?: Record<string, unknown> | null;
+  cross_pillar_state?: Record<string, unknown> | null;
+  composition_drivers?: Record<string, unknown> | null;
+  coverage_confidence_readiness?: Record<string, unknown> | null;
+  stability_trend?: Record<string, unknown> | null;
+  material_change?: Record<string, unknown> | null;
+  revalidation?: Record<string, unknown> | null;
+  decision_context?: Record<string, unknown> | null;
+
+  subdomains?: Record<string, Record<string, unknown>> | null;
+
+  graphs?: Record<string, unknown> | null;
+  temporal_context?: Record<string, unknown> | null;
+
+  limitations?: unknown[] | null;
+
+  metadata?: TrustIntelligenceDomainMetadata | null;
+
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceSubdomainResponse = {
+  workspace_id: number;
+
+  domain?: "TRUST_INTELLIGENCE" | string | null;
+  contract_version?: string | null;
+
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  subdomain?: Record<string, unknown> | null;
+  data?: Record<string, unknown> | null;
+
+  metadata?: TrustIntelligenceDomainMetadata | null;
+
+  [key: string]: unknown;
+};
+
+export type TrustIntelligenceAnalyticalHistoryResponse = {
+  workspace_id: number;
+  pillar: string;
+  metric?: string | null;
+  owner?: string | null;
+
+  rows_considered?: number;
+  current_rows?: number;
+
+  monitoring?: Record<string, unknown> | null;
+
+  metric_catalog?: Array<Record<string, unknown>> | null;
+
+  history?: Record<string, unknown> | null;
+
+  source?: string | null;
+
+  owners?: Record<string, string> | null;
+
+  limitations?: unknown[] | null;
+
+  [key: string]: unknown;
+};
+
+
+export type TrustIntelligenceTemporalEventsResponse = {
+  workspace_id: number;
+  claim_id?: number | null;
+  version_number?: number | null;
+  count?: number;
+  events?: Array<Record<string, unknown>> | null;
+  source?: string | null;
+  owner?: string | null;
+  read_mode?: string | null;
+  materiality_owner?: string | null;
+  limitations?: unknown[] | null;
+  [key: string]: unknown;
+};
+
+
+
+
+export type TrustIntelligenceAnalyticalReconciliationResponse = {
+  workspace_id: number;
+  snapshots_scanned: number;
+  candidate_observations: number;
+  recorded_or_already_present: number;
+  event_mode: string;
+  materiality_assessment: string;
+  revalidation_triggered: boolean;
+  source: string;
+
+  has_more?: boolean;
+  reconciliation_complete?: boolean;
+  next_cursor?: {
+    claim_id: number;
+    version_number: number;
+  } | null;
+
+  limitations?: unknown[];
+  [key: string]: unknown;
+};
+
+
+
+
+export type UCSClaimDefinition = {
+  identity: {
+    claim_id: number | null;
+    claim_number: number | null;
+    workspace_id: number;
+    root_claim_id?: number | null;
+    parent_claim_id?: number | null;
+    version_number: number;
+    version_relationship: string;
+  };
+
+  name: string;
+  claim_type: UCSClaimType;
+  layer: string;
+  pillar_number: number;
+  purpose: string;
+  institutional_question: string;
+  business_context?: string | null;
+  decision_context?: string | null;
+
+  scope: {
+    period_start?: string | null;
+    period_end?: string | null;
+    entity_ids?: string[];
+    account_ids?: string[];
+    member_ids?: string[];
+    asset_classes?: string[];
+    symbols?: string[];
+    strategies?: string[];
+    currencies?: string[];
+    jurisdictions?: string[];
+    aggregation_level?: string | null;
+    source_ids?: string[];
+
+    boundaries?: Array<{
+      boundary_type: string;
+      values: string[];
+      mode: string;
+      source?: string | null;
+      required: boolean;
+      notes?: string | null;
+    }>;
+
+    resolution_status?: string;
+    scope_notes?: string | null;
+  };
+
+  evidence_requirements?: {
+    claim_type: UCSClaimType;
+
+    requirements: Array<{
+      evidence_type: string;
+      level: string;
+      role: string;
+      origin: string;
+      source_engines: string[];
+      authority: string;
+      min_independent_sources: number;
+      coverage_required: boolean;
+      freshness_required: boolean;
+      conditional_required?: boolean;
+      reconciliation_required: boolean;
+      notes?: string | null;
+    }>;
+
+    minimum_sufficiency: string;
+    verification_depth: string;
+    methodology_version: string;
+    revalidation_required: boolean;
+  } | null;
+
+  authority_model?: {
+    required_authority_classes: string[];
+    preferred_authority_classes: string[];
+    required_authority_types: string[];
+    preferred_authority_types: string[];
+
+    authority_bases: Array<{
+      authority_type: string;
+      source_id?: string | null;
+      source_name?: string | null;
+      basis?: string | null;
+      contract_id?: string | null;
+      jurisdiction?: string | null;
+      effective_from?: string | null;
+      effective_to?: string | null;
+      scope_description?: string | null;
+      authority_weight: number;
+      independent: boolean;
+      limitations: string[];
+    }>;
+
+    independent_authority_required: boolean;
+    effective_period_start?: string | null;
+    effective_period_end?: string | null;
+    jurisdiction?: string | null;
+    contract_id?: string | null;
+    scope?: string | Record<string, unknown> | null;
+    status: string;
+    limitations: string[];
+    authority_notes?: string | null;
+  };
+
+  reliability_policy?: {
+    freshness_window_seconds?: number | null;
+    revalidation_interval_seconds?: number | null;
+    stale_evidence_policy: string;
+    conflict_policy: string;
+  };
+
+  consumers?: {
+    intended_consumers: string[];
+    disclosure_class: string;
+    reliance_class: string;
+    portability: string;
+    reliance_limitations: string[];
+  };
+
+  sufficiency_rules?: {
+    minimum_required_items: number;
+    minimum_required_coverage_ratio: number;
+    minimum_independent_sources: number;
+    require_authority: boolean;
+    require_reconciliation: boolean;
+    allow_partial: boolean;
+    allow_conditional: boolean;
+    block_on_conflict: boolean;
+    block_on_unknown: boolean;
+    block_on_unobservable_required: boolean;
+    block_on_stale_required: boolean;
+    required_outcome: string;
+  };
+
+  materiality_context?: {
+    materiality_basis: string[];
+    decision_impact_dimensions: string[];
+    material_findings: string[];
+    default_level: string;
+    threshold_policy: string;
+    notes?: string | null;
+  };
+
+  freshness_revalidation?: {
+    expected_freshness_seconds?: number | null;
+    evidence_age_limit_seconds?: number | null;
+    change_sensitive: boolean;
+    event_triggers: string[];
+    review_conditions: string[];
+    revalidation_scope: string[];
+    adaptive_monitoring: boolean;
+    stale_outcome: string;
+    policy_mode?: string | null;
+    policy_basis?: string | null;
+    notes?: string | null;
+  };
+
+  authoring_contract?: Record<string, unknown>;
+
+  verification_method?: {
+    engine: string;
+    version: string;
+    rules: string[];
+    required_reconciliations: string[];
+    representation_reality_test: boolean;
+    notes?: string | null;
+  };
+
+  output_profile?: {
+    claim_type: UCSClaimType;
+    layer: string;
+    pillar_number: number;
+    title: string;
+    purpose: string;
+    institutional_question: string;
+
+    chapter_composition?: {
+      chapters: string[];
+      fields_by_chapter?: unknown;
+    };
+
+    primary_outputs: string[];
+    primary_consumers: string[];
+    source_domains: string[];
+    output_notes?: string | null;
+  } | null;
+
+  methodology_notes?: string | null;
+
+  lifecycle: {
+    lifecycle: string;
+    visibility: string;
+    mutable: boolean;
+    terminal: boolean;
+  };
+
+  lineage: {
+    root_claim_id?: number | null;
+    parent_claim_id?: number | null;
+    version_number: number;
+    previous_claim_hash?: string | null;
+    claim_hash?: string | null;
+  };
+
+  created_at?: string | null;
+  updated_at?: string | null;
+  verified_at?: string | null;
+  published_at?: string | null;
+  locked_at?: string | null;
+
+  created_by?: string | null;
+  verified_by?: string | null;
+  published_by?: string | null;
+  locked_by?: string | null;
+};
+
+/* ===========================================================
+   UCS V2 — MATERIALIZED PLANE B STATE
+   =========================================================== */
+
+/**
+ * Canonical TPS measurement metadata.
+ *
+ * These descriptors are supplied by TPS after Currency V2 normalization.
+ * The frontend formats them but never performs currency conversion or
+ * changes the analytical value.
+ */
+export type TPSOutputState =
+  | "COMPUTED"
+  | "INSUFFICIENT"
+  | "UNAVAILABLE"
+  | "NOT_APPLICABLE"
+  | "UNKNOWN";
+
+export type TPSOutputMeasurementMetadata = {
+  key?: string;
+  state?: TPSOutputState;
+  reason?: string | null;
+  unit: string;
+  display_unit?: string | null;
+  currency_source?: string | null;
+  currency?: string | null;
+  evidence_basis?: string[];
+};
+
+/**
+ * Materialized TPS output map.
+ *
+ * Values remain backend-derived canonical outputs. Structured outputs
+ * may therefore be objects/arrays rather than scalar numbers.
+ */
+export type TPSDerivedOutputs = Record<string, unknown>;
+
+/**
+ * Per-output measurement semantics keyed by canonical TPS output name.
+ */
+export type TPSDerivedOutputMetadata = Record<
+  string,
+  TPSOutputMeasurementMetadata
+>;
+
+
+export type UCSEvidenceCapability = {
+  evidence_type: string;
+  state: string;
+  observed_count: number;
+  requirement_levels: string[];
+  roles: string[];
+  establishes: string[];
+  derived_outputs: string[];
+  processing_domain: string;
+  downstream_domains: string[];
+  minimum_inputs: string[];
+  notes?: string | null;
+};
+
+export type UCSObservedScopeState = {
+  period_start?: string | null;
+  period_end?: string | null;
+  entity_ids: string[];
+  account_ids: string[];
+  member_ids: string[];
+  asset_classes: string[];
+  symbols: string[];
+  strategies: string[];
+  currencies: string[];
+  jurisdictions: string[];
+  source_ids: string[];
+  registry_evidence_ids?: string[];
+  generated_at?: string | null;
+  provider_names: string[];
+  provider_platforms: string[];
+  broker_servers: string[];
+  evidence_types: string[];
+  evidence_count: number;
+  source_count: number;
+  resolution_status?: string | null;
+  scope_notes?: string | null;
+};
+
+export type UCSFindingsState = {
+  institutional_verdict?: string | null;
+  key_findings: string[];
+  strengths: string[];
+  weaknesses: string[];
+  observed_risks: string[];
+  observed_controls: string[];
+  confidence: number | string | null;
+  recommendations: string[];
+  claim_type?: string | null;
+  profile_version?: string | null;
+  finding_records?: Array<Record<string, unknown>>;
+  material_finding_count?: number;
+  affected_metrics?: string[];
+  verification_impact?: string[];
+  trust_impact?: string[];
+  revalidation_impact?: string[];
+  limitations?: string[];
+  analytical_interpretations?: Array<Record<string, unknown>>;
+  claim_intelligence_status?: string | null;
+  institutional_question?: string | null;
+  purpose?: string | null;
+  decision_context?: string | null;
+  scope_summary?: string | null;
+  evidence_posture?: Record<string, unknown>;
+  analytical_posture?: Record<string, unknown>;
+  verification_posture?: Record<string, unknown>;
+  reasoning_posture?: Record<string, unknown>;
+  intelligence_summary?: string | null;
+};
+
+export type DASOutputMeasurementMetadata = {
+  key?: string | null;
+  label?: string | null;
+  source?: string | null;
+  state?: string | null;
+  reason?: string | null;
+  unit?: string | null;
+  display_unit?: string | null;
+  currency?: string | null;
+  currency_source?: string | null;
+  evidence_basis?: string[];
+  methodology?: string | null;
+
+  // Institutional analytical context
+  required_inputs?: string[];
+  source_evidence?: string[];
+  limitations?: string[];
+};
+
+export type DASDerivedOutputMetadata = Record<
+  string,
+  DASOutputMeasurementMetadata
+>;
+
+export type UCSAnalyticsState = {
+  available: boolean;
+
+  /*
+   * Existing TPS-backed analytics compatibility fields.
+   */
+  equity_curve?: unknown;
+  metrics: unknown[];
+  timeline: unknown[];
+  trade_distribution?: unknown;
+  performance?: unknown;
+  exposure?: unknown;
+  pnl?: unknown;
+
+  /*
+   * Canonical DAS deterministic domain analytics.
+   *
+   * These values are computed by DAS on the backend.
+   * The browser only consumes them; it never performs
+   * domain calculations.
+   */
+  domain_outputs?: Record<string, unknown>;
+  domain_output_metadata?: DASDerivedOutputMetadata;
+  domain_output_states?: Record<string, string>;
+  source_metric_inventory?: Record<string, unknown>;
+  domain_output_count?: number;
+  domain_unavailable_count?: number;
+  domain_insufficient_count?: number;
+  domain_not_applicable_count?: number;
+  domain_unknown_count?: number;
+  analytical_coverage_ratio?: number | null;
+  domains_executed?: string[];
+  analytics_version?: string | null;
+  registry_snapshot_id?: string | null;
+  warnings?: string[];
+  limitations?: string[];
+  claim_type?: string | null;
+  claim_profile_version?: string | null;
+  analytics_families?: string[];
+  elite_relationships?: string[];
+  applicable_output_count?: number;
+  applicable_output_coverage_ratio?: number | null;
+  interpretation?: string | null;
+  population_context?: Record<string, unknown>;
+};
+
+export type UCSGovernanceState = {
+  lifecycle?: string | null;
+  version?: string | null;
+  claim_graph: unknown[];
+  lineage: unknown[];
+  audit: unknown[];
+  network: unknown[];
+  exposure?: unknown;
+  publication?: unknown;
+};
+
+export type UCSRelationshipsState = {
+  supports: unknown[];
+  consumed_by: unknown[];
+  depends_on: unknown[];
+  related_claims: unknown[];
+  verification_certificate?: unknown;
+  capital_assessment?: unknown;
+  source_nodes?: Array<Record<string, unknown>>;
+  processing_nodes?: Array<Record<string, unknown>>;
+  institutional_consumers?: string[];
+  relationship_edges?: Array<Record<string, unknown>>;
+  relationship_summary?: string | null;
+};
+
+export type UCSPublicTrustState = {
+  public_url?: string | null;
+  verification_url?: string | null;
+  qr?: unknown;
+  disclosure?: unknown;
+  redactions: string[];
+  public_summary?: string | null;
+  institutional_summary?: string | null;
+  materialization_status?: string | null;
+  claim_type?: string | null;
+  profile_version?: string | null;
+  visibility?: string | null;
+  lifecycle?: string | null;
+  disclosure_class?: string | null;
+  reliance_class?: string | null;
+  portability?: string | null;
+  permitted_fields?: string[];
+  disclosure_eligible?: boolean;
+  disclosure_reasons?: string[];
+  currentness?: string | null;
+  limitations?: string[];
+  posture_summary?: string | null;
+  publication_basis?: string[];
+  blocked_fields?: string[];
+  revalidation_triggers?: string[];
+  blocking_conditions?: string[];
+  verification_limitations?: string[];
+  lifecycle_dependency?: string | null;
+};
+
+export type UCSGovernanceHistoryState = {
+  audit_timeline: unknown[];
+  disputes: unknown[];
+  reviews: unknown[];
+  challenges: unknown[];
+  approvals: unknown[];
+};
+
+export type UCSRequirementStatus = {
+  availability_state?: string | null;
+  mapped_count?: number | null;
+  eligible_count?: number | null;
+  excluded_count?: number | null;
+  required_missing?: boolean;
+  coverage_ratio?: number | null;
+  notes?: string | null;
+
+  [key: string]: unknown;
+};
+
+export type UCSCalculationContextState = {
+  calculation_run_id?: string | null;
+  normalization_id?: string | null;
+  status?: string | null;
+  reporting_currency?: string | null;
+  source_currency_count?: number | null;
+  fx_context?: Record<string, unknown> | null;
+  provenance?: Record<string, unknown> | null;
+  registry_snapshot_id?: string | null;
+  engine_versions?: Record<string, string> | null;
+  frozen?: boolean;
+  limitations?: string[];
+  [key: string]: unknown;
+};
+
+export type UCSEvidenceReasoningState = {
+  available?: boolean;
+  authority_context?: Record<string, unknown>;
+  coverage_context?: Record<string, unknown>;
+  independence_context?: Record<string, unknown>;
+  dependency_context?: Record<string, unknown>;
+  representation_context?: Record<string, unknown>;
+  reconciliation_context?: Record<string, unknown>;
+  conflict_count?: number | null;
+  unresolved_conflict_count?: number | null;
+  adjudication_count?: number | null;
+  evidence_graph?: Record<string, unknown> | null;
+  calculation_run_id?: string | null;
+  [key: string]: unknown;
+};
+
+export type UCSTemporalTrustState = {
+  current_state?: string | null;
+  historical_state?: string | null;
+  revalidation_required?: boolean;
+  applicable?: boolean;
+  freshness_mode?: string | null;
+  freshness_basis?: string | null;
+  stale_policy?: string | null;
+  policy_mode?: string | null;
+  policy_basis?: string | null;
+  revalidation_status?: string | null;
+  affected_dependency_count?: number | null;
+  affected_claim_count?: number | null;
+  trigger_state?: string | null;
+  last_evaluated_at?: string | null;
+  stale_since?: string | null;
+  last_event_id?: string | null;
+  reasons?: string[];
+  open_requests?: Array<Record<string, unknown>>;
+  material_changes?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+};
+
+export type UCSInvestigationState = {
+  available?: boolean;
+  status?: string | null;
+  case_count?: number | null;
+  open_case_count?: number | null;
+  material_variance_count?: number | null;
+  unresolved_count?: number | null;
+  findings?: string[];
+  investigation_ids?: number[];
+  [key: string]: unknown;
+};
+
+export type UCSClaimIntelligenceState = {
+  engine?: string | null;
+  version?: string | null;
+  contract_version?: string | null;
+  profile_version?: string | null;
+
+  claim_type?: string | null;
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  status?: string | null;
+  claim_intelligence_status?: string | null;
+
+  institutional_verdict?: string | null;
+  intelligence_summary?: string | null;
+  summary?: string | null;
+
+  institutional_question?: string | null;
+  purpose?: string | null;
+  decision_supported?: string | null;
+  decision_context?: string | null;
+  business_context?: string | null;
+  scope_summary?: string | null;
+
+  intended_consumers?: string[];
+  reliance_class?: string | null;
+  reliance_limitations?: string[];
+
+  intent?: Record<string, unknown>;
+  institutional_intent?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+
+  evidence_posture?: Record<string, unknown>;
+  analytical_posture?: Record<string, unknown>;
+  reasoning_posture?: Record<string, unknown>;
+  verification_posture?: Record<string, unknown>;
+  temporal_posture?: Record<string, unknown>;
+  materiality_posture?: Record<string, unknown>;
+  reliance_posture?: Record<string, unknown>;
+
+  trust_contribution?: Record<string, unknown>;
+  public_trust_posture?: Record<string, unknown>;
+
+  decision_dimensions?: Array<Record<string, unknown>>;
+  dimensions?: Array<Record<string, unknown>>;
+
+  analytical_interpretations?: Array<Record<string, unknown>>;
+  findings?: Array<Record<string, unknown>>;
+  finding_records?: Array<Record<string, unknown>>;
+  relationships?: Array<Record<string, unknown>>;
+
+  revalidation_implications?: string[];
+  limitations?: string[];
+  observed_risks?: string[];
+  observed_controls?: string[];
+  recommendations?: string[];
+
+  iis_handoff_signals?: Array<Record<string, unknown>>;
+  intelligence_rule_ids?: string[];
+
+  population_context?: Record<string, unknown>;
+
+  decision_model?: {
+    dimensions?: Array<Record<string, unknown>>;
+    dimension_count?: number;
+    supported_count?: number;
+    limited_count?: number;
+    unsupported_count?: number;
+  };
+
+  /*
+   * Allows the frontend claim-intelligence components to pass this
+   * canonical state into generic Record<string, unknown> readers.
+   */
+  [key: string]: unknown;
+};
+
+export type UCSPlaneBState = {
+  available?: boolean;
+  materialized?: boolean;
+
+  claim_id?: number | null;
+  workspace_id: number;
+  version_number?: number | null;
+
+  status?: string | null;
+  lifecycle?: string | null;
+  visibility?: string | null;
+
+  snapshot_id?: string | null;
+
+  claim_intelligence?: UCSClaimIntelligenceState;
+
+  stale?: boolean;
+  revalidation_required?: boolean;
+
+  blockers?: string[];
+  limitations?: string[];
+
+  evidence?: {
+    source_count?: number;
+    evidence_count?: number;
+    evidence_type_count?: number;
+    evidence_type_counts?: Record<string, number>;
+    eligible_evidence_type_counts?: Record<string, number>;
+    /** Timestamp when UCS built the canonical evidence projection. */
+    generated_at?: string | null;
+    /** Source Registry timestamp; absent when the Registry supplies none. */
+    registry_generated_at?: string | null;
+
+    /*
+     * Legacy compatibility field.
+     */
+    coverage_ratio?: number | null;
+
+    /*
+     * Canonical UCS V2 required-evidence coverage:
+     * matched required requirements / required requirements.
+     */
+    required_evidence_coverage_ratio?: number | null;
+
+    /*
+     * Legacy object coverage.
+     */
+    object_coverage_ratio?: number | null;
+
+    /*
+     * Canonical eligible-object coverage:
+     * eligible objects / registered Registry objects.
+     */
+    eligible_object_coverage_ratio?: number | null;
+
+    evidence_class_coverage_ratio?: number | null;
+    eligible_evidence_class_coverage_ratio?: number | null;
+    coverage_basis?: string | null;
+    source_count_state?: string | null;
+
+    mapped_count?: number | null;
+    eligible_count?: number | null;
+    excluded_count?: number | null;
+    unmapped_count?: number | null;
+    non_eligible_or_unmapped_count?: number | null;
+
+    required_requirement_count?: number | null;
+    matched_required_requirement_count?: number | null;
+    missing_required_requirement_count?: number | null;
+    requirement_status?: Record<string, UCSRequirementStatus>;
+
+    evidence_quality?: string | null;
+    quality?: string | null;
+
+    primary_tier?: string | null;
+
+    freshness_status?: string | null;
+    freshness?: string | null;
+
+    reconciliation_status?: string | null;
+    reconciliation?: string | null;
+
+    missing_required?: string[];
+    conflicts?: string[];
+
+    registry_snapshot_id?: string | null;
+
+    capabilities?: UCSEvidenceCapability[];
+  };
+
+  performance?: {
+    available: boolean;
+    version?: string | null;
+
+    /*
+     * Existing headline TPS compatibility fields.
+     */
+    trade_count?: number | null;
+
+    net_profit?: number | null;
+    gross_profit?: number | null;
+    gross_loss?: number | null;
+
+    profit_factor?: number | null;
+    expectancy?: number | null;
+
+    average_win?: number | null;
+    average_loss?: number | null;
+    payoff_ratio?: number | null;
+
+    winning_trades?: number | null;
+    losing_trades?: number | null;
+
+    win_rate?: number | null;
+    loss_rate?: number | null;
+
+    max_drawdown?: number | null;
+    recovery_factor?: number | null;
+
+    volatility?: number | null;
+    sharpe?: number | null;
+    sortino?: number | null;
+
+    performance_band?: string | null;
+    generated_at?: string | null;
+
+    /*
+     * Expanded TPS analytical contract.
+     *
+     * These outputs are already calculated by TPS. The frontend must
+     * only render them and must not recompute them.
+     */
+    derived_outputs?: TPSDerivedOutputs;
+
+    /*
+     * Measurement semantics for every canonical derived output.
+     *
+     * Example:
+     *   net_profit -> CURRENCY / USD
+     *   win_rate   -> RATE / %
+     *   trade_duration -> SECONDS
+     */
+    derived_output_metadata?: TPSDerivedOutputMetadata;
+
+    derived_output_states?: Record<string, TPSOutputState>;
+
+    /*
+     * Optional downstream metadata preserved for forward compatibility.
+     * Currency V2 normalization details may remain nested here when the
+     * canonical serializer exposes them through TPS metadata.
+     */
+    metadata?: Record<string, unknown>;
+  };
+
+  verification?: {
+    available: boolean;
+    version?: string | null;
+
+    /*
+     * Canonical backend serialization.
+     */
+    score?: number | null;
+    band?: string | null;
+    state?: string | null;
+
+    /*
+     * Compatibility aliases.
+     */
+    verification_score?: number | null;
+    verification_band?: string | null;
+    verification_state?: string | null;
+
+    certificate_id?: string | null;
+    generated_at?: string | null;
+
+    evidence_score?: number | null;
+    integrity_score?: number | null;
+    governance_score?: number | null;
+    transparency_score?: number | null;
+    stability_score?: number | null;
+    network_score?: number | null;
+    review_score?: number | null;
+    dispute_score?: number | null;
+    component_states?: Record<string, string>;
+    verification_maximum?: number | null;
+    limitations?: string[];
+    notes?: string[];
+      /*
+     * TVS canonical component maximums.
+     *
+     * These values are supplied by TVS itself.
+     * The frontend must never hard-code denominators such as /10.
+     */
+    evidence_maximum?: number | null;
+    integrity_maximum?: number | null;
+    governance_maximum?: number | null;
+    transparency_maximum?: number | null;
+    stability_maximum?: number | null;
+    network_maximum?: number | null;
+    review_maximum?: number | null;
+    dispute_maximum?: number | null;
+
+    /*
+     * Aggregate TVS maximum, when supplied by the verification result.
+     */
+    maximum_points?: number | null;
+    assessed_verification_score?: number | null;
+    assessed_verification_maximum?: number | null;
+    score_basis?: string | null;
+    component_details?: Record<string, {
+      assessment_state?: string | null;
+      reason?: string | null;
+      scoring_included?: boolean;
+      canonical_score?: number | null;
+      canonical_maximum?: number | null;
+    }>;
+
+    metadata?: Record<string, unknown>;
+    reasoning_available?: boolean;
+    calculation_run_id?: string | null;
+    cns_normalization_id?: string | null;
+  };
+
+  observed_scope?: UCSObservedScopeState;
+
+  findings?: UCSFindingsState;
+
+  analytics?: UCSAnalyticsState;
+
+  governance_state?: UCSGovernanceState;
+
+  relationships?: UCSRelationshipsState;
+
+  public_trust?: UCSPublicTrustState;
+
+  governance_history?: UCSGovernanceHistoryState;
+
+  governance?: Record<string, unknown>;
+
+  trust_intelligence?: Record<string, unknown>;
+
+  calculation_context?: UCSCalculationContextState;
+  evidence_reasoning?: UCSEvidenceReasoningState;
+  temporal_trust?: UCSTemporalTrustState;
+  investigation?: UCSInvestigationState;
+  claim_output_lineage?: Record<string, unknown>;
+
+  plane_b?: {
+    observed_scope_available?: boolean;
+    findings_available?: boolean;
+    analytics_available?: boolean;
+    governance_available?: boolean;
+    relationships_available?: boolean;
+    public_trust_available?: boolean;
+    governance_history_available?: boolean;
+    [key: string]: unknown;
+  };
+
+  metadata?: Record<string, unknown>;
+
+  [key: string]: unknown;
+};
+
+export type UCSClaimLibraryRecord = {
+  id: number | null;
+  workspace_id: number;
+  name: string;
+  claim_type: UCSClaimType;
+  layer: string;
+  pillar_number: number;
+  purpose?: string | null;
+  institutional_question?: string | null;
+  version_number: number;
+  root_claim_id?: number | null;
+  parent_claim_id?: number | null;
+  version_relationship?: string | null;
+  lifecycle: string;
+  visibility: string;
+  mutable: boolean;
+  terminal: boolean;
+  claim_hash?: string | null;
+  primary_outputs?: string[];
+
+  state_available?: boolean;
+  snapshot_id?: string | null;
+
+  performance?: {
+    available?: boolean;
+    computed_count?: number | null;
+    pending_count?: number | null;
+    metrics?: Array<{
+      key: string;
+      label: string;
+      value: unknown;
+    }>;
+    [key: string]: unknown;
+  };
+
+  analytics?: {
+    available?: boolean;
+    domain_outputs?: Record<string, unknown>;
+    domain_output_metadata?: DASDerivedOutputMetadata;
+    domain_output_states?: Record<string, string>;
+    domain_output_count?: number | null;
+    domain_unavailable_count?: number | null;
+    domain_insufficient_count?: number | null;
+    domain_not_applicable_count?: number | null;
+    domain_unknown_count?: number | null;
+    [key: string]: unknown;
+  };
+
+  verification?: {
+    available?: boolean;
+    state?: string | null;
+    band?: string | null;
+    certificate_id?: string | null;
+    score?: number | null;
+    maximum_points?: number | null;
+    [key: string]: unknown;
+  };
+
+  [key: string]: unknown;
+};
+
+export type UCSClaimLibraryResponse = {
+  workspace_id: number;
+  total: number;
+  filtered_total: number;
+  page_size: number;
+  sort: "NEWEST" | "OLDEST";
+  has_next: boolean;
+  next_cursor?: string | null;
+  claims: UCSClaimLibraryRecord[];
+  metadata?: Record<string, unknown>;
+};
+
+export type UCSClaimLibraryFilters = {
+  search?: string;
+  lifecycle?: string;
+  claimType?: UCSClaimType | string;
+  visibility?: string;
+  pillar?: string | number;
+  materialization?: string;
+  sort?: "NEWEST" | "OLDEST";
+  pageSize?: number;
+  cursor?: string | null;
+};
+
+
+export interface UCSClaimInventoryResponse {
+  workspace_id: number;
+  total: number;
+
+  claims: Array<{
+    id: number | null;
+    workspace_id: number;
+    name: string;
+    claim_type: UCSClaimType;
+    layer: string;
+    pillar_number: number;
+    purpose?: string | null;
+    institutional_question?: string | null;
+    version_number: number;
+    root_claim_id?: number | null;
+    parent_claim_id?: number | null;
+    version_relationship?: string | null;
+    lifecycle: string;
+    visibility: string;
+    mutable: boolean;
+    terminal: boolean;
+    claim_hash?: string | null;
+    primary_outputs?: string[];
+  }>;
+
+  metadata: {
+    ucs_version?: string;
+    route_version?: string;
+    source?: string;
+    legacy_fallback?: boolean;
+    [key: string]: unknown;
+  };
+}
+
+
+export interface UCSClaimResponse {
+  claim: {
+    id: number | null;
+    claim_number: number | null;
+    workspace_id: number;
+    name: string;
+    claim_type: UCSClaimType;
+    layer: string;
+    pillar_number: number;
+    purpose?: string | null;
+    institutional_question?: string | null;
+    version_number: number;
+    root_claim_id?: number | null;
+    parent_claim_id?: number | null;
+    version_relationship?: string | null;
+    lifecycle: string;
+    visibility: string;
+    mutable: boolean;
+    terminal: boolean;
+    claim_hash?: string | null;
+  };
+
+  /**
+   * Plane A — canonical claim definition.
+   *
+   * Available immediately after draft creation, independently
+   * of Evidence Registry / TPS / TVS snapshot materialization.
+   */
+  definition: UCSClaimDefinition;
+
+  /**
+   * Plane B — materialized institutional state.
+   *
+   * This is populated only when the canonical upstream snapshot
+   * has been materialized.
+   */
+  state: UCSPlaneBState;
+
+  composition: {
+    chapter_count: number;
+    chapters: string[];
+
+    title?: string | null;
+    purpose?: string | null;
+    institutional_question?: string | null;
+
+    primary_outputs?: string[];
+    primary_consumers?: string[];
+    source_domains?: string[];
+
+    output_notes?: string | null;
+  };
+
+  metadata: {
+    ucs_version: string;
+    route_version: string;
+
+    cache_status?: string | null;
+    source?: string | null;
+
+    /**
+     * Plane availability is explicit.
+     */
+    plane_a_available?: boolean;
+    plane_b_materialized?: boolean;
+    snapshot_available?: boolean;
+
+    path?: string | null;
+
+    workspace_id: number;
+    claim_id: number;
+    version_number: number;
+  };
+}
+
+export type UCSClaimLifecycleAction = "verify" | "publish" | "lock";
+
+export type UCSClaimLifecycleResponse = {
+  workspace_id: number;
+  claim_id: number;
+  claim_number?: number | null;
+  version_number: number;
+  claim_type: UCSClaimType;
+  lifecycle: string;
+  visibility: string;
+  mutable: boolean;
+  terminal: boolean;
+  claim_hash?: string | null;
+  verified_at?: string | null;
+  published_at?: string | null;
+  locked_at?: string | null;
+ navigation?: {
+   internal_claim_path?: string | null;
+   [key: string]: unknown;
+ };
+  metadata?: Record<string, unknown>;
+};
+
+export type UCSClaimLifecycleProgressResponse = {
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  claim_type: UCSClaimType;
+  action: "verify" | "publish" | "lock" | string;
+  status?: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | string;
+  operation_id: string;
+  progress_percent?: number | null;
+  stage?: string | null;
+  stage_index?: number | null;
+  stage_count?: number | null;
+  message?: string | null;
+  error?: string | null;
+  snapshot_id?: string | null;
+  lifecycle?: string | null;
+  visibility?: string | null;
+  mutable?: boolean | null;
+  terminal?: boolean | null;
+  navigation?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+};
+
+export type UCSClaimMaterializationResponse = {
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  claim_type: UCSClaimType;
+
+  // Materialization operation state
+  status?: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | string;
+  operation_id?: string | null;
+  progress_percent?: number | null;
+  stage?: string | null;
+  stage_index?: number | null;
+  stage_count?: number | null;
+  message?: string | null;
+  error?: string | null;
+  snapshot_id?: string | null;
+
+  composite_snapshot_id?: string | null;
+  generated_at?: string | null;
+  elapsed_seconds?: number | null;
+
+  eligibility?: {
+    registered?: number;
+    eligible?: number;
+    excluded?: number;
+    required_requirements?: number;
+    missing_required_requirements?: number;
+    matched_requirement_keys?: string[];
+    missing_required_keys?: string[];
+
+    evidence_type_counts?: Record<string, number>;
+    required_evidence_types?: string[];
+    eligible_evidence_types?: string[];
+    eligible_evidence_by_type?: Record<string, number>;
+
+    global_exclusion_reasons?: Record<string, number>;
+    type_exclusion_reasons?: Record<
+      string,
+      Record<string, number>
+    >;
+
+    [key: string]: unknown;
+  };
+
+  evidence_profile?: {
+    claim_scoped?: boolean;
+    total_objects?: number;
+    evidence_count?: number;
+    total_records?: number;
+
+    evidence_types?: string[];
+    evidence_type_count?: number;
+    evidence_type_counts?: Record<string, number>;
+
+    providers?: string[];
+    provider_count?: number;
+
+    required_evidence_types?: string[];
+    eligible_evidence_by_type?: Record<string, number>;
+    eligible_evidence_types?: string[];
+
+    missing_required?: string[];
+
+    required_requirement_count?: number;
+    matched_required_requirement_count?: number;
+    missing_required_requirement_count?: number;
+
+    coverage_ratio?: number | null;
+
+    coverage?: {
+      coverage_ratio?: number | null;
+      basis?: string | null;
+    };
+
+    evidence_capabilities?: UCSEvidenceCapability[];
+
+    [key: string]: unknown;
+  };
+
+  tps?: {
+    required?: boolean;
+    available?: boolean;
+
+    version?: string | null;
+
+    trade_count?: number | null;
+    net_profit?: number | null;
+    gross_profit?: number | null;
+    gross_loss?: number | null;
+    profit_factor?: number | null;
+    expectancy?: number | null;
+    average_win?: number | null;
+    average_loss?: number | null;
+    payoff_ratio?: number | null;
+    winning_trades?: number | null;
+    losing_trades?: number | null;
+    win_rate?: number | null;
+    loss_rate?: number | null;
+    max_drawdown?: number | null;
+    recovery_factor?: number | null;
+    volatility?: number | null;
+    sharpe?: number | null;
+    sortino?: number | null;
+
+    performance_band?: string | null;
+    generated_at?: string | null;
+
+    /*
+     * Expanded canonical TPS analytical outputs.
+     */
+    derived_outputs?: TPSDerivedOutputs;
+
+    /*
+     * Unit / currency / evidence-basis metadata supplied by TPS.
+     */
+    derived_output_metadata?: TPSDerivedOutputMetadata;
+
+    derived_output_states?: Record<string, TPSOutputState>;
+
+    metadata?: Record<string, unknown>;
+
+    /*
+     * Preserve forward-compatible backend additions.
+     */
+    [key: string]: unknown;
+  };
+
+  tvs?: {
+    available?: boolean;
+    certificate_id?: string | null;
+    verification_state?: string | null;
+    verification_band?: string | null;
+    verification_score?: number | null;
+
+    evidence_score?: number | null;
+    integrity_score?: number | null;
+    governance_score?: number | null;
+    transparency_score?: number | null;
+    stability_score?: number | null;
+    network_score?: number | null;
+    review_score?: number | null;
+    dispute_score?: number | null;
+
+    /*
+     * TVS canonical component maximums.
+     */
+    evidence_maximum?: number | null;
+    integrity_maximum?: number | null;
+    governance_maximum?: number | null;
+    transparency_maximum?: number | null;
+    stability_maximum?: number | null;
+    network_maximum?: number | null;
+    review_maximum?: number | null;
+    dispute_maximum?: number | null;
+    maximum_points?: number | null;
+
+    [key: string]: unknown;
+  };
+
+  downstream?: {
+    findings?: UCSFindingsState;
+    trust_intelligence?: Record<string, unknown>;
+    relationships?: UCSRelationshipsState;
+    public_trust?: UCSPublicTrustState;
+    governance_history?: UCSGovernanceHistoryState;
+    governance?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+
+  snapshot?: {
+    id?: string | null;
+    available?: boolean;
+    [key: string]: unknown;
+  } | null;
+
+  navigation?: {
+    internal_claim_path?: string | null;
+    [key: string]: unknown;
+  };
+
+  metadata?: Record<string, unknown>;
+
+  [key: string]: unknown;
+};
+
+export type UCSFreshnessPolicyPayload = {
+  freshness_mode?: string | null;
+  freshness_basis?: string | null;
+  expected_freshness_seconds?: number | null;
+  evidence_age_limit_seconds?: number | null;
+  change_sensitivity?: boolean | null;
+  stale_policy?: string | null;
+  event_triggers?: string[];
+  review_conditions?: string[];
+  revalidation_scope?: string[];
+  adaptive_monitoring?: boolean | null;
+};
+
+export type UCSCreateDraftTemporalScope = {
+  mode: "PERIOD" | "AS_OF" | "LOOKBACK" | "ONGOING";
+
+  period_start?: string | null;
+  period_end?: string | null;
+  as_of_date?: string | null;
+
+  lookback_value?: number | null;
+  lookback_unit?: string | null;
+
+  freshness_requirement?: string | null;
+  freshness_policy?: UCSFreshnessPolicyPayload | null;
+  temporal_notes?: string | null;
+};
+
+export type UCSCreateDraftClaimPayload = {
+  claim_type: UCSClaimType;
+  name: string;
+
+  institutional_question?: string | null;
+  purpose?: string | null;
+  business_context?: string | null;
+  decision_supported?: string | null;
+  consumers?: string | null;
+  reliance_limits?: string | null;
+
+  evidence_classes?: string | null;
+  source_classes?: string | null;
+  authority_requirements?: string | null;
+  independence_requirements?: string | null;
+  coverage_requirements?: string | null;
+  verification_depth?: string | null;
+  evidence_quality_notes?: string | null;
+
+  temporal_scope: UCSCreateDraftTemporalScope;
+
+  evidence_scope?: string | null;
+  verification_method?: string | null;
+  sufficiency_rules?: string | null;
+  materiality_context?: string | null;
+  freshness_revalidation?: string | null;
+
+  intended_consumers?: string[];
+  disclosure_class?: string | null;
+  reliance_class?: string | null;
+  portability?: string | null;
+  reliance_limitations?: string[];
+
+  required_authority_classes?: string[];
+  preferred_authority_classes?: string[];
+  required_authority_types?: string[];
+  preferred_authority_types?: string[];
+  authority_bases?: Array<Record<string, unknown>>;
+
+  materiality_basis?: string[];
+  decision_impact_dimensions?: string[];
+  material_findings?: string[];
+  materiality_level?: string;
+  materiality_threshold_policy?: string;
+
+  entity_ids?: string[];
+  account_ids?: string[];
+  member_ids?: string[];
+  asset_classes?: string[];
+  symbols?: string[];
+  strategies?: string[];
+  currencies?: string[];
+  jurisdictions?: string[];
+  source_ids?: string[];
+  aggregation_level?: string | null;
+
+  boundaries?: Array<{
+    boundary_type: string;
+    values: string[];
+    mode?: string;
+    source?: string | null;
+    required?: boolean;
+    notes?: string | null;
+  }>;
+
+  methodology_notes?: string | null;
+};
+
+export type UCSUpdateDraftClaimPayload = {
+  name: string;
+  institutional_question: string;
+  business_context?: string | null;
+  decision_supported?: string | null;
+
+  intended_consumers?: string[];
+  disclosure_class?: string | null;
+  reliance_class?: string | null;
+  portability?: string | null;
+  reliance_limitations?: string[];
+
+  temporal_scope: UCSCreateDraftTemporalScope;
+
+  evidence_scope?: string | null;
+  account_ids?: string[];
+  boundaries?: Array<{
+    boundary_type: string;
+    values: string[];
+    mode?: string;
+    source?: string | null;
+    required?: boolean;
+    notes?: string | null;
+  }>;
+};
+
+export type UCSCreateDraftClaimResponse = {
+  claim: UCSClaimResponse["claim"];
+
+  navigation: {
+    workspace_id: number;
+    claim_id: number | null;
+    version_number: number;
+    internal_claim_path: string;
+    library_path: string;
+  };
+
+  metadata: {
+    ucs_version: string;
+    route_version: string;
+    operation: string;
+    lifecycle: string;
+    visibility: string;
+    workspace_id: number;
+  };
+};
 
 export type EquityCurvePoint = {
   index: number;
@@ -1291,9 +3817,53 @@ export type AuditEvent = {
   entity_id: string;
   actor_id?: string | null;
   workspace_id?: string | null;
+  provenance_scope?: "WORKSPACE" | "PLATFORM" | "LEGACY_UNCLASSIFIED";
   old_state?: string | null;
   new_state?: string | null;
   metadata_json?: string | null;
+  created_at?: string | null;
+};
+
+export type V2AuditEvent = {
+  id: number;
+
+  event_category: string;
+  event_type: string;
+
+  workspace_id: number;
+  claim_id?: number | null;
+  version_number?: number | null;
+
+  root_claim_id?: number | null;
+  parent_claim_id?: number | null;
+
+  entity_type?: string | null;
+  entity_id?: string | null;
+
+  actor_id?: string | null;
+  actor_type?: string | null;
+
+  old_state?: string | null;
+  new_state?: string | null;
+
+  old_visibility?: string | null;
+  new_visibility?: string | null;
+
+  claim_hash?: string | null;
+  previous_claim_hash?: string | null;
+
+  reason?: string | null;
+  summary?: string | null;
+
+  correlation_id?: string | null;
+  causation_id?: string | null;
+
+  source_system?: string | null;
+  source_event_id?: string | null;
+
+  metadata?: Record<string, unknown> | null;
+
+  occurred_at: string;
   created_at?: string | null;
 };
 
@@ -1427,6 +3997,7 @@ export type ImportPreviewResponse = {
   preview: {
     workspace_id: number;
     source_type: string;
+    source_timezone?: string | null;
 
     rows_received: number;
     rows_accepted: number;
@@ -1783,7 +4354,87 @@ export type ApiErrorPayload = {
   recommended_action?: string;
   upgrade_hint?: string;
   upgrade_required?: boolean;
+  reason_code?: string;
+  action?: string | null;
+  required_actor?: string;
+  next_step?: string;
+  changes_applied?: boolean;
+  audit_recorded?: boolean;
+  capability?: string;
+  investigation_id?: string;
+  domain?: string;
+  required_level?: string;
+  actual_level?: string;
 };
+
+export type IISOperationFeedback = {
+  outcome: "success" | "error";
+  title: string;
+  message: string;
+  method: string;
+  path: string;
+  workspace_id?: number;
+  status?: number;
+  code?: string;
+  reason_code?: string;
+  action?: string | null;
+  required_actor?: string;
+  next_step?: string;
+  changes_applied?: boolean;
+  audit_recorded?: boolean;
+};
+
+export const IIS_OPERATION_FEEDBACK_EVENT = "ttl:iis-operation-feedback";
+
+function isIISMutationRequest(path: string, method: string): boolean {
+  return /\/investigations\/v2(?:\/|$)/i.test(path) &&
+    ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
+}
+
+function getIISWorkspaceId(path: string): number | undefined {
+  const match = path.match(/\/workspaces\/(\d+)\/investigations\/v2(?:\/|$)/i);
+  if (!match) return undefined;
+  const workspaceId = Number(match[1]);
+  return Number.isSafeInteger(workspaceId) && workspaceId > 0 ? workspaceId : undefined;
+}
+
+function publishIISOperationFeedback(detail: IISOperationFeedback | null): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<IISOperationFeedback | null>(IIS_OPERATION_FEEDBACK_EVENT, { detail }));
+}
+
+function getIISApiFailureMessage(payload: ApiErrorPayload | null, fallback: string): string {
+  if (typeof payload?.message === "string" && payload.message.trim()) return payload.message;
+
+  const code = String(payload?.code || "").toLowerCase();
+  if (code === "workspace_domain_access_denied" || code === "workspace_resource_domain_access_denied") {
+    return `This operation requires ${payload?.required_level || "a higher"} level of ${payload?.domain || "workspace"} access. Your current access level is ${payload?.actual_level || "not granted"}.`;
+  }
+  if (code === "missing_workspace_capability") {
+    return "Your current workspace Authorization grants do not include the capability required for this operation.";
+  }
+  if (code === "missing_investigation_capability") {
+    return "Your current Authorization grants do not include the capability required for this investigation operation.";
+  }
+  return fallback;
+}
+
+function getIISOperationLabel(path: string, method: string): string {
+  const normalized = path.split("?")[0].toLowerCase();
+  if (/\/evidence\/preservation\/[^/]+\/verify$/.test(normalized)) return "Independent preservation verification";
+  if (/\/evidence\/preservation\/[^/]+\/status$/.test(normalized)) return "Preservation status update";
+  if (/\/evidence\/links\/[^/]+\/preservation$/.test(normalized)) return "Preservation record creation";
+  if (/\/evidence\/derived-artifacts/.test(normalized)) return "Derived-artifact operation";
+  if (/\/evidence\/acquisition/.test(normalized)) return "Evidence acquisition coordination";
+  if (/\/evidence\/links/.test(normalized)) return "Canonical evidence-link operation";
+  if (/\/scope|\/authority/.test(normalized)) return "Authority and scope operation";
+  if (/\/findings/.test(normalized)) return "Finding and conclusion operation";
+  if (/\/recommendations|\/actions/.test(normalized)) return "Recommendation and action operation";
+  if (/\/reports/.test(normalized)) return "Investigation reporting operation";
+  if (/\/intake/.test(normalized)) return "Investigation intake operation";
+  const verb = method.toUpperCase() === "POST" ? "Submission" : method.toUpperCase() === "DELETE" ? "Removal" : "Update";
+  return `IIS ${verb.toLowerCase()} operation`;
+}
 
 export type VerificationAnalytics = {
 
@@ -2318,6 +4969,2432 @@ export async function getRiskAnalytics(
   );
 }
 
+/* ===========================================================
+   EVIDENCE ACQUISITION
+=========================================================== */
+
+export interface EvidenceAcquisitionOverview {
+
+    summary: {
+
+        connected_sources: number;
+
+        registered_adapters: number;
+
+        active_synchronizations: number;
+
+        evidence_packages: number;
+
+    };
+
+    runtime: {
+
+        state: string;
+
+        registered_engines: number;
+
+        running_engines: number;
+
+        active_connections: number;
+
+        synchronization_jobs: number;
+
+    };
+
+    providers: {
+
+        total: number;
+
+        certified: number;
+
+        active: number;
+
+        synchronizing: number;
+
+        failed: number;
+
+    };
+
+    bridge: {
+
+        registered_engines: number;
+
+        desktop_registered: boolean;
+
+        financial_registered: boolean;
+
+        gateway_registered: boolean;
+
+        healthy: boolean;
+
+        desktop: boolean;
+
+        financial: boolean;
+
+        gateway: boolean;
+
+    };
+
+    engines: {
+
+        gateway: {
+
+            registered: boolean;
+
+            healthy: boolean;
+
+        };
+
+        desktop: {
+
+            registered: boolean;
+
+            healthy: boolean;
+
+        };
+
+        financial: {
+
+            registered: boolean;
+
+            healthy: boolean;
+
+        };
+
+    };
+
+}
+
+export interface EvidenceAcquisitionSource {
+    name: string;
+    engine: string;
+    provider_type: string;
+    certified: boolean;
+    active: boolean;
+    connected: boolean;
+    state: string;
+
+    configured_connections?: number;
+    connected_connections?: number;
+    healthy_connections?: number;
+    verified_connections?: number;
+}
+
+/* ===========================================================
+   V2 EVIDENCE REGISTRY
+   =========================================================== */
+
+export interface V2EvidenceRegistryProvider {
+  provider_name: string;
+  provider_platform: string;
+  broker_server: string | null;
+  broker_account_id: string | null;
+  broker_account_name: string | null;
+  account_state: string | null;
+  account_currency: string | null;
+  original_ticket_id: string | null;
+  original_deal_id: string | null;
+  original_order_id: string | null;
+  original_position_id: string | null;
+  original_execution_id: string | null;
+}
+
+export interface V2EvidenceRegistryRecord {
+  canonical_evidence_id: string;
+  evidence_type: string;
+  workspace_id: number | null;
+  provider_id: string | null;
+  evidence_hash: string;
+  evidence_version: number;
+  lifecycle: string;
+  synchronization_batch: string | null;
+  synchronization_session: string | null;
+  registered_at: string | null;
+  registered_at_utc: string | null;
+  registered_at_timezone: string;
+
+  provider: V2EvidenceRegistryProvider;
+
+  metadata: Record<string, unknown>;
+}
+
+export interface V2EvidenceRegistryDetail
+  extends V2EvidenceRegistryRecord {
+  registered_at_utc: string | null;
+  registered_at_timezone: string;
+  advanced_lineage_available?: boolean;
+
+  canonical_payload: Record<string, unknown> | null;
+  provenance_payload: Record<string, unknown> | null;
+
+  payload_hash: string | null;
+  evidence_payload_size: number | null;
+}
+
+export interface V2EvidenceRegistryPagination {
+  page: number;
+  page_size: number;
+  total_records: number;
+  total_pages: number;
+  has_previous: boolean;
+  has_next: boolean;
+}
+
+export interface V2EvidenceRegistryPage {
+  workspace_id: number;
+  evidence_type: string | null;
+  evidence_types: string[] | null;
+  filters?: {
+    evidence_type: string | null;
+    provider_name: string | null;
+    lifecycle: string | null;
+    evidence_class: string | null;
+  };
+  records: V2EvidenceRegistryRecord[];
+  pagination: V2EvidenceRegistryPagination;
+}
+
+export interface V2EvidencePackage {
+  synchronization_batch: string;
+  record_count: number;
+  synchronization_session: string | null;
+  provider_name: string | null;
+  provider_platform: string | null;
+  broker_account_id: string | null;
+  first_registered_at: string | null;
+  last_registered_at: string | null;
+}
+
+export interface V2EvidencePackagePage {
+  workspace_id: number;
+  packages: V2EvidencePackage[];
+  pagination: {
+    page: number;
+    page_size: number;
+    total_packages: number;
+    total_pages: number;
+    has_previous: boolean;
+    has_next: boolean;
+  };
+}
+
+export interface V2EvidenceRegistryResponse {
+  workspace_id: number;
+  records: V2EvidenceRegistryRecord[];
+}
+
+export interface V2EvidenceRegistrySummary {
+  workspace_id: number;
+  total_records: number;
+  lifecycle_counts: Record<string, number>;
+  provider_counts: Record<string, number>;
+  evidence_type_counts: Record<string, number>;
+}
+
+export interface V2EvidenceRegistrySearchResponse {
+  workspace_id: number;
+  query: string;
+  filters?: {
+    evidence_type: string | null;
+    provider_name: string | null;
+    lifecycle: string | null;
+    evidence_class: string | null;
+  };
+  results: V2EvidenceRegistryRecord[];
+  pagination: V2EvidenceRegistryPagination;
+}
+
+export interface V2EvidencePackage {
+    synchronization_batch: string;
+    record_count: number;
+    synchronization_session: string | null;
+    provider_name: string | null;
+    provider_platform: string | null;
+    broker_account_id: string | null;
+    first_registered_at: string | null;
+    last_registered_at: string | null;
+}
+
+export interface V2EvidencePackagePage {
+    workspace_id: number;
+    packages: V2EvidencePackage[];
+    pagination: {
+        page: number;
+        page_size: number;
+        total_packages: number;
+        total_pages: number;
+        has_previous: boolean;
+        has_next: boolean;
+    };
+}
+
+export async function getV2EvidencePackagesPage(
+    workspaceId: number,
+    page = 1,
+    pageSize = 25,
+): Promise<V2EvidencePackagePage> {
+    return apiFetch<V2EvidencePackagePage>(
+        `/workspaces/${workspaceId}/evidence-registry/v2/packages?page=${page}&page_size=${pageSize}`,
+    );
+}
+
+export interface EvidenceAcquisitionSynchronization {
+
+    id: string;
+
+    provider: string;
+
+    status: string;
+
+    progress: number;
+
+    started_at?: string | null;
+
+    completed_at?: string | null;
+
+}
+
+export interface EvidenceAcquisitionDiagnostics {
+
+    runtime_state: string;
+
+    runtime_health: string;
+
+    registered_engines: number;
+
+    registered_providers: number;
+
+    active_connections: number;
+
+    synchronization_jobs: number;
+
+}
+
+/* -----------------------------------------------------------
+   Overview
+------------------------------------------------------------ */
+
+export async function getEvidenceAcquisitionOverview(
+    workspaceId: number,
+): Promise<EvidenceAcquisitionOverview> {
+
+    return apiFetch<EvidenceAcquisitionOverview>(
+        `/workspaces/${workspaceId}/evidence-acquisition/overview`,
+    );
+
+}
+
+/* -----------------------------------------------------------
+   Sources
+------------------------------------------------------------ */
+
+export async function getEvidenceAcquisitionSources(
+    workspaceId: number,
+): Promise<EvidenceAcquisitionSource[]> {
+
+    return apiFetch<EvidenceAcquisitionSource[]>(
+        `/workspaces/${workspaceId}/evidence-acquisition/sources`,
+    );
+
+}
+
+/* -----------------------------------------------------------
+   Synchronization Center
+------------------------------------------------------------ */
+
+export async function getEvidenceAcquisitionSynchronizations(
+    workspaceId: number,
+): Promise<EvidenceAcquisitionSynchronization[]> {
+
+    return apiFetch<EvidenceAcquisitionSynchronization[]>(
+        `/workspaces/${workspaceId}/evidence-acquisition/synchronizations`,
+    );
+
+}
+
+/* -----------------------------------------------------------
+   Diagnostics
+------------------------------------------------------------ */
+
+export async function getEvidenceAcquisitionDiagnostics(
+    workspaceId: number,
+): Promise<EvidenceAcquisitionDiagnostics> {
+
+    return apiFetch<EvidenceAcquisitionDiagnostics>(
+        `/workspaces/${workspaceId}/evidence-acquisition/diagnostics`,
+    );
+
+}
+
+export async function testDesktopConnection(
+    workspaceId: number,
+    payload: DesktopConnectionTestRequest,
+): Promise<DesktopConnectionTestResponse> {
+
+    return apiFetch<DesktopConnectionTestResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/desktop/test`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function createDesktopConnection(
+    workspaceId: number,
+    payload: DesktopConnectionCreateRequest,
+): Promise<DesktopConnectionCreateResponse> {
+
+    return apiFetch<DesktopConnectionCreateResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/desktop/create`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function testPairedDesktopConnection(
+    workspaceId: number,
+    connectionId: string,
+): Promise<TestPairedDesktopConnectionResponse> {
+    return apiFetch<TestPairedDesktopConnectionResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
+            connectionId,
+        )}/verify`,
+        {
+            method: "POST",
+            body: JSON.stringify({}),
+        },
+    );
+}
+
+export async function downloadDesktopBridge(
+    workspaceId: number,
+    connectionId: string,
+    bridgeDownloadUrl?: string,
+): Promise<void> {
+    const path =
+        bridgeDownloadUrl ||
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
+            connectionId,
+        )}/bridge/download`;
+
+    await apiDownload(
+        path,
+        "TTLBridge.mq4",
+    );
+}
+
+export async function testGatewayConnection(
+    workspaceId: number,
+    payload: GatewayConnectionTestRequest,
+): Promise<GatewayConnectionTestResponse> {
+    return apiFetch<GatewayConnectionTestResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/gateway/test`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function createGatewayConnection(
+    workspaceId: number,
+    payload: GatewayConnectionCreateRequest,
+): Promise<GatewayConnectionCreateResponse> {
+    return apiFetch<GatewayConnectionCreateResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/gateway/create`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function testFinancialConnection(
+    workspaceId: number,
+    payload: FinancialConnectionTestRequest,
+): Promise<FinancialConnectionTestResponse> {
+    return apiFetch<FinancialConnectionTestResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/financial/test`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function createFinancialConnection(
+    workspaceId: number,
+    payload: FinancialConnectionCreateRequest,
+): Promise<FinancialConnectionCreateResponse> {
+    return apiFetch<FinancialConnectionCreateResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/financial/create`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+/* ===========================================================
+   PROVIDER CONNECTIONS
+=========================================================== */
+
+export interface ProviderConnectionsOverview {
+
+    summary: {
+        supported_providers: number;
+        configured_connections: number;
+        verified_connections: number;
+        healthy_connections: number;
+        synchronizing: number;
+        evidence_packages: number;
+    };
+
+    engines: {
+
+        desktop: {
+            name: string;
+            display_name?: string;
+            supported_providers: number;
+            configured_connections: number;
+            active_connections: number;
+            synchronizing_connections: number;
+            healthy_connections: number;
+            initialized: boolean;
+            running: boolean;
+            healthy: boolean;
+        };
+
+        gateway: {
+            name: string;
+            display_name?: string;
+            supported_providers: number;
+            configured_connections: number;
+            active_connections: number;
+            synchronizing_connections: number;
+            healthy_connections: number;
+            initialized: boolean;
+            running: boolean;
+            healthy: boolean;
+        };
+
+        financial: {
+            name: string;
+            display_name?: string;
+            supported_providers: number;
+            configured_connections: number;
+            active_connections: number;
+            synchronizing_connections: number;
+            healthy_connections: number;
+            initialized: boolean;
+            running: boolean;
+            healthy: boolean;
+        };
+
+    };
+
+}
+
+export interface ProviderConnectionEngine {
+
+    id: string;
+
+    name: string;
+
+    supported_providers: number;
+
+    configured_connections: number;
+
+    healthy_connections: number;
+
+    status: string;
+
+}
+
+export interface ProviderConnectionRecord {
+    id: string;
+    workspace_id: number;
+    connection_name: string;
+    provider: string;
+    engine: string;
+    environment: string;
+    status: string;
+    health: string;
+    connected: boolean;
+    verified: boolean;
+}
+
+export interface ProviderConnectionStatistics {
+    synchronization_count: number;
+    successful_synchronizations: number;
+    failed_synchronizations: number;
+    evidence_packages: number;
+    last_synchronization: string | null;
+}
+
+export interface ProviderConnectionDetail {
+    id: string;
+    workspace_id: number;
+    connection_name: string;
+    provider: string;
+    engine: string;
+    environment: string;
+    status: string;
+    health: string;
+    verified: boolean;
+    connected: boolean;
+    created_at: string;
+    updated_at: string;
+    statistics: ProviderConnectionStatistics;
+}
+
+export interface DesktopConnectionVerificationCheck {
+    name: string;
+    passed: boolean;
+    message: string;
+    observed: any;
+    expected: any;
+}
+
+export interface DesktopConnectionVerificationResponse {
+    provider: string;
+    verified: boolean;
+    checks: DesktopConnectionVerificationCheck[];
+    error: string | null;
+    snapshot: {
+        provider: string;
+        provider_version?: string | null;
+        connected: boolean;
+        account_id?: string | null;
+        broker?: string | null;
+        server?: string | null;
+        terminal?: string | null;
+        terminal_version?: string | null;
+        metadata?: Record<string, any>;
+    } | null;
+}
+
+export interface ProviderConnectionActivity {
+
+    total: number;
+
+    connected: number;
+
+    disconnected: number;
+
+    failed: number;
+
+    synchronizing: number;
+
+}
+
+
+/* ===========================================================
+   INSTITUTIONAL EVIDENCE CONNECTIVITY — API CONTRACTS
+   =========================================================== */
+
+export interface InstitutionalProfile {
+    institutional_profile_id: string;
+    workspace_id: number;
+    legal_name: string;
+    institution_type: string;
+    jurisdiction?: string | null;
+    operating_model?: string | null;
+    metadata?: Record<string, unknown>;
+    created_at?: string;
+    updated_at?: string;
+}
+
+export interface IECSourceNode {
+    source_node_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    psc_id: string;
+    source_label: string;
+    source_category: string;
+    connection_id?: string | null;
+    parent_source_node_id?: string | null;
+    state: string;
+    metadata?: Record<string, unknown>;
+    created_at?: string;
+    updated_at?: string;
+}
+
+export interface IECSourceRelationship {
+    relationship_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_id: string;
+    related_source_node_id: string;
+    relationship_type: string;
+    effective_from?: string;
+    effective_to?: string | null;
+    declared_by?: string | null;
+    evidence_refs?: string[];
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECGrant {
+    grant_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_ids: string[];
+    psc_ids: string[];
+    operations: string[];
+    evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    source_metric_keys: string[];
+    authorized_scope: Record<string, unknown>;
+    authorized_time_scope: {
+        start?: string | null;
+        end?: string | null;
+        as_of?: string | null;
+    };
+    authorization_scope_ref?: string | null;
+    has_secret_reference: boolean;
+    has_credential_reference: boolean;
+    expires_at?: string | null;
+    revoked_at?: string | null;
+    license_state: string;
+    license_reference?: string | null;
+    granted_by?: string | null;
+    consent_reference?: string | null;
+    read_only: boolean;
+    state: string;
+    effective_from?: string;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECEvent {
+    event_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    event_type: string;
+    occurred_at?: string;
+    actor_type?: string;
+    actor_ref?: string | null;
+    source_node_id?: string | null;
+    psc_id?: string | null;
+    connection_id?: string | null;
+    authorization_grant_ref?: string | null;
+    before_state?: Record<string, unknown>;
+    after_state?: Record<string, unknown>;
+    reason?: string | null;
+    correlation_id?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECCapability {
+    capability_key: string;
+    evidence_domain?: string;
+    record_types?: string[];
+    fields?: string[];
+    acquisition_engines?: string[];
+    supported_operations?: string[];
+    historical_coverage?: unknown;
+    state: string;
+    discovered_at?: string | null;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    evidence_basis?: string;
+    notes?: string | null;
+}
+
+export interface IECCapabilitiesResponse {
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_id: string;
+    psc_id: string;
+    capabilities: IECCapability[];
+    capability_semantics?: string;
+}
+
+/**
+ * IEC enriches the existing provider-connection representation.
+ * It does not create a second provider-connection registry.
+ */
+export interface IECProviderConnection
+    extends ProviderConnectionRecord {
+    provider_source_context_id?: string | null;
+    bridge_required?: boolean;
+    bridge_mode?: string | null;
+}
+
+export interface IECProfileTopology {
+    profile: InstitutionalProfile;
+    source_nodes: IECSourceNode[];
+    relationships: IECSourceRelationship[];
+    acquisition_enabled: boolean;
+    acquisition_disabled_reason?: string | null;
+}
+
+export interface IECProfileListResponse {
+    workspace_id: number;
+    profiles: InstitutionalProfile[];
+}
+
+/* IEC request payloads */
+
+export interface IECProfileCreatePayload {
+    legal_name: string;
+    institution_type: string;
+    jurisdiction?: string | null;
+    operating_model?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECAttachSourcePayload {
+    psc_id: string;
+    source_label?: string;
+    source_category?: string;
+    parent_source_node_id?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECRelationshipCreatePayload {
+    source_node_id: string;
+    related_source_node_id: string;
+    relationship_type: string;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    evidence_refs?: string[];
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECAuthorizationGrantCreatePayload {
+    source_node_ids: string[];
+    psc_ids: string[];
+    operations: string[];
+    evidence_families: string[];
+    record_types?: string[];
+    fields?: string[];
+    source_metric_keys?: string[];
+    authorized_scope?: Record<string, unknown>;
+    authorized_time_scope?: {
+        start?: string | null;
+        end?: string | null;
+        as_of?: string | null;
+    };
+    authorization_scope_ref?: string;
+
+    // References only. Never pass raw passwords, tokens or API keys.
+    credential_reference?: string;
+    secret_reference?: string;
+
+    expires_at?: string;
+    license_reference?: string;
+    license_state?: string;
+    consent_reference?: string;
+    metadata?: Record<string, unknown>;
+}
+
+export interface IECAuthorizationGrantRevokePayload {
+    reason: string;
+}
+
+/* ===========================================================
+   IEC — INSTITUTION-OWNED SYSTEM CONNECTIVITY
+   This is separate from attaching an existing provider connection.
+   =========================================================== */
+
+export type InstitutionalSourceRole =
+    | "TRADING"
+    | "RISK"
+    | "PORTFOLIO"
+    | "FINANCIAL"
+    | "CUSTODY"
+    | "REPORTING"
+    | "CONTROL"
+    | "TECHNOLOGY"
+    | "DILIGENCE";
+
+export type InstitutionalApiAuthMode = "NONE" | "BEARER_ENV_REF";
+
+export interface InstitutionalSourceMetricDeclaration {
+    metric_key: string;
+    unit?: string;
+    methodology_name?: string;
+    methodology_version?: string;
+    input_basis?: string;
+    granularity?: string;
+    description?: string;
+    history_start?: string;
+    history_end?: string;
+    history_coverage_state?: string;
+    /** Exact source-native input record dependencies, when declared by the provider. */
+    input_record_type?: string;
+    input_record_types?: string[];
+}
+
+/** Evidence-family-scoped contract for v1.1; declarations are not observed evidence. */
+export interface InstitutionalFamilyCapability {
+    evidence_family: string;
+    record_types: string[];
+    fields: string[];
+    granularities: string[];
+    source_metrics: InstitutionalSourceMetricDeclaration[];
+    /** Source-declared minimum raw field projection per record type, if available. */
+    record_requirements?: Array<{
+        record_type: string;
+        required_fields: string[];
+    }>;
+    history: {
+        coverage_state?: string | null;
+        start?: string | null;
+        end?: string | null;
+        notes?: string | null;
+    };
+}
+
+export interface InstitutionalSystemConfigurationUpdatePayload {
+    base_url: string;
+    health_path: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    auth_mode: InstitutionalApiAuthMode;
+    /** Supply only when adding/replacing a server-side reference; never returned by list APIs. */
+    credential_reference?: string;
+    /** Blank/unset auto-pins the source-declared version on the next successful discovery. */
+    expected_schema_version: string;
+    /** True only when an approved schema version is explicitly entered above. */
+    retain_schema_pin: boolean;
+}
+
+export interface InstitutionalSystemConfigurationUpdateResponse {
+    system: InstitutionalSystemConnection;
+    configuration_changed: boolean;
+    capabilities_invalidated: boolean;
+    required_next_steps: string[];
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalParentChildCatalogEntry {
+    system_key: string;
+    system_name: string;
+    source_role: InstitutionalSourceRole;
+    schema_version: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    evidence_families: string[];
+    institution_name?: string;
+    parent_system_id?: string;
+    dataset_role?: string;
+    record_type_count?: number;
+    source_metric_key_count?: number;
+    already_registered: boolean;
+    existing_connection_id?: string | null;
+}
+
+export interface InstitutionalParentChildCatalogResponse {
+    contract: "TTL_IEC_PARENT_CHILD_API_CATALOG";
+    version: "1.0";
+    workspace_id: number;
+    institutional_profile_id: string;
+    institution_name: string;
+    parent_system_connection_id: string;
+    parent_source_node_id: string;
+    parent_system_key: string;
+    parent_system_name: string;
+    parent_remote_system_id?: string | null;
+    systems: InstitutionalParentChildCatalogEntry[];
+    catalogued_child_count: number;
+    already_registered_count: number;
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalSystemCreatePayload {
+    system_key: string;
+    system_name: string;
+    vendor_name: string;
+    source_role: InstitutionalSourceRole;
+    environment: string;
+    base_url: string;
+    health_path: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    auth_mode: InstitutionalApiAuthMode;
+    credential_reference?: string;
+    expected_schema_version?: string;
+    evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    source_metric_keys: string[];
+    /** Register only if the selected child key is present in this parent's live validated catalog. */
+    parent_system_connection_id?: string;
+}
+
+export interface InstitutionalApiCapabilities {
+    contract: "TTL_INSTITUTIONAL_SOURCE_API";
+    version: "1.0" | "1.1";
+    system_id: string;
+    system_name: string;
+    schema_version: string;
+    /** Optional source-declared deployment environment; informational, not trusted policy. */
+    source_environment?: string | null;
+    /** Original label supplied by the source when it differs from the canonical category. */
+    source_environment_label?: string | null;
+    /** Exact source-declared identifiers for a bounded grant-scope chooser. */
+    scope_catalog?: Record<string, string[]>;
+    evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    /** Metadata about metrics only; discovery must not return metric values. */
+    source_metrics: InstitutionalSourceMetricDeclaration[];
+    history: {
+        coverage_state?: string | null;
+        start?: string | null;
+        end?: string | null;
+        notes?: string | null;
+    };
+    /** Present for v1.1. Keep each record/field/metric associated with its family. */
+    family_capabilities?: InstitutionalFamilyCapability[];
+}
+
+export interface InstitutionalSystemConnection {
+    system_connection_id: string;
+    workspace_id: number;
+    institutional_profile_id: string;
+    source_node_id: string;
+    psc_id: string;
+    system_key: string;
+    system_name: string;
+    vendor_name: string;
+    source_role: InstitutionalSourceRole;
+    environment: string;
+    transport_type: "HTTP_JSON_API" | "HTTPS_JSON_API";
+    base_url: string;
+    health_path: string;
+    capabilities_path: string;
+    acquisition_path: string;
+    auth_mode: InstitutionalApiAuthMode;
+    has_credential_reference: boolean;
+    expected_schema_version?: string | null;
+    declared_evidence_families: string[];
+    declared_record_types: string[];
+    declared_fields: string[];
+    declared_source_metric_keys: string[];
+    discovered_capabilities: InstitutionalApiCapabilities | Record<string, never>;
+    state: string;
+    last_test_at?: string | null;
+    last_discovery_at?: string | null;
+    last_http_status?: number | null;
+    last_error_code?: string | null;
+    created_by?: string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+    /** Optional topology link for child APIs discovered from another registered connection. */
+    parent_system_connection_id?: string | null;
+    parent_system_name?: string | null;
+    parent_system_key?: string | null;
+    /** Connection listing does not authorize acquisition; the separate general route evaluates its own server gates. */
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalSystemListResponse {
+    workspace_id: number;
+    institutional_profile_id: string;
+    systems: InstitutionalSystemConnection[];
+    transport_scope: "HTTP(S)_JSON_API";
+    acquisition_enabled: false;
+    message: string;
+}
+
+export interface InstitutionalSystemTestResponse {
+    system: InstitutionalSystemConnection;
+    test: {
+        health_state: "HEALTHY";
+        http_status: number;
+        authentication_mode: InstitutionalApiAuthMode;
+    };
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalSystemDiscoveryResponse {
+    system: InstitutionalSystemConnection;
+    capabilities: InstitutionalApiCapabilities;
+    psc_capability_profiles_registered: number;
+    capability_semantics: string;
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalCapabilityInspectionResponse {
+    contract: "TTL_IEC_CAPABILITY_INSPECTION";
+    contract_version: "1.0";
+    inspection_status: "VALIDATED_SOURCE_DECLARATIONS" | "NOT_DISCOVERED";
+    source_identity: {
+        system_id: string;
+        system_name: string;
+        schema_version?: string | null;
+        capability_contract_version?: "1.0" | "1.1" | null;
+    };
+    snapshot: InstitutionalApiCapabilities | null;
+    family_scoped: boolean;
+    family_selection_allowed: boolean;
+    counts: {
+        evidence_family_count: number;
+        family_capability_count: number;
+        record_type_declaration_count: number;
+        field_declaration_count: number;
+        source_metric_declaration_count: number;
+    };
+    workspace_declaration: {
+        evidence_families: string[];
+        record_types: string[];
+        fields: string[];
+        source_metric_keys: string[];
+    };
+    source_connection?: {
+        system_connection_id: string;
+        state: string;
+        last_discovery_at?: string | null;
+        last_test_at?: string | null;
+    };
+    limitations: string[];
+    source_metric_values_included: false;
+    evidence_acquired: false;
+    authorization_granted: false;
+    acquisition_enabled: false;
+}
+
+export interface InstitutionalCapabilitySelectionPayload {
+    selected_evidence_families: string[];
+    reason: string;
+}
+
+export interface InstitutionalCapabilitySelectionResponse {
+    contract: "TTL_IEC_CAPABILITY_SELECTION";
+    contract_version: "1.0";
+    system: InstitutionalSystemConnection;
+    selected_evidence_families: string[];
+    record_types: string[];
+    fields: string[];
+    source_metric_keys: string[];
+    selection_semantics: "WORKSPACE_SELECTED_SOURCE_DECLARATIONS_NOT_AUTHORIZATION";
+    authorization_granted: false;
+    evidence_acquired: false;
+    acquisition_enabled: false;
+}
+
+/** Narrow request contract for the explicitly guarded synthetic staging route. */
+export interface IECClaimAcquisitionRequest {
+    idempotency_key: string;
+    correlation_id?: string | null;
+}
+
+export interface IECClaimAcquisitionRouteResult {
+    route_id: string;
+    requirement_id: string;
+    source_node_id: string;
+    psc_id: string;
+    connection_id: string | null;
+    adapter_ref: string;
+    dispatch_family: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+}
+
+export interface IECClaimAcquisitionRequirementResult {
+    requirement_id: string;
+    availability_state: string;
+    requested: boolean;
+    supported?: boolean | null;
+    authorized?: boolean | null;
+    returned: boolean;
+    registered: boolean;
+    records_returned: number;
+    observed_fields: string[];
+    observed_record_types: string[];
+    coverage_ratio?: number | null;
+    limitations: string[];
+    reason_codes: string[];
+    evidence_refs: string[];
+    registered_source_metric_refs: string[];
+}
+
+export interface IECClaimAcquisitionResponse {
+    contract: "TTL_IEC_CLAIM_ACQUISITION_RESPONSE";
+    contract_version: "1.0";
+    status: "COMPLETED" | "PARTIAL" | "FAILED";
+    workspace_id: number;
+    institutional_profile_id: string;
+    system_connection_id: string;
+    source_node_id: string;
+    psc_id: string;
+    source_environment: "TEST";
+    claim_id: number;
+    claim_version_number: number;
+    mapping_registry_version: string;
+    selected_mapping_ids: string[];
+    selected_requirement_count: number;
+    request_id: string;
+    correlation_id: string;
+    idempotency_key: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    canonical_availability_state: string;
+    routes: IECClaimAcquisitionRouteResult[];
+    requirements: IECClaimAcquisitionRequirementResult[];
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+    errors: Array<{ stage: string; reason: string }>;
+    fixture_marker: "SYNTHETIC_FIXTURE_ONLY";
+    claim_sufficiency_evaluated: false;
+    tvs_verdict: null;
+    claim_lifecycle_mutated: false;
+}
+
+
+/** General product endpoint request: routing, scope and mappings are server-owned. */
+export interface IECGeneralClaimAcquisitionRequest {
+    idempotency_key: string;
+    correlation_id?: string | null;
+}
+
+/** General claim-scoped acquisition response; never a sufficiency or TVS verdict. */
+export interface IECGeneralClaimAcquisitionResponse {
+    contract: "TTL_IEC_GENERAL_CLAIM_ACQUISITION_RESPONSE";
+    contract_version: "1.0";
+    status: "COMPLETED" | "PARTIAL" | "FAILED";
+    workspace_id: number;
+    institutional_profile_id: string;
+    system_connection_id: string;
+    source_node_id: string;
+    psc_id: string;
+    source_environment: string;
+    claim_id: number;
+    claim_version_number: number;
+    mapping_registry_version: string;
+    selected_mapping_ids: string[];
+    selected_requirement_count: number;
+    mapping_subset_complete_for_claim_profile: false;
+    request_id: string;
+    correlation_id: string;
+    idempotency_key: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    canonical_availability_state: string;
+    routes: IECClaimAcquisitionRouteResult[];
+    requirements: IECClaimAcquisitionRequirementResult[];
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+    errors: Array<{ stage: string; reason: string }>;
+    claim_sufficiency_evaluated: false;
+    tvs_verdict: null;
+    claim_lifecycle_mutated: false;
+}
+
+
+/* ===========================================================
+   IEC -> CLAIM-TYPE DISCOVERABILITY CONTRACT
+
+   These are metadata/index contracts, not verification decisions.
+   The eventual Registry registration path must persist these links
+   alongside each registered raw-evidence item or source metric.
+   Claim Operations/UCS remains authoritative for requirements and
+   TVS remains authoritative for sufficiency/verdicts.
+   =========================================================== */
+
+export type CanonicalUCSClaimType = Exclude<UCSClaimType, "OPERATIONAL" | "NETWORK">;
+export type IECMappedEvidenceKind = "RAW_EVIDENCE" | "SOURCE_METRIC";
+export type IECClaimMappingBasis =
+    | "UCS_REQUIREMENT_PROFILE"
+    | "TTL_CURATED_CROSSWALK"
+    | "SOURCE_DECLARATION"
+    | "HUMAN_REVIEW";
+export type IECClaimMappingState = "PROPOSED" | "APPROVED" | "RETIRED";
+
+/**
+ * One candidate relationship between an evidence family/record/metric and a
+ * canonical claim type. Source self-declaration alone is not an approved
+ * mapping, and this record never represents claim sufficiency.
+ */
+export interface IECClaimTypeMapping {
+    mapping_id?: string;
+    evidence_kind: IECMappedEvidenceKind;
+    evidence_family: string;
+    record_type?: string | null;
+    source_metric_key?: string | null;
+    claim_type: CanonicalUCSClaimType;
+    evidence_role?: string | null;
+    mapping_basis: IECClaimMappingBasis;
+    mapping_version: string;
+    state: IECClaimMappingState;
+    notes?: string | null;
+}
+
+/**
+ * Intended read/index shape for an individual registered evidence object or
+ * source-produced metric after canonical registration. This is a frontend/API
+ * contract only until the UEA/Registry registration payload and persistence
+ * path explicitly implement it. Do not fake a registry receipt from this type.
+ */
+export interface IECRegisteredEvidenceClaimIndex {
+    workspace_id: number;
+    canonical_evidence_id: string;
+    institutional_profile_id: string;
+    source_node_id: string;
+    psc_id: string;
+    evidence_kind: IECMappedEvidenceKind;
+    evidence_family: string;
+    record_type?: string | null;
+    source_metric_key?: string | null;
+    source_metric_producer?: string | null;
+    observed_at?: string | null;
+    claim_type_mappings: IECClaimTypeMapping[];
+    mapping_version: string;
+    claim_sufficiency_evaluated: false;
+}
+
+
+export async function getProviderConnectionsOverview(
+    workspaceId: number,
+): Promise<ProviderConnectionsOverview> {
+
+    return apiFetch<ProviderConnectionsOverview>(
+        `/api/workspaces/${workspaceId}/provider-connections/overview`,
+    );
+
+}
+
+export async function getProviderConnectionEngines(
+    workspaceId: number,
+): Promise<ProviderConnectionEngine[]> {
+
+    return apiFetch<ProviderConnectionEngine[]>(
+        `/api/workspaces/${workspaceId}/provider-connections/engines`,
+    );
+
+}
+
+export async function getProviderConnections(
+    workspaceId: number,
+): Promise<ProviderConnectionRecord[]> {
+
+    return apiFetch<ProviderConnectionRecord[]>(
+        `/api/workspaces/${workspaceId}/provider-connections/connections`,
+    );
+
+}
+
+export async function getProviderConnectionActivity(
+    workspaceId: number,
+): Promise<ProviderConnectionActivity> {
+
+    return apiFetch<ProviderConnectionActivity>(
+        `/api/workspaces/${workspaceId}/provider-connections/activity`,
+    );
+
+}
+
+export async function getProviderConnection(
+    workspaceId: number,
+    connectionId: string,
+): Promise<ProviderConnectionDetail> {
+    return apiFetch<ProviderConnectionDetail>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+// ============================================================================
+// Provider Connections
+// ============================================================================
+
+export interface ProviderConnectionDeleteResult {
+    connection_id: string;
+    deleted: boolean;
+    capacity_released: boolean;
+    runtime_cleanup_complete: boolean;
+    provider_source_context_cleanup_complete: boolean;
+    provider_source_context_bindings_deactivated: number;
+    cleanup_status: "complete" | "pending_retry";
+}
+
+export async function deleteProviderConnection(
+    workspaceId: number,
+    connectionId: string,
+): Promise<ProviderConnectionDeleteResult> {
+    return apiFetch<ProviderConnectionDeleteResult>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}`,
+        { method: "DELETE" },
+    );
+}
+
+export async function synchronizeProviderConnection(
+    workspaceId: number,
+    connectionId: string,
+) {
+    return apiFetch(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
+            connectionId,
+        )}/synchronize`,
+        {
+            method: "POST",
+        },
+    );
+}
+
+export async function verifyProviderConnection(
+    workspaceId: number,
+    connectionId: string,
+): Promise<DesktopConnectionVerificationResponse> {
+    return apiFetch<DesktopConnectionVerificationResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}/verify`,
+        {
+            method: "POST",
+        },
+    );
+}
+
+
+/* ===========================================================
+   INSTITUTIONAL EVIDENCE CONNECTIVITY — API
+   =========================================================== */
+
+function iecWorkspacePath(
+    workspaceId: number,
+    suffix = "",
+): string {
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+        throw new Error("A valid workspace is required.");
+    }
+
+    return (
+        `/workspaces/${workspaceId}` +
+        `/institutional-evidence-connectivity${suffix}`
+    );
+}
+
+function iecProfilePath(
+    workspaceId: number,
+    profileId: string,
+    suffix = "",
+): string {
+    if (!profileId.trim()) {
+        throw new Error("An institutional profile is required.");
+    }
+
+    return iecWorkspacePath(
+        workspaceId,
+        `/profiles/${encodeURIComponent(profileId)}${suffix}`,
+    );
+}
+
+/** IEC general institutional acquisition request; source policy and route are server-owned. */
+export interface IECGeneralSourceAcquisitionRequest {
+    idempotency_key: string;
+    correlation_id: string;
+}
+
+/** IEC-owned synchronous result. This contract intentionally has no result_id. */
+export interface IECGeneralSourceAcquisitionResponse {
+    contract: "TTL_IEC_GENERAL_SOURCE_ACQUISITION_RESPONSE";
+    contract_version: "1.1";
+    status: "COMPLETED" | "PARTIAL" | "FAILED";
+    workspace_id: number;
+    institutional_profile_id: string;
+    system_connection_id: string;
+    source_node_id: string;
+    psc_id: string;
+    source_environment: string;
+    source_contract_id: string;
+    source_contract_version: string;
+    request_id: string;
+    correlation_id: string;
+    idempotency_key: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    canonical_availability_state: string;
+    source_contract_requirement_count: number;
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+    temporal_revalidation_status: "NOT_REQUIRED" | "NO_CHANGE" | "RECORDED" | "UNCONFIRMED" | "FAILED";
+    temporal_revalidation_event_id: string | null;
+    temporal_revalidation_request_count: number;
+    limitations: string[];
+    errors: Array<{ stage: string; reason: string }>;
+}
+
+export const institutionalEvidenceConnectivityApi = {
+    /**
+     * Executes the IEC-owned general institutional acquisition path. IEC independently
+     * authorizes the source grant, capability, route and runtime before dispatch.
+     */
+    async acquireGeneralInstitutionalSourceEvidence(
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        payload: IECGeneralSourceAcquisitionRequest,
+    ): Promise<IECGeneralSourceAcquisitionResponse> {
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            throw new Error("A valid workspace is required.");
+        }
+        if (!profileId.trim() || !systemConnectionId.trim()) {
+            throw new Error("A valid institutional profile and source connection are required.");
+        }
+        const tokenPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
+        if (!tokenPattern.test(payload.idempotency_key) || !tokenPattern.test(payload.correlation_id)) {
+            throw new Error("IEC idempotency and correlation tokens must be 8–128 safe characters.");
+        }
+        return apiFetch<IECGeneralSourceAcquisitionResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/general-acquisitions`,
+            { method: "POST", body: JSON.stringify(payload), cache: "no-store" },
+        );
+    },
+
+    async listProfiles(
+        workspaceId: number,
+    ): Promise<IECProfileListResponse> {
+        return apiFetch<IECProfileListResponse>(
+            iecWorkspacePath(workspaceId, "/profiles"),
+            { cache: "no-store" },
+        );
+    },
+
+    async createProfile(
+        workspaceId: number,
+        payload: IECProfileCreatePayload,
+    ): Promise<InstitutionalProfile> {
+        return apiFetch<InstitutionalProfile>(
+            iecWorkspacePath(workspaceId, "/profiles"),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async getProfileTopology(
+        workspaceId: number,
+        profileId: string,
+    ): Promise<IECProfileTopology> {
+        return apiFetch<IECProfileTopology>(
+            iecProfilePath(workspaceId, profileId),
+            { cache: "no-store" },
+        );
+    },
+
+    /**
+     * Reads the existing provider-connection registry.
+     * IEC does not create a duplicate connection registry.
+     */
+    async listProviderConnections(
+        workspaceId: number,
+    ): Promise<IECProviderConnection[]> {
+        return getProviderConnections(workspaceId);
+    },
+
+    async attachSource(
+        workspaceId: number,
+        profileId: string,
+        payload: IECAttachSourcePayload,
+    ): Promise<IECSourceNode> {
+        return apiFetch<IECSourceNode>(
+            iecProfilePath(workspaceId, profileId, "/sources"),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async getCapabilities(
+        workspaceId: number,
+        profileId: string,
+        sourceNodeId: string,
+    ): Promise<IECCapabilitiesResponse> {
+        if (!sourceNodeId.trim()) {
+            throw new Error("A source node is required.");
+        }
+
+        return apiFetch<IECCapabilitiesResponse>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                `/sources/${encodeURIComponent(sourceNodeId)}/capabilities`,
+            ),
+            { cache: "no-store" },
+        );
+    },
+
+    async createRelationship(
+        workspaceId: number,
+        profileId: string,
+        payload: IECRelationshipCreatePayload,
+    ): Promise<IECSourceRelationship> {
+        return apiFetch<IECSourceRelationship>(
+            iecProfilePath(workspaceId, profileId, "/relationships"),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async listGrants(
+        workspaceId: number,
+        profileId: string,
+    ): Promise<{ grants: IECGrant[] }> {
+        return apiFetch<{ grants: IECGrant[] }>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                "/authorization-grants",
+            ),
+            { cache: "no-store" },
+        );
+    },
+
+    async createGrant(
+        workspaceId: number,
+        profileId: string,
+        payload: IECAuthorizationGrantCreatePayload,
+    ): Promise<IECGrant> {
+        return apiFetch<IECGrant>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                "/authorization-grants",
+            ),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    async revokeGrant(
+        workspaceId: number,
+        profileId: string,
+        grantId: string,
+        reason: string,
+    ): Promise<IECGrant> {
+        if (!grantId.trim()) {
+            throw new Error("An authorization grant is required.");
+        }
+
+        if (reason.trim().length < 3) {
+            throw new Error("Enter a reason of at least 3 characters.");
+        }
+
+        return apiFetch<IECGrant>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                `/authorization-grants/${encodeURIComponent(grantId)}/revoke`,
+            ),
+            {
+                method: "POST",
+                body: JSON.stringify({ reason: reason.trim() }),
+            },
+        );
+    },
+
+    async listEvents(
+        workspaceId: number,
+        profileId: string,
+        limit = 100,
+    ): Promise<{ events: IECEvent[] }> {
+        if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+            throw new Error("Event limit must be between 1 and 500.");
+        }
+
+        const query = new URLSearchParams({
+            limit: String(limit),
+        });
+
+        return apiFetch<{ events: IECEvent[] }>(
+            iecProfilePath(
+                workspaceId,
+                profileId,
+                `/events?${query.toString()}`,
+            ),
+            { cache: "no-store" },
+        );
+    },
+};
+
+
+/* ===========================================================
+   IEC — INSTITUTION-OWNED SYSTEM CONNECTIVITY API
+   =========================================================== */
+
+function institutionalSystemCollectionPath(
+    workspaceId: number,
+    profileId: string,
+): string {
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+        throw new Error("A valid workspace is required.");
+    }
+    if (!profileId.trim()) {
+        throw new Error("An institutional profile is required.");
+    }
+
+    return (
+        `/workspaces/${workspaceId}` +
+        `/institutional-evidence-connectivity/profiles/` +
+        `${encodeURIComponent(profileId)}/institutional-sources`
+    );
+}
+
+function institutionalSystemItemPath(
+    workspaceId: number,
+    profileId: string,
+    systemConnectionId: string,
+): string {
+    if (!systemConnectionId.trim()) {
+        throw new Error("An institutional system connection is required.");
+    }
+    return (
+        `${institutionalSystemCollectionPath(workspaceId, profileId)}/` +
+        encodeURIComponent(systemConnectionId)
+    );
+}
+
+export const institutionalSystemConnectivityApi = {
+    list: async (
+        workspaceId: number,
+        profileId: string,
+    ): Promise<InstitutionalSystemListResponse> => {
+        return apiFetch<InstitutionalSystemListResponse>(
+            institutionalSystemCollectionPath(workspaceId, profileId),
+            { method: "GET", cache: "no-store" },
+        );
+    },
+
+    create: async (
+        workspaceId: number,
+        profileId: string,
+        payload: InstitutionalSystemCreatePayload,
+    ): Promise<InstitutionalSystemConnection> => {
+        return apiFetch<InstitutionalSystemConnection>(
+            institutionalSystemCollectionPath(workspaceId, profileId),
+            {
+                method: "POST",
+                body: JSON.stringify(payload),
+            },
+        );
+    },
+
+    discoverChildSystems: async (
+        workspaceId: number,
+        profileId: string,
+        parentSystemConnectionId: string,
+    ): Promise<InstitutionalParentChildCatalogResponse> => {
+        return apiFetch<InstitutionalParentChildCatalogResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, parentSystemConnectionId)}/discover-child-systems`,
+            { method: "POST", body: JSON.stringify({}), cache: "no-store" },
+        );
+    },
+
+    updateConfiguration: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        payload: InstitutionalSystemConfigurationUpdatePayload,
+    ): Promise<InstitutionalSystemConfigurationUpdateResponse> => {
+        return apiFetch<InstitutionalSystemConfigurationUpdateResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/configuration`,
+            { method: "PATCH", body: JSON.stringify(payload), cache: "no-store" },
+        );
+    },
+
+    test: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        reason?: string,
+    ): Promise<InstitutionalSystemTestResponse> => {
+        return apiFetch<InstitutionalSystemTestResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/test`,
+            { method: "POST", body: JSON.stringify(reason ? { reason } : {}), cache: "no-store" },
+        );
+    },
+
+    discover: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        reason?: string,
+    ): Promise<InstitutionalSystemDiscoveryResponse> => {
+        return apiFetch<InstitutionalSystemDiscoveryResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/discover`,
+            { method: "POST", body: JSON.stringify(reason ? { reason } : {}), cache: "no-store" },
+        );
+    },
+
+    /** Inspect only the persisted, validated capability declaration; never reads the source. */
+    inspectCapabilities: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+    ): Promise<InstitutionalCapabilityInspectionResponse> => {
+        return apiFetch<InstitutionalCapabilityInspectionResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/capabilities/inspection`,
+            { method: "GET", cache: "no-store" },
+        );
+    },
+
+    /** Persist selected family declarations; this does not create or change authorization grants. */
+    selectCapabilities: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        payload: InstitutionalCapabilitySelectionPayload,
+    ): Promise<InstitutionalCapabilitySelectionResponse> => {
+        if (!Array.isArray(payload.selected_evidence_families) || payload.selected_evidence_families.length > 40) {
+            throw new Error("Select no more than 40 source-declared evidence families.");
+        }
+        if (!payload.reason.trim() || payload.reason.trim().length < 3) {
+            throw new Error("Provide a reason of at least three characters for the capability selection.");
+        }
+        return apiFetch<InstitutionalCapabilitySelectionResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/capabilities/selection`,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    selected_evidence_families: payload.selected_evidence_families,
+                    reason: payload.reason.trim(),
+                }),
+                cache: "no-store",
+            },
+        );
+    },
+
+    /**
+     * Explicit staging-only claim acquisition. The backend independently fails closed
+     * unless test mode, the dedicated staging DB, loopback fixture policy and other
+     * acquisition gates are enabled. Never route production use through this method.
+     */
+    acquireClaimEvidence: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        claimId: number,
+        claimVersionNumber: number,
+        payload: IECClaimAcquisitionRequest,
+    ): Promise<IECClaimAcquisitionResponse> => {
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            throw new Error("A valid workspace is required.");
+        }
+        if (!profileId.trim() || !systemConnectionId.trim()) {
+            throw new Error("A valid institutional profile and source connection are required.");
+        }
+        if (!Number.isSafeInteger(claimId) || claimId <= 0 || !Number.isSafeInteger(claimVersionNumber) || claimVersionNumber <= 0) {
+            throw new Error("A valid canonical UCS claim and version are required.");
+        }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(payload.idempotency_key)) {
+            throw new Error("The idempotency key must be 8–128 characters using letters, digits, dot, underscore, colon or hyphen.");
+        }
+        const path =
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}` +
+            `/claims/${claimId}/versions/${claimVersionNumber}/acquisitions`;
+        return apiFetch<IECClaimAcquisitionResponse>(path, {
+            method: "POST",
+            body: JSON.stringify(payload),
+            cache: "no-store",
+        });
+    },
+
+    /** General server-mapped product route. It is not the synthetic staging route. */
+    acquireGeneralClaimEvidence: async (
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        claimId: number,
+        claimVersionNumber: number,
+        payload: IECGeneralClaimAcquisitionRequest,
+    ): Promise<IECGeneralClaimAcquisitionResponse> => {
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            throw new Error("A valid workspace is required.");
+        }
+        if (!profileId.trim() || !systemConnectionId.trim()) {
+            throw new Error("A valid institutional profile and source connection are required.");
+        }
+        if (!Number.isSafeInteger(claimId) || claimId <= 0 || !Number.isSafeInteger(claimVersionNumber) || claimVersionNumber <= 0) {
+            throw new Error("A valid canonical UCS claim and version are required.");
+        }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(payload.idempotency_key)) {
+            throw new Error("The idempotency key must be 8–128 characters using letters, digits, dot, underscore, colon or hyphen.");
+        }
+        if (payload.correlation_id && !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(payload.correlation_id)) {
+            throw new Error("The correlation ID must be 8–128 characters using letters, digits, dot, underscore, colon or hyphen.");
+        }
+        const path =
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}` +
+            `/claims/${claimId}/versions/${claimVersionNumber}/general-acquisitions`;
+        return apiFetch<IECGeneralClaimAcquisitionResponse>(path, {
+            method: "POST",
+            body: JSON.stringify(payload),
+            cache: "no-store",
+        });
+    },
+};
+
+
+/* ===========================================================
+   PROVIDER REPORTING ENGINE
+=========================================================== */
+
+export type ProviderReportingReport = {
+    report_id: string;
+    display_name: string;
+    status?: string;
+    source_authority: string;
+    formats: string[];
+    acquisition_methods: string[];
+    evidence_types: string[];
+    evidence_classes: string[];
+    historical: boolean;
+    machine_readable: boolean;
+    description?: string | null;
+    acquisition_support?: {
+        method: string;
+        status: string;
+        source_kind: string;
+        source_authority: string;
+        provider_generated_artifact: boolean;
+        required_connection_fields: string[];
+        description?: string | null;
+    }[];
+};
+
+export type ProviderReportingCapability = {
+    provider_id: string;
+    provider_name: string;
+    provider_aliases?: string[];
+    platform_kind: string;
+    read_only: boolean;
+    requires_existing_provider_connection: boolean;
+    acquisition_methods: string[];
+    authentication_methods: string[];
+    reports: ProviderReportingReport[];
+    description?: string | null;
+};
+
+
+export type ProviderReportingCapabilitiesResponse = {
+    workspace_id: number;
+    providers: ProviderReportingCapability[];
+};
+
+export type ProviderReportingConnection = {
+    connection_id: string;
+    provider_connection_id: string;
+    workspace_id: number;
+    provider_id: string;
+    provider_account_id?: string | null;
+    acquisition_method: string;
+    authentication_method: string;
+    authorized_scopes: string[];
+    status: string;
+    health: string;
+    capability_snapshot: Record<string, any>;
+    created_at: string;
+    updated_at: string;
+    last_successful_sync?: string | null;
+    last_sync?: {
+        status?: string;
+        report_id?: string;
+        artifact_id?: string | null;
+        package_id?: string | null;
+        evidence_count?: number;
+    } | null;
+};
+
+export type ProviderReportingConnectionsResponse = {
+    workspace_id: number;
+    connections: ProviderReportingConnection[];
+};
+
+export type CreateProviderReportingConnectionRequest = {
+    provider_connection_id: string;
+    acquisition_method: string;
+    authentication_method: string;
+    provider_account_id?: string | null;
+    credential_reference?: string | null;
+    authorized_scopes?: string[];
+};
+
+export type ProviderReportingReportsResponse = {
+    workspace_id: number;
+    connection_id: string;
+    reports: ProviderReportingReport[];
+};
+
+export type SynchronizeProviderReportRequest = {
+    report_id: string;
+    period_start?: string | null;
+    period_end?: string | null;
+    parameters?: Record<string, any>;
+};
+
+export type SynchronizeProviderReportResponse = {
+    success: boolean;
+    connection_id: string;
+    provider_connection_id: string;
+    provider: string;
+    report_id: string;
+    status: string;
+    session_id?: string | null;
+    artifact_id?: string | null;
+    package_id?: string | null;
+    evidence_count: number;
+    source_artifact_hashes: string[];
+    synchronization_result?: any;
+};
+
+export async function getProviderReportingCapabilities(
+    workspaceId: number,
+): Promise<ProviderReportingCapabilitiesResponse> {
+    return apiFetch<ProviderReportingCapabilitiesResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/capabilities`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function getProviderReportingConnections(
+    workspaceId: number,
+): Promise<ProviderReportingConnectionsResponse> {
+    return apiFetch<ProviderReportingConnectionsResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function createProviderReportingConnection(
+    workspaceId: number,
+    payload: CreateProviderReportingConnectionRequest,
+): Promise<ProviderReportingConnection> {
+    return apiFetch<ProviderReportingConnection>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function getProviderReportingConnection(
+    workspaceId: number,
+    reportingConnectionId: string,
+): Promise<ProviderReportingConnection> {
+    return apiFetch<ProviderReportingConnection>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function getProviderReportingReports(
+    workspaceId: number,
+    reportingConnectionId: string,
+): Promise<ProviderReportingReportsResponse> {
+    return apiFetch<ProviderReportingReportsResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}/reports`,
+        {
+            cache: "no-store",
+        },
+    );
+}
+
+export async function synchronizeProviderReport(
+    workspaceId: number,
+    reportingConnectionId: string,
+    payload: SynchronizeProviderReportRequest,
+): Promise<SynchronizeProviderReportResponse> {
+    return apiFetch<SynchronizeProviderReportResponse>(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}/synchronize`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+    );
+}
+
+export async function downloadProviderReportingBridge(
+    workspaceId: number,
+    reportingConnectionId: string,
+): Promise<void> {
+    await apiDownload(
+        `/api/workspaces/${workspaceId}/provider-reporting/connections/${encodeURIComponent(
+            reportingConnectionId,
+        )}/bridge/download`,
+        "TTLProviderReportingBridge.mq4",
+    );
+}
+
+/* ===========================================================
+   DESKTOP TRADING ENGINE
+=========================================================== */
+
+export interface DesktopConnectionTestRequest {
+    provider: string;
+
+    connection_name: string;
+
+    environment: "live" | "demo";
+
+    evidence_categories: string[];
+
+    synchronization_profile: string;
+
+    credentials: Record<string, any>;
+}
+
+export interface DesktopConnectionConnection {
+    workspace_id: number;
+    provider: string;
+    connection_name: string;
+    environment: string;
+    synchronization_profile: string;
+    verification_status: string;
+    connection_status: string;
+    evidence_categories: string[];
+}
+
+export interface DesktopConnectionDiscovery {
+    provider: string;
+    provider_registered: boolean;
+    engine_version: string;
+    engine_running: boolean;
+    engine_initialized: boolean;
+
+    provider_version?: string | null;
+
+    broker_name?: string | null;
+
+    terminal_company?: string | null;
+    terminal_version?: string | null;
+    terminal_build?: string | null;
+    terminal_architecture?: string | null;
+    terminal_path?: string | null;
+
+    account_number?: string | null;
+    server?: string | null;
+
+    supported_evidence: string[];
+
+    healthy: boolean;
+}
+
+export interface DesktopConnectionSynchronization {
+    engine: string;
+    initialized: boolean;
+    running: boolean;
+    healthy: boolean;
+    synchronization_profile: string;
+    synchronization_state: string;
+    synchronized_categories: string[];
+    evidence_packages: number;
+    synchronized_at?: string | null;
+}
+
+export interface DesktopConnectionRuntime {
+    initialized: boolean;
+    running: boolean;
+    healthy: boolean;
+    statistics: Record<string, any>;
+}
+
+export interface DesktopConnectionResponse {
+    success: boolean;
+    message: string;
+
+    connection: DesktopConnectionConnection;
+
+    discovery: DesktopConnectionDiscovery;
+
+    synchronization: DesktopConnectionSynchronization;
+
+    runtime: DesktopConnectionRuntime;
+}
+
+export type DesktopConnectionTestResponse =
+    DesktopConnectionResponse;
+
+export interface DesktopConnectionCreateRequest {
+    provider: string;
+
+    connection_name: string;
+
+    environment: "live" | "demo";
+
+    synchronization_profile: string;
+
+    evidence_categories: string[];
+
+    credentials: Record<string, any>;
+}
+
+export interface DesktopConnectionCreateResponse {
+    id: string;
+    provider: string;
+    connection_name: string;
+    status: string;
+    synchronization_profile: string;
+    created_at: string;
+
+    bridge_required?: boolean;
+
+    bridge_pairing_state?:
+        | "not_applicable"
+        | "pending"
+        | "paired"
+        | "expired"
+        | "revoked";
+
+    bridge_name?: string | null;
+    bridge_version?: string | null;
+    bridge_download_url?: string | null;
+    bridge_pairing_token?: string | null;
+}
+
+export interface TestPairedDesktopConnectionResponse {
+    provider: string;
+    verified: boolean;
+    checks: Array<Record<string, unknown>>;
+    error?: string | null;
+    snapshot?: Record<string, unknown> | null;
+
+    connection_id: string;
+    bridge_pairing_state: string;
+}
+
+export const GATEWAY_EVIDENCE_TYPES = [
+    "gateways",
+    "sessions",
+    "authentications",
+    "endpoints",
+    "connections",
+    "accounts",
+    "instruments",
+    "market_data",
+    "quotes",
+    "orders",
+    "executions",
+    "positions",
+    "trades",
+] as const;
+
+export type GatewayEvidenceType =
+    (typeof GATEWAY_EVIDENCE_TYPES)[number];
+
+export interface GatewayConnectionTestRequest {
+    provider: string;
+    connection_name: string;
+    environment: "live" | "demo";
+    synchronization_profile: string;
+    evidence_categories: GatewayEvidenceType[];
+    credentials: Record<string, any>;
+}
+
+export interface GatewayConnectionResponse {
+    success: boolean;
+    message: string;
+
+    connection: {
+        workspace_id?: number;
+        provider: string;
+        connection_name: string;
+        environment: string;
+        synchronization_profile: string;
+        connection_status: string;
+    };
+
+    discovery: {
+        provider: string;
+        provider_registered: boolean;
+        provider_version?: string | null;
+        gateway_type?: string | null;
+
+        connected: boolean;
+        healthy?: boolean;
+
+        host?: string | null;
+        port?: number | null;
+        client_id?: number | null;
+
+        account_ids?: string[];
+        account_count?: number;
+
+        evidence_categories?: string[];
+        evidence_counts?: Record<string, number>;
+
+        synchronization_id?: string | null;
+
+        metadata?: Record<string, any>;
+    };
+
+    synchronization?: {
+        successful?: boolean;
+        synchronization_id?: string | null;
+        evidence_count?: number;
+        evidence_counts?: Record<string, number>;
+        validation_errors?: string[];
+        translation_errors?: string[];
+        warnings?: string[];
+    };
+
+    runtime?: {
+        state?: string;
+        health?: string;
+        adapter?: string;
+        connector?: string;
+    };
+}
+
+export type GatewayConnectionTestResponse =
+    GatewayConnectionResponse;
+
+export type GatewayConnectionVerificationResponse =
+    GatewayConnectionResponse;
+
+export interface GatewayConnectionCreateRequest {
+    provider: string;
+    connection_name: string;
+    environment: "live" | "demo";
+    synchronization_profile: string;
+    evidence_categories: GatewayEvidenceType[];
+    credentials: Record<string, any>;
+}
+
+export interface GatewayConnectionCreateResponse {
+    id: string;
+    provider: string;
+    connection_name: string;
+    status: string;
+    synchronization_profile: string;
+    created_at: string;
+}
+
+// ============================================================
+// FINANCIAL INFRASTRUCTURE ENGINE
+// ============================================================
+
+export type FinancialEvidenceType =
+    | "cash_balance"
+    | "cash_transfer"
+    | "settlement_instruction"
+    | "settlement_confirmation"
+    | "custody_holding"
+    | "funding_event"
+    | "corporate_action"
+    | "bank_statement"
+    | "letter_of_credit"
+    | "bank_guarantee"
+    | "collateral"
+    | "margin"
+    | "payment";
+
+export interface FinancialConnectionTestRequest {
+    provider: string;
+    connection_name: string;
+    environment: "live" | "demo";
+    synchronization_profile: string;
+    evidence_categories: string[];
+    credentials: Record<string, any>;
+}
+
+export interface FinancialConnectionResponse {
+    success: boolean;
+    message: string;
+
+    connection?: {
+        workspace_id?: number;
+        provider: string;
+        connection_name: string;
+        environment: string;
+        synchronization_profile: string;
+        connection_status: string;
+    };
+
+    discovery?: {
+        provider?: string;
+        provider_registered?: boolean;
+        provider_version?: string | null;
+
+        connected?: boolean;
+        authenticated?: boolean;
+        healthy?: boolean;
+
+        account_ids?: string[];
+        account_count?: number;
+
+        evidence_categories?: string[];
+        evidence_counts?: Record<string, number>;
+
+        synchronization_id?: string | null;
+
+        metadata?: Record<string, any>;
+    };
+
+    synchronization?: {
+        successful?: boolean;
+        synchronization_id?: string | null;
+        evidence_count?: number;
+        evidence_counts?: Record<string, number>;
+        validation_errors?: string[];
+        translation_errors?: string[];
+        warnings?: string[];
+    };
+
+    runtime?: {
+        state?: string;
+        health?: string;
+        adapter?: string;
+        connector?: string;
+    };
+}
+
+export type FinancialConnectionTestResponse =
+    FinancialConnectionResponse;
+
+export interface FinancialConnectionCreateRequest {
+    provider: string;
+    connection_name: string;
+    environment: "live" | "demo";
+    synchronization_profile: string;
+    evidence_categories: string[];
+    credentials: Record<string, any>;
+}
+
+export interface FinancialConnectionCreateResponse {
+    id: string;
+    provider: string;
+    connection_name: string;
+    engine?: string;
+    environment?: string;
+    status: string;
+    health?: string;
+    verified?: boolean;
+    synchronization_profile?: string;
+    created_at: string;
+}
+
 export class ApiError extends Error {
   status: number;
   payload: ApiErrorPayload | null;
@@ -2377,15 +7454,112 @@ export function getApiErrorCode(error: unknown): string | null {
 }
 
 function getAuthHeaders(headers?: HeadersInit) {
-  const merged = new Headers(headers || {});
-  const token = getStoredAccessToken();
+  return new Headers(headers || {});
+}
 
-  // ✅ FORCE TOKEN PRESENCE CHECK
-  if (token) {
-    merged.set("Authorization", `Bearer ${token}`);
+let csrfTokenCache: string | null = null;
+let csrfTokenPromise: Promise<string | null> | null = null;
+
+async function getBrowserCsrfToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (csrfTokenCache) return csrfTokenCache;
+  if (csrfTokenPromise) return csrfTokenPromise;
+  csrfTokenPromise = (async () => {
+    try {
+      const response = await fetch("/auth/csrf", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      const payload = await response.json();
+      const token = typeof payload?.csrf_token === "string" ? payload.csrf_token : null;
+      csrfTokenCache = token;
+      return token;
+    } catch {
+      return null;
+    } finally {
+      csrfTokenPromise = null;
+    }
+  })();
+  return csrfTokenPromise;
+}
+
+export function clearBrowserCsrfTokenCache() {
+  csrfTokenCache = null;
+  csrfTokenPromise = null;
+}
+
+// Warm the session-bound CSRF token after authenticated bootstrap so a user
+// does not pay for the extra GET /auth/csrf round-trip when clicking Logout.
+export function primeBrowserCsrfToken(): Promise<string | null> {
+  return getBrowserCsrfToken();
+}
+
+function isReplayableBrowserFetchBody(body: BodyInit | null | undefined): boolean {
+  if (body == null || typeof body === "string") return true;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return true;
+  if (typeof FormData !== "undefined" && body instanceof FormData) return true;
+  if (typeof Blob !== "undefined" && body instanceof Blob) return true;
+  if (body instanceof ArrayBuffer) return true;
+  return ArrayBuffer.isView(body);
+}
+
+async function isCsrfValidationFailure(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false;
+  try {
+    const payload = await response.clone().json() as { detail?: unknown };
+    return payload?.detail === "CSRF validation failed.";
+  } catch {
+    return false;
+  }
+}
+
+export async function browserFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const method = String(
+    init?.method || (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")
+  ).toUpperCase();
+  const requiresCsrf = typeof window !== "undefined" && !["GET", "HEAD", "OPTIONS", "TRACE"].includes(method);
+  const credentials = init?.credentials ?? "same-origin";
+  const canReplayInput = typeof input === "string" || (typeof URL !== "undefined" && input instanceof URL);
+  const canReplayBody = isReplayableBrowserFetchBody(init?.body);
+
+  const headers = new Headers(init?.headers || {});
+  if (requiresCsrf) {
+    // Never reuse a caller-supplied token: the token must be derived from the
+    // browser session currently accompanying this request.
+    headers.delete("X-CSRF-Token");
+    const csrfToken = await getBrowserCsrfToken();
+    if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
   }
 
-  return merged;
+  const response = await fetch(input, {
+    ...init,
+    headers,
+    credentials,
+  });
+
+  // A session may be rotated in another tab or by an authentication/MFA
+  // response. The old cached token then no longer matches the HttpOnly session
+  // cookie. Retry only the middleware's exact pre-handler CSRF rejection,
+  // once, and only when the request body can be safely replayed.
+  if (!requiresCsrf || !canReplayInput || !canReplayBody || !(await isCsrfValidationFailure(response))) {
+    return response;
+  }
+
+  clearBrowserCsrfTokenCache();
+  const refreshedToken = await getBrowserCsrfToken();
+  if (!refreshedToken) return response;
+
+  const retryHeaders = new Headers(init?.headers || {});
+  retryHeaders.delete("X-CSRF-Token");
+  retryHeaders.set("X-CSRF-Token", refreshedToken);
+
+  return fetch(input, {
+    ...init,
+    headers: retryHeaders,
+    credentials,
+  });
 }
 
 function parseApiErrorPayload(rawText: string): ApiErrorPayload | null {
@@ -2441,10 +7615,7 @@ function parseApiErrorPayload(rawText: string): ApiErrorPayload | null {
 }
 
 function getApiBaseUrl() {
-  return (
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    "https://trading-truth-layer.onrender.com"
-  );
+  return "";
 }
 
 export async function getBrokerConnections(
@@ -2525,23 +7696,9 @@ export async function uploadImportJob(
     file
   );
 
-  const token =
-    getStoredAccessToken();
-
-  const res = await fetch(
-    `${getApiBaseUrl()}/api/workspaces/${workspaceId}/import-jobs`,
-    {
-      method: "POST",
-
-      headers: token
-        ? {
-            Authorization:
-              `Bearer ${token}`,
-          }
-        : undefined,
-
-      body: formData,
-    }
+  const res = await browserFetch(
+    `/api/workspaces/${workspaceId}/import-jobs`,
+    { method: "POST", body: formData, cache: "no-store" }
   );
 
   if (!res.ok) {
@@ -2598,7 +7755,8 @@ export async function executeSyncJob(
 export async function createImportPreview(
   workspaceId: number,
   sourceType: string,
-  file: File
+  file: File,
+  sourceTimezone?: string
 ) {
   const formData = new FormData();
 
@@ -2611,6 +7769,9 @@ export async function createImportPreview(
     "file",
     file
   );
+  if (sourceTimezone?.trim()) {
+    formData.append("source_timezone", sourceTimezone.trim());
+  }
 
   return apiFetch(
     `/workspaces/${workspaceId}/imports/preview`,
@@ -3679,30 +8840,13 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
   const baseUrl = getApiBaseUrl();
   const finalPath = withApiPrefix(path);
+  const requestMethod = String(options?.method || "GET").toUpperCase();
+  const shouldCoalesceGet = shouldCoalesceApiGet(requestMethod, finalPath);
+  const requestKey = `${requestMethod}:${finalPath}`;
 
-  const requestKey =
-    `${options?.method || "GET"}:${finalPath}`;
-
-  if (
-    !options?.method ||
-    options.method === "GET"
-  ) {
-    const existing =
-      inflightRequests.get(requestKey);
-
-    if (existing) {
-      return existing as Promise<T>;
-    }
-  }
-
-  if (
-    process.env.NODE_ENV ===
-    "development"
-  ) {
-    console.log(
-      "API CALL:",
-      `${baseUrl}${finalPath}`
-    );
+  if (shouldCoalesceGet) {
+    const existing = inflightRequests.get(requestKey);
+    if (existing) return existing as Promise<T>;
   }
 
   if (!(options?.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -3711,19 +8855,37 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
 
   const requestPromise = (async () => {
+    const isIISMutation = isIISMutationRequest(finalPath, requestMethod);
+    if (isIISMutation) publishIISOperationFeedback(null);
 
-    const res = await fetch(`${baseUrl}${finalPath}`, {
-      ...options,
-      headers,
-    });
+    let res: Response;
+    try {
+      res = await browserFetch(`${baseUrl}${finalPath}`, {
+        ...options,
+        method: requestMethod,
+        headers,
+      });
+    } catch (transportError) {
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        publishIISOperationFeedback({
+          outcome: "error",
+          title: `${label} response unavailable`,
+          message: "The browser could not confirm the server response. Refresh the affected IIS register before retrying; the operation's persistence outcome is unknown.",
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+        });
+      }
+      throw transportError;
+    }
 
     if (!res.ok) {
 
       if (res.status === 401) {
 
-          clearStoredAccessToken();
-
           clearStoredActiveWorkspaceId();
+          clearBrowserCsrfTokenCache();
 
       }
 
@@ -3758,48 +8920,106 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
       }
 
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        publishIISOperationFeedback({
+          outcome: "error",
+          title: res.status === 403 ? `${label} blocked` : `${label} could not be completed`,
+          message: getIISApiFailureMessage(payload, message),
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+          status: res.status,
+          code: payload?.code,
+          reason_code: payload?.reason_code,
+          action: payload?.action,
+          required_actor: payload?.required_actor || (
+            ["workspace_domain_access_denied", "workspace_resource_domain_access_denied"].includes(String(payload?.code || "").toLowerCase())
+              ? "A workspace Authorization administrator"
+              : undefined
+          ),
+          next_step: payload?.next_step || (
+            ["workspace_domain_access_denied", "workspace_resource_domain_access_denied"].includes(String(payload?.code || "").toLowerCase())
+              ? `Ask the workspace Authorization administrator to review the ${payload?.domain || "applicable"} domain grant. This operation requires ${payload?.required_level || "a higher"} access; the current level is ${payload?.actual_level || "not granted"}.`
+              : undefined
+          ),
+          changes_applied: payload?.changes_applied,
+          audit_recorded: payload?.audit_recorded,
+        });
+      }
+
       throw new ApiError(
-
-          message,
-
-          res.status,
-
-          payload,
-
-          rawText,
-
+        message,
+        res.status,
+        payload,
+        rawText,
       );
     }
 
-    const text = await res.text();
+    const responseText = await res.text();
 
-      try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new ApiError(
-      "Invalid JSON response from server",
-      res.status,
-      null,
-      text
-    );
-  }
+    try {
+      const parsed = (
+        responseText.trim()
+          ? JSON.parse(responseText)
+          : isIISMutation
+            ? null
+            : JSON.parse(responseText)
+      ) as T;
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        const responseMessage = parsed && typeof parsed === "object" &&
+          "message" in parsed && typeof (parsed as { message?: unknown }).message === "string"
+          ? String((parsed as { message: string }).message)
+          : `${label} completed successfully.`;
+        publishIISOperationFeedback({
+          outcome: "success",
+          title: `${label} completed`,
+          message: responseMessage,
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+        });
+      }
+      return parsed;
+    } catch (parseError) {
+      if (parseError instanceof ApiError) throw parseError;
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        publishIISOperationFeedback({
+          outcome: "error",
+          title: `${label} response could not be read`,
+          message: "The server returned a successful HTTP status, but the response could not be read as JSON. Refresh the affected register before retrying.",
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+          status: res.status,
+        });
+      }
+      throw new ApiError(
+        "Invalid JSON response from server",
+        res.status,
+        null,
+        responseText
+      );
+    }
 
 })();
 
-if (
-  !options?.method ||
-  options.method === "GET"
-) {
-  inflightRequests.set(
-    requestKey,
-    requestPromise
-  );
+if (shouldCoalesceGet) {
+  inflightRequests.set(requestKey, requestPromise);
 
-  requestPromise.finally(() => {
-    inflightRequests.delete(
-      requestKey
-    );
-  });
+  void requestPromise
+    .finally(() => {
+      inflightRequests.delete(requestKey);
+    })
+    .catch(() => {
+      /*
+       * The original requestPromise rejection is handled by
+       * the caller. This catch prevents the Promise returned
+       * by finally() from becoming an unhandled rejection.
+       */
+    });
 }
 
 return requestPromise;
@@ -3811,18 +9031,18 @@ export async function apiDownload(path: string, filename: string): Promise<void>
 
   const finalPath = path.startsWith("/api") ? path : `/api${path}`;
 
-  const res = await fetch(`${baseUrl}${finalPath}`, {
+  const res = await browserFetch(`${baseUrl}${finalPath}`, {
     method: "GET",
     headers,
+    cache: "no-store",
   });
 
   if (!res.ok) {
 
       if (res.status === 401) {
 
-          clearStoredAccessToken();
-
           clearStoredActiveWorkspaceId();
+          clearBrowserCsrfTokenCache();
 
       }
 
@@ -3878,9 +9098,6 @@ export async function apiDownload(path: string, filename: string): Promise<void>
 }
 
 function withDevUser(path: string) {
-  const token = typeof window !== "undefined" ? getStoredAccessToken() : null;
-  if (token) return path;
-
   if (DEV_USER_ID === null) return path;
 
   const separator = path.includes("?") ? "&" : "?";
@@ -4212,62 +9429,73 @@ function ensureWorkspacePlanDetail(
   };
 }
 
-function ensurePlanCatalogItem(row: any): any {
+function ensurePlanCatalogItem(row: unknown): LegacyPublicPlanCatalogItem {
+  const source = row !== null && typeof row === "object" && !Array.isArray(row)
+    ? row as Record<string, unknown>
+    : {};
+  const rawPricing = source.pricing;
+  const pricing = rawPricing !== null && typeof rawPricing === "object" && !Array.isArray(rawPricing)
+    ? rawPricing as Record<string, unknown>
+    : {};
 
-    return {
+  return {
+    code: String(source.code ?? ""),
+    name: String(source.name ?? ""),
+    description: String(source.description ?? ""),
+    recommended_for: Array.isArray(source.recommended_for)
+      ? source.recommended_for.map(String)
+      : [],
+    pricing: {
+      monthly: Number(pricing.monthly ?? source.monthly_price_usd ?? 0),
+      annual: Number(pricing.annual ?? source.annual_price_usd ?? 0),
+    },
+    claims: Number(source.claims ?? 0),
+    trades: Number(source.trades ?? 0),
+    members: Number(source.members ?? 0),
+    storage_mb: Number(source.storage_mb ?? 0),
+    infrastructure: Array.isArray(source.infrastructure)
+      ? source.infrastructure.map(String)
+      : [],
+    commercial_services: Array.isArray(source.commercial_services)
+      ? source.commercial_services.map(String)
+      : [],
+    capacity_summary: source.capacity_summary ?? {},
+    is_public: Boolean(source.is_public),
+  };
+}
 
-        code: String(row.code ?? ""),
+function ensureWorkspaceUsagePlanCatalogItem(row: unknown): PlanCatalogItem {
+  const source = row !== null && typeof row === "object" && !Array.isArray(row)
+    ? row as Record<string, unknown>
+    : {};
+  const rawLimits = source.limits;
+  const limits = rawLimits !== null && typeof rawLimits === "object" && !Array.isArray(rawLimits)
+    ? rawLimits as Record<string, unknown>
+    : {};
+  const rawBilling = source.billing;
+  const billing = rawBilling !== null && typeof rawBilling === "object" && !Array.isArray(rawBilling)
+    ? rawBilling as Partial<PlanBilling>
+    : undefined;
+  const code = String(source.code ?? "");
 
-        name: String(row.name ?? ""),
-
-        description: String(row.description ?? ""),
-
-        recommended_for: Array.isArray(row.recommended_for)
-            ? row.recommended_for.map(String)
-            : [],
-
-        pricing: {
-
-            monthly:
-                Number(
-                    row.pricing?.monthly ??
-                    row.monthly_price_usd ??
-                    0
-                ),
-
-            annual:
-                Number(
-                    row.pricing?.annual ??
-                    row.annual_price_usd ??
-                    0
-                ),
-
-        },
-
-        claims: Number(row.claims ?? 0),
-
-        trades: Number(row.trades ?? 0),
-
-        members: Number(row.members ?? 0),
-
-        storage_mb: Number(row.storage_mb ?? 0),
-
-        infrastructure: Array.isArray(row.infrastructure)
-            ? row.infrastructure.map(String)
-            : [],
-
-        commercial_services: Array.isArray(row.commercial_services)
-            ? row.commercial_services.map(String)
-            : [],
-
-        capacity_summary:
-            row.capacity_summary ?? {},
-
-        is_public:
-            Boolean(row.is_public),
-
-    };
-
+  return {
+    code,
+    name: String(source.name ?? ""),
+    description: String(source.description ?? ""),
+    limits: {
+      claim_limit: Number(limits.claim_limit ?? limits.claims ?? source.claim_limit ?? source.claims ?? 0),
+      trade_limit: Number(limits.trade_limit ?? limits.trades ?? source.trade_limit ?? source.trades ?? 0),
+      member_limit: Number(limits.member_limit ?? limits.members ?? source.member_limit ?? source.members ?? 0),
+      storage_limit_mb: Number(limits.storage_limit_mb ?? limits.storage_mb ?? source.storage_limit_mb ?? source.storage_mb ?? 0),
+    },
+    recommended_for: Array.isArray(source.recommended_for)
+      ? source.recommended_for.map(String)
+      : [],
+    public_price_hint: typeof source.public_price_hint === "string"
+      ? source.public_price_hint
+      : undefined,
+    billing: billing ? ensurePlanBilling(billing, code) : undefined,
+  };
 }
 
 function ensureWorkspaceSettings(row: WorkspaceSettings): WorkspaceSettings {
@@ -4494,7 +9722,7 @@ function ensureWorkspaceUsageSummary(row: WorkspaceUsageSummary): WorkspaceUsage
         }
       : undefined,
     plan_catalog: Array.isArray(row?.plan_catalog)
-      ? row.plan_catalog.map((item) => ensurePlanCatalogItem(item))
+      ? row.plan_catalog.map((item) => ensureWorkspaceUsagePlanCatalogItem(item))
       : [],
     configured_plan_detail: ensureWorkspacePlanDetail(row?.configured_plan_detail),
     effective_plan_detail: ensureWorkspacePlanDetail(row?.effective_plan_detail),
@@ -4578,56 +9806,30 @@ function ensureWorkspaceBillingFoundation(
         : undefined,
 
     public_plans: (() => {
+      const rawPlans = row.public_plans;
+      if (!rawPlans) return {};
 
-      const rawPlans = (row as any)?.public_plans;
-
-      if (!rawPlans) {
-        return {};
-      }
-
-      // Backend returned an object (current implementation)
-      if (
-        typeof rawPlans === "object" &&
-        !Array.isArray(rawPlans)
-      ) {
-
+      // The current backend returns a code-keyed object.
+      if (!Array.isArray(rawPlans) && typeof rawPlans === "object") {
         return Object.fromEntries(
-
-          Object.entries(rawPlans).map(
-
-            ([code, plan]: [string, any]) => [
-
-              code,
-
-              ensurePlanCatalogItem(plan),
-
-            ]
-
-          )
-
-        );
-
-      }
-
-      // Backward compatibility if an array is ever returned
-      if (Array.isArray(rawPlans)) {
-
-        return Object.fromEntries(
-
-          rawPlans.map((plan: any) => [
-
-            plan.code,
-
+          Object.entries(rawPlans).map(([code, plan]) => [
+            code,
             ensurePlanCatalogItem(plan),
-
-          ])
-
+          ]),
         );
+      }
 
+      // Retain compatibility with older array-shaped plan responses.
+      if (Array.isArray(rawPlans)) {
+        return Object.fromEntries(
+          rawPlans.map((plan) => {
+            const normalizedPlan = ensurePlanCatalogItem(plan);
+            return [normalizedPlan.code, normalizedPlan];
+          }),
+        );
       }
 
       return {};
-
     })(),
 
     checkout_state: {
@@ -4655,7 +9857,7 @@ function ensureWorkspaceInvite(row: WorkspaceInvite): WorkspaceInvite {
     workspace_id: Number(row.workspace_id ?? 0),
     email: String(row.email ?? ""),
     role: String(row.role ?? "member"),
-    token: String(row.token ?? ""),
+    token: typeof row.token === "string" ? row.token : undefined,
     status: String(row.status ?? "pending"),
     invited_by_user_id:
       typeof row.invited_by_user_id === "number"
@@ -4966,58 +10168,93 @@ function normalizeVerifyPayload(
   return row as VerifyClaimResult;
 }
 
-export const api = {
-    register: async (payload: RegisterPayload): Promise<AuthResponse> => {
-    clearStoredAccessToken();
-    clearStoredActiveWorkspaceId();
+export interface InstitutionalAccountSource {
+  binding_id: string;
+  workspace_account_id: string;
+  source_type: string;
+  source_id: string;
+  provider_connection_id?: string | null;
+  psc_id?: string | null;
+  state: string;
+  first_observed_at: string;
+  last_observed_at: string;
+}
 
-    const result = await apiFetch<AuthResponse>(`/auth/register`, {
+export interface InstitutionalAccount {
+  workspace_account_id: string;
+  workspace_id: number;
+  account_key: string;
+  provider_id: string;
+  provider_name: string;
+  platform?: string | null;
+  environment: string;
+  provider_account_id: string;
+  account_name?: string | null;
+  account_type?: string | null;
+  currency?: string | null;
+  identity_state: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  source_count?: number;
+}
+
+export interface InstitutionalAccountsResponse {
+  workspace_id: number;
+  accounts: InstitutionalAccount[];
+  count: number;
+  source_of_truth: string;
+}
+
+export interface InstitutionalAccountReconciliationResponse
+  extends InstitutionalAccountsResponse {
+  reconciliation: {
+    connections_scanned: number;
+    accounts_observed_now: number;
+    accounts_registered: number;
+    existing_accounts_retained: number;
+    source_of_truth: string;
+    evidence_registry_role: string;
+  };
+}
+
+
+export const api = {
+    getRegistrationRequirements: async (): Promise<RegistrationRequirementsResponse> => {
+      return apiFetch<RegistrationRequirementsResponse>("/auth/registration-requirements", { cache: "no-store" });
+    },
+
+    register: async (payload: RegisterPayload): Promise<AuthResponse> => {
+    clearStoredActiveWorkspaceId();
+    clearBrowserCsrfTokenCache();
+    return apiFetch<AuthResponse>(`/auth/register`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
-
-    if (result.access_token) {
-      setStoredAccessToken(result.access_token);
-    }
-
-    const firstWorkspace = Array.isArray(result.workspaces) ? result.workspaces[0] : null;
-    if (firstWorkspace?.workspace_id) {
-      setStoredActiveWorkspaceId(firstWorkspace.workspace_id);
-    }
-
-    return result;
   },
 
     login: async (payload: LoginPayload): Promise<AuthResponse> => {
-    clearStoredAccessToken();
     clearStoredActiveWorkspaceId();
-
-    const result = await apiFetch<AuthResponse>(`/auth/login`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-
-    if (result.access_token) {
-      setStoredAccessToken(result.access_token);
+    clearBrowserCsrfTokenCache();
+    try {
+      return await apiFetch<AuthResponse>(`/auth/login`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    } finally {
+      // Successful login replaces the session cookie; discard any CSRF token
+      // that was derived from the session present before authentication.
+      clearBrowserCsrfTokenCache();
     }
-
-    const firstWorkspace = Array.isArray(result.workspaces) ? result.workspaces[0] : null;
-    if (firstWorkspace?.workspace_id) {
-      setStoredActiveWorkspaceId(firstWorkspace.workspace_id);
-    }
-
-    return result;
   },
 
   verifyEmail: async (token: string) => {
-    return apiFetch<{
-      status: string;
-    }>(
-      `/auth/verify-email?token=${encodeURIComponent(token)}`,
-      {
-        method: "GET",
-      }
-    );
+    return apiFetch<{ status: string }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
   },
 
   forgotPassword: async (
@@ -5032,6 +10269,80 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
+  },
+
+  mfaSetup: async (challengeToken: string) => {
+    return apiFetch<{ status: string; qr_data_url: string; manual_key_available: boolean; totp_digits: number; totp_period_seconds: number }>(
+      "/auth/mfa/setup",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaSetupRotate: async (challengeToken: string) => {
+    return apiFetch<{ status: string; qr_data_url: string; manual_key_available: boolean; totp_digits: number; totp_period_seconds: number }>(
+      "/auth/mfa/setup/rotate",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaManualKey: async (challengeToken: string) => {
+    return apiFetch<{ manual_key: string; warning: string }>(
+      "/auth/mfa/setup/manual-key",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaPasskeyOptions: async (challengeToken: string) => {
+    return apiFetch<{ challenge_token: string; public_key: Record<string, any> }>(
+      "/auth/mfa/passkey/options",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaPasskeyVerify: async (challengeToken: string, parentChallengeToken: string, credential: Record<string, any>) => {
+    try {
+      return await apiFetch<AuthResponse>("/auth/mfa/passkey/verify", {
+        method: "POST",
+        body: JSON.stringify({ challenge_token: challengeToken, parent_challenge_token: parentChallengeToken, credential }),
+      });
+    } finally {
+      // Passkey MFA completion issues a new browser session.
+      clearBrowserCsrfTokenCache();
+    }
+  },
+
+  passkeyRegistrationOptions: async (display_name: string) => {
+    return apiFetch<{ challenge_token: string; public_key: Record<string, any> }>(
+      "/auth/passkeys/registration/options",
+      { method: "POST", body: JSON.stringify({ display_name }) }
+    );
+  },
+
+  passkeyRegistrationVerify: async (challenge_token: string, credential: Record<string, any>, display_name: string) => {
+    return apiFetch<{ status: string; passkey: { id: number; display_name: string } }>(
+      "/auth/passkeys/registration/verify",
+      { method: "POST", body: JSON.stringify({ challenge_token, credential, display_name }) }
+    );
+  },
+
+  passkeyList: async () => {
+    return apiFetch<{ passkeys: Array<{ id: number; display_name: string; device_type?: string | null; backed_up: boolean; transports: string[]; created_at?: string | null; last_used_at?: string | null }> }>("/auth/passkeys");
+  },
+
+  passkeyRevoke: async (id: number) => {
+    return apiFetch<{ status: string }>(`/auth/passkeys/${id}`, { method: "DELETE" });
+  },
+
+  mfaVerify: async (challengeToken: string, code: string) => {
+    try {
+      return await apiFetch<AuthResponse>("/auth/mfa/verify", {
+        method: "POST",
+        body: JSON.stringify({ challenge_token: challengeToken, code }),
+      });
+    } finally {
+      // TOTP/recovery-code MFA completion issues a new browser session.
+      clearBrowserCsrfTokenCache();
+    }
   },
 
   resetPassword: async (
@@ -5062,9 +10373,15 @@ export const api = {
     );
   },
 
-  logout: () => {
-    clearStoredAccessToken();
+  logout: async () => {
+    const result = await apiFetch<{ status: string }>("/auth/logout", { method: "POST" });
+    if (result?.status !== "logged_out") {
+      throw new Error("The server did not confirm session revocation.");
+    }
+    // Do not discard retry context when the server rejects or the request fails.
     clearStoredActiveWorkspaceId();
+    clearBrowserCsrfTokenCache();
+    return result;
   },
 
   getInstitutionalDashboard: async (
@@ -5078,6 +10395,775 @@ export const api = {
         `/workspaces/${workspaceId}/dashboard`
       ),
       {
+        cache: "no-store",
+      }
+    );
+  },
+
+    /* ===========================================================
+     INSTITUTIONAL ACCOUNT TOPOLOGY
+     =========================================================== */
+
+  getInstitutionalAccounts: async (
+    workspaceId: number
+  ): Promise<InstitutionalAccountsResponse> => {
+    return apiFetch<InstitutionalAccountsResponse>(
+      `/workspaces/${workspaceId}/institutional-accounts`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
+  },
+
+  reconcileInstitutionalAccounts: async (
+    workspaceId: number
+  ): Promise<InstitutionalAccountReconciliationResponse> => {
+    return apiFetch<InstitutionalAccountReconciliationResponse>(
+      `/workspaces/${workspaceId}/institutional-accounts/reconcile`,
+      {
+        method: "POST",
+        cache: "no-store",
+      }
+    );
+  },
+
+
+    /* ===========================================================
+     V2 EVIDENCE REGISTRY
+     =========================================================== */
+
+  getV2EvidenceRegistry: async (
+    workspaceId: number
+  ): Promise<V2EvidenceRegistryResponse> => {
+    return apiFetch<V2EvidenceRegistryResponse>(
+      `/workspaces/${workspaceId}/evidence-registry/v2`,
+      {
+        cache: "no-store",
+      }
+    );
+  },
+
+  getV2EvidenceRegistryPage: async (
+    workspaceId: number,
+    page = 1,
+    pageSize = 50,
+    evidenceType?: string,
+    evidenceTypes?: string[],
+    filters?: { providerName?: string; lifecycle?: string; evidenceClass?: string },
+  ): Promise<V2EvidenceRegistryPage> => {
+    const params = new URLSearchParams();
+
+    const boundedPageSize = Math.min(
+      Math.max(pageSize, 1),
+      50,
+    );
+
+    params.set("page", String(page));
+    params.set("page_size", String(boundedPageSize));
+
+    if (evidenceType) {
+      params.set(
+        "evidence_type",
+        evidenceType,
+      );
+    }
+
+    if (evidenceTypes?.length) {
+      params.set(
+        "evidence_types",
+        evidenceTypes.join(","),
+      );
+    }
+    if (filters?.providerName) params.set("provider_name", filters.providerName);
+    if (filters?.lifecycle) params.set("lifecycle", filters.lifecycle);
+    if (filters?.evidenceClass) params.set("evidence_class", filters.evidenceClass);
+
+    return apiFetch<V2EvidenceRegistryPage>(
+      `/workspaces/${workspaceId}/evidence-registry/v2?${params.toString()}`,
+      {
+        cache: "no-store",
+      },
+    );
+  },
+
+  getV2EvidencePackagesPage: async (
+    workspaceId: number,
+    page = 1,
+    pageSize = 25,
+  ): Promise<V2EvidencePackagePage> => {
+    const params = new URLSearchParams();
+
+    params.set(
+      "page",
+      String(page),
+    );
+
+    params.set(
+      "page_size",
+      String(pageSize),
+    );
+
+    return apiFetch<V2EvidencePackagePage>(
+      `/workspaces/${workspaceId}/evidence-registry/v2/packages?${params.toString()}`,
+      {
+        cache: "no-store",
+      },
+    );
+  },
+
+  getV2EvidenceRegistrySummary: async (
+    workspaceId: number
+  ): Promise<V2EvidenceRegistrySummary> => {
+    return apiFetch<V2EvidenceRegistrySummary>(
+      `/workspaces/${workspaceId}/evidence-registry/v2/summary`,
+      {
+        cache: "no-store",
+      }
+    );
+  },
+
+  searchV2EvidenceRegistry: async (
+    workspaceId: number,
+    query: string,
+    page = 1,
+    pageSize = 50,
+    filters?: {
+      evidenceType?: string;
+      providerName?: string;
+      lifecycle?: string;
+      evidenceClass?: string;
+    },
+  ): Promise<V2EvidenceRegistrySearchResponse> => {
+    const params = new URLSearchParams();
+    params.set("query", query);
+    params.set("page", String(page));
+    params.set("page_size", String(Math.min(Math.max(pageSize, 1), 50)));
+    if (filters?.evidenceType) params.set("evidence_type", filters.evidenceType);
+    if (filters?.providerName) params.set("provider_name", filters.providerName);
+    if (filters?.lifecycle) params.set("lifecycle", filters.lifecycle);
+    if (filters?.evidenceClass) params.set("evidence_class", filters.evidenceClass);
+    return apiFetch<V2EvidenceRegistrySearchResponse>(
+      `/workspaces/${workspaceId}/evidence-registry/v2/search?${params.toString()}`,
+      { cache: "no-store" },
+    );
+  },
+
+  getV2EvidenceRecord: async (
+    workspaceId: number,
+    canonicalEvidenceId: string
+  ): Promise<V2EvidenceRegistryDetail> => {
+    return apiFetch<V2EvidenceRegistryDetail>(
+      `/workspaces/${workspaceId}/evidence-registry/v2/${encodeURIComponent(
+        canonicalEvidenceId
+      )}`,
+      {
+        cache: "no-store",
+      }
+    );
+  },
+
+  getUcsV2Claims: async (
+    workspaceId: number
+  ): Promise<UCSClaimInventoryResponse> => {
+    return apiFetch<UCSClaimInventoryResponse>(
+      `/workspaces/${workspaceId}/claims/ucs`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
+  },
+
+  getUcsV2ClaimLibrary: async (
+    workspaceId: number,
+    filters: UCSClaimLibraryFilters = {},
+  ): Promise<UCSClaimLibraryResponse> => {
+    const params = new URLSearchParams();
+
+    if (filters.search?.trim()) {
+      params.set("q", filters.search.trim());
+    }
+
+    if (filters.lifecycle && filters.lifecycle !== "ALL") {
+      params.set("lifecycle", filters.lifecycle);
+    }
+
+    if (filters.claimType && filters.claimType !== "ALL") {
+      params.set("claim_type", filters.claimType);
+    }
+
+    if (filters.visibility && filters.visibility !== "ALL") {
+      params.set("visibility", filters.visibility);
+    }
+
+    if (
+      filters.pillar !== undefined &&
+      filters.pillar !== "ALL"
+    ) {
+      params.set(
+        "pillar_number",
+        String(filters.pillar),
+      );
+    }
+
+    if (
+      filters.materialization &&
+      filters.materialization !== "ALL"
+    ) {
+      params.set(
+        "materialization",
+        filters.materialization,
+      );
+    }
+
+    params.set(
+      "sort",
+      filters.sort ?? "NEWEST",
+    );
+
+    params.set(
+      "page_size",
+      String(filters.pageSize ?? 50),
+    );
+
+    if (filters.cursor) {
+      params.set(
+        "cursor",
+        filters.cursor,
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimLibraryResponse>(
+      `/workspaces/${workspaceId}/claims/ucs/library${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+
+  getUcsV2Claim: async (
+    workspaceId: number,
+    claimId: number,
+    claimType?: UCSClaimType,
+    versionNumber?: number,
+    includeState?: boolean,
+  ): Promise<UCSClaimResponse> => {
+    const params = new URLSearchParams();
+
+    if (claimType) {
+      params.set("claim_type", claimType);
+    }
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber),
+      );
+    }
+
+    if (includeState !== undefined) {
+      params.set("include_state", String(includeState));
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  /* =========================================================
+    TRUST INTELLIGENCE DOMAIN
+    ========================================================= */
+
+  getTrustIntelligence: async (
+    workspaceId: number,
+    params: {
+      claimId?: number;
+      versionNumber?: number;
+      profileProjection?: boolean;
+    } = {},
+  ): Promise<TrustIntelligenceDomainResponse> => {
+    const query = new URLSearchParams();
+    if (params.claimId !== undefined && Number.isSafeInteger(params.claimId) && params.claimId > 0) {
+      query.set("claim_id", String(params.claimId));
+    }
+    if (params.versionNumber !== undefined && Number.isSafeInteger(params.versionNumber) && params.versionNumber > 0) {
+      query.set("version_number", String(params.versionNumber));
+    }
+    if (params.profileProjection) {
+      query.set("profile_projection", "true");
+    }
+    const suffix = query.toString();
+    return apiFetch<TrustIntelligenceDomainResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence${suffix ? `?${suffix}` : ""}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+  getTrustIntelligenceWorkspaceClaimPage: async (
+    workspaceId: number,
+    params: { limit?: number; cursorPillar?: string; cursorSeriesId?: number } = {},
+  ): Promise<Record<string, unknown>> => {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.cursorPillar) query.set("cursor_pillar", params.cursorPillar);
+    if (params.cursorSeriesId !== undefined) query.set("cursor_series_id", String(params.cursorSeriesId));
+    const suffix = query.toString();
+    return apiFetch<Record<string, unknown>>(
+      `/workspaces/${workspaceId}/trust-intelligence/workspace-claims${suffix ? `?${suffix}` : ""}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+  getTrustIntelligenceSubdomain: async (
+    workspaceId: number,
+    subdomain: TrustIntelligenceSubdomainSlug,
+    pagination?: { eventOffset?: number; requestOffset?: number; pageSize?: number },
+  ): Promise<TrustIntelligenceSubdomainResponse> => {
+    const params = new URLSearchParams();
+    if (subdomain === "revalidation" && pagination) {
+      const pageSize = Math.max(1, Math.min(500, pagination.pageSize ?? 100));
+      params.set("event_limit", String(pageSize));
+      params.set("event_offset", String(Math.max(0, pagination.eventOffset ?? 0)));
+      params.set("request_limit", String(pageSize));
+      params.set("request_offset", String(Math.max(0, pagination.requestOffset ?? 0)));
+    }
+    const query = params.toString();
+    return apiFetch<TrustIntelligenceSubdomainResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence/subdomains/${encodeURIComponent(
+        subdomain,
+      )}${query ? `?${query}` : ""}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  getTrustIntelligenceOverview: async (
+    workspaceId: number,
+  ): Promise<TrustIntelligenceDomainResponse> => {
+    return api.getTrustIntelligence(workspaceId);
+  },
+
+  getTrustIntelligenceClaim: async (
+    workspaceId: number,
+    claimId: number,
+    versionNumber?: number,
+  ): Promise<UCSClaimResponse> => {
+    const params = new URLSearchParams();
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber),
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence/claims/${claimId}${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  getTrustIntelligenceAnalyticalHistory: async (
+    workspaceId: number,
+    subdomain: TrustIntelligenceSubdomainSlug,
+    pillar: string,
+    metric?: string,
+    owner?: string,
+    limit?: number,
+  ): Promise<TrustIntelligenceAnalyticalHistoryResponse> => {
+    const params = new URLSearchParams();
+    params.set("pillar", pillar);
+    if (metric) params.set("metric", metric);
+    if (owner) params.set("owner", owner);
+    if (limit !== undefined) params.set("limit", String(limit));
+    const path = `/workspaces/${workspaceId}/trust-intelligence/subdomains/${encodeURIComponent(subdomain)}/analytics?${params.toString()}`;
+    return apiFetch<TrustIntelligenceAnalyticalHistoryResponse>(withDevUser(path), {
+      method: "GET",
+      cache: "no-store",
+    });
+  },
+
+  getTrustIntelligenceTemporalEvents: async (
+    workspaceId: number,
+    claimId?: number,
+    versionNumber?: number,
+    limit = 200,
+    scope: "workspace" | "claim" = "claim",
+  ): Promise<TrustIntelligenceTemporalEventsResponse> => {
+    const params = new URLSearchParams();
+
+    if (
+      claimId !== undefined &&
+      Number.isInteger(claimId) &&
+      claimId > 0
+    ) {
+      params.set("claim_id", String(claimId));
+    }
+
+    if (
+      versionNumber !== undefined &&
+      Number.isInteger(versionNumber) &&
+      versionNumber > 0
+    ) {
+      params.set("version_number", String(versionNumber));
+    }
+
+    params.set("scope", scope);
+    params.set(
+      "limit",
+      String(Math.max(1, Math.min(500, Math.floor(limit)))),
+    );
+
+    const path =
+      `/workspaces/${workspaceId}/trust-intelligence/subdomains/material-change/events?${params.toString()}`;
+
+    return apiFetch<TrustIntelligenceTemporalEventsResponse>(
+      withDevUser(path),
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+
+  
+  
+  reconcileTrustIntelligenceAnalyticalChanges: async (
+    workspaceId: number,
+    options: {
+      cursorClaimId?: number;
+      cursorVersionNumber?: number;
+      batchSize?: number;
+    } = {},
+  ): Promise<TrustIntelligenceAnalyticalReconciliationResponse> => {
+    const params = new URLSearchParams();
+
+    if (
+      options.cursorClaimId !== undefined &&
+      Number.isInteger(options.cursorClaimId)
+    ) {
+      params.set(
+        "cursor_claim_id",
+        String(options.cursorClaimId),
+      );
+    }
+
+    if (
+      options.cursorVersionNumber !== undefined &&
+      Number.isInteger(options.cursorVersionNumber)
+    ) {
+      params.set(
+        "cursor_version_number",
+        String(options.cursorVersionNumber),
+      );
+    }
+
+    const requestedBatchSize = Number.isFinite(options.batchSize)
+      ? Math.floor(options.batchSize as number)
+      : 25;
+
+    const batchSize = Math.max(
+      1,
+      Math.min(100, requestedBatchSize),
+    );
+
+    params.set("batch_size", String(batchSize));
+
+    const query = params.toString();
+    const path =
+      `/workspaces/${workspaceId}/trust-intelligence/subdomains/material-change/events/reconcile` +
+      (query ? `?${query}` : "");
+
+    return apiFetch<TrustIntelligenceAnalyticalReconciliationResponse>(
+      withDevUser(path),
+      {
+        method: "POST",
+        cache: "no-store",
+      },
+    );
+  },
+
+
+  getTrustIntelligenceSubdomainByClaim: async (
+    workspaceId: number,
+    claimId: number,
+    subdomainId: string,
+    versionNumber?: number,
+  ): Promise<TrustIntelligenceSubdomainResponse> => {
+    const params = new URLSearchParams();
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber),
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<TrustIntelligenceSubdomainResponse>(
+      `/workspaces/${workspaceId}/trust-intelligence/claims/${claimId}/subdomains/${encodeURIComponent(
+        subdomainId,
+      )}${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  createUcsV2DraftClaim: async (
+    workspaceId: number,
+    payload: UCSCreateDraftClaimPayload
+  ): Promise<UCSCreateDraftClaimResponse> => {
+    return apiFetch<UCSCreateDraftClaimResponse>(
+      `/workspaces/${workspaceId}/claims/ucs`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        cache: "no-store",
+      }
+    );
+  },
+
+  updateUcsV2DraftClaim: async (
+    workspaceId: number,
+    claimId: number,
+    payload: UCSUpdateDraftClaimPayload
+  ): Promise<UCSCreateDraftClaimResponse> => {
+    return apiFetch<UCSCreateDraftClaimResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+        cache: "no-store",
+      }
+    );
+  },
+
+  materializeUcsV2Claim: async (
+    workspaceId: number,
+    claimId: number,
+    claimType: UCSClaimType,
+    versionNumber?: number,
+    asynchronous = false,
+    idempotencyKey?: string,
+  ): Promise<UCSClaimMaterializationResponse> => {
+    const durableIdempotencyKey = idempotencyKey?.trim() || globalThis.crypto.randomUUID();
+    const params = new URLSearchParams({
+      claim_type: claimType,
+    });
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber)
+      );
+    }
+
+    if (asynchronous) {
+      params.set(
+        "async_materialization",
+        "true"
+      );
+    }
+
+    return apiFetch<UCSClaimMaterializationResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize?${params.toString()}`,
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": durableIdempotencyKey },
+        cache: "no-store",
+      }
+    );
+  },
+
+  getUcsV2MaterializationStatus: async (
+    workspaceId: number,
+    claimId: number,
+    operationId: string,
+    versionNumber?: number
+  ): Promise<UCSClaimMaterializationResponse> => {
+    const params = new URLSearchParams();
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber)
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimMaterializationResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize/status/${encodeURIComponent(operationId)}${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      }
+    );
+  },
+
+  startUcsV2Lifecycle: async (
+    workspaceId: number,
+    claimId: number,
+    action: "verify" | "publish" | "lock",
+    claimType?: UCSClaimType,
+    versionNumber?: number,
+    reason?: string,
+    idempotencyKey?: string,
+  ): Promise<UCSClaimLifecycleProgressResponse> => {
+    const durableIdempotencyKey = idempotencyKey?.trim() || globalThis.crypto.randomUUID();
+    const params = new URLSearchParams();
+    if (claimType) params.set("claim_type", claimType);
+    if (versionNumber !== undefined) params.set("version_number", String(versionNumber));
+    if (reason) params.set("reason", reason);
+    const query = params.toString();
+    return apiFetch<UCSClaimLifecycleProgressResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/lifecycle/start/${action}${query ? `?${query}` : ""}`,
+      { method: "POST", headers: { "Idempotency-Key": durableIdempotencyKey }, cache: "no-store" },
+    );
+  },
+
+  getUcsV2LifecycleStatus: async (
+    workspaceId: number,
+    claimId: number,
+    operationId: string,
+    versionNumber?: number,
+  ): Promise<UCSClaimLifecycleProgressResponse> => {
+    const params = new URLSearchParams();
+    if (versionNumber !== undefined) params.set("version_number", String(versionNumber));
+    const query = params.toString();
+    return apiFetch<UCSClaimLifecycleProgressResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/lifecycle/status/${encodeURIComponent(operationId)}${query ? `?${query}` : ""}`,
+      { method: "GET", cache: "no-store" },
+    );
+  },
+
+  verifyUcsV2Claim: async (
+    workspaceId: number,
+    claimId: number,
+    claimType?: UCSClaimType,
+    versionNumber?: number
+  ): Promise<UCSClaimLifecycleResponse> => {
+    const params = new URLSearchParams();
+
+    if (claimType) {
+      params.set("claim_type", claimType);
+    }
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber)
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimLifecycleResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/verify${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "POST",
+        cache: "no-store",
+      }
+    );
+  },
+
+  publishUcsV2Claim: async (
+    workspaceId: number,
+    claimId: number,
+    claimType?: UCSClaimType,
+    versionNumber?: number
+  ): Promise<UCSClaimLifecycleResponse> => {
+    const params = new URLSearchParams();
+
+    if (claimType) {
+      params.set("claim_type", claimType);
+    }
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber)
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimLifecycleResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/publish${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "POST",
+        cache: "no-store",
+      }
+    );
+  },
+
+  lockUcsV2Claim: async (
+    workspaceId: number,
+    claimId: number,
+    claimType?: UCSClaimType,
+    versionNumber?: number
+  ): Promise<UCSClaimLifecycleResponse> => {
+    const params = new URLSearchParams();
+
+    if (claimType) {
+      params.set("claim_type", claimType);
+    }
+
+    if (versionNumber !== undefined) {
+      params.set(
+        "version_number",
+        String(versionNumber)
+      );
+    }
+
+    const query = params.toString();
+
+    return apiFetch<UCSClaimLifecycleResponse>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/lock${
+        query ? `?${query}` : ""
+      }`,
+      {
+        method: "POST",
         cache: "no-store",
       }
     );
@@ -5145,45 +11231,118 @@ export const api = {
   },
 
   async getClaimTemplate(
-    templateId: number
+    templateId: number,
+    workspaceId: number
   ): Promise<ClaimTemplate> {
-    return apiFetch(
-      `/claim-templates/${templateId}`
+    const normalizedWorkspaceId = Number(workspaceId);
+
+    if (
+      !Number.isInteger(templateId) ||
+      templateId < 1 ||
+      !Number.isInteger(normalizedWorkspaceId) ||
+      normalizedWorkspaceId < 1
+    ) {
+      throw new Error(
+        "Valid template_id and workspace_id are required to load a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(normalizedWorkspaceId),
+    });
+
+    return apiFetch<ClaimTemplate>(
+      `/claim-templates/${templateId}?${params.toString()}`,
+      {
+        cache: "no-store",
+      }
     );
   },
 
   async createClaimTemplate(
-    payload: any
+    payload: ClaimTemplateCreatePayload
   ): Promise<ClaimTemplate> {
-    return apiFetch(
-      `/claim-templates`,
+    const workspaceId = Number(payload.workspace_id);
+
+    if (!Number.isInteger(workspaceId) || workspaceId < 1) {
+      throw new Error(
+        "A valid workspace_id is required to create a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(workspaceId),
+    });
+
+    return apiFetch<ClaimTemplate>(
+      `/claim-templates?${params.toString()}`,
       {
         method: "POST",
+        cache: "no-store",
         body: JSON.stringify(payload),
       }
     );
   },
 
+
   async updateClaimTemplate(
     templateId: number,
-    payload: any
+    payload: ClaimTemplateUpdatePayload,
+    workspaceId: number
   ): Promise<ClaimTemplate> {
-    return apiFetch(
-      `/claim-templates/${templateId}`,
+    const normalizedWorkspaceId = Number(workspaceId);
+
+    if (
+      !Number.isInteger(templateId) ||
+      templateId < 1 ||
+      !Number.isInteger(normalizedWorkspaceId) ||
+      normalizedWorkspaceId < 1
+    ) {
+      throw new Error(
+        "Valid template_id and workspace_id are required to update a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(normalizedWorkspaceId),
+    });
+
+    return apiFetch<ClaimTemplate>(
+      `/claim-templates/${templateId}?${params.toString()}`,
       {
         method: "PUT",
+        cache: "no-store",
         body: JSON.stringify(payload),
       }
     );
   },
 
   async deleteClaimTemplate(
-    templateId: number
+    templateId: number,
+    workspaceId: number
   ): Promise<void> {
-    return apiFetch(
-      `/claim-templates/${templateId}`,
+    const normalizedWorkspaceId = Number(workspaceId);
+
+    if (
+      !Number.isInteger(templateId) ||
+      templateId < 1 ||
+      !Number.isInteger(normalizedWorkspaceId) ||
+      normalizedWorkspaceId < 1
+    ) {
+      throw new Error(
+        "Valid template_id and workspace_id are required to delete a claim template."
+      );
+    }
+
+    const params = new URLSearchParams({
+      workspace_id: String(normalizedWorkspaceId),
+    });
+
+    return apiFetch<void>(
+      `/claim-templates/${templateId}?${params.toString()}`,
       {
         method: "DELETE",
+        cache: "no-store",
       }
     );
   },
@@ -5205,8 +11364,8 @@ export const api = {
       });
     } catch (error) {
       if (isApiError(error) && error.status === 401) {
-        clearStoredAccessToken();
         clearStoredActiveWorkspaceId();
+        clearBrowserCsrfTokenCache();
       }
       throw error;
     }
@@ -5270,39 +11429,17 @@ export const api = {
     return ensureWorkspaceUsageSummary(row);
   },
 
-  getWorkspaceBillingFoundation: async (workspaceId: number) => {
-    const token =
-      typeof window !== "undefined"
-        ? localStorage.getItem("ttl_access_token")
-        : null;
-
-    const response = await fetch(
-      `${API_BASE_URL}/api/billing/workspaces/${workspaceId}/billing-foundation`,
-      {
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token
-            ? {
-                Authorization: `Bearer ${token}`,
-              }
-            : {}),
-        },
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error("Failed to load billing foundation");
-    }
-
-    return response.json();
+  getWorkspaceBillingFoundation: async (workspaceId: number): Promise<WorkspaceBillingFoundation> => {
+    return apiFetch<WorkspaceBillingFoundation>(`/billing/workspaces/${workspaceId}/billing-foundation`, {
+      cache: "no-store",
+    });
   },
 
   createBillingCheckoutSession: async (
     workspaceId: number,
     payload: { plan_code: string; billing_cycle: string }
   ): Promise<BillingCheckoutResponse> => {
-    const row = await apiFetch<any>(withDevUser(`/billing/workspaces/${workspaceId}/checkout`), {
+    const row = await apiFetch<BillingCheckoutResponse>(withDevUser(`/billing/workspaces/${workspaceId}/checkout`), {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -5317,7 +11454,7 @@ export const api = {
   },
 
   createBillingPortalSession: async (workspaceId: number): Promise<BillingPortalResponse> => {
-    const row = await apiFetch<any>(withDevUser(`/billing/workspaces/${workspaceId}/portal`), {
+    const row = await apiFetch<BillingPortalResponse>(withDevUser(`/billing/workspaces/${workspaceId}/portal`), {
       method: "POST",
       body: JSON.stringify({}),
     });
@@ -5339,13 +11476,17 @@ export const api = {
   async previewImportFile(
     workspaceId: number,
     file: File,
-    sourceType: ImportSourceType
+    sourceType: ImportSourceType,
+    sourceTimezone?: string
   ): Promise<ImportPreviewResponse> {
 
     const formData = new FormData();
 
     formData.append("file", file);
     formData.append("source_type", sourceType);
+    if (sourceTimezone?.trim()) {
+      formData.append("source_timezone", sourceTimezone.trim());
+    }
 
     return apiFetch<ImportPreviewResponse>(
       withDevUser(
@@ -5411,9 +11552,10 @@ export const api = {
   },
 
   getWorkspaceMembers: async (workspaceId: number): Promise<WorkspaceMember[]> => {
-    const rows = await apiFetch<WorkspaceMember[]>(withDevUser(`/workspaces/${workspaceId}/members`), {
+    const result = await apiFetch<WorkspaceMember[] | { members?: WorkspaceMember[] }>(withDevUser(`/workspaces/${workspaceId}/members`), {
       cache: "no-store",
     });
+    const rows = Array.isArray(result) ? result : result?.members;
     return Array.isArray(rows) ? rows.map(ensureWorkspaceMember) : [];
   },
 
@@ -5469,28 +11611,672 @@ export const api = {
     return ensureWorkspaceInvite(row);
   },
 
-  acceptWorkspaceInvite: async (
-    token: string
-  ): Promise<{
-    message: string;
-    workspace_id: number;
-    role: string;
-  }> => {
-    const normalizedToken = String(token)
-      .trim()
-      .replace(/\s+/g, "_");
+  // =========================================================
+  // Administration V2 — Members and membership lifecycle
+  // =========================================================
 
-    console.log(
-      "NORMALIZED INVITE TOKEN:",
-      normalizedToken
+  getWorkspaceAuthorizationV2: async (workspaceId: number): Promise<AdministrationV2EffectiveAuthorization> => {
+    return apiFetch<AdministrationV2EffectiveAuthorization>(
+      withDevUser(`/workspaces/${workspaceId}/authorization/me`),
+      { cache: "no-store" }
+    );
+  },
+
+  getFounderBootstrapStatusV2: async (workspaceId: number): Promise<AdministrationV2FounderBootstrapStatus> => {
+    return apiFetch<AdministrationV2FounderBootstrapStatus>(
+      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap/status`),
+      { cache: "no-store" }
+    );
+  },
+
+  bootstrapFounderAuthorityV2: async (workspaceId: number, reason: string) => {
+    return apiFetch<{ workspace_id: number; bootstrap_id: number; assignment_id: number; assignment_version: number; permission_count: number; permission_manifest_sha256: string; assignment_preserved: boolean; independent_approval_policy_unchanged: boolean }>(
+      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  listWorkspaceMembersV2: async (workspaceId: number): Promise<WorkspaceMemberV2[]> => {
+    const result = await apiFetch<{ members?: WorkspaceMemberV2[] }>(
+      withDevUser(`/workspaces/${workspaceId}/members`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(result?.members) ? result.members : [];
+  },
+
+  listWorkspaceInvitesV2: async (workspaceId: number): Promise<WorkspaceInviteV2[]> => {
+    const rows = await apiFetch<WorkspaceInviteV2[]>(
+      withDevUser(`/workspaces/${workspaceId}/invites`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(rows) ? rows : [];
+  },
+
+  createWorkspaceInviteV2: async (
+    workspaceId: number,
+    payload: WorkspaceMemberInviteV2Input
+  ): Promise<WorkspaceInviteV2> => {
+    return apiFetch<WorkspaceInviteV2>(
+      withDevUser(`/workspaces/${workspaceId}/invites`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  updateWorkspaceMemberIdentityV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: { organizational_designation?: string | null; department?: string | null; membership_description?: string | null }
+  ): Promise<WorkspaceMemberV2> => {
+    return apiFetch<WorkspaceMemberV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}`),
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  updateWorkspaceMemberLifecycleV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: { membership_status: AdministrationV2MembershipStatus; reason?: string | null }
+  ): Promise<WorkspaceMemberV2> => {
+    return apiFetch<WorkspaceMemberV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/lifecycle`),
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  replaceWorkspaceMemberAccessV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: WorkspaceMemberAccessReplaceV2Input
+  ): Promise<WorkspaceMemberV2> => {
+    return apiFetch<WorkspaceMemberV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/access`),
+      { method: "PUT", body: JSON.stringify(payload) }
+    );
+  },
+
+  getSelfWorkspacePtlApprovalStatusV2: async (workspaceId: number): Promise<SelfWorkspacePtlApprovalStatusV2> => {
+    return apiFetch<SelfWorkspacePtlApprovalStatusV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/me/elevated-permissions`),
+      { method: "GET" }
+    );
+  },
+  requestSelfWorkspacePtlApprovalV2: async (workspaceId: number, payload: { reason: string }) => {
+    return apiFetch<{ grant_id: number; status: string; assignment_id: number; assignment_version: number; assignment_preserved: boolean; existing_grants_mutated: boolean }>(
+      withDevUser(`/workspaces/${workspaceId}/members/me/elevated-permissions`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+  getWorkspaceMemberHistoryV2: async (workspaceId: number, userId: number) => {
+    return apiFetch<any>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/history`),
+      { cache: "no-store" }
+    );
+  },
+
+
+  // =========================================================
+  // Administration V2 — Roles & Permissions
+  // =========================================================
+
+  getWorkspaceRolesPermissionArchitectureV2: async (workspaceId: number): Promise<AdministrationV2PermissionArchitecture> => {
+    return apiFetch<AdministrationV2PermissionArchitecture>(
+      withDevUser(`/workspaces/${workspaceId}/roles/permission-architecture`),
+      { cache: "no-store" }
+    );
+  },
+
+  listWorkspaceAccessProfilesV2: async (workspaceId: number): Promise<AdministrationV2AccessProfile[]> => {
+    const result = await apiFetch<{ profiles?: AdministrationV2AccessProfile[] }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(result?.profiles) ? result.profiles : [];
+  },
+
+  createWorkspaceAccessProfileV2: async (workspaceId: number, payload: {
+    profile_code: string; name: string; description?: string | null;
+    domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+    change_reason: string;
+  }): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  createWorkspaceAccessProfileVersionV2: async (workspaceId: number, profileId: number, payload: {
+    domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+    change_reason: string;
+  }): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/versions`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  publishWorkspaceAccessProfileVersionV2: async (workspaceId: number, profileId: number, versionId: number): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/versions/${versionId}/publish`),
+      { method: "POST" }
+    );
+  },
+
+  retireWorkspaceAccessProfileVersionV2: async (workspaceId: number, profileId: number, versionId: number, reason: string): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/versions/${versionId}/retire`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  archiveWorkspaceAccessProfileV2: async (workspaceId: number, profileId: number, reason: string): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/archive`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  listWorkspaceMemberAccessAssignmentsV2: async (workspaceId: number): Promise<AdministrationV2MemberAccessAssignment[]> => {
+    const result = await apiFetch<{ assignments?: AdministrationV2MemberAccessAssignment[] }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/member-assignments`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(result?.assignments) ? result.assignments : [];
+  },
+
+  assignWorkspaceAccessProfileV2: async (workspaceId: number, userId: number, payload: {
+    profile_version_id: number; reason: string;
+    overrides?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+    scopes?: AdministrationV2ScopeInput[];
+  }): Promise<{ workspace_id: number; user_id: number; assignment_id: number; assignment_version: number; profile_version_id: number; assignment_source: string; assignment_status: string; elevated_permissions_inherited: false; note: string }> => {
+    return apiFetch(
+      withDevUser(`/workspaces/${workspaceId}/roles/members/${userId}/profile-assignments`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  approveWorkspaceElevatedPermissionV2: async (workspaceId: number, grantId: number, reason: string) => {
+    return apiFetch<{ grant_id: number; status: string; decided_by_user_id: number; decided_at: string; decision_reason: string }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/elevated-permissions/${grantId}/approve`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  rejectWorkspaceElevatedPermissionV2: async (workspaceId: number, grantId: number, reason: string) => {
+    return apiFetch<{ grant_id: number; status: string; decided_by_user_id: number; decided_at: string; decision_reason: string }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/elevated-permissions/${grantId}/reject`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  revokeWorkspaceElevatedPermissionV2: async (workspaceId: number, grantId: number, reason: string) => {
+    return apiFetch<{ grant_id: number; status: string; decided_by_user_id: number; decided_at: string; decision_reason: string }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/elevated-permissions/${grantId}/revoke`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  // =========================================================
+  // Administration V2 — IEAN
+  // =========================================================
+
+  listIEANParticipants: async (
+    workspaceId: number,
+    includeDisabled = false
+  ): Promise<IEANParticipant[]> => {
+    const query = includeDisabled
+      ? "?include_disabled=true"
+      : "";
+
+    const row = await apiFetch<{
+      participants?: IEANParticipant[];
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants${query}`
+      ),
+      {
+        cache: "no-store",
+      }
     );
 
-    return apiFetch(
-      `/invites/${encodeURIComponent(normalizedToken)}/accept`,
+    return Array.isArray(row?.participants)
+      ? row.participants
+      : [];
+  },
+
+  createIEANParticipant: async (
+    workspaceId: number,
+    payload: IEANParticipantCreatePayload
+  ): Promise<IEANParticipant> => {
+    const row = await apiFetch<IEANParticipant>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants`
+      ),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return row;
+  },
+
+  updateIEANParticipantStatus: async (
+    workspaceId: number,
+    participantId: string,
+    payload: IEANParticipantStatusPayload
+  ): Promise<IEANParticipant> => {
+    const row = await apiFetch<IEANParticipant>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants/${encodeURIComponent(
+          participantId
+        )}/status`
+      ),
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return row;
+  },
+
+  updateIEANParticipantAssurance: async (
+    workspaceId: number,
+    participantId: string,
+    payload: IEANParticipantAssurancePayload
+  ): Promise<IEANParticipant> => {
+    const row = await apiFetch<IEANParticipant>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/participants/${encodeURIComponent(
+          participantId
+        )}/assurance`
+      ),
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+
+    return row;
+  },
+
+  getIEANParticipant: async (
+    workspaceId: number,
+    participantId: string
+  ): Promise<IEANParticipant> => {
+    const participants = await api.listIEANParticipants(workspaceId);
+
+    const participant = participants.find(
+      (item) => item.participant_id === participantId
+    );
+
+    if (!participant) {
+      throw new Error(
+        `IEAN participant ${participantId} was not found in workspace ${workspaceId}.`
+      );
+    }
+
+    return participant;
+  },
+
+  listIEANRequests: async (
+    workspaceId: number,
+    params?: {
+      status?: IEANRequestStatus | string;
+    }
+  ): Promise<IEANEvidenceRequest[]> => {
+    const query = new URLSearchParams();
+
+    if (params?.status) {
+      query.set("status", params.status);
+    }
+
+    const suffix = query.toString()
+      ? `?${query.toString()}`
+      : "";
+
+    const row = await apiFetch<{
+      requests?: IEANEvidenceRequest[];
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests${suffix}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    return Array.isArray(row?.requests)
+      ? row.requests
+      : [];
+  },
+
+  createIEANRequest: async (
+    workspaceId: number,
+    payload: IEANRequestCreatePayload
+  ): Promise<IEANEvidenceRequest> => {
+    return apiFetch<IEANEvidenceRequest>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests`
+      ),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  getIEANRequest: async (
+    workspaceId: number,
+    requestId: string
+  ): Promise<IEANRequestDetail> => {
+    const row = await apiFetch<IEANRequestDetail>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests/${encodeURIComponent(
+          requestId
+        )}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    if (!row || !row.request) {
+      throw new Error(
+        "IEAN request detail response is missing the request envelope."
+      );
+    }
+
+    return {
+      request: row.request,
+      submissions: Array.isArray(row.submissions)
+        ? row.submissions
+        : [],
+    };
+  },
+
+  issueIEANInvitation: async (
+    workspaceId: number,
+    requestId: string,
+    payload: IEANInvitationCreatePayload = {}
+  ): Promise<IEANInvitation> => {
+    const result = await apiFetch<IEANInvitation>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests/${encodeURIComponent(
+          requestId
+        )}/invite`
+      ),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          send_email: payload.send_email ?? true,
+        }),
+      }
+    );
+
+    /*
+    * IEAN invitation URLs are token-scoped portal URLs.
+    *
+    * During local development the backend may still return the
+    * production canonical origin. When the current frontend is running
+    * on localhost, rewrite only the origin while preserving the exact
+    * server-issued path/token.
+    *
+    * Production URLs remain unchanged.
+    */
+    if (result.invitation_url && typeof window !== "undefined") {
+      try {
+        const issuedUrl = new URL(result.invitation_url);
+        const currentOrigin = window.location.origin.replace(/\/$/, "");
+
+        const approvedOrigins = new Set([
+          "http://localhost:3001",
+          "http://127.0.0.1:3001",
+          "https://tradingtruthlayer.com",
+          "https://www.tradingtruthlayer.com",
+        ]);
+
+        if (
+          approvedOrigins.has(currentOrigin) &&
+          issuedUrl.pathname.startsWith("/external/iean/")
+        ) {
+          result.invitation_url =
+            `${currentOrigin}${issuedUrl.pathname}` +
+            `${issuedUrl.search}${issuedUrl.hash}`;
+        }
+      } catch {
+        /*
+        * Preserve the server-issued URL when it cannot be parsed.
+        */
+      }
+    }
+
+    return result;
+  },
+
+  revokeIEANRequest: async (
+    workspaceId: number,
+    requestId: string
+  ): Promise<IEANRequestRevocationResponse> => {
+    return apiFetch<IEANRequestRevocationResponse>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/requests/${encodeURIComponent(
+          requestId
+        )}/revoke`
+      ),
       {
         method: "POST",
       }
     );
+  },
+
+  listIEANSubmissions: async (
+    workspaceId: number,
+    requestId?: string
+  ): Promise<IEANSubmission[]> => {
+    const query = requestId
+      ? `?request_id=${encodeURIComponent(requestId)}`
+      : "";
+
+    const row = await apiFetch<{
+      submissions?: IEANSubmission[];
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/submissions${query}`
+      ),
+      {
+        cache: "no-store",
+      }
+    );
+
+    return Array.isArray(row?.submissions)
+      ? row.submissions.map((submission) => ({
+          ...submission,
+
+          // Canonical field.
+          content_hash:
+            submission.content_hash ??
+            submission.raw_payload_hash ??
+            null,
+
+          // Explicit IEAN assurance state.
+          assurance_state:
+            submission.assurance_state ??
+            null,
+
+          // Preserve compatibility with older payloads.
+          raw_payload_hash:
+            submission.raw_payload_hash ??
+            submission.content_hash ??
+            null,
+        }))
+      : [];
+  },
+
+  getIEANSubmission: async (
+    workspaceId: number,
+    submissionId: string,
+  ): Promise<IEANSubmission> => {
+    const normalizedSubmissionId = String(submissionId).trim();
+
+    if (!normalizedSubmissionId) {
+      throw new Error("IEAN submission ID is required.");
+    }
+
+    const submissions = await api.listIEANSubmissions(workspaceId);
+
+    const submission = submissions.find(
+      (item) => item.submission_id === normalizedSubmissionId,
+    );
+
+    if (!submission) {
+      throw new Error(
+        `IEAN submission ${normalizedSubmissionId} was not found in workspace ${workspaceId}.`,
+      );
+    }
+
+    return submission;
+  },
+
+  reviewIEANSubmission: async (
+    workspaceId: number,
+    submissionId: string,
+    payload: IEANSubmissionReviewPayload
+  ): Promise<{
+    submission_id: string;
+    review_recorded: boolean;
+    decision: string;
+  }> => {
+    return apiFetch<{
+      submission_id: string;
+      review_recorded: boolean;
+      decision: string;
+    }>(
+      withDevUser(
+        `/workspaces/${workspaceId}/iean/submissions/${encodeURIComponent(
+          submissionId
+        )}/review`
+      ),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  // =========================================================
+  // External IEAN participant portal
+  // =========================================================
+
+  getExternalIEANInvitation: async (
+    token: string
+  ): Promise<IEANExternalInvitationContext> => {
+    const normalizedToken = String(token).trim();
+    if (!normalizedToken) {
+      throw new Error("IEAN invitation token is required.");
+    }
+
+    const row = await apiFetch<
+      IEANExternalInvitationContext & {
+        scope?: Record<string, unknown>;
+        request_status?: IEANRequestStatus | string;
+      }
+    >("/external/iean/invitation/context", {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({ invitation_token: normalizedToken }),
+    });
+
+    return {
+      ...row,
+      scope_metadata: row.scope_metadata ?? row.scope ?? {},
+      request_status: row.request_status ?? undefined,
+    };
+  },
+
+  acceptExternalIEANInvitation: async (
+    token: string
+  ): Promise<IEANExternalAcceptResponse> => {
+    const normalizedToken = String(token).trim();
+    if (!normalizedToken) {
+      throw new Error("IEAN invitation token is required.");
+    }
+
+    return apiFetch<IEANExternalAcceptResponse>(
+      "/external/iean/invitation/accept",
+      {
+        method: "POST",
+        body: JSON.stringify({ invitation_token: normalizedToken }),
+      }
+    );
+  },
+
+  getExternalIEANSessionContext: async (): Promise<IEANExternalSessionContext> => {
+    return apiFetch<IEANExternalSessionContext>(
+      "/external/iean/session/context",
+      { method: "POST", cache: "no-store" }
+    );
+  },
+
+  startExternalIEANSubmission: async (
+    requestId: string
+  ): Promise<IEANExternalSubmissionStartResponse> => {
+    if (!requestId.trim()) {
+      throw new Error("IEAN request ID is required.");
+    }
+
+    return apiFetch<IEANExternalSubmissionStartResponse>(
+      `/external/iean/sessions/${encodeURIComponent(requestId)}/submissions`,
+      { method: "POST" }
+    );
+  },
+
+  finalizeExternalIEANSubmission: async (
+    requestId: string,
+    submissionId: string,
+    payload: Record<string, unknown>
+  ): Promise<IEANExternalSubmissionFinalizeResponse> => {
+    if (!requestId.trim()) {
+      throw new Error("IEAN request ID is required.");
+    }
+    if (!submissionId.trim()) {
+      throw new Error("IEAN submission ID is required.");
+    }
+
+    return apiFetch<IEANExternalSubmissionFinalizeResponse>(
+      `/external/iean/sessions/${encodeURIComponent(requestId)}/submissions/${encodeURIComponent(submissionId)}/finalize`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  acceptWorkspaceInvite: async (token: string): Promise<{
+    message: string;
+    invite: WorkspaceInvite;
+    user: AuthUser;
+    membership: {
+      workspace_id: number;
+      user_id: number;
+      role: string;
+      membership_id?: number;
+      membership_status?: string;
+      membership_version?: number;
+      access_assignment_id?: number;
+      access_assignment_version?: number;
+    };
+    access?: AdministrationV2MemberAccess;
+    v2_access_activation?: "active" | string;
+  }> => {
+    return apiFetch("/invites/accept", {
+      method: "POST",
+      body: JSON.stringify({ token: String(token).trim() }),
+    });
   },
 
   getLatestClaimSchema: async (): Promise<ClaimSchema> => {
@@ -5562,21 +12348,20 @@ export const api = {
     );
   },
 
-  importTradesCsv: async (workspaceId: number, file: File): Promise<ImportCsvResult> => {
+  importTradesCsv: async (
+    workspaceId: number,
+    file: File,
+    sourceTimezone?: string
+  ): Promise<ImportCsvResult> => {
     const formData = new FormData();
     formData.append("file", file);
+    if (sourceTimezone?.trim()) {
+      formData.append("source_timezone", sourceTimezone.trim());
+    }
 
-    const headers = getAuthHeaders();
-
-    const baseUrl = getApiBaseUrl();
-
-    const res = await fetch(
-      `${getApiBaseUrl()}/api${withDevUser(`/workspaces/${workspaceId}/trades/import-csv`)}`,
-      {
-        method: "POST",
-        headers,
-        body: formData,
-      }
+    const res = await browserFetch(
+      `/api${withDevUser(`/workspaces/${workspaceId}/trades/import-csv`)}`,
+      { method: "POST", body: formData, cache: "no-store" }
     );
 
   if (!res.ok) {
@@ -5589,8 +12374,8 @@ export const api = {
       `API request failed with status ${res.status}`;
 
     if (res.status === 401) {
-      clearStoredAccessToken();
       clearStoredActiveWorkspaceId();
+      clearBrowserCsrfTokenCache();
     }
 
     throw new ApiError(message, res.status, payload, rawText);
@@ -5616,15 +12401,9 @@ export const api = {
     );
     formData.append("mode", "manual");
 
-    const headers = getAuthHeaders();
-
-    const res = await fetch(
-      `${getApiBaseUrl()}/api${withDevUser(`/workspaces/${workspaceId}/imports/upload`)}`,
-      {
-        method: "POST",
-        headers,
-        body: formData,
-      }
+    const res = await browserFetch(
+      `/api${withDevUser(`/workspaces/${workspaceId}/imports/upload`)}`,
+      { method: "POST", body: formData, cache: "no-store" }
     );
 
     if (!res.ok) {
@@ -6070,18 +12849,20 @@ export const api = {
     );
   },
 
-  getLatestAuditEvents: async (limit = 20): Promise<AuditEvent[]> => {
-    return apiFetch<AuditEvent[]>(withDevUser(`/audit-events/latest?limit=${limit}`), {
-      cache: "no-store",
-    });
+  getLatestAuditEvents: async (workspaceId: number, limit = 20): Promise<AuditEvent[]> => {
+    return apiFetch<AuditEvent[]>(
+      withDevUser(`/workspaces/${workspaceId}/audit-events/latest?limit=${limit}`),
+      { cache: "no-store" }
+    );
   },
 
   getAuditEventsForEntity: async (
+    workspaceId: number,
     entityType: string,
     entityId: string | number
   ): Promise<AuditEvent[]> => {
     return apiFetch<AuditEvent[]>(
-      withDevUser(`/audit-events/entity/${entityType}/${entityId}`),
+      withDevUser(`/workspaces/${workspaceId}/audit-events/entity/${encodeURIComponent(entityType)}/${encodeURIComponent(String(entityId))}`),
       { cache: "no-store" }
     );
   },
@@ -6093,6 +12874,57 @@ export const api = {
     return apiFetch<AuditEvent[]>(
       withDevUser(`/workspaces/${workspaceId}/audit-events?limit=${limit}`),
       { cache: "no-store" }
+    );
+  },
+
+  getUcsV2AuditEventsForWorkspace: async (
+    workspaceId: number,
+    options?: {
+      claimId?: number;
+      versionNumber?: number;
+      eventCategory?: string;
+      eventType?: string;
+      limit?: number;
+      beforeId?: number;
+    }
+  ): Promise<V2AuditEvent[]> => {
+    const params = new URLSearchParams();
+
+    if (options?.claimId !== undefined) {
+      params.set("claim_id", String(options.claimId));
+    }
+
+    if (options?.versionNumber !== undefined) {
+      params.set("version_number", String(options.versionNumber));
+    }
+
+    if (options?.eventCategory) {
+      params.set("event_category", options.eventCategory);
+    }
+
+    if (options?.eventType) {
+      params.set("event_type", options.eventType);
+    }
+
+    if (options?.limit !== undefined) {
+      params.set("limit", String(options.limit));
+    }
+
+    if (options?.beforeId !== undefined) {
+      params.set("before_id", String(options.beforeId));
+    }
+
+    const query = params.toString();
+
+    return apiFetch<V2AuditEvent[]>(
+      withDevUser(
+        `/workspaces/${workspaceId}/ucs/audit-events${
+          query ? `?${query}` : ""
+        }`
+      ),
+      {
+        cache: "no-store",
+      }
     );
   },
 
@@ -6203,59 +13035,33 @@ export async function getWorkspaceEntitlements(
 export async function getWorkspacePlanSimulation(
     workspaceId:number,
 ){
-
     return apiFetch(
-
         `/workspaces/${workspaceId}/plan-simulation`
-
     );
-
 }
 
 export async function setWorkspacePlanSimulation(
-
     workspaceId:number,
-
     plan:string,
-
 ){
-
     return apiFetch(
-
         `/workspaces/${workspaceId}/plan-simulation`,
-
         {
-
             method:"PUT",
-
             body:JSON.stringify({
-
                 plan,
-
             }),
-
         },
-
     );
-
 }
 
 export async function clearWorkspacePlanSimulation(
-
     workspaceId:number,
-
 ){
-
     return apiFetch(
-
         `/workspaces/${workspaceId}/plan-simulation`,
-
         {
-
             method:"DELETE",
-
         },
-
     );
-
 }

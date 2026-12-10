@@ -1,0 +1,166 @@
+{
+  "documentKey": "terms_of_service",
+  "title": "Terms & Conditions",
+  "version": "0.1.0",
+  "locale": "en",
+  "jurisdictionScope": "UNCONFIRMED",
+  "routePath": "/terms",
+  "lifecycleStatus": "DRAFT",
+  "publishedAt": null,
+  "effectiveAt": null,
+  "lastUpdatedAt": null,
+  "draftPreparedOn": "2026-11-17",
+  "acceptanceType": "AGREEMENT",
+  "requiredContexts": [
+    "registration"
+  ],
+  "requiresReacceptance": false,
+  "supersedesVersion": null,
+  "approvalReference": null,
+  "sourceDisposition": "LEGACY_COPY_PRESERVED_NO_SUBSTANTIVE_LEGAL_REVISION",
+  "summary": "The current published Terms & Conditions copy, migrated into a controlled and reviewable document structure.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "This platform, Trading Truth Layer, is operated by Aurum Hybrid, based in Tanzania. By accessing or using this service, you agree to the following terms."
+    }
+  ],
+  "sections": [
+    {
+      "id": "service",
+      "title": "1. Service",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer provides verification infrastructure, canonical ledger systems, governance workflows, auditability tooling, operational record management, evidence generation systems, and collaboration services."
+        }
+      ]
+    },
+    {
+      "id": "accounts",
+      "title": "2. Accounts",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You are responsible for maintaining account confidentiality and all activities performed under your account."
+        }
+      ]
+    },
+    {
+      "id": "acceptable-use",
+      "title": "3. Acceptable Use",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You agree not to misuse the platform, exploit vulnerabilities, attempt unauthorized access, interfere with infrastructure operations, abuse system resources, or upload unlawful data."
+        }
+      ]
+    },
+    {
+      "id": "subscription-billing",
+      "title": "4. Subscription & Billing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Certain platform capabilities require paid subscriptions. Payments are processed through authorized billing and payment infrastructure providers. Pricing, usage limits, and entitlements are displayed on the pricing page."
+        }
+      ]
+    },
+    {
+      "id": "cancellation",
+      "title": "5. Cancellation",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You may cancel your subscription at any time. Access to paid services remains active until the end of the current billing cycle unless otherwise required by law."
+        }
+      ]
+    },
+    {
+      "id": "refunds",
+      "title": "6. Refunds",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Refund eligibility and processing are governed by our Refund Policy."
+        }
+      ]
+    },
+    {
+      "id": "limitation-of-liability",
+      "title": "7. Limitation of Liability",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer is not liable for trading losses, financial outcomes, operational decisions, data inaccuracies, business interruptions, or indirect damages resulting from use of the platform."
+        }
+      ]
+    },
+    {
+      "id": "no-financial-advice",
+      "title": "8. No Financial Advice",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer does not provide brokerage services, custody services, investment management, financial advice, portfolio management, or trade execution services."
+        }
+      ]
+    },
+    {
+      "id": "user-responsibility",
+      "title": "9. User Responsibility",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users are solely responsible for the legality, ownership, authorization, and accuracy of uploaded records, imported broker exports, claims, evidence payloads, and operational data."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users are also responsible for compliance with laws and regulations applicable within their jurisdiction."
+        }
+      ]
+    },
+    {
+      "id": "changes",
+      "title": "10. Changes",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "We may update these terms periodically. Continued use of the platform after updates constitutes acceptance of the revised terms."
+        }
+      ]
+    },
+    {
+      "id": "platform-classification",
+      "title": "11. Platform Classification",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer is an independent software infrastructure platform and is not a broker-dealer, exchange, investment advisor, custodian, prop firm, or financial institution."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "12. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Aurum Hybrid"
+        },
+        {
+          "type": "paragraph",
+          "text": "Tanzania"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

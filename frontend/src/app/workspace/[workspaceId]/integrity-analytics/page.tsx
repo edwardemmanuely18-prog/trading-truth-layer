@@ -8,6 +8,9 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTimeWithPreferences } from "../../../../lib/workspace-time";
 
 import {
   IntegrityRecord,
@@ -44,6 +47,8 @@ export default function Page(
     );
 
   const router = useRouter();
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const workspaceDatePreferences = { timezone, locale: locale || "en-US", dateFormat };
 
   const [records, setRecords] =
     useState<IntegrityRecord[]>([]);
@@ -109,7 +114,11 @@ export default function Page(
   const [loading, setLoading] =
     useState(true);
 
+  const [requestFailure, setRequestFailure] = useState<unknown>(null);
+
   const load = async () => {
+
+    setRequestFailure(null);
 
     try {
 
@@ -147,27 +156,18 @@ export default function Page(
         history
       );
 
-    } catch (err: any) {
-
-      console.error(err);
+    } catch (err: unknown) {
+        const apiError = err as { payload?: { code?: string; upgrade_required?: boolean } };
 
       if (
-
-          err?.payload?.code === "page_locked" ||
-
-          err?.payload?.upgrade_required === true
-
+          apiError?.payload?.code === "page_locked" ||
+          apiError?.payload?.upgrade_required === true
       ) {
-
-          router.replace(
-              `/workspace/${workspaceId}/billing?upgrade=true`
-          );
-
+          router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
           return;
-
       }
 
-      throw err;
+      setRequestFailure(err as NonNullable<typeof requestFailure>);
 
   } finally {
 
@@ -204,6 +204,17 @@ export default function Page(
       clearInterval(interval);
 
   }, [workspaceId]);
+
+  if (requestFailure && !dashboard) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-7xl px-6 py-10">
+          <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Integrity Analytics" />
+        </main>
+      </div>
+    );
+  }
 
   const totalRecords =
     records.length;
@@ -354,6 +365,12 @@ export default function Page(
 
       <div className="mx-auto max-w-7xl px-6 py-10">
 
+        {requestFailure ? (
+          <div className="mb-6">
+            <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Integrity Analytics" />
+          </div>
+        ) : null}
+
         <div className="mb-8">
 
           <div className="text-xs uppercase tracking-widest text-slate-500">
@@ -420,25 +437,18 @@ export default function Page(
                     );
 
                   })
-                  .catch((err: any) => {
-
-                      console.error(err);
+                  .catch((err: unknown) => {
+                      const apiError = err as { payload?: { code?: string; upgrade_required?: boolean } };
 
                       if (
-
-                          err?.payload?.code === "page_locked" ||
-
-                          err?.payload?.upgrade_required === true
-
+                          apiError?.payload?.code === "page_locked" ||
+                          apiError?.payload?.upgrade_required === true
                       ) {
-
-                          router.replace(
-                              `/workspace/${workspaceId}/billing?upgrade=true`
-                          );
-
+                          router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
                           return;
-
                       }
+
+                      setRequestFailure(err as NonNullable<typeof requestFailure>);
 
                   });
 
@@ -1157,9 +1167,11 @@ export default function Page(
                       </td>
 
                       <td className="p-4">
-                        {new Date(
-                          scan.started_at
-                        ).toLocaleString()}
+                        {formatWorkspaceDateTimeWithPreferences(
+                          scan.started_at,
+                          workspaceDatePreferences,
+                          { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "short" },
+                        )}
                       </td>
 
                     </tr>

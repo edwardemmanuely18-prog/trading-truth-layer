@@ -1,0 +1,421 @@
+{
+  "documentKey": "terms_of_service",
+  "title": "Terms of Service",
+  "version": "1.0.2",
+  "locale": "en",
+  "jurisdictionScope": "GLOBAL_PLATFORM_SCOPE",
+  "routePath": "/terms",
+  "lifecycleStatus": "EFFECTIVE",
+  "publishedAt": "2026-11-18T07:36:10Z",
+  "effectiveAt": "2026-11-18T07:36:10Z",
+  "lastUpdatedAt": "2026-11-18T07:36:10Z",
+  "draftPreparedOn": "2026-11-18",
+  "acceptanceType": "AGREEMENT",
+  "requiredContexts": [
+    "registration"
+  ],
+  "requiresReacceptance": false,
+  "supersedesVersion": "1.0.1",
+  "approvalReference": "TTL-OWNER-PUBLICATION-DECISION-2026-11-18-PADDLE-DISCLOSURE-UPDATE-01",
+  "sourceDisposition": "OWNER_ISSUED_PADDLE_BILLING_AND_PAYMENT_DISCLOSURE_UPDATE; BASED_ON_TTL_V2_COMMERCIAL_ENTITLEMENT_SPECIFICATION_AND_PADDLE_PUBLIC_DOCUMENTATION; NO_EXTERNAL_LEGAL_REVIEW_OR_REGULATORY_CERTIFICATION_IS_ASSERTED",
+  "summary": "The terms governing access to TTL's nine-domain institutional evidence infrastructure and purchases processed through Paddle.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "These Terms of Service govern access to and use of the Trading Truth Layer website, platform, accounts, workspaces, software features, documentation and related services (together, “TTL” or the “Platform”). The Platform is operated by the Trading Truth Layer (TTL) team (“TTL”, “we”, “us” or “our”)."
+    },
+    {
+      "type": "paragraph",
+      "text": "By creating an account and affirmatively accepting these Terms, or by otherwise accessing or using a part of the Platform for which acceptance is required, you agree to these Terms. If you act for an organisation, you confirm that you are authorised to bind that organisation to the extent permitted by applicable law."
+    }
+  ],
+  "sections": [
+    {
+      "id": "who-may-use-ttl",
+      "title": "1. Who May Use TTL",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You must have legal capacity to enter into an agreement under the law applicable to you. If you create or administer a workspace for an organisation, you must have authority to act for that organisation and to submit the information and records you provide."
+        },
+        {
+          "type": "paragraph",
+          "text": "The organisation or person that accepts these Terms is responsible for ensuring that every person it authorises to use its workspace follows them. A workspace invitation or user account does not, by itself, confer authority to act for another organisation or to publish information on its behalf."
+        }
+      ]
+    },
+    {
+      "id": "platform-scope",
+      "title": "2. Platform Scope and Feature Availability",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer (TTL) is institutional trading evidence, verification and trust infrastructure for participants across global capital markets and the wider financial ecosystem. Its architecture is organised into nine institutional domains: Evidence Acquisition; Evidence Registry; Claim Operations; Market Environment; Trust Intelligence; Institutional Investigation Centre (IIS); Public Trust Layer; Administration; and Dashboard. Each domain has a defined responsibility and may consume governed references or outputs from other domains without replacing the domain that owns the underlying record, calculation, assessment or workflow state."
+        },
+        {
+          "type": "paragraph",
+          "text": "The supporting architecture includes specialised acquisition paths that may comprise the Desktop Trading Engine, Gateway Engine, Financial Engine and Provider Reporting Engine. The Trading Verification System (TVS) is the canonical system for claim-specific verification. Institutional Evidence Connectivity (IEC) supports source connectivity and acquisition context. The Institutional Evidence Attestation Network (IEAN) supports eligible external evidence requests and participant submissions. TVS, IEC and IEAN are supporting systems or mechanisms, not additional domains; IEC does not replace the Evidence Registry."
+        },
+        {
+          "type": "paragraph",
+          "text": "A typical evidence-to-trust workflow may connect and acquire information; register canonical evidence; define a claim and its scope; apply TVS to the defined claim; contextualise relevant market conditions and institutional assessments; investigate material unresolved matters where required; and publish approved information through controlled disclosure. This is a reference operating model, not a mandatory one-way sequence. Contextual assessment and investigation may occur in parallel or be initiated when a material question arises. A new Registry record may affect an existing claim assessment; a material Trust Intelligence change may prompt investigation or revalidation; an approved IIS finding may inform a subsequent governed reassessment; and an external publication may be reviewed when its underlying claim or evidence snapshot changes."
+        },
+        {
+          "type": "paragraph",
+          "text": "The availability, scope, limits, supported providers, data coverage and operation of each feature depend on the account, workspace, plan or written order, deployed product release, source integration, provider permissions, configuration and user authorisation. An architectural description, roadmap item, guidebook, demonstration or public product page is not a promise that every described capability is enabled for every user or available in every market."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL provides software and infrastructure workflows. It does not take control of your trading account, make trades for you, hold your trading capital or act as your broker, custodian, fund administrator or investment manager."
+        }
+      ]
+    },
+    {
+      "id": "accounts-workspaces",
+      "title": "3. Accounts, Workspaces and Security",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You must provide accurate registration and account information and keep it reasonably current. You are responsible for protecting your authentication details, devices, recovery methods and workspace access. Do not share credentials or allow unauthorised persons to access your account."
+        },
+        {
+          "type": "paragraph",
+          "text": "You must promptly notify TTL if you suspect unauthorised access, credential compromise or misuse. TTL may require verification, additional authentication or security checks before allowing access to sensitive workspace functions."
+        },
+        {
+          "type": "paragraph",
+          "text": "Workspace owners and authorised administrators are responsible for assigning access to appropriate people, reviewing permissions and removing access when it is no longer required. Each user must act within the authority granted to them."
+        }
+      ]
+    },
+    {
+      "id": "customer-content",
+      "title": "4. Customer Data, Evidence and Permissions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "“Customer Content” means information and material that you or your authorised users submit, upload, import, connect, create or make available through the Platform. It may include trading records, transaction data, broker or platform exports, source documents, evidence files, claims, comments, workspace records, reports and related metadata."
+        },
+        {
+          "type": "paragraph",
+          "text": "As between you and TTL, you retain the rights you hold in your Customer Content. You grant TTL a limited, non-exclusive right to receive, host, store, reproduce, transmit, organise, normalise, hash, analyse and otherwise process that content only as reasonably necessary to provide, secure, support and maintain the Platform, perform the workflows you request, create the outputs you request, and meet applicable legal or security obligations."
+        },
+        {
+          "type": "paragraph",
+          "text": "You must have the rights, permissions, consents and other authority needed to submit the Customer Content and to instruct TTL to process it. You are responsible for giving any notices required to people whose information appears in your records. Do not submit information that you are not authorised to disclose or process."
+        },
+        {
+          "type": "paragraph",
+          "text": "This limited permission does not transfer ownership of your Customer Content to TTL. It does not authorise TTL to publish private evidence by default. Any external publication or sharing must be initiated through an available feature or separate instruction and is limited to the content and audience authorised through that process."
+        }
+      ]
+    },
+    {
+      "id": "acquisition-and-sources",
+      "title": "5. Evidence Acquisition, Integrations and External Sources",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may receive information through manual entry, file import, supported platform or provider connections, institutional submissions or other acquisition methods made available in a workspace. You are responsible for selecting the correct source, account, reporting period and data set and for ensuring that any connection is authorised."
+        },
+        {
+          "type": "paragraph",
+          "text": "Connected brokers, trading platforms, financial institutions, data providers, hosting providers and other third parties operate independently of TTL and may impose their own terms, access controls, fees, usage limits and technical requirements. TTL does not control their systems, source records, availability or future service changes."
+        },
+        {
+          "type": "paragraph",
+          "text": "Imported or connected information may be incomplete, delayed, duplicated, revised, incorrectly mapped or unavailable. A connection status or successful import does not mean that every underlying record has been independently confirmed. You should review import coverage, source attribution, date ranges, data gaps and any transformation or normalisation applied."
+        }
+      ]
+    },
+    {
+      "id": "verification-and-outputs",
+      "title": "6. Verification, Analytics, Intelligence and Investigations",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Claim Operations defines the identity, subject, period, scope, methodology, inclusions, exclusions, evidence requirements, versions and lifecycle of an institutional claim or representation. The Trading Verification System (TVS) applies the canonical claim-specific verification process to the defined claim and its applicable evidence snapshot and method. A verification result is limited to that defined claim and does not amount to a blanket verification of the institution, manager, fund, strategy, account or every related trading event."
+        },
+        {
+          "type": "paragraph",
+          "text": "The Evidence Registry maintains canonical evidence identity, available source context, provenance, versions, relationships and supported integrity references. Registration in the Registry establishes a governed record and traceability context; it does not by itself establish that the information is true, complete, sufficient for a claim or verified by TVS. TVS does not own the Registry’s original evidence records."
+        },
+        {
+          "type": "paragraph",
+          "text": "Market Environment maintains its own supported external market and economic observations, classifications, source lineage and historical-vintage context. Such context may include rates, inflation, foreign exchange, volatility, credit conditions and other relevant market or economic observations. A chronology or correlation between a market condition and a strategy result does not by itself establish causation."
+        },
+        {
+          "type": "paragraph",
+          "text": "Trust Intelligence organises governed institutional assessments across twelve pillars and their relevant dimensions: Identity, Infrastructure, Financial, Trading, Risk, Due Diligence, Governance, Transparency, Compliance, Integrity, Reputation and Trust Intelligence. Depending on the applicable model and available evidence, outputs may include dimension states, scores or bands, coverage, confidence, readiness context, stability, trend and historical change. These outputs are methodology- and evidence-dependent assessments, not a universal measure of trustworthiness, investment suitability or future success."
+        },
+        {
+          "type": "paragraph",
+          "text": "The Institutional Investigation Centre (IIS) governs scoped examination of material questions, discrepancies, evidence gaps, anomalies and unresolved matters. An investigation may be initiated when a material question arises; it is not limited to a claim that has already been verified or locked. IIS may coordinate evidence references and chronology, record findings, conclusions, limitations and actions, and preserve the reasoning behind its outputs. IIS does not create a second canonical evidence repository, overwrite TVS results, change Market Environment observations or directly replace canonical Trust Intelligence states. An IIS finding may inform a later reassessment through the applicable governed process."
+        },
+        {
+          "type": "paragraph",
+          "text": "Administration governs workspace identity, membership, roles, permissions, external participation and configuration within its delegated authority. Dashboard provides an authorised cross-domain overview and routes users to the domain that owns the underlying record or workflow; it is not the canonical owner of evidence, claims, market observations, assessments, investigations or publication records and does not silently recalculate or reinterpret those outputs."
+        },
+        {
+          "type": "paragraph",
+          "text": "Claim states such as Draft, Verified, Published or Locked may appear where supported by the applicable Claim Operations workflow. Verification and publication are separate decisions: publishing a representation does not create a verification result, and a later source or claim change may require review under the relevant domain controls."
+        },
+        {
+          "type": "paragraph",
+          "text": "Hashes, fingerprints, lineage references, timestamps and audit events can help identify a defined data object and preserve its recorded history or reveal subsequent changes. They do not independently prove that the original information was true, complete, authored by the person named, issued by an authoritative source or accurate before it entered TTL."
+        },
+        {
+          "type": "paragraph",
+          "text": "Analytical metrics, normalised values, market-context observations, Trust Intelligence outputs, scores, bands, signals, projections and investigation results depend on information quality, scope, freshness, coverage and the methodology applied. They may be affected by missing data, source limitations, conversion rules, time-zone treatment, historical revisions, calculation assumptions, methodology changes or third-party failures."
+        },
+        {
+          "type": "paragraph",
+          "text": "Investigation and analytical outputs are decision-support records. They are not a substitute for independent professional assessment, a statutory audit, an assurance opinion, a legal investigation, a regulatory determination or a guarantee of future conduct or performance. You must examine scope, source references, date range, coverage or confidence indicators, methodology version and stated limitations before relying on a TTL output."
+        }
+      ]
+    },
+    {
+      "id": "reports-and-publication",
+      "title": "7. Reports, Public Verification and External Sharing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Platform may generate reports, evidence packages, claim records, verification views or other outputs for authorised workspace use. Their content is limited by the information supplied, features enabled, verification scope and permissions in force when the output is produced."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where a public verification or sharing capability is available, private workspace material remains private unless you or an authorised workspace user expressly instructs TTL to publish or share identified content. You are responsible for reviewing the content, audience and permissions before authorising publication."
+        },
+        {
+          "type": "paragraph",
+          "text": "Once information is made public, it may be copied, indexed, cached or redistributed by third parties outside TTL’s control. A later change or withdrawal in TTL may not remove copies held elsewhere. Do not publish personal, confidential, proprietary or third-party information unless you have authority to do so."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where the Public Trust Layer (PTL) is available, it provides a controlled external presentation and disclosure environment for approved profiles, public claims, claim-specific verification context, permitted evidence provenance, selected Trust Intelligence disclosures, reports, certificates and evidence packages. PTL consumes approved information from the domains that own it; it is not a second evidence repository, verification engine, market classifier, Trust Intelligence engine or investigation system."
+        },
+        {
+          "type": "paragraph",
+          "text": "Profile assessment layers described as Screening, Evidence Assessment and Deeper Due Diligence describe different depths of examination. They are not automatic public-access levels and do not themselves grant access to private workspace data or raw source records. Access depends on the user’s identity, purpose, explicit authorisation, record scope and applicable disclosure controls. An external evidence participant responding to an authorised IEAN request does not thereby become a workspace member or receive general access to internal TTL domains."
+        }
+      ]
+    },
+    {
+      "id": "acceptable-use",
+      "title": "8. Acceptable Use and Restrictions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You must use TTL lawfully and only for its intended software and evidence-workflow purposes. You must not:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Access or attempt to access accounts, workspaces, data, systems or credentials without authorisation.",
+            "Exploit vulnerabilities, bypass authentication or access controls, interfere with security safeguards, or test systems without written permission.",
+            "Upload unlawful, malicious, infringing, deceptive or unauthorised content or data.",
+            "Use the Platform to misrepresent trading performance, forge source records, manipulate verification workflows or create misleading claims.",
+            "Interfere with other users, overload the service, circumvent usage limits or misuse integrations and provider credentials.",
+            "Use TTL outputs as if they were a regulator approval, audit opinion, guarantee or endorsement when they are not."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plans-and-payment",
+      "title": "9. Plans, Fees and Payment",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Some Platform features require a paid plan, subscription or separate commercial agreement. The applicable price, billing frequency, plan scope, capacity, usage limits and renewal conditions are those displayed in the relevant purchase flow or agreed in a written order. The public Pricing page is informational and may be updated as the commercial catalogue evolves."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL uses Paddle as its sole external billing and payment provider for TTL V2 paid plans and purchases. For transactions processed through Paddle's Merchant of Record and authorised-reseller service, Paddle acts as the seller of record to the buyer. Paddle operates the payment checkout and collection process and administers the transaction, recurring billing and renewals, transaction receipts and applicable invoices, buyer billing support, refunds and payment disputes or chargebacks. Paddle also handles transaction taxes to the extent allocated to Paddle under its applicable reseller agreement and law. The specific Paddle entity, transaction currency, price, taxes and purchase details are shown in the relevant Paddle checkout and transaction documentation."
+        },
+        {
+          "type": "paragraph",
+          "text": "The Trading Truth Layer (TTL) team operates and supplies the Platform, including the software capabilities, service access and technical or product support. Paddle's role as seller of record for a Paddle transaction does not make Paddle the operator of TTL's evidence, claims, verification, market-context, intelligence, investigation, administration or disclosure domains. Paddle's Buyer Terms, Privacy Policy and Refund Policy apply to the transaction and are available at https://www.paddle.com/legal/buyer-terms, https://www.paddle.com/legal/privacy and https://www.paddle.com/legal/refund-policy."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL's Billing V2 may receive Paddle customer, subscription, transaction and event references, together with the billing and subscription status information needed to associate a transaction with a TTL billing account, reconcile provider state and determine plan-derived access. A browser redirect or client-side checkout-success display alone does not establish payment or grant a paid entitlement; TTL relies on verified provider records and its own entitlement and authorization controls."
+        },
+        {
+          "type": "paragraph",
+          "text": "Do not send full payment-card numbers, card security codes, payment passwords or payment authentication secrets to TTL support. Enter payment information only through the payment interface presented by Paddle for the transaction."
+        },
+        {
+          "type": "paragraph",
+          "text": "Subscription cancellation, refund requests and payment processing for Paddle transactions are handled through Paddle's buyer support and subscription-management channels, subject to Paddle's buyer terms and policies and any additional rights stated in the relevant TTL policy or transaction terms. You may also contact TTL for Platform access, technical or product-service issues. Nothing in these Terms excludes mandatory rights under applicable law."
+        },
+        {
+          "type": "paragraph",
+          "text": "A plan, subscription or payment may provide access to stated capabilities and capacity, subject to the applicable plan, contract, entitlements and user authorisation. Payment does not buy a more favourable TVS verification result, a higher Trust Intelligence score or band, a reduced evidence standard, a particular investigative conclusion or a guaranteed investment outcome. A paid feature entitlement does not, by itself, grant permission to access a workspace, record or operation for which the user has not been authorised."
+        }
+      ]
+    },
+    {
+      "id": "intellectual-property",
+      "title": "10. Intellectual Property",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL and its licensors retain rights in the Platform, software, interfaces, designs, methods, documentation, trademarks, know-how and related materials, except for rights that belong to you or another third party. These Terms grant you a limited, revocable, non-transferable right to use the Platform for your authorised internal or professional purposes during the period in which access is provided."
+        },
+        {
+          "type": "paragraph",
+          "text": "You must not copy, sell, sublicense, reverse engineer, decompile, scrape, disrupt or create an unauthorised derivative of the Platform, except to the extent a restriction is prohibited by applicable law. You must not remove proprietary notices or misuse TTL names, marks or outputs in a way that suggests an endorsement or affiliation that does not exist."
+        }
+      ]
+    },
+    {
+      "id": "confidentiality-security",
+      "title": "11. Confidentiality and Security",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "You must protect credentials, private evidence, reports and non-public workspace information and share them only with people who are authorised to receive them. You must use available access controls and avoid placing secrets or unnecessary personal information in comments, support messages or public submissions."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL uses technical and organisational safeguards designed to protect the Platform and information processed through it. No internet-connected service can guarantee that access, transmission or storage will be uninterrupted or completely secure. You must maintain appropriate security for the source systems, accounts and devices under your control."
+        }
+      ]
+    },
+    {
+      "id": "availability-changes",
+      "title": "12. Availability, Maintenance and Changes",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may perform maintenance, deploy updates, change supported integrations, correct errors, improve or retire features, or temporarily restrict access to protect users, data or the Platform. We will take reasonable steps to limit material disruption where practicable, but do not promise uninterrupted or error-free availability unless a separate written service commitment expressly says so."
+        },
+        {
+          "type": "paragraph",
+          "text": "Some features may depend on third-party services, external data sources, network availability or product-release stages. TTL is not responsible for outages or changes in systems it does not control, subject always to rights and obligations that cannot be excluded under applicable law."
+        }
+      ]
+    },
+    {
+      "id": "suspension-termination",
+      "title": "13. Suspension and Termination",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may restrict, suspend or terminate access where reasonably necessary to address a security risk, suspected unauthorised access, unlawful use, material breach of these Terms, harm to other users or the Platform, or a legal or third-party requirement."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where practicable and lawful, TTL will provide notice and an opportunity to address the issue. You may stop using TTL and request account or workspace closure through the available account process or by contacting support. Closure does not automatically erase records that must or may lawfully be retained for security, evidence integrity, legal compliance, payment administration or dispute resolution."
+        }
+      ]
+    },
+    {
+      "id": "no-advice",
+      "title": "14. No Financial, Investment or Professional Advice",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL is designed as infrastructure software for evidence acquisition, record governance, verification, analysis, investigation and reporting. TTL does not provide brokerage, exchange, custody, trade execution, portfolio management, fund management, discretionary investment management, investment recommendations or personal financial advice."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL outputs are not an offer, solicitation, recommendation or instruction to buy, sell, hold or allocate capital. They do not determine whether an investment, manager, broker, strategy, account or transaction is suitable for you. You must obtain independent financial, legal, tax, accounting, compliance or other professional advice where appropriate."
+        },
+        {
+          "type": "paragraph",
+          "text": "The description of the Platform as infrastructure software does not override any mandatory legal or regulatory classification that may apply to actual activities in a particular jurisdiction."
+        }
+      ]
+    },
+    {
+      "id": "disclaimers",
+      "title": "15. Disclaimers",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To the extent permitted by applicable law, the Platform and its outputs are provided on an “as available” basis. TTL does not warrant that every source will connect, every record will be complete, every discrepancy will be detected, every output will be error-free, or that the Platform will satisfy every user’s specific regulatory, investment or operational requirements."
+        },
+        {
+          "type": "paragraph",
+          "text": "Nothing in these Terms excludes a warranty, duty or right that cannot lawfully be excluded or limited."
+        }
+      ]
+    },
+    {
+      "id": "liability",
+      "title": "16. Liability",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To the extent permitted by applicable law, TTL is not responsible for indirect, incidental, special, punitive or consequential loss, loss of profit, loss of opportunity, loss of anticipated savings, reputational loss or loss arising from a decision made by relying on a Platform output."
+        },
+        {
+          "type": "paragraph",
+          "text": "You remain responsible for your trading, investment, capital-allocation, operational, regulatory and business decisions and for independently assessing information before acting on it. This section does not exclude or limit liability to the extent such exclusion or limitation is prohibited by mandatory law, including liability that cannot legally be waived."
+        }
+      ]
+    },
+    {
+      "id": "privacy",
+      "title": "17. Privacy and Data Protection",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Privacy Notice explains the categories of information TTL processes, why it is processed, the service providers and disclosures involved, retention principles and how to submit a privacy request. It forms part of the Platform information that should be read together with these Terms."
+        },
+        {
+          "type": "paragraph",
+          "text": "If you provide personal data about another person, you must have the authority and lawful basis to do so and must provide any required notice to that person."
+        }
+      ]
+    },
+    {
+      "id": "changes",
+      "title": "18. Changes to These Terms",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may revise these Terms to reflect changes in the Platform, security requirements, commercial arrangements or applicable law. The current version and its effective date will be displayed on this page. Material changes may be communicated through the Platform or the registered contact channel. Where affirmative reacceptance is required, TTL will request it through an appropriate product flow."
+        },
+        {
+          "type": "paragraph",
+          "text": "A new version does not retrospectively change rights or obligations that accrued before its effective date, except where applicable law permits otherwise. If you do not agree to a revised version, you should stop using the affected service and contact TTL about account or workspace closure."
+        }
+      ]
+    },
+    {
+      "id": "law-disputes",
+      "title": "19. Applicable Law, Mandatory Rights and Disputes",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL is made available for use across jurisdictions. These Terms do not attempt to select one exclusive governing law or court for every user, because mandatory rules may differ according to the user, transaction and location. Nothing in these Terms removes consumer, privacy or other mandatory rights that apply to you and cannot lawfully be waived."
+        },
+        {
+          "type": "paragraph",
+          "text": "Before commencing formal proceedings, you may contact TTL at support@tradingtruthlayer.com with a description of the issue so that the parties can attempt to resolve it. This request does not restrict your right to approach a competent regulator, court or tribunal where applicable law permits."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "20. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For questions about these Terms or the Platform, contact the Trading Truth Layer (TTL) team:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

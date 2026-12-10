@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ttl.local/schemas/notifications/registry-candidate-0.2.0.schema.json",
+  "title": "TTL Notifications Candidate Event Registry 0.2.0",
+  "type": "object",
+  "required": [
+    "artifact",
+    "batch",
+    "candidate_id",
+    "registry_version",
+    "registry_state",
+    "schema_version",
+    "is_frozen",
+    "effective_for_runtime",
+    "runtime_enforcement_mode",
+    "implementation_change_authorized",
+    "email_delivery_activation_authorized",
+    "realtime_02c_02d_activation_authorized",
+    "legacy_v1_modification_authorized",
+    "database_change_authorized",
+    "projector_enabled",
+    "approval_record",
+    "source_basis",
+    "catalogue_source_snapshot",
+    "catalogue_disposition_overlay",
+    "approved_event_decisions",
+    "approved_domain_platform_decisions",
+    "observed_noncanonical",
+    "delivery_path_inventory",
+    "policy_controls",
+    "source_callsite_inventory",
+    "freeze_gate_statuses"
+  ],
+  "properties": {
+    "registry_version": {
+      "const": "0.2.0-candidate"
+    },
+    "registry_state": {
+      "const": "CANDIDATE_ONLY_PENDING_TECHNICAL_GATES"
+    },
+    "is_frozen": {
+      "const": false
+    },
+    "effective_for_runtime": {
+      "const": false
+    },
+    "runtime_enforcement_mode": {
+      "const": "report_only"
+    },
+    "implementation_change_authorized": {
+      "const": false
+    },
+    "email_delivery_activation_authorized": {
+      "const": false
+    },
+    "realtime_02c_02d_activation_authorized": {
+      "const": false
+    },
+    "legacy_v1_modification_authorized": {
+      "const": false
+    },
+    "database_change_authorized": {
+      "const": false
+    },
+    "projector_enabled": {
+      "const": false
+    },
+    "catalogue_source_snapshot": {
+      "type": "array",
+      "minItems": 40,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "required": [
+          "catalogue_id",
+          "source_domain",
+          "source_event_type",
+          "source_entity_type"
+        ]
+      }
+    },
+    "catalogue_disposition_overlay": {
+      "type": "array",
+      "minItems": 40,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "required": [
+          "catalogue_id",
+          "founder_approved_disposition_overlay",
+          "compatibility_overlay",
+          "candidate_status",
+          "runtime_eligible"
+        ]
+      }
+    },
+    "approved_event_decisions": {
+      "type": "array",
+      "minItems": 43,
+      "maxItems": 43,
+      "items": {
+        "type": "object",
+        "required": [
+          "decision_id",
+          "owner_decision",
+          "founder_approved_disposition",
+          "implementation_change_authorized"
+        ]
+      }
+    },
+    "approved_domain_platform_decisions": {
+      "type": "array",
+      "minItems": 14,
+      "maxItems": 14,
+      "items": {
+        "type": "object",
+        "required": [
+          "domain",
+          "owner_decision",
+          "approval_date",
+          "decision_reference",
+          "implementation_change_authorized"
+        ]
+      }
+    },
+    "observed_noncanonical": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": [
+          "decision_id",
+          "event_type",
+          "canonical_active_allowlist_member",
+          "existing_emitter_must_remain_unchanged_in_05g3c"
+        ]
+      }
+    },
+    "delivery_path_inventory": {
+      "type": "object",
+      "required": [
+        "source_outbox_projector",
+        "direct_receipt_enqueue",
+        "sets_are_disjoint"
+      ]
+    },
+    "freeze_gate_statuses": {
+      "type": "array",
+      "minItems": 13,
+      "maxItems": 13,
+      "items": {
+        "type": "object",
+        "required": [
+          "gate_id",
+          "status_after_05G_3C"
+        ]
+      }
+    }
+  },
+  "additionalProperties": true
+}

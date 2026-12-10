@@ -1,0 +1,3 @@
+from ..theme import DEFAULT_THEME
+
+COLORS = DEFAULT_THEME

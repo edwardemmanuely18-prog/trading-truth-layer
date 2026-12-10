@@ -1,0 +1,580 @@
+"""Institutional Workspace Settings V2 API.
+
+Commercial settings are deliberately excluded. Billing V2 and Entitlements V2
+remain independent implementation boundaries.
+"""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    require_v2_capability_and_optional_mapped_entitlement,
+    require_v2_workspace_access,
+)
+from app.core.db import get_db
+from app.schemas.workspace_settings_v2 import (
+    WorkspaceIdentityUpdate,
+    WorkspaceRegionalSettingsUpdate,
+    WorkspaceInstitutionalProfileUpdate,
+    INSTITUTIONAL_PROFILE_FIELDS,
+)
+from app.services.authorization_v2.capabilities import (
+    ADMIN_AUDIT_READ,
+    IDENTITY_MANAGE,
+    IDENTITY_READ,
+    WORKSPACE_ADMIN_READ,
+    WORKSPACE_SETTINGS_MANAGE,
+    DATA_GOVERNANCE_READ,
+    DATA_GOVERNANCE_CLASSIFICATION_MANAGE,
+    DATA_GOVERNANCE_RETENTION_MANAGE,
+)
+from app.schemas.data_governance_v2 import (
+    DataGovernanceClassificationUpdate,
+    RetentionPolicyCreate,
+    RetentionPolicyVersionCreate,
+    RetentionPolicySubmissionCreate,
+    RetentionPolicyDecisionCreate,
+    RetentionPolicyActivationCreate,
+)
+from app.services.data_governance_v2 import (
+    DataGovernanceConflict,
+    DataGovernanceNotFound,
+    get_data_governance_overview,
+    update_record_classification,
+    create_retention_policy,
+    create_retention_policy_version,
+    submit_retention_policy_version,
+    decide_retention_policy_submission,
+    activate_retention_policy_version,
+    DataGovernanceSourceContextError,
+    get_workspace_source_record_page,
+)
+from app.services.data_governance_v2.support_acquisition import (
+    get_workspace_source_support_record_page,
+)
+
+from app.services.workspace_settings_v2 import (
+    WorkspaceSettingsConflict,
+    WorkspaceSettingsNotFound,
+    get_workspace_settings_overview,
+    get_workspace_settings_audit_page,
+    get_workspace_time_context,
+    update_workspace_identity,
+    update_workspace_regional_preferences,
+    get_workspace_institutional_profile,
+    update_workspace_institutional_profile,
+)
+
+router = APIRouter(tags=["Institutional Workspace Settings V2"])
+
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/overview")
+def read_workspace_settings_overview(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            WORKSPACE_ADMIN_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return get_workspace_settings_overview(
+            db,
+            workspace_id=workspace_id,
+            can_manage_identity=IDENTITY_MANAGE in access.effective_access.capabilities,
+            can_manage_regional_reporting=WORKSPACE_SETTINGS_MANAGE in access.effective_access.capabilities,
+            can_read_audit=ADMIN_AUDIT_READ in access.effective_access.capabilities,
+            can_read_institutional_profile=IDENTITY_READ in access.effective_access.capabilities,
+            can_manage_institutional_profile=IDENTITY_MANAGE in access.effective_access.capabilities,
+        )
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/audit")
+def read_workspace_settings_audit(
+    workspace_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            ADMIN_AUDIT_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    """Return a page of workspace Settings events to authorized audit readers."""
+    try:
+        return get_workspace_settings_audit_page(
+            db,
+            workspace_id=workspace_id,
+            page=page,
+            page_size=page_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.patch("/workspaces/{workspace_id}/settings/v2/identity")
+def patch_workspace_settings_identity(
+    workspace_id: int,
+    payload: WorkspaceIdentityUpdate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            IDENTITY_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    supplied = payload.model_fields_set
+    try:
+        return update_workspace_identity(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            expected_updated_at=payload.expected_updated_at,
+            can_read_audit=ADMIN_AUDIT_READ in access.effective_access.capabilities,
+            can_manage_regional_reporting=WORKSPACE_SETTINGS_MANAGE in access.effective_access.capabilities,
+            can_read_institutional_profile=IDENTITY_READ in access.effective_access.capabilities,
+            can_manage_institutional_profile=IDENTITY_MANAGE in access.effective_access.capabilities,
+            change_reason=payload.change_reason,
+            name=payload.name,
+            description=payload.description,
+            update_name="name" in supplied,
+            update_description="description" in supplied,
+        )
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkspaceSettingsConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "stale_workspace_settings",
+                "message": str(exc),
+            },
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/context")
+def read_workspace_time_context(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
+):
+    """Read the minimal time context available to every active workspace member."""
+    try:
+        return get_workspace_time_context(db, workspace_id=workspace_id)
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.patch("/workspaces/{workspace_id}/settings/v2/regional")
+def patch_workspace_settings_regional(
+    workspace_id: int,
+    payload: WorkspaceRegionalSettingsUpdate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            WORKSPACE_SETTINGS_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return update_workspace_regional_preferences(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            expected_preferences_updated_at=payload.expected_preferences_updated_at,
+            timezone_name=payload.timezone,
+            language=payload.language,
+            date_format=payload.date_format,
+            currency=payload.currency,
+            change_reason=payload.change_reason,
+            can_read_audit=ADMIN_AUDIT_READ in access.effective_access.capabilities,
+            can_manage_identity=IDENTITY_MANAGE in access.effective_access.capabilities,
+            can_read_institutional_profile=IDENTITY_READ in access.effective_access.capabilities,
+            can_manage_institutional_profile=IDENTITY_MANAGE in access.effective_access.capabilities,
+        )
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkspaceSettingsConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "stale_workspace_regional_settings", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/institutional-profile")
+def read_workspace_institutional_profile(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            IDENTITY_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    """Read legal, organizational and brand profile for the authorized workspace."""
+    try:
+        return get_workspace_institutional_profile(db, workspace_id=workspace_id)
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.patch("/workspaces/{workspace_id}/settings/v2/institutional-profile")
+def patch_workspace_institutional_profile(
+    workspace_id: int,
+    payload: WorkspaceInstitutionalProfileUpdate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            IDENTITY_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    supplied_fields = payload.model_fields_set.intersection(INSTITUTIONAL_PROFILE_FIELDS)
+    updates = {field: getattr(payload, field) for field in supplied_fields}
+    try:
+        return update_workspace_institutional_profile(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            expected_version=payload.expected_version,
+            updates=updates,
+            change_reason=payload.change_reason,
+        )
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkspaceSettingsConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "stale_institutional_profile", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+# DATA GOVERNANCE DG-03 — registry and retention policy draft foundation.
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/overview")
+def read_workspace_data_governance_overview(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    return get_data_governance_overview(
+        db,
+        workspace_id=workspace_id,
+        can_manage_classifications=DATA_GOVERNANCE_CLASSIFICATION_MANAGE in access.effective_access.capabilities,
+        can_manage_retention=DATA_GOVERNANCE_RETENTION_MANAGE in access.effective_access.capabilities,
+    )
+
+
+@router.put("/workspaces/{workspace_id}/settings/v2/data-governance/classifications/{record_type_code}")
+def put_workspace_data_governance_classification(
+    workspace_id: int,
+    record_type_code: str,
+    payload: DataGovernanceClassificationUpdate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_CLASSIFICATION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return update_record_classification(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            record_type_code=record_type_code,
+            expected_version=payload.expected_version,
+            classification_level=payload.classification_level,
+            sensitivity_level=payload.sensitivity_level,
+            rationale=payload.rationale,
+            legal_basis_reference=payload.legal_basis_reference,
+            change_reason=payload.change_reason,
+        )
+    except DataGovernanceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DataGovernanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "data_governance_classification_conflict", "message": str(exc)}) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/retention-policies")
+def post_workspace_data_governance_retention_policy(
+    workspace_id: int,
+    payload: RetentionPolicyCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_RETENTION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return create_retention_policy(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            payload=payload.model_dump(),
+        )
+    except DataGovernanceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DataGovernanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "data_governance_retention_policy_conflict", "message": str(exc)}) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/retention-policies/{policy_id}/versions")
+def post_workspace_data_governance_retention_policy_version(
+    workspace_id: int,
+    policy_id: UUID,
+    payload: RetentionPolicyVersionCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_RETENTION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return create_retention_policy_version(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            policy_id=str(policy_id),
+            expected_latest_version=payload.expected_latest_version,
+            payload=payload.model_dump(exclude={"expected_latest_version"}),
+        )
+    except DataGovernanceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DataGovernanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "data_governance_retention_version_conflict", "message": str(exc)}) from exc
+
+
+# DATA GOVERNANCE DG-04A — bounded, read-only root-record metadata acquisition.
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/source-acquisition/{record_type_code}")
+def read_workspace_data_governance_source_records(
+    workspace_id: int,
+    record_type_code: str,
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    """Read a bounded, allowlisted root metadata page after canonical V2 authorization."""
+    try:
+        return get_workspace_source_record_page(
+            db,
+            workspace_id=workspace_id,
+            record_type_code=record_type_code,
+            page_size=page_size,
+            offset=offset,
+        )
+    except DataGovernanceSourceContextError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "data_governance_source_context_invalid", "message": str(exc)},
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "data_governance_source_not_registered", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "data_governance_source_request_invalid", "message": str(exc)},
+        ) from exc
+
+
+# DATA GOVERNANCE DG-04B — bounded, read-only parent/composite-scoped support relation acquisition.
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/source-acquisition/{record_type_code}/relations/{source_relation}")
+def read_workspace_data_governance_support_records(
+    workspace_id: int,
+    record_type_code: str,
+    source_relation: str,
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    """Read a bounded support-relation page using its static workspace/parent scope."""
+    try:
+        return get_workspace_source_support_record_page(
+            db,
+            workspace_id=workspace_id,
+            record_type_code=record_type_code,
+            source_relation=source_relation,
+            page_size=page_size,
+            offset=offset,
+        )
+    except DataGovernanceSourceContextError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "data_governance_source_context_invalid", "message": str(exc)},
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "data_governance_source_not_registered", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "data_governance_source_request_invalid", "message": str(exc)},
+        ) from exc
+
+
+__all__ = ["router"]
+
+# DATA GOVERNANCE DG-05 — controlled submission, independent decision and manual activation.
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/retention-policies/{policy_id}/versions/{policy_version_id}/submit")
+def post_workspace_data_governance_retention_submission(
+    workspace_id: int,
+    policy_id: UUID,
+    policy_version_id: UUID,
+    payload: RetentionPolicySubmissionCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_RETENTION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return submit_retention_policy_version(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            policy_id=str(policy_id),
+            policy_version_id=str(policy_version_id),
+            expected_latest_version=payload.expected_latest_version,
+            submission_reason=payload.submission_reason,
+        )
+    except DataGovernanceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DataGovernanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "data_governance_retention_submission_conflict", "message": str(exc)}) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/retention-submissions/{submission_id}/decision")
+def post_workspace_data_governance_retention_decision(
+    workspace_id: int,
+    submission_id: UUID,
+    payload: RetentionPolicyDecisionCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_RETENTION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return decide_retention_policy_submission(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            submission_id=str(submission_id),
+            decision_code=payload.decision_code,
+            decision_reason=payload.decision_reason,
+        )
+    except DataGovernanceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DataGovernanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "data_governance_retention_decision_conflict", "message": str(exc)}) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/retention-policies/{policy_id}/activate")
+def post_workspace_data_governance_retention_activation(
+    workspace_id: int,
+    policy_id: UUID,
+    payload: RetentionPolicyActivationCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_RETENTION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return activate_retention_policy_version(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            policy_id=str(policy_id),
+            policy_version_id=str(payload.policy_version_id),
+            activation_reason=payload.activation_reason,
+        )
+    except DataGovernanceNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DataGovernanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "data_governance_retention_activation_conflict", "message": str(exc)}) from exc
+
+

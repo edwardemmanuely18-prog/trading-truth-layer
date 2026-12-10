@@ -1,0 +1,1950 @@
+from __future__ import annotations
+
+from app.services.public_trust_layer_v2.commercial_entitlements import (
+    ptl_features_required,
+    ptl_operation_entitlement_pending,
+)
+
+import hashlib
+import io
+import logging
+import json
+import os
+import re
+import zipfile
+from time import perf_counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+from urllib.parse import quote, urlsplit
+from uuid import UUID, uuid4
+
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.rls_context import attach_verified_workspace_rls_context
+from app.models.audit_event import AuditEvent
+from app.models.public_trust_layer_v2 import PTLArtifactV2, PTLSubjectV2
+from app.schemas.ptl_artifacts_v2 import PTLArtifactCreate
+from app.services.claim_operations_v2 import ClaimOperationsService
+from app.services.public_trust_layer_v2.services.public_claims_service import (
+    PTLClaimSourceUnavailable,
+    _locate_public_verification_records,
+    _project_public_claim,
+    _snapshot_public_claim_projections,
+)
+from app.services.public_trust_layer_v2.services.investigation_disclosure_handoff_service import (
+    PTLIISHandoffIntegrityNotEstablished,
+    PTLIISHandoffNotFound,
+    PTLIISHandoffSourceUnavailable,
+    get_ptl_iis_disclosure_handoff,
+)
+from app.services.reporting_v2.contracts.report_blocks import (
+    BulletListBlock,
+    CalloutBlock,
+    ParagraphBlock,
+    TableBlock,
+    SemanticCodeValue,
+)
+from app.services.reporting_v2.contracts.report_document import ReportDocument
+from app.services.reporting_v2.contracts.report_metadata import ReportMetadata, ReportAudience, ReportClassification
+from app.services.reporting_v2.contracts.report_sections import ReportSection
+from app.services.reporting_v2.contracts.source_lineage import SourceLineage, SourceReference, MethodReference
+from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer
+from app.services.reporting_v2.presentation import format_semantic_label
+from app.services.reporting_v2.renderers.service import ReportRenderService
+from app.services.reporting_v2.storage.artifact_storage import LocalArtifactStorage
+from app.services.artifact_integrity_v2.public_verification import (
+    _public_verification_enabled,
+    ensure_public_artifact_verification,
+)
+from app.services.artifact_integrity_v2.ptl_integration import (
+    PTLArtifactIntegrityError,
+    build_ptl_registration_request,
+    is_shared_ptl_pointer,
+    read_ptl_artifact_bytes,
+    register_and_store_ptl_artifact,
+    resolve_ptl_runtime_for_registration,
+)
+from app.services.public_trust_layer_v2.services.evidence_transparency_service import (
+    PTLEvidenceNotFound,
+    PTLEvidenceSourceUnavailable,
+    get_public_claim_evidence_transparency,
+)
+from app.services.public_trust_layer_v2.services.trust_intelligence_disclosure_service import (
+    PTLTrustIntelligenceNotFound,
+    PTLTrustIntelligenceSourceUnavailable,
+    get_public_claim_trust_intelligence_disclosure,
+)
+from app.services.public_trust_layer_v2.services.historical_profile_intelligence_service import (
+    PTLHistoricalIntelligenceNotFound,
+    PTLHistoricalIntelligenceSourceUnavailable,
+    get_public_claim_historical_profile_intelligence,
+)
+
+
+_logger = logging.getLogger(__name__)
+
+
+class PTLArtifactNotFound(LookupError):
+    pass
+
+
+class PTLArtifactConflict(RuntimeError):
+    pass
+
+
+def _classify_ptl_artifact_integrity_error(exc: IntegrityError) -> PTLArtifactConflict | None:
+    """Map only known PTL reference/version uniqueness collisions to HTTP 409."""
+    original = getattr(exc, "orig", None)
+    sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    diagnostics = getattr(original, "diag", None)
+    constraint_name = getattr(diagnostics, "constraint_name", None)
+
+    if sqlstate == "23505" and constraint_name == "pk_ttl_ptl_artifacts_v2":
+        return PTLArtifactConflict(
+            "The artifact version was created concurrently. Refresh the artifact register and retry with the latest version."
+        )
+    if sqlstate == "23505" and constraint_name == "uq_ttl_ptl_artifact_integrity_record_v2":
+        return PTLArtifactConflict(
+            "This immutable AIV2 registration is already linked to a PTL artifact record."
+        )
+    return None
+
+
+class PTLArtifactValidationError(ValueError):
+    pass
+
+
+class PTLArtifactSourceUnavailable(RuntimeError):
+    pass
+
+
+_ALLOWED_TYPES = {
+    "VERIFICATION_CERTIFICATE",
+    "ALLOCATOR_DUE_DILIGENCE_REPORT",
+    "INSTITUTIONAL_CLAIM_REPORT",
+    "EVIDENCE_BUNDLE",
+    "INVESTIGATION_REPORT_PROJECTION",
+}
+_MAX_BUNDLE_BYTES = 40 * 1024 * 1024
+
+
+# PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
+def _log_ptl_performance(stage: str, started_at: float, **fields: Any) -> None:
+    """Emit content-free stage timing for bounded PTL performance diagnosis."""
+    try:
+        event = {
+            "stage": str(stage),
+            "elapsed_ms": round((perf_counter() - started_at) * 1000.0, 3),
+            **fields,
+        }
+        print("[PTL PERF]", event, flush=True)
+    except Exception:
+        # Observability must never change artifact-generation behavior.
+        pass
+
+
+_logger = logging.getLogger(__name__)
+
+
+def _canonical_claim_verification_url(certificate_id: str) -> str:
+    """Build the canonical public URL for one exact, already-resolved TVS certificate.
+
+    The frontend base is deployment configuration, not request input. Require HTTPS
+    and reject credentials, query strings, fragments, malformed ports and empty IDs
+    so the generated QR cannot become an open redirect or an ambiguous locator.
+    """
+    verification_ref = str(certificate_id or "").strip()
+    if not verification_ref or any(ord(character) < 32 for character in verification_ref):
+        raise PTLArtifactSourceUnavailable("A canonical TVS certificate reference is required for document verification.")
+
+    frontend_base_url = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    try:
+        parsed_base = urlsplit(frontend_base_url)
+        # Accessing .port validates malformed port syntax and range.
+        _ = parsed_base.port
+    except ValueError as exc:
+        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL is invalid.") from exc
+
+    if (
+        parsed_base.scheme.lower() != "https"
+        or not parsed_base.netloc
+        or not parsed_base.hostname
+        or parsed_base.username is not None
+        or parsed_base.password is not None
+        or parsed_base.query
+        or parsed_base.fragment
+    ):
+        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL must be a trusted HTTPS base URL.")
+
+    return f"{frontend_base_url.rstrip('/')}/verify/claim/{quote(verification_ref, safe='')}"
+
+
+def _canonical_artifact_verification_url(verification_id: UUID | str) -> str:
+    """Build an origin-validated public locator for a report without a TVS certificate."""
+    reference = str(verification_id or "").strip()
+    try:
+        parsed_reference = UUID(reference)
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise PTLArtifactSourceUnavailable("An opaque artifact-verification reference is required.") from exc
+    if parsed_reference.version != 4:
+        raise PTLArtifactSourceUnavailable("The artifact-verification reference must be a random UUIDv4.")
+    frontend_base_url = str(getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    try:
+        parsed_base = urlsplit(frontend_base_url)
+        _ = parsed_base.port
+    except ValueError as exc:
+        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL is invalid.") from exc
+    if (
+        parsed_base.scheme.lower() != "https"
+        or not parsed_base.netloc
+        or not parsed_base.hostname
+        or parsed_base.username is not None
+        or parsed_base.password is not None
+        or parsed_base.query
+        or parsed_base.fragment
+    ):
+        raise PTLArtifactSourceUnavailable("The configured public verification frontend URL must be a trusted HTTPS base URL.")
+    return f"{frontend_base_url.rstrip('/')}/verify/artifact/{quote(str(parsed_reference), safe='')}"
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _value(value: Any) -> Any:
+    return getattr(value, "value", value)
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (datetime,)):
+        return value.isoformat()
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            return str(value)
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    return str(_value(value))
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(_json_safe(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _semantic_table_value(value: Any) -> Any:
+    """Mark only simple enum/code tokens for display-time humanization in tables."""
+    if isinstance(value, str) and len(value) <= 96 and re.fullmatch(r"[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*", value):
+        return SemanticCodeValue(code=value)
+    return value
+
+
+def _semantic_text(value: Any, fallback: str = "Not supplied") -> str:
+    if value in (None, ""):
+        return fallback
+    return format_semantic_label(_value(value))
+
+
+def _storage() -> LocalArtifactStorage:
+    configured = os.getenv("TTL_PTL_ARTIFACT_ROOT")
+    root = Path(configured).expanduser() if configured else Path(__file__).resolve().parents[4] / "storage" / "ptl_artifacts"
+    return LocalArtifactStorage(root)
+
+
+def _enum(value: Any) -> str:
+    return str(_value(value) or "").strip().upper()
+
+
+def _delete_uncommitted_legacy_artifact(storage_key: str | None) -> None:
+    """Remove only PTL-local uncommitted files; shared preserved originals are immutable."""
+    if not storage_key or is_shared_ptl_pointer(str(storage_key)):
+        return
+    _storage().delete(storage_key)
+
+
+def _integrity_link_values(registration: Any | None) -> dict[str, Any]:
+    if registration is None:
+        return {
+            "integrity_artifact_id": None,
+            "integrity_artifact_version": None,
+            "integrity_manifest_sha256": None,
+            "integrity_signing_key_id": None,
+        }
+    return {
+        "integrity_artifact_id": registration.artifact_id,
+        "integrity_artifact_version": int(registration.artifact_version),
+        "integrity_manifest_sha256": str(registration.manifest_sha256).lower(),
+        "integrity_signing_key_id": str(registration.signing_key_id),
+    }
+
+
+def _record_audit(
+    db: Session,
+    *,
+    workspace_id: int,
+    actor_user_id: int,
+    artifact_id: UUID,
+    artifact_version: int,
+    event_type: str,
+    integrity_link: Mapping[str, Any] | None = None,
+) -> None:
+    new_state = {
+        "domain": "public_trust_layer",
+        "artifact_status": "GENERATED_INTERNAL_PREVIEW",
+        "publication_authorized": False,
+        "external_access_enabled": False,
+        "artifact_version": artifact_version,
+    }
+    if integrity_link is not None:
+        new_state.update({
+            "integrity_artifact_id": str(integrity_link["integrity_artifact_id"]),
+            "integrity_artifact_version": int(integrity_link["integrity_artifact_version"]),
+            "integrity_manifest_sha256": str(integrity_link["integrity_manifest_sha256"]).lower(),
+            "integrity_signing_key_id": str(integrity_link["integrity_signing_key_id"]),
+        })
+    db.add(AuditEvent(
+        event_type=event_type,
+        entity_type="PTL_ARTIFACT",
+        entity_id=f"{artifact_id}:v{artifact_version}",
+        actor_id=str(actor_user_id),
+        workspace_id=str(workspace_id),
+        provenance_scope="WORKSPACE",
+        old_state=None,
+        new_state=json.dumps(new_state, sort_keys=True),
+        metadata_json=json.dumps({"audit_schema_version": 1, "artifact_type": event_type}, sort_keys=True),
+    ))
+
+
+def _clean_source_claim(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, claim_id: int, version_number: int) -> dict[str, Any]:
+    """Resolve one exact LOCKED/PUBLIC UCS version and its canonical TVS result."""
+    source_started = perf_counter()
+    claim_load_started = perf_counter()
+    result = ucs.load_claim_state(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+        load_snapshot=False,
+    )
+    _log_ptl_performance(
+        "claim_operations.load_claim_state",
+        claim_load_started,
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+    if not result.found or result.claim is None:
+        raise PTLArtifactNotFound("The selected canonical public claim version is not available.")
+    claim = result.claim
+    identity = claim.specification.identity
+    lifecycle = _enum(claim.lifecycle.lifecycle)
+    visibility = _enum(claim.lifecycle.visibility)
+    if (
+        int(identity.workspace_id) != workspace_id
+        or int(identity.claim_id or 0) != claim_id
+        or int(identity.version_number) != version_number
+        or lifecycle != "LOCKED"
+        or visibility != "PUBLIC"
+    ):
+        raise PTLArtifactNotFound("The selected canonical public claim version is not available.")
+
+    # Use the current bounded public-claim projection contract. The older
+    # verification-only snapshot helper does not include the canonical identity,
+    # lifecycle and observed-scope fields required by _project_public_claim.
+    try:
+        snapshot_started = perf_counter()
+        snapshot_projection = _snapshot_public_claim_projections(
+            db,
+            workspace_id=workspace_id,
+            claim_versions=((claim_id, version_number),),
+        ).get((claim_id, version_number))
+        _log_ptl_performance(
+            "claim_source.snapshot_projection",
+            snapshot_started,
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+        )
+        if not snapshot_projection:
+            raise PTLArtifactSourceUnavailable(
+                "The exact canonical public claim projection is unavailable."
+            )
+
+        canonical_snapshot_ref = str(
+            snapshot_projection.get("composite_snapshot_id") or ""
+        ).strip()
+        if not canonical_snapshot_ref:
+            raise PTLArtifactSourceUnavailable(
+                "The exact canonical UCS snapshot is unavailable."
+            )
+
+        certificate_id = str(snapshot_projection.get("certificate_id") or "").strip()
+        locator_started = perf_counter()
+        verification_locators, ambiguous_locator_ids = _locate_public_verification_records(
+            db,
+            certificate_ids=(certificate_id,) if certificate_id else (),
+        )
+        _log_ptl_performance(
+            "claim_source.verification_locator",
+            locator_started,
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            locator_count=len(verification_locators),
+            ambiguous_count=len(ambiguous_locator_ids),
+        )
+
+        library_claim = {
+            "id": claim_id,
+            "claim_number": identity.claim_number,
+            "version_number": version_number,
+            "name": claim.specification.name,
+            "claim_type": _enum(claim.specification.claim_type),
+            "purpose": claim.specification.purpose,
+            "institutional_question": claim.specification.institutional_question,
+            "claim_hash": getattr(claim.lineage, "claim_hash", None),
+            "lifecycle": lifecycle,
+            "visibility": visibility,
+        }
+        projected = _project_public_claim(
+            library_claim=library_claim,
+            snapshot_projection=snapshot_projection,
+            workspace_id=workspace_id,
+            verification_locators=verification_locators,
+            ambiguous_locator_ids=ambiguous_locator_ids,
+        )
+    except PTLClaimSourceUnavailable as exc:
+        raise PTLArtifactSourceUnavailable(str(exc)) from exc
+
+    scope = claim.specification.scope
+    scope_summary = {
+        "period_start": getattr(scope, "period_start", None),
+        "period_end": getattr(scope, "period_end", None),
+        "asset_classes": list(getattr(scope, "asset_classes", ()) or ()),
+        "symbols": list(getattr(scope, "symbols", ()) or ()),
+        "strategies": list(getattr(scope, "strategies", ()) or ()),
+        "currencies": list(getattr(scope, "currencies", ()) or ()),
+        "jurisdictions": list(getattr(scope, "jurisdictions", ()) or ()),
+        "aggregation_level": getattr(scope, "aggregation_level", None),
+        "resolution_status": _enum(getattr(scope, "resolution_status", None)),
+        "scope_notes": getattr(scope, "scope_notes", None),
+        "account_reference_count": len(getattr(scope, "account_ids", ()) or ()),
+        "entity_reference_count": len(getattr(scope, "entity_ids", ()) or ()),
+    }
+    method = claim.specification.verification_method
+    method_summary = {
+        "engine": getattr(method, "engine", None),
+        "version": getattr(method, "version", None),
+        "rules": list(getattr(method, "rules", ()) or ()),
+        "required_reconciliations": list(getattr(method, "required_reconciliations", ()) or ()),
+        "representation_reality_test": getattr(method, "representation_reality_test", None),
+        "notes": getattr(method, "notes", None),
+    }
+    result = {
+        "public_claim": projected,
+        "scope": scope_summary,
+        "method": method_summary,
+        "canonical_snapshot_ref": canonical_snapshot_ref,
+        "canonical_snapshot_generated_at": _json_safe(snapshot_projection.get("snapshot_generated_at")),
+        "claim_hash": getattr(claim.lineage, "claim_hash", None),
+        "claim_number": identity.claim_number,
+        "claim_id": claim_id,
+        "version_number": version_number,
+        "claim_type": _enum(claim.specification.claim_type),
+        "claim_name": str(claim.specification.name),
+    }
+    _log_ptl_performance(
+        "claim_source.total",
+        source_started,
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+    return result
+
+
+def _scope_text(scope: Mapping[str, Any]) -> list[str]:
+    rows = []
+    semantic_scope_fields = {"asset_classes", "strategies", "aggregation_level", "resolution_status"}
+    for label, key in (
+        ("Reporting period start", "period_start"),
+        ("Reporting period end", "period_end"),
+        ("Asset classes", "asset_classes"),
+        ("Symbols", "symbols"),
+        ("Strategies", "strategies"),
+        ("Currencies", "currencies"),
+        ("Jurisdictions", "jurisdictions"),
+        ("Aggregation level", "aggregation_level"),
+        ("Scope resolution", "resolution_status"),
+    ):
+        value = scope.get(key)
+        if isinstance(value, (list, tuple)):
+            values = [format_semantic_label(item) if key in semantic_scope_fields else str(item) for item in value]
+            rendered = ", ".join(values) if values else "Not supplied"
+        elif key in semantic_scope_fields:
+            rendered = _semantic_text(value)
+        else:
+            rendered = str(value) if value not in (None, "") else "Not supplied"
+        rows.append(f"{label}: {rendered}")
+    rows.append(f"Account references: {scope.get('account_reference_count', 0)} (identifiers withheld from this artifact)")
+    rows.append(f"Entity references: {scope.get('entity_reference_count', 0)} (identifiers withheld from this artifact)")
+    return rows
+
+
+def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, include_ti: bool = False, include_history: bool = False, prefix: str = "") -> list[ReportSection]:
+    claim = _mapping(context.get("public_claim"))
+    definition = _mapping(claim.get("claim"))
+    lifecycle = _mapping(claim.get("claim_lifecycle"))
+    scope = _mapping(context.get("scope"))
+    verification = _mapping(claim.get("verification"))
+    basis = _mapping(claim.get("evidence_basis"))
+    certificate_id = verification.get("certificate_id")
+    verification_lines = [
+        f"Claim lifecycle: {_semantic_text(lifecycle.get('status'), 'Not established')}",
+        f"Canonical TVS result: {_semantic_text(verification.get('state'), 'Not available')}",
+        f"Canonical TVS band: {_semantic_text(verification.get('band'), 'Not available')}",
+        f"Canonical TVS result version: {_semantic_text(verification.get('version'))}",
+        f"TVS certificate reference: {certificate_id if verification.get('available') is True and certificate_id else 'No addressable canonical certificate record'}",
+        f"TVS authority: {_semantic_text(verification.get('authority'), 'TVS')}",
+        "PTL artifact lifecycle: Generated Internal Preview; no expiry, external grant, publication or revocation event is created in this batch.",
+    ]
+    sections: list[ReportSection] = [
+        ReportSection(section_id=f"{prefix}claim_identity", title="Claim identity and representation", blocks=(
+            ParagraphBlock(block_id="claim-name", text=str(definition.get("name") or context.get("claim_name") or "Canonical claim")),
+            ParagraphBlock(block_id="claim-purpose", text=str(definition.get("purpose") or "No purpose statement was supplied.")),
+            TableBlock(block_id="claim-meta", title="Canonical claim reference", columns=("Field", "Value"), rows=(
+                ("Claim number", definition.get("claim_number") or context.get("claim_number") or "Not supplied"),
+                ("Claim type", _semantic_table_value(definition.get("claim_type") or context.get("claim_type") or "Not supplied")),
+                ("Claim version", definition.get("version") or context.get("version_number") or "Not supplied"),
+                ("Lifecycle", _semantic_table_value(lifecycle.get("status") or "Not established")),
+                ("Visibility", _semantic_table_value(lifecycle.get("visibility") or "Not established")),
+            )),
+        )),
+        ReportSection(section_id=f"{prefix}claim_scope", title="Declared claim scope and period", blocks=(
+            BulletListBlock(block_id="scope-list", items=tuple(_scope_text(scope))),
+            CalloutBlock(block_id="scope-observed", title="Observed evidence scope", text="Observed evidence scope is a separate canonical projection. It is not a replacement for the full declared claim scope.", tone="information"),
+        )),
+        ReportSection(section_id=f"{prefix}verification", title="Canonical verification context", blocks=(
+            BulletListBlock(block_id="verification-list", items=tuple(verification_lines)),
+            CalloutBlock(block_id="claim-specific", title="Claim-specific certificate semantics", text="This certificate/report concerns only the identified claim version and stated scope. It is not a general endorsement of the institution, its operations, compliance status or investment merit.", tone="warning"),
+        )),
+        ReportSection(section_id=f"{prefix}methodology", title="Method and limitations", blocks=(
+            TableBlock(block_id="method-table", title="Declared verification method", columns=("Field", "Value"), rows=(
+                ("Engine", _semantic_table_value(context.get("method", {}).get("engine") or "Not supplied")),
+                ("Method version", _semantic_table_value(context.get("method", {}).get("version") or "Not supplied")),
+                ("Rules", ", ".join(format_semantic_label(item) for item in (context.get("method", {}).get("rules") or [])) or "Not supplied"),
+                ("Required reconciliations", ", ".join(format_semantic_label(item) for item in (context.get("method", {}).get("required_reconciliations") or [])) or "Not supplied"),
+            )),
+            BulletListBlock(block_id="method-limitations", items=tuple(
+                [_semantic_text(item, str(item)) for item in (verification.get("limitations") or [])[:20]]
+                or ["No additional canonical TVS limitations were supplied in the selected projection."]
+            )),
+        )),
+    ]
+    if include_evidence:
+        sections.append(ReportSection(section_id=f"{prefix}evidence", title="Evidence basis and limitations", blocks=(
+            TableBlock(block_id="evidence-table", columns=("Evidence dimension", "Canonical projection"), rows=(
+                ("Evidence count", basis.get("evidence_count") if basis.get("evidence_count") is not None else "Not supplied"),
+                ("Evidence type count", basis.get("evidence_type_count") if basis.get("evidence_type_count") is not None else "Not supplied"),
+                ("Source count", basis.get("source_count") if basis.get("source_count") is not None else "Not supplied"),
+                ("Coverage ratio", basis.get("coverage_ratio") if basis.get("coverage_ratio") is not None else "Not supplied"),
+                ("Condition status", _semantic_table_value(basis.get("condition_status", "NOT_CLASSIFIED_BY_PTL"))),
+            ), note="Evidence counts and coverage are source projections. PTL does not reclassify evidence condition or infer completeness from missing values."),
+        )))
+    if include_ti:
+        ti = _mapping(context.get("trust_intelligence"))
+        state = ti.get("canonical_state") or ti.get("assessment_state") or ti.get("state") or "NOT_ESTABLISHED"
+        sections.append(ReportSection(section_id=f"{prefix}trust_intelligence", title="Trust Intelligence context", blocks=(
+            ParagraphBlock(block_id="ti-state", text=f"Approved Trust Intelligence disclosure state: {_semantic_text(state, 'Not established')}."),
+            BulletListBlock(block_id="ti-limitations", items=tuple(_semantic_text(item, str(item)) for item in (ti.get("limitations") or [])[:12]) or ("No additional approved Trust Intelligence limitation text was available in this projection.",)),
+            CalloutBlock(block_id="ti-owner", title="Canonical ownership", text="Trust Intelligence remains the authority for assessment state and methodology. This artifact presents the supplied projection and does not create a new score or assessment.", tone="information"),
+        )))
+    if include_history:
+        history = _mapping(context.get("historical"))
+        summary = _mapping(history.get("summary"))
+        limitations = history.get("limitations") or []
+        sections.append(ReportSection(section_id=f"{prefix}history", title="Historical profile context", blocks=(
+            ParagraphBlock(block_id="history-status", text=f"Historical projection status: {_semantic_text(history.get('status'), 'Not established')}."),
+            BulletListBlock(block_id="history-summary", items=tuple(f"{format_semantic_label(key)}: {format_semantic_label(value) if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*', value) else value}" for key, value in list(summary.items())[:12]) if summary else ("No bounded historical summary was available.",)),
+            BulletListBlock(block_id="history-limitations", items=tuple(_semantic_text(item, str(item)) for item in limitations[:16]) or ("Historical limitations were not supplied.",)),
+        )))
+    if prefix:
+        # Report block identifiers are document-global in the renderer contract.
+        sections = [
+            section.model_copy(update={
+                "blocks": tuple(block.model_copy(update={"block_id": f"{prefix}{block.block_id}"}) for block in section.blocks)
+            })
+            for section in sections
+        ]
+    return sections
+
+
+def _load_enrichment(db: Session, *, ucs: ClaimOperationsService, workspace_id: int, context: dict[str, Any]) -> None:
+    """Load optional report projections with isolated reads and one bounded disconnect retry."""
+    from sqlalchemy.exc import OperationalError
+
+    claim_id = int(context["claim_id"])
+    version = int(context["version_number"])
+    projections = (
+        (
+            "evidence_transparency",
+            lambda: get_public_claim_evidence_transparency(
+                db=db, workspace_id=workspace_id, claim_id=claim_id, version_number=version
+            ),
+            (PTLEvidenceNotFound, PTLEvidenceSourceUnavailable),
+        ),
+        (
+            "trust_intelligence",
+            lambda: get_public_claim_trust_intelligence_disclosure(
+                db=db, ucs=ucs, workspace_id=workspace_id, claim_id=claim_id, version_number=version
+            ),
+            (PTLTrustIntelligenceNotFound, PTLTrustIntelligenceSourceUnavailable),
+        ),
+        (
+            "historical",
+            lambda: get_public_claim_historical_profile_intelligence(
+                db=db, workspace_id=workspace_id, claim_id=claim_id, version_number=version,
+                page=1, page_size=20,
+            ),
+            (PTLHistoricalIntelligenceNotFound, PTLHistoricalIntelligenceSourceUnavailable),
+        ),
+    )
+
+    for key, fn, unavailable_exceptions in projections:
+        attempt = 0
+        while True:
+            projection_started = perf_counter()
+            try:
+                if key == "trust_intelligence":
+                    # The canonical UCS TI reader owns its native read-release and
+                    # bounded persistence retry lifecycle; do not wrap it in a savepoint.
+                    projection = fn()
+                else:
+                    # The failed savepoint must exit before the root transaction is
+                    # rolled back and its disconnected connection is invalidated.
+                    with db.begin_nested():
+                        projection = fn()
+            except unavailable_exceptions as exc:
+                _log_ptl_performance(
+                    "allocator.enrichment_unavailable",
+                    projection_started,
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version,
+                    projection=key,
+                    error_type=type(exc).__name__,
+                )
+                context[key] = {
+                    "status": "SOURCE_UNAVAILABLE",
+                    "limitations": [
+                        f"The {key.replace('_', ' ')} projection was unavailable when this artifact was generated."
+                    ],
+                    "failure_category": type(exc).__name__,
+                }
+                break
+            except OperationalError as exc:
+                disconnected = bool(getattr(exc, "connection_invalidated", False))
+                if key != "trust_intelligence" and attempt == 0 and disconnected:
+                    _logger.warning(
+                        "PTL allocator report read connection lost; retrying once after session reset; projection=%s connection_invalidated=%s",
+                        key,
+                        disconnected,
+                    )
+                    try:
+                        db.rollback()
+                    finally:
+                        db.invalidate()
+                    attempt += 1
+                    continue
+                _logger.error(
+                    "PTL allocator report enrichment failed; projection=%s error_type=%s connection_invalidated=%s retry_count=%s",
+                    key,
+                    type(exc).__name__,
+                    disconnected,
+                    attempt,
+                )
+                raise
+            except Exception as exc:
+                # Database/SQLAlchemy and unexpected application errors are not
+                # optional-source absence. Preserve the original failure and traceback.
+                _logger.error(
+                    "PTL allocator report enrichment failed; projection=%s error_type=%s",
+                    key,
+                    type(exc).__name__,
+                )
+                raise
+            else:
+                context[key] = projection
+                _log_ptl_performance(
+                    "allocator.enrichment_projection",
+                    projection_started,
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version,
+                    projection=key,
+                    attempt=attempt + 1,
+                )
+                break
+
+
+def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type: str, title: str, audience: str, classification: str, subject: str | None, sections: list[ReportSection], source_lineage: dict[str, Any], footer: str) -> ReportDocument:
+    report_id = f"ptl-{artifact_id.hex}"
+    safe_version = str(artifact_version)
+    sources = tuple(SourceReference.model_validate(item) for item in source_lineage.get("sources", []))
+    methods = tuple(MethodReference.model_validate(item) for item in source_lineage.get("methods", []))
+    lineage = SourceLineage(
+        snapshot_ref=str(source_lineage["snapshot_ref"]),
+        snapshot_sha256=str(source_lineage["snapshot_sha256"]),
+        captured_at=datetime.now(timezone.utc),
+        sources=sources,
+        methods=methods,
+        scope_statement=source_lineage.get("scope_statement"),
+        limitations=tuple(source_lineage.get("limitations") or ()),
+    )
+    metadata = ReportMetadata(
+        report_id=report_id,
+        report_type=artifact_type,
+        domain="PUBLIC_TRUST_LAYER",
+        title=title,
+        version=safe_version,
+        issuer="Trading Truth Layer",
+        subject=subject,
+        generated_by="PTL artifact service",
+        classification=ReportClassification(classification),
+        intended_audience=ReportAudience(audience),
+        purpose="INTERNAL_ARTIFACT_PREVIEW",
+        confidentiality_label="INTERNAL PREVIEW — NOT PUBLISHED",
+        tags=("PTL", "INTERNAL_PREVIEW", artifact_type),
+    )
+    return ReportDocument(
+        metadata=metadata,
+        source_lineage=lineage,
+        layout_id="institutional_standard",
+        layout_version="1.0.0",
+        sections=tuple(sections),
+        include_cover=True,
+        include_contents=True,
+        footer_note=footer,
+    )
+
+
+def _serialize(row: PTLArtifactV2, *, include_lineage: bool = True) -> dict[str, Any]:
+    result = {
+        "artifact_id": str(row.artifact_id),
+        "artifact_version": int(row.artifact_version),
+        "artifact_type": row.artifact_type,
+        "title": row.title,
+        "classification": row.classification,
+        "intended_audience": row.intended_audience,
+        "purpose_code": row.purpose_code,
+        "artifact_status": row.artifact_status,
+        "file_name": row.file_name,
+        "media_type": row.media_type,
+        "content_sha256": row.content_sha256,
+        "byte_length": int(row.byte_length),
+        "render_input_sha256": row.render_input_sha256,
+        "renderer": _json_safe(row.renderer_json or {}),
+        "publication_authorized": False,
+        "external_access_enabled": False,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "download_available": True,
+        "version_relationship": _json_safe(_mapping(row.artifact_metadata_json).get("version_relationship") or {"kind": "INITIAL_VERSION", "predecessor_version": None}),
+    }
+    if getattr(row, "integrity_artifact_id", None) is not None:
+        result["integrity"] = {
+            "artifact_id": str(row.integrity_artifact_id),
+            "artifact_version": int(row.integrity_artifact_version),
+            "manifest_sha256": str(row.integrity_manifest_sha256).strip().lower(),
+            "signing_key_id": str(row.integrity_signing_key_id),
+        }
+    else:
+        result["integrity"] = None
+    if include_lineage:
+        lineage = _mapping(row.source_lineage_json)
+        result["source_summary"] = {
+            "source_count": len(lineage.get("sources") or []),
+            "method_count": len(lineage.get("methods") or []),
+            "source_domains": sorted({str(item.get("source_domain")) for item in (lineage.get("sources") or []) if isinstance(item, Mapping) and item.get("source_domain")}),
+            "limitations": list(lineage.get("limitations") or [])[:20],
+        }
+        result["scope"] = _json_safe(row.scope_json or {})
+
+    return result
+
+
+# PTL_ARTIFACT_COMMIT_BOUNDARY_FIX_1_0_0
+def _commit_artifact_response(
+    db: Session,
+    row: PTLArtifactV2,
+    *,
+    workspace_id: int,
+    artifact_id: UUID,
+    artifact_version: int,
+    artifact_type: str,
+    commit_state: dict[str, bool],
+    request_started: float | None = None,
+    before_commit: Any | None = None,
+    after_commit: Any | None = None,
+    on_commit_failure: Any | None = None,
+) -> dict[str, Any]:
+    # Prepare the API payload before commit and mark the uncertain commit boundary.
+    log_context = {
+        "workspace_id": int(workspace_id),
+        "artifact_id": str(artifact_id),
+        "artifact_version": int(artifact_version),
+        "artifact_type": str(artifact_type),
+    }
+
+    prepare_started = perf_counter()
+    _logger.info(
+        "PTL_ARTIFACT_STAGE",
+        extra={**log_context, "ptl_stage": "database_flush_started"},
+    )
+    db.flush()
+    db.refresh(row)
+    response_payload = _serialize(row)
+    _log_ptl_performance("artifact.db_flush_refresh_response_prepare", prepare_started, **log_context)
+
+    _logger.info(
+        "PTL_ARTIFACT_STAGE",
+        extra={**log_context, "ptl_stage": "response_prepared"},
+    )
+
+    # A failed commit can have an uncertain outcome. Preserve stored bytes from here onward.
+    commit_state["attempted"] = True
+    commit_started = perf_counter()
+    _logger.info(
+        "PTL_ARTIFACT_STAGE",
+        extra={**log_context, "ptl_stage": "database_commit_started"},
+    )
+    prepared_commit_value = None
+    try:
+        if before_commit is not None:
+            prepared_commit_value = before_commit()
+        db.commit()
+    except Exception:
+        if on_commit_failure is not None:
+            try:
+                on_commit_failure()
+            except Exception:
+                _logger.exception("PTL_AUTOMATIC_ARTIFACT_PROOF_PREPARED_TRANSACTION_ROLLBACK_FAILED")
+        raise
+    _logger.info(
+        "PTL_ARTIFACT_STAGE",
+        extra={**log_context, "ptl_stage": "database_commit_succeeded"},
+    )
+    _log_ptl_performance("artifact.db_commit", commit_started, **log_context)
+    if after_commit is not None:
+        try:
+            response_payload["public_artifact_proof"] = after_commit(prepared_commit_value)
+        except Exception as exc:
+            # The Production PTL row and AIV2 registration are already committed.
+            # Do not report generation as failed or attempt destructive rollback;
+            # the persisted opaque reference permits an authorized idempotent retry.
+            _logger.exception(
+                "PTL_AUTOMATIC_ARTIFACT_PROOF_ENROLLMENT_PENDING",
+                extra={**log_context, "ptl_stage": "automatic_proof_enrollment_failed", "error_type": type(exc).__name__},
+            )
+            response_payload["public_artifact_proof"] = {
+                "status": "PENDING",
+                "verification_path": None,
+                "retry_required": True,
+            }
+    if request_started is not None:
+        _log_ptl_performance("artifact.service_total", request_started, **log_context)
+    return response_payload
+
+
+def _cleanup_artifact_only_before_commit(
+    storage_key: str | None,
+    *,
+    commit_attempted: bool,
+    workspace_id: int,
+    artifact_id: UUID,
+    artifact_version: int,
+    artifact_type: str,
+) -> None:
+    # Delete a PTL-local object only when the DB commit has not been attempted.
+    if not storage_key:
+        return
+
+    log_context = {
+        "workspace_id": int(workspace_id),
+        "artifact_id": str(artifact_id),
+        "artifact_version": int(artifact_version),
+        "artifact_type": str(artifact_type),
+    }
+
+    if commit_attempted:
+        _logger.warning(
+            "PTL_ARTIFACT_STORAGE_CLEANUP_SKIPPED",
+            extra={**log_context, "ptl_stage": "cleanup_skipped_commit_outcome_uncertain"},
+        )
+        return
+
+    try:
+        _delete_uncommitted_legacy_artifact(storage_key)
+        _logger.info(
+            "PTL_ARTIFACT_STORAGE_CLEANED",
+            extra={**log_context, "ptl_stage": "precommit_storage_cleanup_succeeded"},
+        )
+    except Exception:
+        _logger.exception(
+            "PTL_ARTIFACT_STORAGE_CLEANUP_FAILED",
+            extra={**log_context, "ptl_stage": "precommit_storage_cleanup_failed"},
+        )
+
+
+@ptl_features_required('feature.public_trust.page.institutional_reports_certificates_evidence_packages.access')
+def list_artifacts(db: Session, *, workspace_id: int, page: int = 1, page_size: int = 25, artifact_type: str | None = None) -> dict[str, Any]:
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise PTLArtifactValidationError("Page must be positive and page size must be between 1 and 100.")
+    query = db.query(PTLArtifactV2).filter(PTLArtifactV2.workspace_id == workspace_id)
+    if artifact_type:
+        normalized = str(artifact_type).strip().upper()
+        if normalized not in _ALLOWED_TYPES:
+            raise PTLArtifactValidationError("Unsupported PTL artifact type.")
+        query = query.filter(PTLArtifactV2.artifact_type == normalized)
+    # Revalidate restricted IIS sources before exposing even artifact-register
+    # metadata. Expired/revoked/changed handoffs are omitted, not merely blocked
+    # at download time. PTL artifact volume is expected to remain bounded; this
+    # scan avoids leaking stale restricted titles/counts through pagination.
+    all_rows = query.order_by(
+        PTLArtifactV2.created_at.desc(),
+        PTLArtifactV2.artifact_id,
+        PTLArtifactV2.artifact_version.desc(),
+    ).all()
+    visible_rows: list[PTLArtifactV2] = []
+    for row in all_rows:
+        try:
+            _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
+        except PTLArtifactNotFound:
+            continue
+        visible_rows.append(row)
+    total = len(visible_rows)
+    start = (page - 1) * page_size
+    rows = visible_rows[start : start + page_size]
+    return {"items": [_serialize(row) for row in rows], "page": page, "page_size": page_size, "total": total, "has_more": start + page_size < total, "publication_performed": False}
+
+
+def _revalidate_restricted_sources(db: Session, *, workspace_id: int, row: PTLArtifactV2) -> None:
+    """Recheck IIS grant and disclosure integrity at every access to dependent artifacts."""
+    metadata = _mapping(row.artifact_metadata_json)
+    if row.artifact_type == "INVESTIGATION_REPORT_PROJECTION":
+        handoff_id = str(metadata.get("handoff_id") or "")
+        if not handoff_id:
+            raise PTLArtifactNotFound("The restricted investigation artifact is no longer available.")
+        try:
+            current = get_ptl_iis_disclosure_handoff(db, workspace_id=workspace_id, handoff_id=handoff_id)
+        except (PTLIISHandoffNotFound, PTLIISHandoffIntegrityNotEstablished, PTLIISHandoffSourceUnavailable) as exc:
+            raise PTLArtifactNotFound("The underlying IIS disclosure grant or integrity state is no longer valid.") from exc
+        report = _mapping(current.get("report"))
+        expected_integrity = _mapping(metadata.get("integrity"))
+        if (
+            current.get("publication_authorized") is not False
+            or current.get("public_url_created") is not False
+            or int(report.get("version_number") or 0) != int(metadata.get("source_report_version") or 0)
+            or str(report.get("disclosure_layer") or "") != str(metadata.get("disclosure_layer") or "")
+            or dict(_mapping(current.get("integrity"))) != dict(expected_integrity)
+        ):
+            raise PTLArtifactNotFound("The underlying IIS disclosure projection changed; this artifact is withheld pending regeneration.")
+    elif row.artifact_type == "EVIDENCE_BUNDLE":
+        refs = metadata.get("included_artifact_refs") or []
+        for ref in refs:
+            item = _mapping(ref)
+            try:
+                child_id = UUID(str(item.get("artifact_id")))
+                child_version = int(item.get("artifact_version"))
+            except (TypeError, ValueError):
+                raise PTLArtifactNotFound("The evidence bundle source manifest is invalid.")
+            child = db.query(PTLArtifactV2).filter(
+                PTLArtifactV2.workspace_id == workspace_id,
+                PTLArtifactV2.artifact_id == child_id,
+                PTLArtifactV2.artifact_version == child_version,
+            ).first()
+            if child is None:
+                raise PTLArtifactNotFound("An underlying artifact is no longer available.")
+            _revalidate_restricted_sources(db, workspace_id=workspace_id, row=child)
+
+
+@ptl_features_required('feature.public_trust.page.institutional_reports_certificates_evidence_packages.access')
+def get_artifact(db: Session, *, workspace_id: int, artifact_id: UUID, artifact_version: int | None = None) -> dict[str, Any]:
+    query = db.query(PTLArtifactV2).filter(PTLArtifactV2.workspace_id == workspace_id, PTLArtifactV2.artifact_id == artifact_id)
+    if artifact_version is not None:
+        query = query.filter(PTLArtifactV2.artifact_version == artifact_version)
+    row = query.order_by(PTLArtifactV2.artifact_version.desc()).first()
+    if row is None:
+        raise PTLArtifactNotFound("PTL artifact not found.")
+    _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
+    return _serialize(row)
+
+
+@ptl_features_required('feature.public_trust.page.institutional_reports_certificates_evidence_packages.access')
+def load_artifact_bytes(db: Session, *, workspace_id: int, artifact_id: UUID, artifact_version: int | None = None, actor_user_id: int | None = None) -> tuple[dict[str, Any], bytes]:
+    query = db.query(PTLArtifactV2).filter(PTLArtifactV2.workspace_id == workspace_id, PTLArtifactV2.artifact_id == artifact_id)
+    if artifact_version is not None:
+        query = query.filter(PTLArtifactV2.artifact_version == artifact_version)
+    row = query.order_by(PTLArtifactV2.artifact_version.desc()).first()
+    if row is None:
+        raise PTLArtifactNotFound("PTL artifact not found.")
+    _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
+    try:
+        content = read_ptl_artifact_bytes(
+            row.storage_key,
+            workspace_id=workspace_id,
+            session=db,
+            legacy_storage=_storage(),
+        )
+    except (FileNotFoundError, PTLArtifactIntegrityError) as exc:
+        raise PTLArtifactSourceUnavailable(
+            "The private PTL artifact file is unavailable through its authorized storage path."
+        ) from exc
+    if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
+        raise PTLArtifactSourceUnavailable("The stored PTL artifact failed its SHA-256 or byte-length integrity check.")
+    if row.artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}:
+        metadata = _mapping(row.artifact_metadata_json)
+        reference = metadata.get("public_artifact_proof_reference_id")
+        if reference:
+            try:
+                runtime = resolve_ptl_runtime_for_registration(db, workspace_id)
+                if runtime is None or runtime.integrity_session is None:
+                    raise PTLArtifactSourceUnavailable("The request has no bound AIV2 runtime for proof retry.")
+                attach_verified_workspace_rls_context(db, runtime.integrity_session, workspace_id=workspace_id)
+                ensure_public_artifact_verification(
+                    db,
+                    integrity_session=runtime.integrity_session,
+                    workspace_id=workspace_id,
+                    ptl_artifact_id=row.artifact_id,
+                    ptl_artifact_version=int(row.artifact_version),
+                    actor_user_id=int(actor_user_id or row.created_by_user_id),
+                    verification_id=str(reference),
+                )
+            except Exception as exc:
+                # Public proof authorization is deliberately separate from the
+                # user's private artifact-download entitlement. Keep the already
+                # hash-validated private PDF downloadable; log the proof retry
+                # failure and leave the QR proof unavailable until reconciled.
+                _logger.warning(
+                    "PTL_AUTOMATIC_ARTIFACT_PROOF_RETRY_PENDING",
+                    extra={
+                        "workspace_id": int(workspace_id),
+                        "artifact_id": str(artifact_id),
+                        "artifact_version": int(row.artifact_version),
+                        "error_type": type(exc).__name__,
+                    },
+                    exc_info=True,
+                )
+    if actor_user_id is not None:
+        _record_audit(db, workspace_id=workspace_id, actor_user_id=actor_user_id, artifact_id=artifact_id, artifact_version=int(row.artifact_version), event_type="PTL_ARTIFACT_DOWNLOADED")
+        db.commit()
+    return _serialize(row), content
+
+
+def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, claim_ref: Any, artifact_type: str, artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
+    context = _clean_source_claim(db=db, ucs=ucs, workspace_id=workspace_id, claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number))
+    claim = _mapping(context["public_claim"])
+    verification = _mapping(claim.get("verification"))
+    if artifact_type == "VERIFICATION_CERTIFICATE" and (not verification.get("available") or not verification.get("certificate_id")):
+        raise PTLArtifactSourceUnavailable("A claim-specific verification certificate requires an addressable canonical TVS verification record.")
+    if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+        _load_enrichment(db, ucs=ucs, workspace_id=workspace_id, context=context)
+    title = title_override or (
+        f"Verification Certificate — {context['claim_name']}" if artifact_type == "VERIFICATION_CERTIFICATE"
+        else f"Institutional Claim Report — {context['claim_name']}"
+    )
+    limitations = list(verification.get("limitations") or [])[:20]
+    sources = [{
+        "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · version {context['version_number']}",
+        "source_domain": "CLAIM_OPERATIONS_UCS",
+        "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
+        "source_version": str(context["version_number"]),
+        "source_snapshot_ref": str(context["canonical_snapshot_ref"]),
+        "content_sha256": context.get("claim_hash"),
+        "scope": f"{context['scope'].get('period_start') or 'start not supplied'} to {context['scope'].get('period_end') or 'end not supplied'}",
+        "relationship": "DEFINES_CLAIM_SCOPE",
+        "captured_at": datetime.now(timezone.utc),
+    }]
+    if verification.get("available") is True and verification.get("certificate_id"):
+        sources.append({
+            "source_ref": f"TVS certificate {verification['certificate_id']}",
+            "source_domain": "TVS",
+            "object_type": "CANONICAL_VERIFICATION_RESULT",
+            "source_version": str(verification.get("version") or "Not supplied"),
+            "source_snapshot_ref": None,
+            "content_sha256": None,
+            "scope": "Exact locked claim version and stated period",
+            "relationship": "VERIFIES_CLAIM_VERSION",
+            "captured_at": datetime.now(timezone.utc),
+        })
+    method = context["method"]
+    methods = []
+    if method.get("engine") and method.get("version"):
+        methods.append({
+            "method_ref": f"{method['engine']}:{method['version']}",
+            "method_name": str(method["engine"]),
+            "method_version": str(method["version"]),
+            "description": "Canonical method metadata supplied by the exact Claim Operations claim version.",
+        })
+    render_snapshot = {
+        "artifact_type": artifact_type,
+        "claim": context,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    snapshot_hash = _sha256(_canonical_json(render_snapshot))
+    lineage = {
+        "snapshot_ref": f"PTL_RENDER_INPUT:{artifact_id}:v{artifact_version}",
+        "snapshot_sha256": snapshot_hash,
+        "scope_statement": "The report is bound to the selected locked/public UCS claim version; full declared scope and observed evidence scope remain distinct.",
+        "sources": _json_safe(sources),
+        "methods": _json_safe(methods),
+        "limitations": limitations + ["PTL artifact generation is not a PTL publication or external disclosure authorization."],
+        "internal_source_refs": {
+            "workspace_id": workspace_id,
+            "claim_id": context["claim_id"],
+            "version_number": context["version_number"],
+            "ucs_snapshot_ref": context["canonical_snapshot_ref"],
+            **({"verification_certificate_id": str(verification["certificate_id"])}
+               if verification.get("available") is True and verification.get("certificate_id") else {}),
+        },
+    }
+    sections = _claim_sections(context, include_evidence=True)
+    audience = "ALLOCATOR" if artifact_type == "VERIFICATION_CERTIFICATE" else "ALLOCATOR"
+    document = _report_document(
+        artifact_id=artifact_id,
+        artifact_version=artifact_version,
+        artifact_type=artifact_type,
+        title=title,
+        audience=audience,
+        classification="CONFIDENTIAL",
+        subject=context["claim_name"],
+        sections=sections,
+        source_lineage=lineage,
+        footer="INTERNAL PREVIEW — NOT PUBLISHED — NO EXTERNAL ACCESS",
+    )
+    scope_json = {
+        "claim_number": context.get("claim_number"),
+        "claim_type": context.get("claim_type"),
+        "claim_version": context.get("version_number"),
+        "period_start": context["scope"].get("period_start"),
+        "period_end": context["scope"].get("period_end"),
+        "subject_linkage": "NOT_INFERRED_BY_PTL",
+    }
+    metadata = {
+        "claim_reference": {"claim_id": context["claim_id"], "claim_number": context.get("claim_number"), "version_number": context["version_number"]},
+        "public_record_id": claim.get("public_record_id"),
+        "certificate_id": verification.get("certificate_id"),
+        "canonical_snapshot_ref": context["canonical_snapshot_ref"],
+        "verification_state": verification.get("state"),
+        "verification_band": verification.get("band"),
+        "issued_for": "INTERNAL_REVIEW_PREVIEW_ONLY",
+    }
+    return document, lineage, scope_json, title
+
+
+def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, payload: PTLArtifactCreate, artifact_id: UUID, artifact_version: int) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
+    allocator_build_started = perf_counter()
+    subject_started = perf_counter()
+    subject = db.query(PTLSubjectV2).filter(PTLSubjectV2.workspace_id == workspace_id, PTLSubjectV2.subject_id == payload.subject_id).first()
+    _log_ptl_performance("allocator.subject_lookup", subject_started, workspace_id=workspace_id)
+    if subject is None or subject.profile_status != "ACTIVE":
+        raise PTLArtifactNotFound("An active PTL institution, fund or strategy subject is required for an allocator report.")
+    subject_data = {
+        "subject_id": subject.subject_id,
+        "subject_type": subject.subject_type,
+        "subject_code": subject.subject_code,
+        "display_name": subject.display_name,
+        "legal_name": subject.legal_name,
+        "jurisdiction": subject.jurisdiction,
+        "version": subject.version,
+        "profile_status": subject.profile_status,
+        "description": subject.description,
+    }
+    contexts = []
+    for item in payload.claims:
+        claim_started = perf_counter()
+        context = _clean_source_claim(
+            db=db,
+            ucs=ucs,
+            workspace_id=workspace_id,
+            claim_id=item.claim_id,
+            version_number=item.version_number,
+        )
+        contexts.append(context)
+        _log_ptl_performance(
+            "allocator.selected_claim_source",
+            claim_started,
+            workspace_id=workspace_id,
+            claim_id=int(item.claim_id),
+            version_number=int(item.version_number),
+        )
+
+    for context in contexts:
+        enrichment_started = perf_counter()
+        _load_enrichment(db, ucs=ucs, workspace_id=workspace_id, context=context)
+        _log_ptl_performance(
+            "allocator.claim_enrichment_total",
+            enrichment_started,
+            workspace_id=workspace_id,
+            claim_id=int(context["claim_id"]),
+            version_number=int(context["version_number"]),
+        )
+    title = payload.title or f"Allocator Due-Diligence Report — {subject_data["display_name"]}"
+    sections: list[ReportSection] = [
+        ReportSection(section_id="executive_overview", title="Executive overview", blocks=(
+            ParagraphBlock(block_id="allocator-overview", text=f"This internal allocator due-diligence preview concerns the PTL {subject_data["subject_type"].lower()} subject {subject_data["display_name"]}. It assembles only the selected canonical locked/public claim versions and their available governed projections."),
+            CalloutBlock(block_id="subject-claim-linkage", title="Subject-to-claim relationship boundary", text="The claims in this report were selected explicitly for this report. PTL does not infer a canonical legal, operational or ownership relationship between the selected subject and each claim.", tone="warning"),
+        )),
+        ReportSection(section_id="subject_profile", title="Manager / strategy subject", blocks=(
+            TableBlock(block_id="subject-profile-fields", columns=("Field", "Value"), rows=(
+                ("Subject type", _semantic_table_value(subject_data["subject_type"])),
+                ("Display name", subject_data["display_name"]),
+                ("Legal name", subject_data["legal_name"] or "Not supplied"),
+                ("Jurisdiction", subject_data["jurisdiction"] or "Not supplied"),
+                ("Profile version", int(subject_data["version"])),
+                ("Profile status", _semantic_table_value(subject_data["profile_status"])),
+                ("Description", subject_data["description"] or "Not supplied"),
+            )),
+        )),
+        ReportSection(section_id="risk_exposure_selection", title="Risk and exposure representation selection", blocks=(
+            BulletListBlock(block_id="risk-claims-selected", items=tuple(
+                [f"{c['claim_name']} · {format_semantic_label(c['claim_type'])} · version {c['version_number']}" for c in contexts if str(c.get("claim_type")).upper() == "RISK"]
+                or ["No separate RISK claim was selected for this report; risk or exposure conclusions are not inferred."]
+            )),
+        )),
+    ]
+    for index, context in enumerate(contexts, start=1):
+        sections.extend(_claim_sections(context, include_evidence=True, include_ti=True, include_history=True, prefix=f"claim_{index}_"))
+    sources = []
+    methods = []
+    source_internal_refs = []
+    limitations = ["Allocator report is an internal preview and is not published or shared with an external recipient.", "Claims are explicitly selected; PTL does not infer a subject-to-claim relationship."]
+    for context in contexts:
+        claim = _mapping(context["public_claim"])
+        verification = _mapping(claim.get("verification"))
+        sources.append({
+            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · version {context['version_number']}",
+            "source_domain": "CLAIM_OPERATIONS_UCS",
+            "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
+            "source_version": str(context["version_number"]),
+            "source_snapshot_ref": str(context["canonical_snapshot_ref"]),
+            "content_sha256": context.get("claim_hash"),
+            "scope": f"{context['scope'].get('period_start') or 'start not supplied'} to {context['scope'].get('period_end') or 'end not supplied'}",
+            "relationship": "SELECTED_REPORT_INPUT",
+            "captured_at": datetime.now(timezone.utc),
+        })
+        if verification.get("certificate_id"):
+            sources.append({
+                "source_ref": f"TVS certificate {verification['certificate_id']}",
+                "source_domain": "TVS", "object_type": "CANONICAL_VERIFICATION_RESULT",
+                "source_version": str(verification.get("version") or "Not supplied"),
+                "source_snapshot_ref": str(context["canonical_snapshot_ref"]), "content_sha256": context.get("claim_hash"),
+                "scope": "Exact selected claim version", "relationship": "VERIFICATION_REFERENCE",
+                "captured_at": datetime.now(timezone.utc),
+            })
+        method = context["method"]
+        if method.get("engine") and method.get("version"):
+            method_ref = f"{method['engine']}:{method['version']}"
+            method_entry = {
+                "method_ref": method_ref,
+                "method_name": str(method["engine"]),
+                "method_version": str(method["version"]),
+                "description": "Canonical claim method metadata.",
+            }
+            existing_method = next(
+                (item for item in methods if item["method_ref"] == method_ref),
+                None,
+            )
+            if existing_method is None:
+                methods.append(method_entry)
+            elif existing_method != method_entry:
+                raise PTLArtifactValidationError(
+                    f"Conflicting canonical method metadata for {method_ref}."
+                )
+        source_internal_refs.append({"claim_id": context["claim_id"], "version_number": context["version_number"], "ucs_snapshot_ref": context["canonical_snapshot_ref"]})
+        for name in ("evidence_transparency", "trust_intelligence", "historical"):
+            proj = _mapping(context.get(name))
+            if proj.get("status") == "SOURCE_UNAVAILABLE":
+                limitations.extend(proj.get("limitations") or [])
+    render_snapshot = {"subject_id": str(subject_data["subject_id"]), "subject_version": int(subject_data["version"]), "claims": contexts, "generated_at": datetime.now(timezone.utc).isoformat()}
+    snapshot_hash = _sha256(_canonical_json(render_snapshot))
+    lineage = {
+        "snapshot_ref": f"PTL_RENDER_INPUT:{artifact_id}:v{artifact_version}",
+        "snapshot_sha256": snapshot_hash,
+        "scope_statement": "Selected active PTL subject and explicitly selected canonical claim versions; no subject-claim identity is inferred.",
+        "sources": _json_safe(sources),
+        "methods": _json_safe(methods),
+        "limitations": list(dict.fromkeys(limitations)),
+        "internal_source_refs": {"workspace_id": workspace_id, "subject_id": str(subject_data["subject_id"]), "subject_version": int(subject_data["version"]), "claims": source_internal_refs},
+    }
+    document = _report_document(artifact_id=artifact_id, artifact_version=artifact_version, artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT", title=title, audience="ALLOCATOR", classification="CONFIDENTIAL", subject=subject_data["display_name"], sections=sections, source_lineage=lineage, footer="INTERNAL PREVIEW — NOT PUBLISHED — NO EXTERNAL ACCESS")
+    scope = {"subject_type": subject_data["subject_type"], "subject_code": subject_data["subject_code"], "subject_version": int(subject_data["version"]), "claim_count": len(contexts), "claim_versions": [{"claim_number": c.get("claim_number"), "version_number": c.get("version_number")} for c in contexts]}
+    metadata = {"subject_id": str(subject_data["subject_id"]), "subject_type": subject_data["subject_type"], "subject_version": int(subject_data["version"]), "claim_count": len(contexts), "subject_claim_relationship": "NOT_INFERRED_BY_PTL"}
+    _log_ptl_performance(
+        "allocator.document_assembly_total",
+        allocator_build_started,
+        workspace_id=workspace_id,
+        selected_claim_count=len(contexts),
+        report_section_count=len(sections),
+        source_count=len(lineage["sources"]),
+        method_count=len(lineage["methods"]),
+    )
+    return document, lineage, scope, title
+
+
+def _safe_investigation_sections(detail: Mapping[str, Any]) -> list[ReportSection]:
+    projection = _mapping(detail.get("projection"))
+    safe_sections = projection.get("sections") or []
+    if not isinstance(safe_sections, list) or not safe_sections:
+        raise PTLArtifactSourceUnavailable("The accepted IIS handoff does not contain an approved disclosure projection.")
+    result: list[ReportSection] = []
+    for index, raw in enumerate(safe_sections[:30], start=1):
+        row = _mapping(raw)
+        title = str(row.get("title") or row.get("section_id") or f"Approved disclosure section {index}")[:240]
+        description = row.get("description")
+        blocks = []
+        raw_blocks = row.get("blocks")
+        if isinstance(raw_blocks, list):
+            for bidx, block in enumerate(raw_blocks[:100], start=1):
+                b = _mapping(block)
+                kind = str(b.get("kind") or "").lower()
+                if kind == "paragraph" and b.get("text"):
+                    blocks.append(ParagraphBlock(block_id=f"iis-{index}-{bidx}", text=str(b["text"])[:12000]))
+                elif kind == "bullet_list" and isinstance(b.get("items"), list) and b["items"]:
+                    blocks.append(BulletListBlock(block_id=f"iis-{index}-{bidx}", items=tuple(str(v)[:1000] for v in b["items"][:100])))
+                elif kind == "callout" and b.get("text"):
+                    blocks.append(CalloutBlock(block_id=f"iis-{index}-{bidx}", title=str(b.get("title") or "Approved finding"), text=str(b["text"])[:4000], tone="warning"))
+                elif b.get("text"):
+                    blocks.append(ParagraphBlock(block_id=f"iis-{index}-{bidx}", text=str(b["text"])[:12000]))
+        if not blocks:
+            # The IIS service has already verified the exact allocator-safe projection and redaction manifest.
+            content_keys = ("summary", "text", "narrative", "conclusion", "findings", "actions", "limitations", "recommendations")
+            for key in content_keys:
+                value = row.get(key)
+                if isinstance(value, str) and value.strip():
+                    blocks.append(ParagraphBlock(block_id=f"iis-{index}-{key}", text=value[:12000]))
+                elif isinstance(value, list) and value:
+                    items = tuple(str(item)[:1000] for item in value[:100] if item is not None)
+                    if items:
+                        blocks.append(BulletListBlock(block_id=f"iis-{index}-{key}", items=items))
+        if not blocks:
+            blocks = [ParagraphBlock(block_id=f"iis-{index}-content", text="The approved IIS disclosure section contains structured information not available in a renderer-compatible text block. See the associated approved source version in IIS.")]
+        result.append(ReportSection(section_id=f"iis_section_{index}", title=title, description=str(description)[:1000] if description else None, blocks=tuple(blocks)))
+    return result
+
+
+def _build_investigation_projection(*, db: Session, workspace_id: int, handoff_id: str, artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
+    try:
+        detail = get_ptl_iis_disclosure_handoff(db, workspace_id=workspace_id, handoff_id=handoff_id)
+    except (PTLIISHandoffNotFound, PTLIISHandoffIntegrityNotEstablished, PTLIISHandoffSourceUnavailable) as exc:
+        raise PTLArtifactSourceUnavailable(str(exc)) from exc
+    if detail.get("publication_authorized") is not False or detail.get("public_url_created") is not False or detail.get("publication_state") != "NOT_PUBLISHED":
+        raise PTLArtifactSourceUnavailable("The IIS disclosure handoff is not in the required unpublished state.")
+    layer = str(_mapping(detail.get("report")).get("disclosure_layer") or "")
+    if layer not in {"EXECUTIVE_SUMMARY", "INVESTIGATIVE_ASSESSMENT"}:
+        raise PTLArtifactSourceUnavailable("The IIS disclosure layer is not allocator-safe for PTL report projection.")
+    title = title_override or f"Institutional Investigation Report Projection — {_mapping(detail.get('report')).get('title') or 'Approved IIS report'}"
+    source_lineage = _mapping(_mapping(detail.get("projection")).get("source_lineage"))
+    report_version = _mapping(detail.get("report")).get("version_number")
+    render_snapshot = {
+        "handoff_review_state": detail.get("review_state"),
+        "report": detail.get("report"),
+        "projection": detail.get("projection"),
+        "integrity": detail.get("integrity"),
+        "limitations": detail.get("limitations"),
+    }
+    snapshot_hash = _sha256(_canonical_json(render_snapshot))
+    # Keep exact internal IIS identifiers in the protected index only; the PDF carries a disclosure-safe source description.
+    sources = [{
+        "source_ref": f"Approved IIS disclosure · {layer} · source version {report_version}",
+        "source_domain": "INSTITUTIONAL_INVESTIGATION_SYSTEM",
+        "object_type": "APPROVED_ALLOCATOR_DISCLOSURE_PROJECTION",
+        "source_version": str(report_version or "Not supplied"),
+        "source_snapshot_ref": f"IIS_REPORT_VERSION:{report_version}",
+        "content_sha256": _mapping(detail.get("integrity")).get("projection_sha256"),
+        "scope": "The exact redacted IIS handoff projection is rechecked at artifact generation and access time.",
+        "relationship": "APPROVED_DISCLOSURE_INPUT",
+        "captured_at": datetime.now(timezone.utc),
+    }]
+    lineage = {
+        "snapshot_ref": f"PTL_RENDER_INPUT:{artifact_id}:v{artifact_version}",
+        "snapshot_sha256": snapshot_hash,
+        "scope_statement": f"Only the exact IIS allocator-safe {layer} disclosure projection was consumed; PTL publication remains unauthorized.",
+        "sources": sources,
+        "methods": [],
+        "limitations": list(detail.get("limitations") or []) + ["IIS internal approval and PTL handoff acceptance do not constitute PTL publication authorization."],
+        "internal_source_refs": {"workspace_id": workspace_id, "handoff_id": handoff_id, "report_version": report_version, "integrity": detail.get("integrity")},
+    }
+    intro = ReportSection(section_id="disclosure_context", title="Disclosure and approval context", blocks=(
+        ParagraphBlock(block_id="iis-intro", text=f"This report projection was composed from an accepted IIS-to-PTL handoff for an internally approved report version. The authorized disclosure layer is {layer.replace('_',' ').title()} and the exact IIS integrity checks were re-run at generation time."),
+        CalloutBlock(block_id="iis-not-published", title="Not published", text="IIS approval and handoff acceptance do not constitute PTL publication approval. This generated artifact remains an internal preview; no external access or public URL is enabled.", tone="warning"),
+        TableBlock(block_id="iis-integrity", title="Rechecked handoff integrity", columns=("Control", "Result"), rows=tuple((str(k).replace('_',' ').title(), str(v)) for k, v in _mapping(detail.get("integrity")).items() if k not in {"projection_sha256_prefix", "document_sha256_prefix"}) or (("Integrity", "Unavailable"),)),
+    ))
+    sections = [intro] + _safe_investigation_sections(detail)
+    document = _report_document(artifact_id=artifact_id, artifact_version=artifact_version, artifact_type="INVESTIGATION_REPORT_PROJECTION", title=title, audience="ALLOCATOR", classification="RESTRICTED", subject=str(_mapping(detail.get("report")).get("title") or "Approved IIS report"), sections=sections, source_lineage=lineage, footer="RESTRICTED INTERNAL PREVIEW — NOT PUBLISHED — IIS DISCLOSURE SCOPE APPLIES")
+    scope = {"disclosure_layer": layer, "report_version": report_version, "audience": detail.get("audience"), "review_state": detail.get("review_state")}
+    metadata = {"handoff_id": handoff_id, "integrity": _json_safe(detail.get("integrity")), "source_report_version": report_version, "disclosure_layer": layer}
+    return document, lineage, scope, title
+
+
+def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[bytes, str, dict[str, Any], dict[str, Any], str]:
+    rows: list[PTLArtifactV2] = []
+    for ref in included:
+        row = db.query(PTLArtifactV2).filter(
+            PTLArtifactV2.workspace_id == workspace_id,
+            PTLArtifactV2.artifact_id == ref.artifact_id,
+            PTLArtifactV2.artifact_version == ref.artifact_version,
+        ).first()
+        if row is None or row.artifact_status != "GENERATED_INTERNAL_PREVIEW" or row.external_access_enabled is not False or row.publication_authorized is not False:
+            raise PTLArtifactNotFound("One or more selected PTL artifacts are not available for bundling.")
+        _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
+        rows.append(row)
+    if len(rows) != len(included):
+        raise PTLArtifactNotFound("One or more selected PTL artifacts are not available for bundling.")
+    bundle_manifest = {
+        "manifest_schema": "PTL_EVIDENCE_BUNDLE_1.0",
+        "artifact_id": str(artifact_id),
+        "artifact_version": artifact_version,
+        "status": "GENERATED_INTERNAL_PREVIEW",
+        "publication_authorized": False,
+        "external_access_enabled": False,
+        "contents": [],
+        "publication_history": [{"event": "GENERATED_INTERNAL_PREVIEW", "at": datetime.now(timezone.utc).isoformat()}],
+        "limitations": ["This package contains only previously generated PTL artifacts selected from the same workspace.", "No raw Registry evidence, canonical source payloads or IIS workpapers are copied into this bundle.", "The package is not published or externally accessible."],
+    }
+    buffer = io.BytesIO()
+    total_bytes = 0
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for index, row in enumerate(rows, start=1):
+            try:
+                content = read_ptl_artifact_bytes(
+                    row.storage_key,
+                    workspace_id=workspace_id,
+                    session=db,
+                    legacy_storage=_storage(),
+                )
+            except (FileNotFoundError, PTLArtifactIntegrityError) as exc:
+                raise PTLArtifactSourceUnavailable(
+                    "A selected PTL artifact file is unavailable through its authorized storage path."
+                ) from exc
+            if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
+                raise PTLArtifactSourceUnavailable("A selected PTL artifact failed its integrity check.")
+            total_bytes += len(content)
+            if total_bytes > _MAX_BUNDLE_BYTES:
+                raise PTLArtifactValidationError("The selected artifacts exceed the 40 MiB evidence bundle limit.")
+            safe_name = f"artifacts/{index:02d}_{row.artifact_type.lower()}_v{row.artifact_version}{Path(row.file_name).suffix.lower()}"
+            archive.writestr(safe_name, content)
+            bundle_manifest["contents"].append({
+                "file": safe_name,
+                "artifact_id": str(row.artifact_id),
+                "artifact_version": int(row.artifact_version),
+                "artifact_type": row.artifact_type,
+                "title": row.title,
+                "content_sha256": row.content_sha256,
+                "byte_length": int(row.byte_length),
+                "source_lineage": _json_safe(row.source_lineage_json),
+                "scope": _json_safe(row.scope_json),
+            })
+        manifest_bytes = _canonical_json(bundle_manifest)
+        archive.writestr("MANIFEST.json", manifest_bytes)
+    content = buffer.getvalue()
+    if not content or len(content) > _MAX_BUNDLE_BYTES:
+        raise PTLArtifactValidationError("The generated evidence bundle exceeds the 40 MiB limit.")
+    title = title_override or f"PTL Evidence Bundle — {len(rows)} artifacts"
+    storage_key = f"evidence-bundles/{artifact_id.hex}/v{artifact_version}/ptl_evidence_bundle_v{artifact_version}.zip"
+    lineage = {
+        "snapshot_ref": f"PTL_EVIDENCE_BUNDLE:{artifact_id}:v{artifact_version}",
+        "snapshot_sha256": _sha256(manifest_bytes),
+        "scope_statement": f"Contains {len(rows)} selected, workspace-scoped PTL artifacts; no raw upstream source data is copied.",
+        "sources": [{"source_ref": f"PTL artifact {row.artifact_id} v{row.artifact_version}", "source_domain": "PUBLIC_TRUST_LAYER", "object_type": row.artifact_type, "source_version": str(row.artifact_version), "source_snapshot_ref": None, "content_sha256": row.content_sha256, "scope": row.title, "relationship": "INCLUDED_ARTIFACT", "captured_at": row.created_at or datetime.now(timezone.utc)} for row in rows],
+        "methods": [],
+        "limitations": bundle_manifest["limitations"],
+        "internal_source_refs": {"workspace_id": workspace_id, "included_artifacts": [{"artifact_id": str(row.artifact_id), "version": int(row.artifact_version)} for row in rows]},
+    }
+    scope = {"artifact_count": len(rows), "included_types": sorted({row.artifact_type for row in rows})}
+    metadata = {"bundle_manifest_sha256": _sha256(manifest_bytes), "content_count": len(rows), "max_bundle_bytes": _MAX_BUNDLE_BYTES}
+    return content, storage_key, lineage, scope, title
+
+
+@ptl_operation_entitlement_pending("ART-01 artifact type/issuer/audience plan allowlist not yet validated")
+def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: int, actor_user_id: int, payload: PTLArtifactCreate) -> dict[str, Any]:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
+    request_started = perf_counter()
+    artifact_type = payload.artifact_type
+    if artifact_type not in _ALLOWED_TYPES:
+        raise PTLArtifactValidationError("Unsupported PTL artifact type.")
+    artifact_id = payload.artifact_id or uuid4()
+    previous = db.query(func.max(PTLArtifactV2.artifact_version)).filter(
+        PTLArtifactV2.workspace_id == workspace_id,
+        PTLArtifactV2.artifact_id == artifact_id,
+    ).scalar()
+    if payload.artifact_id is not None and previous is None:
+        raise PTLArtifactNotFound("The selected artifact version family is not available in this workspace.")
+    artifact_version = int(previous or 0) + 1
+    prior = None
+    if artifact_version > 1:
+        prior = db.query(PTLArtifactV2).filter(
+            PTLArtifactV2.workspace_id == workspace_id,
+            PTLArtifactV2.artifact_id == artifact_id,
+        ).order_by(PTLArtifactV2.artifact_version.desc()).first()
+        if prior is None or prior.artifact_type != artifact_type:
+            raise PTLArtifactConflict("A new artifact version must retain its existing artifact family and type.")
+
+    prior_version = int(prior.artifact_version) if prior is not None else None
+
+    # Resolve the exact request/session/workspace-bound runtime before rendering.
+    # DISABLED preserves the PTL-local legacy write path; ENFORCE requires the
+    # runtime and does not permit a local-storage fallback.
+    integrity_runtime = resolve_ptl_runtime_for_registration(db, workspace_id)
+    non_claim_report_type = artifact_type in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "INVESTIGATION_REPORT_PROJECTION"}
+    if non_claim_report_type:
+        from app.services.public_report_verification_v2.service import public_report_verification_enabled
+        if public_report_verification_enabled() and integrity_runtime is None:
+            raise PTLArtifactSourceUnavailable(
+                "V2 non-claim report generation requires an available shared AIV2 registration runtime."
+            )
+    proof_eligible_type = artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
+    if proof_eligible_type and integrity_runtime is not None and not _public_verification_enabled():
+        raise PTLArtifactSourceUnavailable(
+            "Automatic public artifact-proof enrollment is required for eligible reports, but public verification is disabled by the approved AIV2 runtime configuration."
+        )
+    proof_verification_id: UUID | None = uuid4() if proof_eligible_type and integrity_runtime is not None else None
+    stored_key: str | None = None
+    commit_state: dict[str, bool] = {'attempted': False}
+    integrity_link: dict[str, Any] | None = None
+    integrity_registration = None
+    verification_uri: str | None = None
+    verification_ref: str | None = None
+    verification_kind = "TVS_CLAIM"
+
+
+    try:
+        renderer_json: dict[str, Any]
+        metadata: dict[str, Any]
+        if artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}:
+            context_ref = payload.claim
+            document, lineage, scope, title = _build_claim_report(
+                db=db, ucs=ucs, workspace_id=workspace_id, claim_ref=context_ref,
+                artifact_type=artifact_type, artifact_id=artifact_id,
+                artifact_version=artifact_version, title_override=payload.title,
+            )
+            verification_ref = _mapping(lineage.get("internal_source_refs")).get("verification_certificate_id")
+            if verification_ref is not None:
+                verification_ref = str(verification_ref).strip()
+                verification_uri = _canonical_claim_verification_url(verification_ref)
+            metadata = {
+                "source_kind": "CANONICAL_UCS_TVS",
+                "publication_authorized": False,
+                "pdf_byte_integrity": "SEPARATE_ARTIFACT_SHA256",
+                "public_artifact_proof_enrollment": (
+                    "AUTOMATIC_ON_SUCCESSFUL_AIV2_REGISTRATION"
+                    if proof_verification_id is not None
+                    else "NOT_ENROLLED_AIV2_RUNTIME_NOT_AVAILABLE"
+                ),
+                **({"public_artifact_proof_reference_id": str(proof_verification_id)} if proof_verification_id else {}),
+            }
+            if verification_ref is None and proof_verification_id is not None:
+                # This is an artifact-only proof, not a TVS claim certificate.
+                # The QR resolves a narrow opaque proof reference, never PDF bytes.
+                verification_ref = str(proof_verification_id)
+                verification_uri = _canonical_artifact_verification_url(proof_verification_id)
+                verification_kind = "REPORT_ARTIFACT"
+        elif artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+            source_assembly_started = perf_counter()
+            document, lineage, scope, title = _build_allocator_report(
+                db=db, ucs=ucs, workspace_id=workspace_id, payload=payload,
+                artifact_id=artifact_id, artifact_version=artifact_version,
+            )
+            _log_ptl_performance("artifact.allocator_source_assembly", source_assembly_started, workspace_id=workspace_id, artifact_type=artifact_type, selected_claim_count=len(payload.claims))
+            metadata = {"source_kind": "PTL_SUBJECT_AND_SELECTED_CANONICAL_CLAIMS", "publication_authorized": False}
+        elif artifact_type == "INVESTIGATION_REPORT_PROJECTION":
+            document, lineage, scope, title = _build_investigation_projection(
+                db=db, workspace_id=workspace_id, handoff_id=str(payload.handoff_id),
+                artifact_id=artifact_id, artifact_version=artifact_version,
+                title_override=payload.title,
+            )
+            metadata = {"source_kind": "REVERIFIED_IIS_ALLOCATOR_SAFE_HANDOFF", "publication_authorized": False}
+        else:
+            bundle, logical_storage_key, lineage, scope, title = _build_bundle(
+                db=db, workspace_id=workspace_id, included=payload.included_artifacts,
+                artifact_id=artifact_id, artifact_version=artifact_version,
+                title_override=payload.title,
+            )
+            renderer_json = {
+                "renderer_id": "ptl-evidence-bundle-zip",
+                "renderer_version": "1.0.0",
+                "engine_version": "python-zipfile",
+            }
+            metadata = {
+                "bundle_manifest_sha256": lineage["snapshot_sha256"],
+                "publication_authorized": False,
+                "included_artifact_refs": [
+                    {"artifact_id": str(ref.artifact_id), "artifact_version": int(ref.artifact_version)}
+                    for ref in payload.included_artifacts
+                ],
+                "publication_history": [{"event": "GENERATED_INTERNAL_PREVIEW", "at": datetime.now(timezone.utc).isoformat()}],
+                "version_relationship": {
+                    "kind": "NEW_VERSION" if prior_version is not None else "INITIAL_VERSION",
+                    "predecessor_version": prior_version,
+                },
+            }
+            render_input_sha256 = str(lineage["snapshot_sha256"])
+            file_name = f"ptl_evidence_bundle_v{artifact_version}.zip"
+
+            if integrity_runtime is not None:
+                registration_request = build_ptl_registration_request(
+                    workspace_id=workspace_id,
+                    artifact_id=artifact_id,
+                    artifact_version=artifact_version,
+                    artifact_type=artifact_type,
+                    classification="INTERNAL",
+                    actor_user_id=actor_user_id,
+                    file_name=file_name,
+                    media_type="application/zip",
+                    content=bundle,
+                    lineage=lineage,
+                    renderer_metadata=renderer_json,
+                )
+                stored, integrity_registration = register_and_store_ptl_artifact(
+                    integrity_runtime, registration_request, logical_storage_key
+                )
+                stored_key = stored.key
+                integrity_link = _integrity_link_values(integrity_registration)
+            else:
+                stored = _storage().put(logical_storage_key, bundle, "application/zip")
+                stored_key = stored.key
+
+            storage_digest = _sha256(bundle)
+            if str(stored.sha256).lower() != storage_digest or int(stored.byte_length) != len(bundle):
+                raise PTLArtifactSourceUnavailable("The evidence bundle storage integrity check failed.")
+
+            row = PTLArtifactV2(
+                workspace_id=workspace_id,
+                artifact_id=artifact_id,
+                artifact_version=artifact_version,
+                artifact_type=artifact_type,
+                title=title,
+                classification="INTERNAL",
+                intended_audience="INTERNAL_REVIEWER",
+                purpose_code="INTERNAL_EVIDENCE_REVIEW",
+                artifact_status="GENERATED_INTERNAL_PREVIEW",
+                scope_json=_json_safe(scope),
+                source_lineage_json=_json_safe(lineage),
+                artifact_metadata_json=_json_safe(metadata),
+                render_input_sha256=render_input_sha256,
+                storage_key=stored.key,
+                file_name=file_name,
+                media_type="application/zip",
+                content_sha256=storage_digest,
+                byte_length=len(bundle),
+                renderer_json=renderer_json,
+                publication_authorized=False,
+                external_access_enabled=False,
+                created_by_user_id=actor_user_id,
+                **_integrity_link_values(integrity_registration),
+            )
+            db.add(row)
+            _record_audit(
+                db,
+                workspace_id=workspace_id,
+                actor_user_id=actor_user_id,
+                artifact_id=artifact_id,
+                artifact_version=artifact_version,
+                event_type="PTL_EVIDENCE_BUNDLE_GENERATED",
+                integrity_link=integrity_link,
+            )
+            return _commit_artifact_response(
+                db,
+                row,
+                workspace_id=workspace_id,
+                artifact_id=artifact_id,
+                artifact_version=artifact_version,
+                artifact_type=artifact_type,
+                commit_state=commit_state,
+                request_started=request_started,
+            )
+
+        # New non-claim report artifacts receive one RPT2 identity before final
+        # rendering. The QR is embedded before AIV2 hashes/signs the final PDF.
+        # The locator remains unavailable until the independent PTL review publishes
+        # the exact same report_id. Claim QR and legacy V1 producers are untouched.
+        if artifact_type in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "INVESTIGATION_REPORT_PROJECTION"} and integrity_runtime is not None:
+            from app.services.public_report_verification_v2.service import public_report_verification_enabled
+            if public_report_verification_enabled():
+                from app.services.public_report_verification_v2.producer_integration import (
+                    create_pending_public_report_verification_identity,
+                )
+                from app.services.public_report_verification_v2.verification_urls import (
+                    configured_public_report_verification_origin,
+                )
+
+                public_origin = configured_public_report_verification_origin()
+                if not public_origin:
+                    raise PTLArtifactSourceUnavailable(
+                        "The trusted public report verification origin is not configured; V2 report artifacts cannot be rendered without their canonical QR locator."
+                    )
+                try:
+                    pending_identity = create_pending_public_report_verification_identity(public_origin)
+                except ValueError as exc:
+                    raise PTLArtifactSourceUnavailable(
+                        "The configured public report verification origin is invalid."
+                    ) from exc
+                metadata["public_report_verification_v2"] = pending_identity.metadata()
+                verification_ref = pending_identity.report_id
+                verification_uri = pending_identity.verification_url
+                verification_kind = "PUBLIC_REPORT_V2"
+
+        metadata["issuer"] = "Trading Truth Layer"
+        metadata["approval_state"] = "NOT_APPROVED_FOR_PUBLICATION"
+        metadata["version_relationship"] = {
+            "kind": "NEW_VERSION" if prior_version is not None else "INITIAL_VERSION",
+            "predecessor_version": prior_version,
+        }
+        metadata["publication_history"] = [{"event": "GENERATED_INTERNAL_PREVIEW", "at": datetime.now(timezone.utc).isoformat()}]
+        document_snapshot_started = perf_counter()
+        metadata["document_snapshot"] = document.to_contract_dict()
+        _log_ptl_performance("artifact.document_contract_snapshot", document_snapshot_started, workspace_id=workspace_id, artifact_type=artifact_type, section_count=len(document.sections))
+        if artifact_type == "INVESTIGATION_REPORT_PROJECTION":
+            metadata["handoff_id"] = str(payload.handoff_id)
+
+        # Embed the exact canonical TVS locator before the final PDF bytes are
+        # hashed, stored and registered. The QR is a locator, not PDF-byte proof.
+        renderer = PDFRenderer()
+        logical_storage_key = f"reports/{artifact_id}/{artifact_version}/{artifact_id}_v{artifact_version}.pdf"
+        if integrity_runtime is not None:
+            pdf_render_started = perf_counter()
+            if verification_uri is not None and verification_ref is not None:
+                if verification_kind == "TVS_CLAIM":
+                    rendered = renderer.render_with_verification(
+                        document,
+                        verification_uri=verification_uri,
+                        verification_ref=verification_ref,
+                        verification_kind="TVS_CLAIM",
+                    )
+                else:
+                    rendered = renderer.render_with_verification(
+                        document,
+                        verification_uri=verification_uri,
+                        verification_ref=verification_ref,
+                        verification_kind=verification_kind,
+                    )
+            else:
+                rendered = renderer.render(document)
+            _log_ptl_performance("artifact.pdf_render_total", pdf_render_started, workspace_id=workspace_id, artifact_type=artifact_type, byte_length=len(rendered.content))
+            renderer_json = {
+                "renderer_id": rendered.renderer_id,
+                "renderer_version": rendered.renderer_version,
+                "engine_version": rendered.engine_version,
+                "layout_id": rendered.layout_id,
+                "layout_version": rendered.layout_version,
+                "rendered_at": rendered.rendered_at.isoformat(),
+            }
+            classification = "RESTRICTED" if artifact_type == "INVESTIGATION_REPORT_PROJECTION" else "CONFIDENTIAL"
+            registration_request = build_ptl_registration_request(
+                workspace_id=workspace_id,
+                artifact_id=artifact_id,
+                artifact_version=artifact_version,
+                artifact_type=artifact_type,
+                classification=classification,
+                actor_user_id=actor_user_id,
+                file_name=rendered.file_name,
+                media_type=rendered.media_type,
+                content=rendered.content,
+                lineage=lineage,
+                renderer_metadata=renderer_json,
+                created_at=rendered.rendered_at,
+            )
+            registration_started = perf_counter()
+            stored, integrity_registration = register_and_store_ptl_artifact(
+                integrity_runtime, registration_request, logical_storage_key
+            )
+            _log_ptl_performance("artifact.shared_integrity_registration_and_storage", registration_started, workspace_id=workspace_id, artifact_type=artifact_type, byte_length=len(rendered.content))
+            stored_key = stored.key
+            integrity_link = _integrity_link_values(integrity_registration)
+        else:
+            render_service = ReportRenderService(renderer, _storage())
+            render_store_started = perf_counter()
+            stored, rendered = render_service.render_and_store(
+                document,
+                verification_uri=verification_uri,
+                verification_ref=verification_ref,
+                verification_kind=verification_kind,
+            )
+            _log_ptl_performance("artifact.pdf_render_and_legacy_storage_total", render_store_started, workspace_id=workspace_id, artifact_type=artifact_type, byte_length=int(rendered.byte_length))
+            stored_key = stored.key
+            renderer_json = {
+                "renderer_id": rendered.renderer_id,
+                "renderer_version": rendered.renderer_version,
+                "engine_version": rendered.engine_version,
+                "layout_id": rendered.layout_id,
+                "layout_version": rendered.layout_version,
+                "rendered_at": rendered.rendered_at.isoformat(),
+            }
+
+        if (
+            str(stored.sha256).lower() != str(rendered.sha256).lower()
+            or int(stored.byte_length) != int(rendered.byte_length)
+        ):
+            raise PTLArtifactSourceUnavailable("The rendered PDF failed its post-storage integrity check.")
+
+        row = PTLArtifactV2(
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            artifact_version=artifact_version,
+            artifact_type=artifact_type,
+            title=title,
+            classification=("RESTRICTED" if artifact_type == "INVESTIGATION_REPORT_PROJECTION" else "CONFIDENTIAL"),
+            intended_audience="ALLOCATOR",
+            purpose_code=("PUBLICATION_REVIEW" if artifact_type == "INVESTIGATION_REPORT_PROJECTION" else "ALLOCATOR_DUE_DILIGENCE"),
+            artifact_status="GENERATED_INTERNAL_PREVIEW",
+            scope_json=_json_safe(scope),
+            source_lineage_json=_json_safe(lineage),
+            artifact_metadata_json=_json_safe(metadata),
+            render_input_sha256=str(lineage["snapshot_sha256"]),
+            storage_key=stored.key,
+            file_name=rendered.file_name,
+            media_type=rendered.media_type,
+            content_sha256=stored.sha256,
+            byte_length=stored.byte_length,
+            renderer_json=_json_safe(renderer_json),
+            publication_authorized=False,
+            external_access_enabled=False,
+            created_by_user_id=actor_user_id,
+            **_integrity_link_values(integrity_registration),
+        )
+        db.add(row)
+        _record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            artifact_id=artifact_id,
+            artifact_version=artifact_version,
+            event_type=f"PTL_{artifact_type}_GENERATED",
+            integrity_link=integrity_link,
+        )
+        def _prepare_proof_before_commit() -> dict[str, Any]:
+            if proof_verification_id is None or integrity_runtime is None:
+                return {"status": "NOT_APPLICABLE"}
+            # Registration committed its own AIV2 transaction. Re-establish
+            # the same authorized workspace capability while the Production
+            # request transaction is still active, then stage the immutable
+            # grant/event in AIV2 without committing it yet.
+            attach_verified_workspace_rls_context(
+                db, integrity_runtime.integrity_session, workspace_id=workspace_id,
+            )
+            return ensure_public_artifact_verification(
+                db,
+                integrity_session=integrity_runtime.integrity_session,
+                workspace_id=workspace_id,
+                ptl_artifact_id=artifact_id,
+                ptl_artifact_version=artifact_version,
+                actor_user_id=actor_user_id,
+                verification_id=proof_verification_id,
+                commit=False,
+            )
+
+        def _commit_proof_after_ptl_commit(prepared: dict[str, Any] | None) -> dict[str, Any]:
+            if proof_verification_id is None or integrity_runtime is None:
+                return {"status": "NOT_APPLICABLE"}
+            prepared = dict(prepared or {})
+            if prepared.get("status") == "PREPARED":
+                try:
+                    integrity_runtime.commit_integrity()
+                except Exception:
+                    integrity_runtime.rollback_integrity()
+                    raise
+                prepared["status"] = "ACTIVE"
+                prepared["commit_pending"] = False
+            return prepared
+
+        def _rollback_prepared_proof() -> None:
+            if integrity_runtime is not None:
+                integrity_runtime.rollback_integrity()
+
+        return _commit_artifact_response(
+            db,
+            row,
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            artifact_version=artifact_version,
+            artifact_type=artifact_type,
+            commit_state=commit_state,
+            request_started=request_started,
+            before_commit=_prepare_proof_before_commit if proof_verification_id is not None else None,
+            after_commit=_commit_proof_after_ptl_commit if proof_verification_id is not None else None,
+            on_commit_failure=_rollback_prepared_proof if proof_verification_id is not None else None,
+        )
+    except IntegrityError as exc:
+        original = getattr(exc, "orig", None)
+        sqlstate = (
+            getattr(original, "sqlstate", None)
+            or getattr(original, "pgcode", None)
+        )
+        diagnostics = getattr(original, "diag", None)
+        constraint_name = getattr(diagnostics, "constraint_name", None)
+        _log_ptl_performance(
+            "artifact.service_failed",
+            request_started,
+            workspace_id=workspace_id,
+            artifact_type=artifact_type,
+            error_type=type(exc).__name__,
+            sqlstate=sqlstate,
+            constraint_name=constraint_name,
+        )
+        _logger.exception(
+            "PTL_ARTIFACT_DATABASE_INTEGRITY_FAILURE",
+            extra={
+                "workspace_id": int(workspace_id),
+                "artifact_id": str(artifact_id),
+                "artifact_version": int(artifact_version),
+                "artifact_type": str(artifact_type),
+                "database_sqlstate": sqlstate,
+                "database_constraint": constraint_name,
+                "commit_attempted": bool(commit_state["attempted"]),
+            },
+        )
+        db.rollback()
+        _cleanup_artifact_only_before_commit(
+            stored_key,
+            commit_attempted=commit_state["attempted"],
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            artifact_version=artifact_version,
+            artifact_type=artifact_type,
+        )
+
+        # Only the PTL composite primary-key collision represents the
+        # SELECT-MAX(version)+1 optimistic-concurrency race. Other database
+        # integrity failures must retain their real exception and diagnostics.
+        classified_conflict = _classify_ptl_artifact_integrity_error(exc)
+        if classified_conflict is not None:
+            raise classified_conflict from exc
+        raise
+    except Exception as exc:
+        _log_ptl_performance("artifact.service_failed", request_started, workspace_id=workspace_id, artifact_type=artifact_type, error_type=type(exc).__name__)
+        db.rollback()
+        _cleanup_artifact_only_before_commit(
+            stored_key,
+            commit_attempted=commit_state["attempted"],
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            artifact_version=artifact_version,
+            artifact_type=artifact_type,
+        )
+        raise
+
+
+__all__ = [
+    "PTLArtifactNotFound", "PTLArtifactConflict", "PTLArtifactValidationError", "PTLArtifactSourceUnavailable",
+    "list_artifacts", "get_artifact", "load_artifact_bytes", "create_artifact",
+]

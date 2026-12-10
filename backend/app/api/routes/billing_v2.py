@@ -1,0 +1,383 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    require_v2_capability,
+)
+from app.core.db import get_db
+from app.core.config import settings
+from app.services.billing_v2.billing_account_service import get_active_billing_account
+from app.services.billing_v2.catalogue_service import (
+    list_public_catalogue_prices,
+    list_purchasable_prices,
+)
+from app.services.billing_v2.cancellation_service import request_scheduled_cancellation
+from app.services.billing_v2.checkout_service import create_checkout_intent, get_checkout_attempt
+from app.services.billing_v2.contracts import CancellationRequest, CheckoutIntentRequest
+from app.services.billing_v2.errors import BillingV2Error
+from app.services.billing_v2.invoice_service import list_invoices
+from app.services.billing_v2.readiness import checkout_activation_ready
+from app.services.billing_v2.paddle.webhooks import (
+    PaddleWebhookError,
+    parse_verified_event,
+    verify_paddle_signature,
+)
+from app.services.billing_v2.subscription_service import get_latest_subscription
+from app.services.billing_v2.transaction_service import list_transactions
+
+
+router = APIRouter(prefix="/billing/v2", tags=["billing-v2"])
+
+
+def _require_authorized_workspace_path(workspace_id: int, access: V2WorkspaceAuthorization) -> None:
+    # The shared dependency resolves authorization from this same route path;
+    # this additional assertion guards future route refactors from path/context drift.
+    if int(access.workspace_id) != int(workspace_id):
+        raise HTTPException(status_code=404, detail={"code": "workspace_not_found"})
+
+
+def _ensure_v2_enabled() -> None:
+    if not bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "billing_v2_disabled",
+                "message": "Billing V2 is installed but not enabled for this deployment.",
+            },
+        )
+
+
+def _checkout_activation_ready(rows: list[dict]) -> bool:
+    return checkout_activation_ready(
+        rows,
+        billing_v2_enabled=bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)),
+        entitlements_v2_enabled=bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)),
+        usage_metering_v2_enabled=bool(getattr(settings, "TTL_USAGE_METERING_V2_ENABLED", False)),
+        billing_processor_enabled=bool(getattr(settings, "TTL_BILLING_PROCESSOR_ENABLED", False)),
+        public_pricing_operational_attested=bool(
+            getattr(settings, "TTL_BILLING_PUBLIC_PRICING_OPERATIONAL", False)
+        ),
+        paddle_api_key=getattr(settings, "PADDLE_V2_API_KEY", None),
+        paddle_webhook_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None),
+        legacy_paddle_api_key=getattr(settings, "PADDLE_API_KEY", None),
+        legacy_paddle_webhook_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None),
+        paddle_environment=getattr(settings, "TTL_PADDLE_V2_ENVIRONMENT", "sandbox"),
+        paddle_api_base_url=getattr(
+            settings, "PADDLE_V2_API_BASE_URL", "https://sandbox-api.paddle.com"
+        ),
+    )
+
+
+def _ensure_checkout_activation_ready(rows: list[dict]) -> None:
+    if not _checkout_activation_ready(rows):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "billing_checkout_not_operational",
+                "message": "Checkout is unavailable until the approved commercial catalogue, entitlement and usage controls, Paddle processor configuration and controlled activation are complete.",
+            },
+        )
+
+
+def _raise_billing_error(exc: BillingV2Error) -> None:
+    raise HTTPException(
+        status_code=exc.http_status,
+        detail={"code": exc.code, "message": exc.message},
+    ) from exc
+
+
+@router.get("/catalogue/public")
+def get_public_billing_catalogue(db: Session = Depends(get_db)):
+    """Expose published plan display terms without enabling billing operations.
+
+    Sandbox is a separately published zero-price evaluation offer and never a
+    Paddle checkout offer. Paid prices appear only when linked to verified
+    published Paddle products/prices. Checkout remains separately gated by the
+    paid catalogue and all runtime activation controls.
+    """
+    rows = list_public_catalogue_prices(db)
+    paid_rows = list_purchasable_prices(db)
+    public_fields = (
+        "plan_key",
+        "plan_label",
+        "billing_interval",
+        "currency",
+        "amount_minor",
+    )
+    public_rows = [
+        {field: row[field] for field in public_fields if field in row}
+        for row in rows
+    ]
+    checkout_enabled = _checkout_activation_ready(paid_rows)
+    required_prices = {
+        (plan_key, interval)
+        for plan_key in ("professional", "firm", "institutional")
+        for interval in ("month", "year")
+    }
+    available_prices = {
+        (str(row.get("plan_key", "")).lower(), str(row.get("billing_interval", "")).lower())
+        for row in paid_rows
+    }
+    catalogue_complete = required_prices.issubset(available_prices)
+    commercial_status = (
+        "operational" if checkout_enabled
+        else "activation_pending" if catalogue_complete
+        else "publication_pending"
+    )
+    return {
+        "currency_baseline": "USD",
+        "plans": public_rows,
+        "checkout_enabled": checkout_enabled,
+        "commercial_status": commercial_status,
+        "processor_environment": (
+            str(getattr(settings, "TTL_PADDLE_V2_ENVIRONMENT", "sandbox"))
+            if checkout_enabled else None
+        ),
+    }
+
+
+@router.get("/workspaces/{workspace_id}/catalogue")
+def get_billing_catalogue(
+    workspace_id: int,
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    try:
+        get_active_billing_account(db, workspace_id)
+        plans = list_purchasable_prices(db)
+    except BillingV2Error as exc:
+        _raise_billing_error(exc)
+    return {"workspace_id": workspace_id, "currency_baseline": "USD", "plans": plans}
+
+
+@router.get("/workspaces/{workspace_id}/summary")
+def get_billing_summary(
+    workspace_id: int,
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    try:
+        account = get_active_billing_account(db, workspace_id)
+    except BillingV2Error as exc:
+        _raise_billing_error(exc)
+    subscription = get_latest_subscription(db, account["billing_account_id"])
+    return {
+        "workspace_id": workspace_id,
+        "billing_account_type": account["account_type"],
+        "billing_account_status": account["account_status"],
+        "subscription": subscription,
+        "commercial_authority": "billing_v2",
+        "provider": "paddle",
+    }
+
+
+@router.get("/workspaces/{workspace_id}/transactions")
+def get_billing_transactions(
+    workspace_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    try:
+        account = get_active_billing_account(db, workspace_id)
+    except BillingV2Error as exc:
+        _raise_billing_error(exc)
+    return {
+        "workspace_id": workspace_id,
+        "transactions": list_transactions(db, account["billing_account_id"], limit),
+    }
+
+
+@router.get("/workspaces/{workspace_id}/invoices")
+def get_billing_invoices(
+    workspace_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    try:
+        account = get_active_billing_account(db, workspace_id)
+    except BillingV2Error as exc:
+        _raise_billing_error(exc)
+    return {"workspace_id": workspace_id, "invoices": list_invoices(db, account["billing_account_id"], limit)}
+
+
+@router.post("/workspaces/{workspace_id}/checkout", status_code=status.HTTP_202_ACCEPTED)
+def create_checkout_request(
+    workspace_id: int,
+    payload: CheckoutIntentRequest,
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.checkout.create")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    _ensure_checkout_activation_ready(list_purchasable_prices(db))
+    try:
+        attempt = create_checkout_intent(
+            db,
+            workspace_id=workspace_id,
+            requested_by_user_id=access.user_id,
+            plan_key=payload.plan_key,
+            billing_interval=payload.billing_interval,
+            idempotency_key=payload.idempotency_key,
+            customer_email=getattr(access.user, "email", None),
+            customer_name=getattr(access.user, "name", None),
+        )
+    except BillingV2Error as exc:
+        _raise_billing_error(exc)
+    return {
+        "workspace_id": workspace_id,
+        "checkout_attempt_id": attempt["checkout_attempt_id"],
+        "checkout_status": attempt["checkout_status"],
+        "plan_key": attempt.get("plan_key", payload.plan_key),
+        "billing_interval": attempt.get("billing_interval", payload.billing_interval),
+        "currency": attempt.get("currency"),
+        "amount_minor": attempt.get("amount_minor"),
+        "provider_checkout_url": attempt.get("checkout_url"),
+        "provider_execution": "pending_processor",
+        "message": "The checkout request has been recorded. Paddle checkout will be generated by the dedicated billing processor.",
+    }
+
+
+@router.get("/workspaces/{workspace_id}/checkout/{checkout_attempt_id}")
+def get_checkout_request_status(
+    workspace_id: int,
+    checkout_attempt_id: str,
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    row = get_checkout_attempt(db, workspace_id, checkout_attempt_id)
+    if not row:
+        raise HTTPException(status_code=404, detail={"code": "checkout_attempt_not_found"})
+    return {"workspace_id": workspace_id, **row}
+
+
+@router.post(
+    "/workspaces/{workspace_id}/subscriptions/{subscription_id}/cancel",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def request_subscription_cancellation(
+    workspace_id: int,
+    subscription_id: str,
+    payload: CancellationRequest,
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.subscription.cancel")),
+    db: Session = Depends(get_db),
+):
+    _ensure_v2_enabled()
+    _require_authorized_workspace_path(workspace_id, access)
+    try:
+        command = request_scheduled_cancellation(
+            db,
+            workspace_id=workspace_id,
+            requested_by_user_id=access.user_id,
+            subscription_id=subscription_id,
+            idempotency_key=payload.idempotency_key,
+        )
+    except BillingV2Error as exc:
+        _raise_billing_error(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail={"code": "cancellation_not_available", "message": str(exc)}) from exc
+    return {
+        "workspace_id": workspace_id,
+        "command_id": command["command_id"],
+        "command_status": command["command_status"],
+        "requested_action": "cancel_subscription",
+        "effective_from": "next_billing_period",
+        "provider_execution": "pending_processor",
+    }
+
+
+@router.post("/webhooks/paddle", status_code=status.HTTP_200_OK)
+async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)):
+    """Verify raw Paddle signatures and persist an inbox event; never processes it inline."""
+    _ensure_v2_enabled()
+    body_limit = max(1024, min(int(getattr(settings, "TTL_PADDLE_WEBHOOK_BODY_MAX_BYTES", 262144)), 1048576))
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > body_limit:
+            raise HTTPException(status_code=413, detail={"code": "webhook_body_too_large"})
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
+    try:
+        signature_timestamp = verify_paddle_signature(
+            raw_body=raw_body,
+            signature_header=request.headers.get("paddle-signature"),
+            secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None),
+            tolerance_seconds=int(getattr(settings, "TTL_PADDLE_WEBHOOK_TOLERANCE_SECONDS", 5)),
+        )
+        event = parse_verified_event(raw_body=raw_body, signature_timestamp=signature_timestamp)
+    except PaddleWebhookError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": exc.code}) from exc
+
+    try:
+        # Batch 1.2's RLS INSERT policy authorizes this path only after the raw
+        # body signature has been validated in this request process.
+        db.execute(
+            text("SELECT set_config('ttl.paddle_webhook_verified', 'true', true)")
+        )
+        inserted = db.execute(
+            text(
+                """
+                INSERT INTO public.ttl_paddle_webhook_events_v2 (
+                  paddle_event_id, event_type, occurred_at, signature_verified,
+                  payload_sha256, payload_json, processing_status
+                ) VALUES (
+                  :event_id, :event_type, :occurred_at, true,
+                  :payload_sha256, CAST(:payload_json AS jsonb), 'received'
+                )
+                ON CONFLICT (paddle_event_id) DO NOTHING
+                """
+            ),
+            {
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "occurred_at": event.occurred_at,
+                "payload_sha256": event.payload_sha256,
+                "payload_json": raw_body.decode("utf-8"),
+            },
+        )
+        inserted = inserted.rowcount == 1
+        if not inserted:
+            same_event = db.execute(
+                text(
+                    "SELECT public.ttl_billing_v2_webhook_duplicate_matches("
+                    ":event_id, :payload_sha256, :event_type)"
+                ),
+                {
+                    "event_id": event.event_id,
+                    "payload_sha256": event.payload_sha256,
+                    "event_type": event.event_type,
+                },
+            ).scalar_one()
+            if not bool(same_event):
+                db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "webhook_event_id_payload_conflict"},
+                )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        # Do not return 200 on a failed durable insert; Paddle should retry.
+        raise HTTPException(status_code=503, detail={"code": "webhook_inbox_unavailable"}) from exc
+
+    return {"accepted": True, "duplicate": not inserted, "event_id": event.event_id}

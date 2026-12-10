@@ -57,6 +57,36 @@ from app.models.workspace_preferences import (
 from app.models.currency_rate import (
     CurrencyRate,
 )
+from app.models.provider_connection import ProviderConnectionModel
+from app.models.evidence_registry import EvidenceRegistryModel
+from app.models.ucs_claim import UCSClaim
+from app.models.ucs_claim_snapshot import UCSClaimSnapshot
+from app.models.claim_governance import UCSClaimGovernanceRecord
+from app.models.ucs_audit_event import UCSAuditEvent
+
+from app.models.external_participant import (
+    ExternalParticipant,
+)
+
+from app.models.iean_evidence_request import (
+    IEANEvidenceRequest,
+)
+
+from app.models.iean_invitation import (
+    IEANInvitation,
+)
+
+from app.models.iean_submission import (
+    IEANSubmission,
+)
+
+from app.models.iean_submission_session import (
+    IEANSubmissionSession,
+)
+
+from app.models.authorization_v2_grant import AuthorizationV2Grant
+
+from app.models.workspace_founder_bootstrap import WorkspaceFounderBootstrap
 
 
 __all__ = [
@@ -87,4 +117,244 @@ __all__ = [
     "ReviewStatement",
     "WorkspacePreferences",
     "CurrencyRate",
+    "ProviderConnectionModel",
+    "EvidenceRegistryModel",
+    "UCSClaim",
+    "UCSClaimSnapshot",
+    "UCSClaimGovernanceRecord",
+    "UCSAuditEvent",
+    "ExternalParticipant",
+    "IEANEvidenceRequest",
+    "IEANInvitation",
+    "IEANSubmission",
+    "IEANSubmissionSession",
+    "AuthorizationV2Grant",
+    "WorkspaceFounderBootstrap",
+    "IECInstitutionalProfileModel",
+    "IECSourceNodeModel",
+    "IECSourceRelationshipModel",
+    "IECAuthorizationGrantModel",
+    "IECConnectionEventModel",
+    "IECCoverageSnapshotModel",
+    "IECInstitutionalSystemConnectionModel",
+    "IECEventDeliveryOutboxModel",
+    "IECInstitutionalAcquisitionCheckpointModel",
+]
+
+from app.models.institutional_evidence_connectivity import (
+    IECInstitutionalProfileModel,
+    IECSourceNodeModel,
+    IECSourceRelationshipModel,
+    IECAuthorizationGrantModel,
+    IECConnectionEventModel,
+    IECEventDeliveryOutboxModel,
+    IECCoverageSnapshotModel,
+)
+
+# IEC institutional-system connection profile ORM registration.
+from app.models.institutional_evidence_connectivity import (
+    IECInstitutionalSystemConnectionModel,
+    IECInstitutionalAcquisitionCheckpointModel,
+)
+
+# BEGIN MARKET ENVIRONMENT V2 ORM REGISTRATION
+from app.services.market_environment.models import (
+    MarketEnvironmentSource, MarketEnvironmentConnector, MarketEnvironmentDataset,
+    MarketEnvironmentSeries, MarketEnvironmentObservation, MarketEnvironmentRelease,
+    MarketEnvironmentDimension, MarketEnvironmentIndicator, MarketEnvironmentState,
+    MarketEnvironmentClaimContextSnapshot, MarketEnvironmentAcquisitionRun, MarketEnvironmentAuditEvent,
+)
+__all__ += [
+    "MarketEnvironmentSource", "MarketEnvironmentConnector", "MarketEnvironmentDataset",
+    "MarketEnvironmentSeries", "MarketEnvironmentObservation", "MarketEnvironmentRelease",
+    "MarketEnvironmentDimension", "MarketEnvironmentIndicator", "MarketEnvironmentState",
+    "MarketEnvironmentClaimContextSnapshot", "MarketEnvironmentAcquisitionRun", "MarketEnvironmentAuditEvent",
+]
+# END MARKET ENVIRONMENT V2 ORM REGISTRATION
+
+# P0-B internal-user authentication, MFA and server-managed sessions.
+from app.models.user_session import UserSession
+from app.models.user_mfa_authenticator import UserMFAAuthenticator
+from app.models.user_mfa_recovery_code import UserMFARecoveryCode
+from app.models.user_auth_challenge import UserAuthChallenge
+from app.models.user_auth_throttle import UserAuthThrottle
+
+__all__ += [
+    "UserSession",
+    "UserMFAAuthenticator",
+    "UserMFARecoveryCode",
+    "UserAuthChallenge",
+    "UserAuthThrottle",
+]
+
+# P0-B.2 internal-user WebAuthn/passkey credential registry.
+from app.models.user_webauthn_credential import UserWebAuthnCredential
+__all__ += ["UserWebAuthnCredential"]
+
+# P0-C2.3B — password verifiers and one-time auth tokens use separate RLS scopes.
+from app.models.user_auth_secret import UserAuthSecret
+from app.models.user_email_verification_token import UserEmailVerificationToken
+from app.models.user_password_reset_token import UserPasswordResetToken
+__all__ += ["UserAuthSecret", "UserEmailVerificationToken", "UserPasswordResetToken"]
+
+# Administration V2 canonical access-governance model registration.
+from app.models.workspace_access_profile import WorkspaceAccessProfile
+from app.models.workspace_access_profile_version import WorkspaceAccessProfileVersion
+from app.models.workspace_access_profile_domain_grant import WorkspaceAccessProfileDomainGrant
+from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
+from app.models.workspace_access_scope_assignment import WorkspaceAccessScopeAssignment
+from app.models.workspace_domain_access_grant import WorkspaceDomainAccessGrant
+from app.models.workspace_elevated_permission_grant import WorkspaceElevatedPermissionGrant
+from app.models.workspace_access_review import WorkspaceAccessReview
+
+__all__ += [
+    "WorkspaceAccessProfile",
+    "WorkspaceAccessProfileVersion",
+    "WorkspaceAccessProfileDomainGrant",
+    "WorkspaceMemberAccessAssignment",
+    "WorkspaceAccessScopeAssignment",
+    "WorkspaceDomainAccessGrant",
+    "WorkspaceElevatedPermissionGrant",
+    "WorkspaceAccessReview",
+]
+
+
+# Public Legal Documents V2 — immutable user acceptance evidence.
+from app.models.user_document_acceptance import UserDocumentAcceptance
+__all__ += ["UserDocumentAcceptance"]
+
+# Workspace Settings V2 institutional profile configuration.
+from app.models.workspace_institutional_profile_v2 import WorkspaceInstitutionalProfileV2
+__all__ += ["WorkspaceInstitutionalProfileV2"]
+
+# Notifications V2 — persistent event receipts and workspace/member preferences.
+from app.models.notifications_v2 import (
+    NotificationEventReceiptV2,
+    WorkspaceNotificationPolicyV2,
+    UserNotificationPreferenceV2,
+)
+__all__ += [
+    "NotificationEventReceiptV2",
+    "WorkspaceNotificationPolicyV2",
+    "UserNotificationPreferenceV2",
+]
+
+# Notifications V2 durable inbox, delivery outbox and immutable attempt ledger.
+from app.models.notifications_delivery_v2 import (
+    NotificationInboxItemV2,
+    NotificationDeliveryOutboxV2,
+    NotificationDeliveryAttemptV2,
+)
+__all__ += [
+    "NotificationInboxItemV2",
+    "NotificationDeliveryOutboxV2",
+    "NotificationDeliveryAttemptV2",
+]
+
+
+# Public Trust Layer profile subjects and draft publication foundation.
+from app.models.public_trust_layer_v2 import (
+    PTLSubjectV2,
+    PTLSubjectRelationshipV2,
+    PTLProfileConfigurationV2,
+    PTLPublicationV2,
+    PTLPublicationSnapshotV2,
+)
+__all__ += [
+    "PTLSubjectV2",
+    "PTLSubjectRelationshipV2",
+    "PTLProfileConfigurationV2",
+    "PTLPublicationV2",
+    "PTLPublicationSnapshotV2",
+]
+
+# PTL publication, sharing and disclosure governance records.
+from app.models.public_trust_layer_v2 import (
+    PTLPublicationDisclosureSnapshotV2,
+    PTLPublicationApprovalV2,
+    PTLPublicationRevisionV2,
+    PTLRecipientGrantV2,
+    PTLRecipientGrantEventV2,
+    PTLPublicationGovernanceEventV2,
+    PTLRecipientAccessEventV2,
+)
+__all__ += [
+    "PTLPublicationDisclosureSnapshotV2",
+    "PTLPublicationApprovalV2",
+    "PTLPublicationRevisionV2",
+    "PTLRecipientGrantV2",
+    "PTLRecipientGrantEventV2",
+    "PTLPublicationGovernanceEventV2",
+    "PTLRecipientAccessEventV2",
+]
+# PTL Canonical Recipient Registry V2.
+from app.models.ptl_recipient_registry_v2 import (
+    PTLRecipientEntityV2,
+    PTLWorkspaceRecipientRegistrationV2,
+    PTLWorkspaceRecipientEventV2,
+)
+__all__ += [
+    "PTLRecipientEntityV2",
+    "PTLWorkspaceRecipientRegistrationV2",
+    "PTLWorkspaceRecipientEventV2",
+]
+# PTL Institution-linked Fund and Strategy discovery/reconciliation persistence.
+from app.models.ptl_entity_discovery_v2 import (
+    PTLEntityDiscoveryRunV2,
+    PTLEntityDiscoveryCandidateV2,
+    PTLEntitySourceIdentifierV2,
+    PTLEntityEvidenceObservationV2,
+    PTLSourceRelationshipObservationV2,
+    PTLEntityDiscoveryDecisionV2,
+)
+__all__ += [
+    "PTLEntityDiscoveryRunV2",
+    "PTLEntityDiscoveryCandidateV2",
+    "PTLEntitySourceIdentifierV2",
+    "PTLEntityEvidenceObservationV2",
+    "PTLSourceRelationshipObservationV2",
+    "PTLEntityDiscoveryDecisionV2",
+]
+# TTL Task 1 Batch 2 B2-07 â€” ORM mappings for the preinstalled API/dispatch ledgers.
+from app.models.api_client_dispatch_v2 import (
+    TTLAPIClientV2,
+    TTLAPIClientEventV2,
+    TTLAPIClientRequestLedgerV2,
+    TTLAPIClientRequestEventV2,
+    TTLExternalDispatchOutboxV2,
+    TTLExternalDispatchAttemptV2,
+    TTLExternalDispatchAttemptEventV2,
+)
+__all__ += [
+    "TTLAPIClientV2",
+    "TTLAPIClientEventV2",
+    "TTLAPIClientRequestLedgerV2",
+    "TTLAPIClientRequestEventV2",
+    "TTLExternalDispatchOutboxV2",
+    "TTLExternalDispatchAttemptV2",
+    "TTLExternalDispatchAttemptEventV2",
+]
+# TTL Task 1 Batch 2 B2-07 â€” API-client credential ORM registration.
+from app.models.api_client_credentials_v2 import (
+    TTLAPIClientCredentialEventV2,
+    TTLAPIClientCredentialV2,
+)
+__all__ += [
+    "TTLAPIClientCredentialEventV2",
+    "TTLAPIClientCredentialV2",
+]
+# DG02C immutable UCS snapshot revision and durable request model registration.
+from app.models.ucs_claim_snapshot_revision import (
+    UCSClaimSnapshotRequest,
+    UCSClaimSnapshotRevision,
+    UCSClaimSnapshotRequestEvent,
+    UCSClaimSnapshotCurrent,
+    UCSClaimSnapshotAvailable,
+)
+__all__ += [
+    "UCSClaimSnapshotRequest",
+    "UCSClaimSnapshotRevision",
+    "UCSClaimSnapshotRequestEvent",
+    "UCSClaimSnapshotCurrent",
+    "UCSClaimSnapshotAvailable",
 ]

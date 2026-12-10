@@ -11,7 +11,7 @@ from typing import List
 import time
 from pprint import pformat
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
@@ -31,6 +31,7 @@ from app.api.deps import (
     require_workspace_operator_or_owner,
     require_workspace_owner,
 )
+from app.api.authorization_v2_deps import require_optional_mapped_entitlement
 from app.core.db import get_db
 from app.models.audit_event import AuditEvent
 from app.models.claim_schema import ClaimSchema
@@ -162,6 +163,17 @@ from app.services.authorization.registry.capability_catalog import (
 
 
 router = APIRouter()
+
+_ADVANCED_CLAIM_SCHEMA_CLONE_ACCESS = require_optional_mapped_entitlement(
+    "feature.claims.schema.advanced",
+    "operation",
+    "claim_schemas.version.clone",
+)
+_EVIDENCE_AUDIT_EXPORT_ACCESS = require_optional_mapped_entitlement(
+    "feature.evidence.registry.export.audit",
+    "operation",
+    "claim_schemas.evidence_bundle.download",
+)
 
 EXCLUSION_REASON_OUTSIDE_PERIOD = "OUTSIDE_PERIOD"
 EXCLUSION_REASON_MEMBER_FILTER = "MEMBER_FILTER"
@@ -2781,6 +2793,7 @@ def update_claim_schema(
 @router.post("/claim-schemas/{claim_schema_id}/clone")
 def clone_claim_schema(
     claim_schema_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -2789,6 +2802,12 @@ def clone_claim_schema(
         raise HTTPException(status_code=404, detail="Claim schema not found")
 
     require_workspace_operator_or_owner(source.workspace_id, current_user, db)
+    _ADVANCED_CLAIM_SCHEMA_CLONE_ACCESS(
+        workspace_id=source.workspace_id,
+        request=request,
+        current_user=current_user,
+        db=db,
+    )
     if not workspace_limits_disabled():
         enforce_claim_creation_allowed(source.workspace_id, db)
 
@@ -3451,6 +3470,7 @@ def get_evidence_bundle(
 @router.get("/claim-schemas/{claim_schema_id}/evidence-bundle/download")
 def download_evidence_bundle(
     claim_schema_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -3469,6 +3489,13 @@ def download_evidence_bundle(
     AuthorizationService.require_capability(
         context.access,
         CLAIM_READ,
+    )
+
+    _EVIDENCE_AUDIT_EXPORT_ACCESS(
+        workspace_id=schema.workspace_id,
+        request=request,
+        current_user=current_user,
+        db=db,
     )
 
     enforce_workspace_feature(

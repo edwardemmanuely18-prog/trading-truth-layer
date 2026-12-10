@@ -4,7 +4,9 @@ from sqlalchemy import (
     String,
     Float,
     DateTime,
+    JSON,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.db import Base
 
@@ -89,5 +91,12 @@ class OpenPosition(Base):
 
     opened_at = Column(
         DateTime,
+        nullable=True,
+    )
+
+    # Source-time provenance for the position-open event. Nullable to preserve
+    # compatibility with existing records; no historical backfill is implied.
+    temporal_provenance = Column(
+        JSON().with_variant(JSONB(), "postgresql"),
         nullable=True,
     )

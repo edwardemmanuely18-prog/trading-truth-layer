@@ -188,17 +188,17 @@ export default function ClaimDetailPage() {
     setError(null);
 
     try {
-      const [claimRes, previewRes, versionsRes, auditRes] = await Promise.all([
+      const [claimRes, previewRes, versionsRes] = await Promise.all([
         api.getClaimSchema(claimId),
         api.getClaimPreview(claimId),
         api.getClaimVersions(claimId),
-        api.getAuditEventsForEntity("claim_schema", claimId),
       ]);
 
       setClaim(claimRes);
       setPreview(previewRes);
       setVersions(versionsRes);
-      setAuditEvents(auditRes);
+      // Public claim views do not expose private workspace audit history.
+      setAuditEvents([]);
 
       if (claimRes.status === "locked") {
         try {

@@ -103,6 +103,25 @@ SETTINGS_READ = "settings.read"
 SETTINGS_UPDATE = "settings.update"
 
 # ============================================================
+# Administration V2 / IEAN
+# Institutional Evidence Attestation Network
+# ============================================================
+
+IEAN_PARTICIPANT_READ = "iean.participant.read"
+
+IEAN_PARTICIPANT_MANAGE = "iean.participant.manage"
+
+IEAN_REQUEST_READ = "iean.request.read"
+
+IEAN_REQUEST_CREATE = "iean.request.create"
+
+IEAN_REQUEST_MANAGE = "iean.request.manage"
+
+IEAN_REQUEST_REVOKE = "iean.request.revoke"
+
+IEAN_SUBMISSION_REVIEW = "iean.submission.review"
+
+# ============================================================
 # Workspace Roles
 # ============================================================
 

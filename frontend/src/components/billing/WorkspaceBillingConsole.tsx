@@ -1,0 +1,530 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "next/navigation";
+import Navbar from "@/components/Navbar";
+import PlanComparison from "@/components/billing/PlanComparison";
+import { getApiErrorCode } from "@/lib/api";
+import {
+  createWorkspaceCheckout,
+  getEffectiveEntitlementProjection,
+  getPublicBillingCatalogue,
+  getWorkspaceBillingInvoices,
+  getWorkspaceBillingSummary,
+  getWorkspaceBillingTransactions,
+  getWorkspaceCheckoutStatus,
+  getWorkspaceQuotaProjection,
+  requestWorkspaceSubscriptionCancellation,
+} from "@/lib/billing-v2-api";
+import {
+  checkoutStatusAction,
+  createBillingIdempotencyKey,
+  formatMinorAmount,
+  groupPublishedPrices,
+  isSecureExternalUrl,
+  type BillingCheckoutStatusV2,
+  type BillingIntervalV2,
+  type BillingInvoiceV2,
+  type BillingSummaryV2,
+  type BillingTransactionV2,
+  type EffectiveEntitlementProjectionV2,
+  type PublishedBillingPriceV2,
+  type QuotaProjectionV2,
+} from "@/lib/billing-v2-contracts";
+
+const BLOCKED_CHECKOUT_STATUSES = new Set(["pending", "trialing", "active", "past_due", "paused"]);
+
+function formatDate(value?: string | null): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? "—"
+    : new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+}
+
+function displayLabel(value: unknown): string {
+  return String(value ?? "—").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+
+function billingReadErrorMessage(error: unknown): string {
+  switch (getApiErrorCode(error)) {
+    case "billing_v2_disabled":
+      return "Billing information is temporarily unavailable for this workspace. Please try again later or contact your administrator.";
+    case "billing_account_not_provisioned":
+      return "A billing account has not yet been linked to this workspace. Subscription status cannot be confirmed.";
+    case "billing_account_mapping_ambiguous":
+      return "The workspace has an inconsistent billing-account mapping. Billing access is temporarily blocked pending administrator review.";
+    case "missing_workspace_capability":
+      return "Your current workspace role does not have the billing-read authority required to view this workspace's billing records.";
+    default:
+      return "Billing details are temporarily unavailable for this workspace. Please try again later or contact your workspace administrator.";
+  }
+}
+
+function entitlementReadErrorMessage(error: unknown): string {
+  switch (getApiErrorCode(error)) {
+    case "entitlements_v2_disabled":
+      return "Plan access information is temporarily unavailable. Your existing workspace access permissions remain in effect.";
+    case "usage_metering_v2_disabled":
+      return "Usage information is not currently available. Your existing workspace access permissions remain in effect.";
+    default:
+      return "Plan access details could not be retrieved. Workspace access controls remain enforced.";
+  }
+}
+
+function statusClass(value: string): string {
+  const normalized = value.toLowerCase();
+  if (["active", "paid", "completed", "issued"].includes(normalized)) return "bg-emerald-50 text-emerald-800 ring-emerald-200";
+  if (["past_due", "pending", "processing", "scheduled", "provider_pending"].includes(normalized)) return "bg-amber-50 text-amber-800 ring-amber-200";
+  if (["failed", "cancelled", "expired", "void"].includes(normalized)) return "bg-rose-50 text-rose-800 ring-rose-200";
+  return "bg-slate-100 text-slate-700 ring-slate-200";
+}
+
+function StatusPill({ value }: { value: string }) {
+  return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${statusClass(value)}`}>{displayLabel(value)}</span>;
+}
+
+function Panel({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+        <h2 className="text-base font-semibold text-slate-950">{title}</h2>
+        {action}
+      </div>
+      <div className="p-5 sm:p-6">{children}</div>
+    </section>
+  );
+}
+
+export default function WorkspaceBillingConsole() {
+  const params = useParams<{ workspaceId: string }>();
+  const workspaceId = Number(params.workspaceId);
+  const validWorkspace = Number.isSafeInteger(workspaceId) && workspaceId > 0;
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
+  const [checkoutEnabled, setCheckoutEnabled] = useState(false);
+  const [entitlementUnavailableMessage, setEntitlementUnavailableMessage] = useState<string | null>(null);
+  const [optionalErrors, setOptionalErrors] = useState<string[]>([]);
+  const [prices, setPrices] = useState<PublishedBillingPriceV2[]>([]);
+  const [summary, setSummary] = useState<BillingSummaryV2 | null>(null);
+  const [invoices, setInvoices] = useState<BillingInvoiceV2[]>([]);
+  const [transactions, setTransactions] = useState<BillingTransactionV2[]>([]);
+  const [entitlements, setEntitlements] = useState<EffectiveEntitlementProjectionV2 | null>(null);
+  const [quotas, setQuotas] = useState<Record<string, QuotaProjectionV2>>({});
+  const [selectedPlan, setSelectedPlan] = useState("professional");
+  const [billingInterval, setBillingInterval] = useState<BillingIntervalV2>("month");
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [cancellationBusy, setCancellationBusy] = useState(false);
+  const [checkoutAttemptId, setCheckoutAttemptId] = useState<string | null>(null);
+  const [checkoutStatus, setCheckoutStatus] = useState<BillingCheckoutStatusV2 | null>(null);
+  const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
+  const [checkoutPolling, setCheckoutPolling] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const publishedPlans = useMemo(() => groupPublishedPrices(prices), [prices]);
+  const subscription = summary?.subscription ?? null;
+  const subscriptionStatus = String(subscription?.subscription_status ?? "").toLowerCase();
+  const checkoutBlocked = BLOCKED_CHECKOUT_STATUSES.has(subscriptionStatus) || !checkoutEnabled;
+  const canCancel = Boolean(
+    subscription &&
+    ["active", "trialing", "past_due"].includes(subscriptionStatus) &&
+    !subscription.cancel_at_period_end
+  );
+  const selectedPublishedPrice = prices.find(
+    (price) => price.plan_key === selectedPlan && price.billing_interval === billingInterval,
+  );
+
+  const load = useCallback(async () => {
+    if (!validWorkspace) {
+      setLoadError("The workspace identifier is invalid.");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setLoadError(null);
+    setOptionalErrors([]);
+
+    const [catalogueResult, summaryResult, invoiceResult, transactionResult, entitlementResult] = await Promise.allSettled([
+      getPublicBillingCatalogue(),
+      getWorkspaceBillingSummary(workspaceId),
+      getWorkspaceBillingInvoices(workspaceId),
+      getWorkspaceBillingTransactions(workspaceId),
+      getEffectiveEntitlementProjection(workspaceId),
+    ]);
+
+    const coreErrors: string[] = [];
+    const secondaryErrors: string[] = [];
+
+    if (catalogueResult.status === "fulfilled") {
+      setPrices(Array.isArray(catalogueResult.value.plans) ? catalogueResult.value.plans : []);
+      setCheckoutEnabled(catalogueResult.value.checkout_enabled === true);
+      setCatalogueUnavailable(false);
+    } else {
+      // Catalogue publication is independent from the workspace billing account.
+      // A catalogue outage must not hide a successfully retrieved account/subscription.
+      setPrices([]);
+      setCheckoutEnabled(false);
+      setCatalogueUnavailable(true);
+    }
+
+    if (summaryResult.status === "fulfilled") {
+      setSummary(summaryResult.value);
+    } else {
+      setSummary(null);
+      coreErrors.push(billingReadErrorMessage(summaryResult.reason));
+    }
+
+    if (invoiceResult.status === "fulfilled") setInvoices(invoiceResult.value);
+    else {
+      setInvoices([]);
+      secondaryErrors.push("Invoice history is temporarily unavailable.");
+    }
+
+    if (transactionResult.status === "fulfilled") setTransactions(transactionResult.value);
+    else {
+      setTransactions([]);
+      secondaryErrors.push("Transaction history is temporarily unavailable.");
+    }
+
+    if (entitlementResult.status === "fulfilled") {
+      const projection = entitlementResult.value;
+      setEntitlements(projection);
+      setEntitlementUnavailableMessage(null);
+      const quotaKeys = Object.entries(projection.entitlements ?? {})
+        .filter(([, row]) => row?.entitlement_type === "quota" || row?.enforcement_class === "quota")
+        .map(([key]) => key);
+      const quotaResults = await Promise.allSettled(
+        quotaKeys.map((key) => getWorkspaceQuotaProjection(workspaceId, key)),
+      );
+      const nextQuotas: Record<string, QuotaProjectionV2> = {};
+      quotaResults.forEach((result, index) => {
+        if (result.status === "fulfilled") nextQuotas[quotaKeys[index]] = result.value;
+      });
+      setQuotas(nextQuotas);
+      if (quotaResults.some((result) => result.status === "rejected")) {
+        const usageMeteringDisabled = quotaResults.some(
+          (result) => result.status === "rejected" && getApiErrorCode(result.reason) === "usage_metering_v2_disabled",
+        );
+        secondaryErrors.push(
+          usageMeteringDisabled
+            ? "Usage information is not currently available. Workspace access permissions remain in effect."
+            : "Some usage limits could not be displayed. Your workspace access controls remain enforced.",
+        );
+      }
+    } else {
+      setEntitlements(null);
+      setQuotas({});
+      setEntitlementUnavailableMessage(entitlementReadErrorMessage(entitlementResult.reason));
+    }
+
+    setOptionalErrors(secondaryErrors);
+    setLoadError(coreErrors.length ? coreErrors.join(" ") : null);
+    setLoading(false);
+  }, [validWorkspace, workspaceId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const query = new URLSearchParams(window.location.search);
+    const requestedPlan = query.get("plan");
+    const requestedInterval = query.get("interval");
+    if (requestedPlan && ["professional", "firm", "institutional"].includes(requestedPlan)) setSelectedPlan(requestedPlan);
+    if (requestedInterval === "month" || requestedInterval === "year") setBillingInterval(requestedInterval);
+  }, []);
+
+  useEffect(() => {
+    if (!checkoutAttemptId || !checkoutPolling || !validWorkspace) return;
+    let active = true;
+    let elapsed = 0;
+    let inFlight = false;
+
+    const poll = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const result = await getWorkspaceCheckoutStatus(workspaceId, checkoutAttemptId);
+        if (!active) return;
+        setCheckoutStatus(result);
+        const action = checkoutStatusAction(result.checkout_status, result.checkout_url);
+        if (action === "redirect" && isSecureExternalUrl(result.checkout_url)) {
+          setCheckoutPolling(false);
+          window.location.assign(result.checkout_url);
+          return;
+        }
+        if (action === "completed") {
+          setCheckoutPolling(false);
+          setCheckoutMessage("Paddle has confirmed checkout completion. Refreshing the workspace billing record.");
+          await load();
+          return;
+        }
+        if (action === "failed") {
+          setCheckoutPolling(false);
+          setCheckoutMessage("The payment processor could not complete this checkout. Please try again or contact support.");
+          return;
+        }
+        elapsed += 1;
+        if (elapsed >= 45) {
+          setCheckoutPolling(false);
+          setCheckoutMessage("The checkout request is still being processed. This page has stopped automatic status checks; use Refresh status to continue safely.");
+        }
+      } catch {
+        if (!active) return;
+        setCheckoutPolling(false);
+        setCheckoutMessage("Checkout status could not be retrieved. Please retry shortly.");
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [checkoutAttemptId, checkoutPolling, load, validWorkspace, workspaceId]);
+
+  const beginCheckout = async () => {
+    if (!selectedPublishedPrice || checkoutBlocked || checkoutBusy) return;
+    setCheckoutBusy(true);
+    setCheckoutMessage(null);
+    setActionMessage(null);
+    setCheckoutStatus(null);
+    try {
+      const result = await createWorkspaceCheckout(workspaceId, {
+        plan_key: selectedPlan,
+        billing_interval: billingInterval,
+        idempotency_key: createBillingIdempotencyKey("ttl-checkout"),
+      });
+      setCheckoutAttemptId(result.checkout_attempt_id);
+      setCheckoutStatus({
+        workspace_id: workspaceId,
+        checkout_attempt_id: result.checkout_attempt_id,
+        checkout_status: result.checkout_status,
+        checkout_url: result.provider_checkout_url ?? null,
+        plan_key: result.plan_key,
+        billing_interval: result.billing_interval,
+        currency: result.currency,
+        amount_minor: result.amount_minor,
+      });
+      setCheckoutPolling(true);
+      setCheckoutMessage("Checkout request accepted. Waiting for the Paddle billing processor to create a secure checkout session.");
+    } catch {
+      setCheckoutMessage("Checkout could not be started. Please try again later or contact your workspace administrator.");
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const refreshCheckoutStatus = async () => {
+    if (!checkoutAttemptId || !validWorkspace) return;
+    setCheckoutPolling(true);
+    setCheckoutMessage("Resuming checkout status checks.");
+  };
+
+  const cancelSubscription = async () => {
+    if (!subscription || !canCancel || cancellationBusy) return;
+    const confirmed = window.confirm("Schedule this subscription to end at the next billing period? Your current workspace access remains in effect until the scheduled end takes effect.");
+    if (!confirmed) return;
+    setCancellationBusy(true);
+    setActionMessage(null);
+    try {
+      const result = await requestWorkspaceSubscriptionCancellation(
+        workspaceId,
+        subscription.subscription_id,
+        createBillingIdempotencyKey("ttl-cancel"),
+      );
+      setActionMessage(`Cancellation request accepted (${displayLabel(result.command_status)}). The requested effective point is ${displayLabel(result.effective_from)}. The billing processor will execute the scheduled change.`);
+      await load();
+    } catch {
+      setActionMessage("The cancellation request could not be submitted. Please try again or contact support.");
+    } finally {
+      setCancellationBusy(false);
+    }
+  };
+
+  const openInvoice = (invoice: BillingInvoiceV2) => {
+    if (!isSecureExternalUrl(invoice.invoice_url)) return;
+    window.open(invoice.invoice_url, "_blank", "noopener,noreferrer");
+  };
+
+  if (!validWorkspace) {
+    return <div className="p-8 text-sm text-rose-700">Invalid workspace identifier.</div>;
+  }
+
+  return (
+    <>
+      <Navbar workspaceId={workspaceId} />
+      <main className="mx-auto w-full max-w-7xl space-y-7 px-4 py-8 sm:px-6 lg:px-8">
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-[0.2em] text-blue-800">Administration</div>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Billings</h1>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Manage the workspace commercial subscription, review processor activity, and review the plan access and usage allowances available to this workspace.</p>
+          </div>
+          <Link href="/pricing" className="inline-flex w-fit items-center rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">View published plans</Link>
+        </header>
+
+        {loadError ? (
+          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+            <h2 className="font-semibold">Billing information is temporarily unavailable</h2>
+            <p className="mt-2 leading-6">{loadError}</p>
+            <button type="button" onClick={() => void load()} className="mt-4 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Try again</button>
+          </section>
+        ) : null}
+
+        {actionMessage ? <div role="status" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">{actionMessage}</div> : null}
+
+        {loading ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-600">Loading workspace billing and access information…</div>
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Billing authority</div>
+                <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? "Trading Truth Layer" : "Unavailable"}</div>
+                <p className="mt-1 text-xs text-slate-500">Payment processor: {displayLabel(summary?.provider ?? "Paddle")}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Billing account</div>
+                <div className="mt-2 text-lg font-semibold capitalize text-slate-950">{summary ? displayLabel(summary.billing_account_status) : "Unavailable"}</div>
+                <p className="mt-1 text-xs text-slate-500">Type: {summary ? displayLabel(summary.billing_account_type) : "Not available"}</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subscription</div>
+                <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? (subscription?.plan_label ?? "No paid subscription") : "Unavailable"}</div>
+                <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{summary ? "Sandbox or not subscribed" : "Subscription status could not be retrieved"}</span>}</div>
+              </div>
+            </div>
+
+            <Panel title="Current subscription" action={subscription ? <StatusPill value={subscription.subscription_status} /> : undefined}>
+              {!summary ? (
+                <p className="text-sm leading-6 text-slate-600">Subscription information is temporarily unavailable. No conclusion about the current subscription can be made until the billing record is retrieved.</p>
+              ) : subscription ? (
+                <div className="grid gap-6">
+                  {subscriptionStatus === "past_due" ? (
+                    <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
+                      <div className="font-semibold">Payment requires attention</div>
+                      {subscription.grace_period_ends_at ? (
+                        <p className="mt-1">The recorded payment-recovery deadline is {formatDate(subscription.grace_period_ends_at)}. Entitlement availability is determined by the server-side billing state and effective grants.</p>
+                      ) : (
+                        <p className="mt-1">A payment-recovery deadline is not available. Contact billing support to resolve the subscription state.</p>
+                      )}
+                    </div>
+                  ) : null}
+                  <div className="grid gap-6 lg:grid-cols-[1fr_auto]">
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div><div className="text-xs text-slate-500">Plan</div><div className="mt-1 font-semibold text-slate-950">{subscription.plan_label}</div></div>
+                    <div><div className="text-xs text-slate-500">Recurring price</div><div className="mt-1 font-semibold text-slate-950">{subscription.amount_minor != null && subscription.currency ? formatMinorAmount(subscription.amount_minor, subscription.currency) : "Not available"} <span className="text-xs font-normal text-slate-500">/ {subscription.billing_interval === "year" ? "year" : "month"}</span></div></div>
+                    <div><div className="text-xs text-slate-500">Current period ends</div><div className="mt-1 font-semibold text-slate-950">{formatDate(subscription.current_period_end)}</div></div>
+                    <div><div className="text-xs text-slate-500">Current period begins</div><div className="mt-1 font-semibold text-slate-950">{formatDate(subscription.current_period_start)}</div></div>
+                    <div><div className="text-xs text-slate-500">Subscription created</div><div className="mt-1 font-semibold text-slate-950">{formatDate(subscription.created_at)}</div></div>
+                    <div><div className="text-xs text-slate-500">Scheduled cancellation</div><div className="mt-1 font-semibold text-slate-950">{subscription.cancel_at_period_end ? "Yes — period end" : "No"}</div></div>
+                  </div>
+                  <div className="lg:min-w-52 lg:border-l lg:border-slate-100 lg:pl-6">
+                    <button type="button" disabled={!canCancel || cancellationBusy} onClick={() => void cancelSubscription()} className="w-full rounded-xl border border-rose-300 px-4 py-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400">{cancellationBusy ? "Submitting…" : subscription.cancel_at_period_end ? "Cancellation scheduled" : "Schedule cancellation"}</button>
+                    <p className="mt-2 text-xs leading-5 text-slate-500">Cancellation is scheduled for the next billing period. Immediate cancellation and self-service plan changes are not available in this release.</p>
+                  </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm leading-6 text-slate-600">No paid subscription is currently recorded for this workspace. Sandbox access is not a Paddle subscription.</p>
+              )}
+            </Panel>
+
+            <Panel title="Published subscription offers">
+              {BLOCKED_CHECKOUT_STATUSES.has(subscriptionStatus) ? (
+                <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">This workspace already has a {subscriptionStatus.replace(/_/g, " ")} subscription. A second checkout and self-service plan changes are blocked until the current subscription state has been reconciled.</div>
+              ) : null}
+              {publishedPlans.length > 0 && !checkoutEnabled && !catalogueUnavailable ? (
+                <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">Published offers may be displayed for reference, but checkout is not operational until the commercial catalogue, entitlement and usage controls, Paddle processor configuration and controlled activation are accepted.</div>
+              ) : null}
+              {publishedPlans.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">{catalogueUnavailable ? "Published subscription offers could not be retrieved. No checkout can be started from this page until billing information is available." : "There are currently no paid subscription offers available to purchase. Only offers that have completed publication are displayed here."} Review the <Link href="/pricing" className="font-semibold text-blue-800 underline">pricing page</Link> for the current publication state.</div>
+              ) : (
+                <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.75fr)]">
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {publishedPlans.map((plan) => {
+                      const active = selectedPlan === plan.planKey;
+                      const price = plan.prices.find((item) => item.billing_interval === billingInterval);
+                      return <button key={`${plan.planKey}:${plan.versionNumber}`} type="button" onClick={() => setSelectedPlan(plan.planKey)} aria-pressed={active} className={`rounded-xl border p-4 text-left transition ${active ? "border-slate-950 bg-slate-50 ring-1 ring-slate-950" : "border-slate-200 hover:border-slate-400"}`}>
+                        <div className="flex items-start justify-between gap-2"><span className="font-semibold text-slate-950">{plan.planLabel}</span>{active ? <span className="text-[10px] font-bold uppercase tracking-wide text-blue-800">Selected</span> : null}</div>
+                        <div className="mt-3 text-lg font-semibold text-slate-950">{price ? formatMinorAmount(price.amount_minor, price.currency) : "Unavailable"}</div>
+                        <div className="mt-1 text-xs text-slate-500">{billingInterval === "month" ? "per month" : "per year"}</div>
+                      </button>;
+                    })}
+                  </div>
+                  <div className="rounded-xl bg-slate-950 p-5 text-white">
+                    <div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-300">Checkout selection</div>
+                    <div className="mt-3 text-xl font-semibold">{publishedPlans.find((plan) => plan.planKey === selectedPlan)?.planLabel ?? "Select a plan"}</div>
+                    <div className="mt-5 inline-flex rounded-full bg-white/10 p-1" role="group" aria-label="Billing interval">
+                      <button type="button" aria-pressed={billingInterval === "month"} onClick={() => setBillingInterval("month")} className={`rounded-full px-3 py-2 text-xs font-semibold ${billingInterval === "month" ? "bg-white text-slate-950" : "text-white"}`}>Monthly</button>
+                      <button type="button" aria-pressed={billingInterval === "year"} onClick={() => setBillingInterval("year")} className={`rounded-full px-3 py-2 text-xs font-semibold ${billingInterval === "year" ? "bg-white text-slate-950" : "text-white"}`}>Annual</button>
+                    </div>
+                    <div className="mt-4 text-2xl font-semibold">{selectedPublishedPrice ? formatMinorAmount(selectedPublishedPrice.amount_minor, selectedPublishedPrice.currency) : "Not published"}</div>
+                    <div className="mt-1 text-xs text-slate-300">{selectedPublishedPrice ? `Billed ${billingInterval === "month" ? "monthly" : "annually"}` : "This plan and interval are not currently purchasable."}</div>
+                    <button type="button" disabled={!selectedPublishedPrice || checkoutBlocked || checkoutBusy} onClick={() => void beginCheckout()} className="mt-6 w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-500 disabled:text-slate-300">{checkoutBusy ? "Creating request…" : checkoutEnabled ? "Continue with Paddle checkout" : "Checkout activation pending"}</button>
+                    <p className="mt-3 text-xs leading-5 text-slate-300">The checkout request is recorded by TTL and fulfilled asynchronously by the Paddle processor. No payment is taken until you complete Paddle checkout.</p>
+                  </div>
+                </div>
+              )}
+              {checkoutMessage ? <div role="status" className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-900">{checkoutMessage}{checkoutAttemptId ? <div className="mt-2 flex flex-wrap items-center gap-3"><span className="font-mono text-xs">Request reference: {checkoutAttemptId}</span>{!checkoutPolling && checkoutStatus?.checkout_status !== "completed" ? <button type="button" onClick={() => void refreshCheckoutStatus()} className="font-semibold underline underline-offset-4">Refresh status</button> : null}</div> : null}{checkoutStatus ? <div className="mt-2">Payment status: <StatusPill value={checkoutStatus.checkout_status} /></div> : null}</div> : null}
+            </Panel>
+
+            <div className="grid gap-6 xl:grid-cols-2">
+              <Panel title="Invoices">
+                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? <p className="text-sm text-slate-500">No invoice records are currently available for this billing account.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
+              </Panel>
+              <Panel title="Transactions">
+                {optionalErrors.includes("Transaction history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Transaction history is temporarily unavailable.</p> : transactions.length === 0 ? <p className="text-sm text-slate-500">No transaction records are currently available for this billing account.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Transaction</th><th className="pb-3 pr-4">Date</th><th className="pb-3 pr-4">Total</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-slate-100">{transactions.map((transaction: BillingTransactionV2) => <tr key={transaction.billing_transaction_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{transaction.billing_transaction_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(transaction.provider_occurred_at ?? transaction.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(transaction.total_minor, transaction.currency)}</td><td className="py-3"><StatusPill value={transaction.transaction_status} /></td></tr>)}</tbody></table></div>}
+              </Panel>
+            </div>
+
+            <Panel title="Plan access and usage">
+              <p className="mb-4 text-sm leading-6 text-slate-600">This view summarizes the effective plan capabilities and usage limits for this workspace. Access checks and usage enforcement are applied by the platform.</p>
+              {!entitlements ? <p className="text-sm text-slate-500">{entitlementUnavailableMessage ?? "Plan access details are not currently available. Please try again later."}</p> : Object.keys(entitlements.entitlements ?? {}).length === 0 ? <p className="text-sm text-slate-500">No additional plan capabilities are currently assigned to this workspace.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Capability</th><th className="pb-3 pr-4">Access type</th><th className="pb-3 pr-4">Plan value</th><th className="pb-3 pr-4">Application</th><th className="pb-3">Usage</th></tr></thead><tbody className="divide-y divide-slate-100">{Object.entries(entitlements.entitlements).sort(([a], [b]) => a.localeCompare(b)).map(([key, row]) => {
+                  const quota = quotas[key];
+                  const value = typeof row.value === "boolean" ? (row.value ? "Granted" : "Not granted") : typeof row.value === "object" ? JSON.stringify(row.value) : String(row.value);
+                  return <tr key={key}><td className="py-3 pr-4 text-slate-700">{displayLabel(key.replace(/^(feature|quota)\./, ""))}</td><td className="py-3 pr-4 capitalize text-slate-600">{row.entitlement_type === "quota" || row.enforcement_class === "quota" ? "Usage limit" : "Capability"}</td><td className="py-3 pr-4 text-slate-900">{value} {row.unit_label ?? ""}</td><td className="py-3 pr-4 text-slate-600">{displayLabel(row.enforcement_class)}</td><td className="py-3 text-slate-600">{quota ? `${quota.used} used · ${quota.reserved} reserved · ${quota.remaining} remaining of ${quota.limit} ${quota.unit_label}` : row.enforcement_class === "quota" || row.entitlement_type === "quota" ? "Usage projection unavailable" : "—"}</td></tr>;
+                })}</tbody></table></div>}
+              {entitlements && Object.keys(entitlements.blocked_entitlements ?? {}).length > 0 ? <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-sm font-semibold text-amber-950">Some capabilities are unavailable</h3><p className="mt-2 text-xs leading-5 text-amber-900">One or more capabilities could not be included in the effective plan. Contact your administrator for assistance.</p></div> : null}
+              {entitlements?.snapshot ? <p className="mt-4 text-xs text-slate-500">Plan access information last updated {formatDate(entitlements.snapshot.created_at)}.</p> : null}
+            </Panel>
+
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <details className="group">
+                <summary className="flex cursor-pointer list-none flex-col gap-2 px-5 py-4 marker:content-none sm:flex-row sm:items-center sm:justify-between sm:px-6 [&::-webkit-details-marker]:hidden">
+                  <span>
+                    <span className="block text-base font-semibold text-slate-950">Compare published plan capabilities</span>
+                    <span className="mt-1 block text-sm font-normal text-slate-600">Review the complete domain, service, external trust and claim coverage comparison.</span>
+                  </span>
+                  <span className="inline-flex w-fit items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 group-open:bg-slate-50">
+                    <span className="group-open:hidden">Show comparison</span>
+                    <span className="hidden group-open:inline">Hide comparison</span>
+                    <span aria-hidden="true" className="text-base leading-none group-open:rotate-180">⌄</span>
+                  </span>
+                </summary>
+                <div className="border-t border-slate-100 p-5 sm:p-6">
+                  <p className="mb-6 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm leading-6 text-blue-950">This is the general published plan comparison. It does not replace the effective workspace access and usage information shown above, which remains specific to this workspace.</p>
+                  <PlanComparison />
+                  <div className="mt-6 border-t border-slate-200 pt-4">
+                    <Link href="/pricing/compare" className="text-sm font-semibold text-blue-800 underline underline-offset-4">Open the full public plan comparison</Link>
+                  </div>
+                </div>
+              </details>
+            </section>
+
+            {optionalErrors.length > 0 ? <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><div className="font-semibold">Some billing or access information is unavailable</div><ul className="mt-2 list-disc space-y-1 pl-5">{optionalErrors.map((message) => <li key={message}>{message}</li>)}</ul></div> : null}
+            <footer className="text-xs leading-5 text-slate-500">Trading Truth Layer manages workspace plans, subscriptions and access records. Paddle securely processes payments. Subscription changes and invoice availability are updated after the payment provider confirms the relevant event.</footer>
+          </>
+        )}
+      </main>
+    </>
+  );
+}

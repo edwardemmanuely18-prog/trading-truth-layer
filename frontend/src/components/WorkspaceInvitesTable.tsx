@@ -1,8 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useAuth } from "./AuthProvider";
 import { api, type WorkspaceInvite } from "../lib/api";
 
 type Props = {
@@ -46,7 +44,7 @@ function dedupeInvites(rows: WorkspaceInvite[]) {
   const seen = new Set<string>();
 
   return rows.filter((row, index) => {
-    const stableKey = `${row.id}-${row.email || ""}-${row.role || ""}-${row.status || ""}-${row.token || ""}`;
+    const stableKey = `${row.id}-${row.email || ""}-${row.role || ""}-${row.status || ""}`;
 
     if (!seen.has(stableKey)) {
       seen.add(stableKey);
@@ -70,8 +68,6 @@ export default function WorkspaceInvitesTable({
   onChanged,
 }: Props) {
   const safeRows = useMemo(() => dedupeInvites(Array.isArray(rows) ? rows : []), [rows]);
-  const router = useRouter();
-  const { refresh } = useAuth();
   const [busyInviteId, setBusyInviteId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +129,6 @@ export default function WorkspaceInvitesTable({
                 <th className="px-3 py-3">Created</th>
                 <th className="px-3 py-3">Expires</th>
                 <th className="px-3 py-3">Accepted</th>
-                <th className="px-3 py-3">Token</th>
                 <th className="px-3 py-3">Actions</th>
               </tr>
             </thead>
@@ -155,26 +150,7 @@ export default function WorkspaceInvitesTable({
                     <td className="px-3 py-3">{formatDateTime(row.expires_at)}</td>
                     <td className="px-3 py-3">{formatDateTime(row.accepted_at)}</td>
                     <td className="px-3 py-3">
-                      <div className="max-w-[240px] break-all rounded-lg bg-slate-50 p-2 font-mono text-xs text-slate-700">
-                        {row.token || "—"}
-                      </div>
-                    </td>
-
-                    <td className="px-3 py-3">
                       <div className="flex items-center gap-2">
-
-                        {row.status?.toLowerCase() === "pending" ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              router.push(`/invite/${encodeURIComponent(row.token)}`);
-                            }}
-                            className="rounded-lg bg-green-600 px-3 py-2 text-xs font-medium text-white hover:bg-green-700"
-                          >
-                            Open Invite
-                          </button>
-                        ) : null}
-
                         {canRevoke ? (
                           <button
                             type="button"

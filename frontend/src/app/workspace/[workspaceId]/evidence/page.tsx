@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 import DownloadEvidenceButton from "../../../../components/DownloadEvidenceButton";
 import EvidenceCard from "../../../../components/EvidenceCard";
 import { useAuth } from "../../../../components/AuthProvider";
@@ -17,10 +19,10 @@ import {
   type PublicClaim,
 } from "../../../../lib/api";
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -323,6 +325,7 @@ function PageNavButton({
 }
 
 export default function WorkspaceEvidencePage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -395,7 +398,7 @@ export default function WorkspaceEvidencePage() {
         const [evidenceRes, bundleRes, auditRes] = await Promise.all([
           api.getEvidencePack(targetClaimId),
           api.getEvidenceBundle(targetClaimId).catch(() => null),
-          api.getAuditEventsForEntity("claim_schema", targetClaimId).catch(() => []),
+          api.getAuditEventsForEntity(workspaceId, "claim_schema", targetClaimId).catch(() => []),
         ]);
 
         setEvidencePack(evidenceRes);
@@ -698,7 +701,7 @@ export default function WorkspaceEvidencePage() {
             <div className="space-y-4">
               <div>
                 <div className="text-sm text-slate-500">Exported At</div>
-                <div className="mt-1 font-medium">{formatDateTime(evidencePack.exported_at)}</div>
+                <div className="mt-1 font-medium">{formatDateTime(evidencePack.exported_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
               </div>
 
               <div>
@@ -746,17 +749,17 @@ export default function WorkspaceEvidencePage() {
 
               <div>
                 <div className="text-sm text-slate-500">Verified At</div>
-                <div className="mt-1 font-medium">{formatDateTime(lifecycle.verified_at)}</div>
+                <div className="mt-1 font-medium">{formatDateTime(lifecycle.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
               </div>
 
               <div>
                 <div className="text-sm text-slate-500">Published At</div>
-                <div className="mt-1 font-medium">{formatDateTime(lifecycle.published_at)}</div>
+                <div className="mt-1 font-medium">{formatDateTime(lifecycle.published_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
               </div>
 
               <div>
                 <div className="text-sm text-slate-500">Locked At</div>
-                <div className="mt-1 font-medium">{formatDateTime(lifecycle.locked_at)}</div>
+                <div className="mt-1 font-medium">{formatDateTime(lifecycle.locked_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
               </div>
 
               <div>
@@ -859,7 +862,7 @@ export default function WorkspaceEvidencePage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-medium">{event.event_type}</div>
                         <div className="text-xs text-slate-500">
-                          {formatDateTime(event.created_at)}
+                          {formatDateTime(event.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                         </div>
                       </div>
 
@@ -890,7 +893,6 @@ export default function WorkspaceEvidencePage() {
             payload={evidencePack}
           />
 
-          
         </SectionCard>
       </main>
     </div>

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "1.0.0",
+  "algorithm": "SHA-256",
+  "canonicalEncoding": "UTF-8 without BOM; LF line endings",
+  "documents": {
+    "terms_of_service": "745213b529cd4970cd83c26f69d8def25ba93d5c5a7515713ce205a1c7943e74",
+    "privacy_notice": "56def4e5859a2bb68008d51c8529887175a6ea7a0cd850c7ad5e316c2527c40f",
+    "refund_policy": "1f2d3ca9b2fce2465fd4f8a4e80c580f09c1186c4bb416e1bdd6feef747a980d",
+    "risk_disclosure": "390c150a8f65b4332b3d673130d22d5f32494dd57dfaa7cf62c4f8f9ad1fb54b"
+  }
+}

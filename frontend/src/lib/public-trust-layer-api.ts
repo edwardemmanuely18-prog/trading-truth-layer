@@ -1,0 +1,1950 @@
+import { apiFetch, browserFetch } from "./api";
+import { isIISAccessPurposeHeaderByteSafe, normalizeIISAccessPurposeHeaderValue } from "./iis-text-integrity";
+
+export type PTLSubjectType = "INSTITUTION" | "FUND" | "STRATEGY";
+export type PTLSubjectStatus = "DRAFT" | "ACTIVE" | "ARCHIVED";
+
+export type PTLSubject = {
+  subject_id: string;
+  workspace_id: number;
+  subject_type: PTLSubjectType;
+  iec_institutional_profile_id: string | null;
+  subject_code: string;
+  display_name: string;
+  legal_name: string | null;
+  jurisdiction: string | null;
+  website_url: string | null;
+  description: string | null;
+  profile_status: PTLSubjectStatus;
+  version: number;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type PTLSubjectList = {
+  items: PTLSubject[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
+};
+
+export type PTLSubjectDetail = PTLSubject & {
+  profile_configuration: PTLProfileConfiguration;
+};
+
+export type PTLRelationship = {
+  relationship_id: string;
+  workspace_id: number;
+  source_subject_id: string;
+  target_subject_id: string;
+  relationship_type: string;
+  effective_from: string;
+  effective_to: string | null;
+  status: "ACTIVE" | "ENDED";
+  created_at: string | null;
+};
+
+export type PTLRelationshipGraph = {
+  workspace_id: number;
+  subject_id: string;
+  items: PTLRelationship[];
+  subjects: PTLSubject[];
+  scan: {
+    edge_limit: number;
+    edges_returned: number;
+    truncated: boolean;
+  };
+};
+
+export type PTLProfileConfiguration = {
+  version: number;
+  included_sections: string[];
+  section_order: string[];
+  available_sections: string[];
+  updated_at: string | null;
+};
+
+export type PTLPublicationDraft = {
+  publication_id: string;
+  workspace_id: number;
+  subject_id: string;
+  publication_type: "SUBJECT_PROFILE";
+  lifecycle_state: "DRAFT";
+  publication_version: number;
+  source_profile_version: number | null;
+  audience_class: null;
+  purpose_code: null;
+  published_at: null;
+  created_at: string | null;
+  updated_at: string | null;
+  latest_snapshot: {
+    snapshot_id: string;
+    publication_version: number;
+    snapshot_kind: "DRAFT_PREVIEW";
+    snapshot_sha256: string;
+    created_at: string | null;
+  } | null;
+  external_access_enabled: false;
+};
+
+export type PTLDraftSnapshot = {
+  snapshot_id: string;
+  publication_id: string;
+  publication_version: number;
+  snapshot_kind: "DRAFT_PREVIEW";
+  schema_version: number;
+  snapshot_sha256: string;
+  snapshot_payload: Record<string, unknown>;
+  external_access_enabled: false;
+  created_at: string | null;
+};
+
+function workspaceRoot(workspaceId: number): string {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+    throw new Error("A valid workspace ID is required for Public Trust Layer operations.");
+  }
+  return `/workspaces/${workspaceId}/public-trust-layer`;
+}
+
+export function listPTLSubjects(workspaceId: number): Promise<PTLSubjectList> {
+  return apiFetch<PTLSubjectList>(`${workspaceRoot(workspaceId)}/subjects?page=1&page_size=100`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function getPTLSubject(workspaceId: number, subjectId: string): Promise<PTLSubjectDetail> {
+  if (!subjectId.trim()) throw new Error("A PTL subject ID is required.");
+  return apiFetch<PTLSubjectDetail>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export type PTLInstitutionalEvidenceItem = {
+  canonical_evidence_id: string;
+  evidence_type: string;
+  evidence_version: number;
+  evidence_hash: string;
+  lifecycle: string;
+  registered_at: string | null;
+  source_label: string;
+  record_type: string | null;
+  source_environment: string | null;
+};
+
+export type PTLInstitutionalEvidenceProjection = {
+  workspace_id: number;
+  subject_id: string;
+  institutional_profile_id: string;
+  source_topology: {
+    source_node_count: number;
+    system_connection_count: number;
+    system_connections: Array<{
+      system_name: string;
+      vendor_name: string;
+      source_role: string;
+      state: string;
+    }>;
+  };
+  availability: "AVAILABLE" | "NO_MATCHING_RECORDS" | "NOT_CONNECTED";
+  evidence_count: number;
+  evidence: PTLInstitutionalEvidenceItem[];
+  distributions: {
+    evidence_types: Array<{ label: string; count: number }>;
+    lifecycles: Array<{ label: string; count: number }>;
+    providers: Array<{ provider_name: string; provider_platform: string; count: number }>;
+    source_environments: Array<{ label: string; count: number }>;
+  };
+  scan: {
+    strategy: "DATABASE_FILTERED_EXACT_MATCH";
+    matching_record_count: number;
+    sample_limit: number;
+    sample_truncated: boolean;
+  };
+  generated_at: string;
+};
+
+export type PTLInstitutionalClaim = {
+  claim_id: number | null;
+  claim_number: number | null;
+  name: string;
+  claim_type: string;
+  pillar_number: number;
+  version_number: number;
+  lifecycle: string;
+  visibility: string;
+  claim_hash: string | null;
+  verified_at: string | null;
+  published_at: string | null;
+  mapped_connection_count: number;
+};
+
+export type PTLInstitutionalClaimPillar = {
+  pillar_number: number;
+  claim_type: string;
+  title: string;
+  role: "DOMAIN_PILLAR" | "CROSS_PILLAR_SYNTHESIS";
+  synthesis_of_pillars: number[];
+  mapped_claim_count: number;
+  claims: PTLInstitutionalClaim[];
+};
+
+export type PTLInstitutionalClaimsProjection = {
+  workspace_id: number;
+  subject_id: string;
+  institutional_profile_id: string;
+  availability: "AVAILABLE" | "NO_MATCHING_RECORDS" | "NOT_CONNECTED";
+  total_mapped_claim_versions: number;
+  source_connection_count: number;
+  pillar_count: 12;
+  pillars: PTLInstitutionalClaimPillar[];
+  trust_intelligence_role: "CROSS_PILLAR_SYNTHESIS";
+  trust_intelligence_synthesizes_pillars: number[];
+  claim_scan: { candidate_limit: number; may_have_more: boolean };
+  generated_at: string;
+};
+
+export type PTLInstitutionalInvestigation = {
+  investigation_id: string;
+  title: string;
+  case_type: string;
+  status: string;
+  case_classification: string;
+  detected_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type PTLInstitutionalInvestigationsProjection = {
+  workspace_id: number;
+  subject_id: string;
+  institutional_profile_id: string;
+  availability: "AVAILABLE" | "NO_AUTHORIZED_MATCHING_CASES";
+  accessible_case_count: number;
+  cases: PTLInstitutionalInvestigation[];
+  candidate_limit: number;
+  may_have_more: boolean;
+  generated_at: string;
+};
+
+function institutionalIntelligencePath(workspaceId: number, subjectId: string, section: string): string {
+  if (!subjectId.trim()) throw new Error("An institutional PTL subject ID is required.");
+  return `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/institutional-intelligence/${section}`;
+}
+
+export function getPTLInstitutionalEvidence(
+  workspaceId: number,
+  subjectId: string,
+): Promise<PTLInstitutionalEvidenceProjection> {
+  return apiFetch<PTLInstitutionalEvidenceProjection>(
+    institutionalIntelligencePath(workspaceId, subjectId, "evidence"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaims(
+  workspaceId: number,
+  subjectId: string,
+): Promise<PTLInstitutionalClaimsProjection> {
+  return apiFetch<PTLInstitutionalClaimsProjection>(
+    institutionalIntelligencePath(workspaceId, subjectId, "claims"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalInvestigations(
+  workspaceId: number,
+  subjectId: string,
+  accessPurpose: string,
+): Promise<PTLInstitutionalInvestigationsProjection> {
+  const normalizedPurpose = normalizeIISAccessPurposeHeaderValue(accessPurpose);
+  if (normalizedPurpose.length < 8 || normalizedPurpose.length > 2_000 || !isIISAccessPurposeHeaderByteSafe(normalizedPurpose)) {
+    throw new Error("A valid applied IIS access purpose between 8 and 2,000 header-safe characters is required.");
+  }
+  return apiFetch<PTLInstitutionalInvestigationsProjection>(
+    institutionalIntelligencePath(workspaceId, subjectId, "investigations"),
+    {
+      method: "GET",
+      cache: "no-store",
+      headers: { "X-IIS-Access-Purpose": normalizedPurpose },
+    },
+  );
+}
+
+
+export function startPTLEntityDiscoveryRun(
+  workspaceId: number,
+  institutionSubjectId: string,
+  payload: { max_registry_records?: number; after_registered_at?: string; after_evidence_id?: string } = {},
+): Promise<PTLEntityDiscoveryRun> {
+  return apiFetch<PTLEntityDiscoveryRun>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-runs`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    },
+  );
+}
+
+export function dispatchPTLEntityDiscoveryRun(
+  workspaceId: number,
+  institutionSubjectId: string,
+  discoveryRunId: string,
+): Promise<PTLEntityDiscoveryRun> {
+  return apiFetch<PTLEntityDiscoveryRun>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-runs`,
+    { method: "POST", body: JSON.stringify({ discovery_run_id: discoveryRunId }) },
+  );
+}
+
+export function listPTLEntityDiscoveryRuns(
+  workspaceId: number,
+  institutionSubjectId: string,
+  page = 1,
+  pageSize = 10,
+): Promise<PTLEntityDiscoveryRunList> {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  return apiFetch<PTLEntityDiscoveryRunList>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-runs?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLEntityDiscoveryRun(
+  workspaceId: number,
+  institutionSubjectId: string,
+  discoveryRunId: string,
+): Promise<PTLEntityDiscoveryRun> {
+  return apiFetch<PTLEntityDiscoveryRun>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-runs/${encodeURIComponent(discoveryRunId)}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function listPTLEntityDiscoveryCandidates(
+  workspaceId: number,
+  institutionSubjectId: string,
+  filters: {
+    entity_kind?: "FUND" | "STRATEGY";
+    candidate_status?: PTLEntityDiscoveryCandidateStatus;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {},
+): Promise<PTLEntityDiscoveryCandidateList> {
+  const query = new URLSearchParams();
+  if (filters.entity_kind) query.set("entity_kind", filters.entity_kind);
+  if (filters.candidate_status) query.set("candidate_status", filters.candidate_status);
+  if (filters.search) query.set("search", filters.search);
+  query.set("page", String(filters.page ?? 1));
+  query.set("page_size", String(filters.page_size ?? 25));
+  return apiFetch<PTLEntityDiscoveryCandidateList>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-candidates?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLEntityDiscoveryCandidate(
+  workspaceId: number,
+  institutionSubjectId: string,
+  candidateId: string,
+): Promise<PTLEntityDiscoveryCandidateDetail> {
+  return apiFetch<PTLEntityDiscoveryCandidateDetail>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-candidates/${encodeURIComponent(candidateId)}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function listPTLEntityDiscoveryCandidateDecisions(
+  workspaceId: number,
+  institutionSubjectId: string,
+  candidateId: string,
+  page = 1,
+  pageSize = 25,
+): Promise<PTLEntityDiscoveryDecisionList> {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  return apiFetch<PTLEntityDiscoveryDecisionList>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-candidates/${encodeURIComponent(candidateId)}/decisions?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function submitPTLEntityDiscoveryCandidateDecision(
+  workspaceId: number,
+  institutionSubjectId: string,
+  candidateId: string,
+  payload: PTLEntityDiscoveryDecisionCreate,
+): Promise<PTLEntityDiscoveryDecision> {
+  return apiFetch<PTLEntityDiscoveryDecision>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(institutionSubjectId)}/entity-discovery-candidates/${encodeURIComponent(candidateId)}/decisions`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    },
+  );
+}
+
+export function createPTLSubject(
+  workspaceId: number,
+  payload: {
+    subject_type: PTLSubjectType;
+    subject_code: string;
+    display_name: string;
+    legal_name?: string | null;
+    jurisdiction?: string | null;
+    website_url?: string | null;
+    description?: string | null;
+  },
+): Promise<PTLSubject> {
+  return apiFetch<PTLSubject>(`${workspaceRoot(workspaceId)}/subjects`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function activatePTLSubject(
+  workspaceId: number,
+  subjectId: string,
+  payload: { expected_version: number; reason: string },
+): Promise<PTLSubject> {
+  return apiFetch<PTLSubject>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/activate`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+
+export function createPTLLinkedInstitutionSubject(
+  workspaceId: number,
+  payload: {
+    subject_type: "INSTITUTION";
+    subject_code: string;
+    display_name: string;
+    legal_name?: string | null;
+    jurisdiction?: string | null;
+    website_url?: string | null;
+    description?: string | null;
+    iec_institutional_profile_id: string;
+  },
+): Promise<PTLSubject> {
+  return apiFetch<PTLSubject>(`${workspaceRoot(workspaceId)}/subjects/linked-institution`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updatePTLSubject(
+  workspaceId: number,
+  subjectId: string,
+  payload: {
+    expected_version: number;
+    display_name: string;
+    legal_name?: string | null;
+    jurisdiction?: string | null;
+    website_url?: string | null;
+    description?: string | null;
+  },
+): Promise<PTLSubject> {
+  return apiFetch<PTLSubject>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listPTLRelationships(workspaceId: number, subjectId: string): Promise<{ items: PTLRelationship[] }> {
+  return apiFetch(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/relationships`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function getPTLRelationshipGraph(workspaceId: number, subjectId: string): Promise<PTLRelationshipGraph> {
+  if (!subjectId.trim()) throw new Error("A PTL subject ID is required for relationship graph retrieval.");
+  const query = new URLSearchParams({ include_related_subjects: "true" });
+  return apiFetch<PTLRelationshipGraph>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/relationships?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function createPTLRelationship(
+  workspaceId: number,
+  subjectId: string,
+  payload: { target_subject_id: string; relationship_type: string; effective_from: string },
+): Promise<PTLRelationship> {
+  return apiFetch<PTLRelationship>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/relationships`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function endPTLRelationship(workspaceId: number, relationshipId: string, effectiveTo: string): Promise<PTLRelationship> {
+  return apiFetch<PTLRelationship>(`${workspaceRoot(workspaceId)}/relationships/${encodeURIComponent(relationshipId)}/end`, {
+    method: "POST",
+    body: JSON.stringify({ effective_to: effectiveTo }),
+  });
+}
+
+export function getPTLProfileConfiguration(workspaceId: number, subjectId: string): Promise<PTLProfileConfiguration> {
+  return apiFetch<PTLProfileConfiguration>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/profile-configuration`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function savePTLProfileConfiguration(
+  workspaceId: number,
+  subjectId: string,
+  payload: { expected_version: number; included_sections: string[]; section_order: string[] },
+): Promise<PTLProfileConfiguration> {
+  return apiFetch<PTLProfileConfiguration>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/profile-configuration`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listPTLPublicationDrafts(workspaceId: number, subjectId: string): Promise<{ items: PTLPublicationDraft[] }> {
+  const query = new URLSearchParams({ subject_id: subjectId });
+  return apiFetch(`${workspaceRoot(workspaceId)}/publication-drafts?${query.toString()}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function createPTLPublicationDraft(workspaceId: number, subjectId: string): Promise<PTLPublicationDraft> {
+  return apiFetch<PTLPublicationDraft>(`${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/publication-drafts`, {
+    method: "POST",
+    body: JSON.stringify({ confirmation: "CREATE_INTERNAL_DRAFT" }),
+  });
+}
+
+export function createPTLDraftSnapshot(workspaceId: number, publicationId: string): Promise<PTLDraftSnapshot> {
+  return apiFetch<PTLDraftSnapshot>(`${workspaceRoot(workspaceId)}/publication-drafts/${encodeURIComponent(publicationId)}/snapshots`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+
+export type PTLEntityDiscoveryRunStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "PARTIAL" | "FAILED" | "CANCELLED";
+export type PTLEntityDiscoveryCandidateStatus =
+  | "DISCOVERED"
+  | "NEEDS_REVIEW"
+  | "IDENTITY_CONFLICT"
+  | "MATCH_PROPOSED"
+  | "LINKED"
+  | "REJECTED"
+  | "SUPERSEDED";
+
+export type PTLEntityDiscoveryRun = {
+  discovery_run_id: string;
+  workspace_id: number;
+  institution_subject_id: string;
+  iec_institutional_profile_id: string;
+  algorithm_version: string;
+  run_status: PTLEntityDiscoveryRunStatus;
+  source_connection_count: number;
+  evidence_source_count: number;
+  registry_records_scanned: number;
+  candidate_count: number;
+  conflict_count: number;
+  unresolved_relationship_count: number;
+  evidence_registered_at_watermark: string | null;
+  evidence_id_watermark: string | null;
+  query_started_at: string | null;
+  query_completed_at: string | null;
+  error_code: string | null;
+  run_context: Record<string, unknown>;
+  worker_attempt_count: number;
+  worker_heartbeat_at: string | null;
+  dispatch_available: boolean;
+  created_at: string | null;
+};
+
+export type PTLEntityDiscoveryRunList = {
+  items: PTLEntityDiscoveryRun[];
+  page: number;
+  page_size: number;
+  total: number;
+};
+
+export type PTLEntityDiscoveryCandidate = {
+  candidate_id: string;
+  workspace_id: number;
+  institutional_profile_id: string;
+  entity_kind: "FUND" | "STRATEGY";
+  candidate_status: PTLEntityDiscoveryCandidateStatus;
+  candidate_display_name: string | null;
+  candidate_legal_name: string | null;
+  name_resolution_state: "UNKNOWN" | "OBSERVED" | "CONFLICTED" | "REVIEWED";
+  identity_basis: string | null;
+  source_systems: string[];
+  conflicting_fields: string[];
+  accepted_subject_id: string | null;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  version_number: number;
+  identifier_count: number;
+  evidence_observation_count: number;
+  relationship_observation_count: number;
+};
+
+export type PTLEntityDiscoveryCandidateList = {
+  items: PTLEntityDiscoveryCandidate[];
+  page: number;
+  page_size: number;
+  total: number;
+};
+
+export type PTLEntityDiscoveryCandidateDetail = {
+  candidate: PTLEntityDiscoveryCandidate;
+  candidate_context: Record<string, unknown>;
+  identifiers: Array<{
+    identifier_id: string;
+    entity_kind: "FUND" | "STRATEGY";
+    source_namespace_key: string;
+    source_system_id: string | null;
+    source_system_key: string | null;
+    provider_id: string | null;
+    native_entity_id: string;
+    native_entity_type: string | null;
+    source_name: string | null;
+    identifier_status: string;
+    is_primary: boolean;
+    first_seen_at: string | null;
+    last_seen_at: string | null;
+  }>;
+  evidence_observations: Array<{
+    observation_id: string;
+    discovery_run_id: string;
+    canonical_evidence_id: string;
+    evidence_version: number;
+    evidence_hash: string | null;
+    provider_id: string | null;
+    source_system_id: string | null;
+    source_system_key: string | null;
+    source_node_id: string | null;
+    psc_id: string | null;
+    connection_id: string | null;
+    source_record_type: string;
+    source_record_id: string;
+    observed_at: string | null;
+    effective_at: string | null;
+    evidence_registered_at: string | null;
+    observation_kind: string;
+    source_field_path: string;
+    source_field_value: string;
+    value_fingerprint: string;
+    observation_fingerprint: string;
+  }>;
+  source_relationship_observations: Array<{
+    source_relationship_observation_id: string;
+    discovery_run_id: string;
+    canonical_evidence_id: string;
+    evidence_version: number;
+    evidence_hash: string | null;
+    source_system_id: string | null;
+    source_system_key: string | null;
+    source_record_type: string;
+    source_record_id: string;
+    source_relationship_id: string | null;
+    relationship_type_raw: string | null;
+    parent_entity_ref: string | null;
+    child_entity_ref: string | null;
+    parent_candidate_id: string | null;
+    child_candidate_id: string | null;
+    relationship_id_field_path: string | null;
+    relationship_type_field_path: string | null;
+    parent_ref_field_path: string | null;
+    child_ref_field_path: string | null;
+    evidence_registered_at: string | null;
+    observation_fingerprint: string;
+    resolution_state: "RESOLVED" | "UNRESOLVED";
+  }>;
+};
+
+export type PTLEntityDiscoveryDecisionType =
+  | "LINK_EXISTING_SUBJECT"
+  | "PROPOSE_SUBJECT_CREATION"
+  | "REJECT_CANDIDATE"
+  | "CONFIRM_SOURCE_IDENTIFIER"
+  | "REJECT_SOURCE_IDENTIFIER"
+  | "REQUEST_CANDIDATE_MERGE";
+
+export type PTLEntityDiscoveryDecisionCreate = {
+  decision_id: string;
+  expected_candidate_version: number;
+  decision_type: PTLEntityDiscoveryDecisionType;
+  rationale: string;
+  target_subject_id?: string | null;
+  target_candidate_id?: string | null;
+  expected_target_candidate_version?: number | null;
+  source_identifier_id?: string | null;
+  evidence_observation_id?: string | null;
+  decision_context_json?: Record<string, unknown>;
+};
+
+export type PTLEntityDiscoveryDecision = {
+  decision_id: string;
+  workspace_id: number;
+  institutional_profile_id: string;
+  candidate_id: string | null;
+  source_identifier_id: string | null;
+  source_relationship_observation_id: string | null;
+  decision_type: PTLEntityDiscoveryDecisionType;
+  target_subject_id: string | null;
+  target_candidate_id: string | null;
+  rationale: string;
+  decision_context: Record<string, unknown>;
+  decided_by_user_id: number;
+  created_at: string | null;
+};
+
+export type PTLEntityDiscoveryDecisionList = {
+  items: PTLEntityDiscoveryDecision[];
+  page: number;
+  page_size: number;
+  total: number;
+};
+
+export type PTLPublicClaimRecord = {
+  public_record_id: string | null;
+  public_record_status: string;
+  verification_path: string | null;
+  claim: {
+    claim_id: number;
+    claim_number: number | null;
+    name: string | null;
+    claim_type: string | null;
+    version: number;
+    purpose: string | null;
+    institutional_question: string | null;
+    claim_hash: string | null;
+  };
+  claim_lifecycle: {
+    status: string;
+    visibility: string;
+    verified_at: string | null;
+    published_at: string | null;
+    locked_at: string | null;
+    authority: string;
+  };
+  observed_scope: {
+    period_start: string | null;
+    period_end: string | null;
+    asset_classes: string[];
+    symbols: string[];
+    strategies: string[];
+    currencies: string[];
+    jurisdictions: string[];
+    evidence_types: string[];
+    scope_kind: "OBSERVED_EVIDENCE_SCOPE";
+  };
+  evidence_basis: {
+    evidence_count: number | null;
+    evidence_type_count: number | null;
+    source_count: number | null;
+    coverage_ratio: number | null;
+    required_coverage_ratio: number | null;
+    quality: string | null;
+    condition_status: "NOT_CLASSIFIED_BY_PTL";
+    authority: string;
+  };
+  verification: {
+    available: boolean;
+    certificate_id: string | null;
+    state: string | null;
+    band: string | null;
+    score: number | null;
+    maximum: number | null;
+    version: string | null;
+    generated_at: string | null;
+    limitations: string[];
+    notes: string[];
+    authority: "TVS";
+  };
+  ptl_publication: {
+    status: "NOT_A_PTL_PUBLICATION";
+    external_access_enabled: false;
+    authority: string;
+  };
+  temporal_validity: {
+    status: "NOT_ASSESSED_BY_PTL";
+    authority: string;
+  };
+  canonical_snapshot: {
+    snapshot_id: string | null;
+    generated_at: string | null;
+  };
+  notices: string[];
+};
+
+export type PTLPublicClaimList = {
+  items: PTLPublicClaimRecord[];
+  workspace_id: number;
+  total: number;
+  page_size: number;
+  sort: "NEWEST" | "OLDEST";
+  has_next: boolean;
+  next_cursor: string | null;
+  filters: {
+    lifecycle: "LOCKED";
+    visibility: "PUBLIC";
+    claim_type: string | null;
+    search: string | null;
+  };
+  source_authority: Record<string, string>;
+  ptl_publication_created: false;
+  external_access_enabled: false;
+};
+
+export function listPTLPublicClaims(
+  workspaceId: number,
+  options: {
+    search?: string;
+    claimType?: string;
+    sort?: "NEWEST" | "OLDEST";
+    pageSize?: number;
+    cursor?: string | null;
+  } = {},
+): Promise<PTLPublicClaimList> {
+  const query = new URLSearchParams();
+  query.set("page_size", String(options.pageSize ?? 20));
+  query.set("sort", options.sort ?? "NEWEST");
+  if (options.search?.trim()) query.set("search", options.search.trim());
+  if (options.claimType) query.set("claim_type", options.claimType);
+  if (options.cursor) query.set("cursor", options.cursor);
+
+  return apiFetch<PTLPublicClaimList>(`${workspaceRoot(workspaceId)}/public-claims?${query.toString()}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+/**
+ * Load the complete cursor-paginated set of eligible public claim versions.
+ * The public-claims endpoint is capped at 50 records per page; callers that
+ * populate exact-version selectors must not silently stop at the first page.
+ */
+export async function listAllPTLPublicClaims(
+  workspaceId: number,
+  options: {
+    search?: string;
+    claimType?: string;
+    sort?: "NEWEST" | "OLDEST";
+    pageSize?: number;
+  } = {},
+): Promise<PTLPublicClaimList> {
+  const pageSize = options.pageSize ?? 50;
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50) {
+    throw new RangeError("Public claim page size must be an integer between 1 and 50.");
+  }
+
+  const items: PTLPublicClaimRecord[] = [];
+  const seenCursors = new Set<string>();
+  const seenClaimVersions = new Set<string>();
+  let cursor: string | null = null;
+
+  // A guard prevents a malformed/repeating cursor from keeping the UI in an
+  // unbounded loading state. Reaching it fails visibly instead of truncating.
+  const MAX_PAGES = 100;
+  for (let pageNumber = 1; pageNumber <= MAX_PAGES; pageNumber += 1) {
+    const page = await listPTLPublicClaims(workspaceId, {
+      ...options,
+      pageSize,
+      cursor,
+    });
+
+    for (const item of page.items) {
+      const identity = `${item.claim.claim_id}:${item.claim.version}`;
+      if (seenClaimVersions.has(identity)) {
+        throw new Error(`The public-claim source returned a duplicate canonical version (${identity}). Refresh and retry.`);
+      }
+      seenClaimVersions.add(identity);
+      items.push(item);
+    }
+
+    if (!page.has_next) {
+      return {
+        ...page,
+        items,
+        page_size: pageSize,
+        has_next: false,
+        next_cursor: null,
+      };
+    }
+
+    const nextCursor = page.next_cursor;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      throw new Error("The public-claim source returned an invalid or repeating pagination cursor. No partial selector list was accepted.");
+    }
+    if (page.items.length === 0) {
+      throw new Error("The public-claim source reported another page without returning records. No partial selector list was accepted.");
+    }
+
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+
+  throw new Error(`The public-claim selector exceeded the ${MAX_PAGES}-page safety limit. Refine the claim search rather than using an incomplete list.`);
+}
+
+export type PTLEvidenceTransparencyItem = {
+  evidence_type: string;
+  registry_lifecycle: string;
+  registry_evidence_version: number | null;
+  relationship: {
+    type: "INCLUDED_IN_OBSERVED_EVIDENCE_SCOPE";
+    authority: "UCS_CLAIM_SNAPSHOT_OBSERVED_SCOPE";
+    interpretation: string;
+  };
+  source: {
+    status: string;
+    provider_name: string | null;
+    provider_platform: string | null;
+    provider_source_context_detail: string;
+    authority: string;
+  };
+  provenance: {
+    status: string;
+    acquisition_engines: string[];
+    acquisition_methods: string[];
+    transformation: Record<string, string | null>;
+    transformation_status: string;
+    provenance_received_at: string | null;
+    source_observed_at: string | null;
+    provider_controlled: boolean | null;
+  };
+  integrity: {
+    reference_available: boolean;
+    reference_type: string;
+    algorithm: string | null;
+    fingerprint_prefix: string | null;
+    full_reference_exposed: false;
+    semantic_limit: string;
+  };
+  timestamps: {
+    registry_registered_at: string | null;
+  };
+  version_history: {
+    current_registry_version: number | null;
+    supersession_chain_status: string;
+    note: string;
+  };
+};
+
+export type PTLClaimEvidenceTransparency = {
+  claim: {
+    claim_id: number;
+    claim_number: number | null;
+    name: string | null;
+    claim_type: string | null;
+    version: number;
+    lifecycle: "LOCKED";
+    visibility: "PUBLIC";
+    authority: "CLAIM_OPERATIONS_UCS";
+  };
+  canonical_snapshot: {
+    snapshot_id: string | null;
+    generated_at: string | null;
+  };
+  disclosure: {
+    level: "LEVEL_1_PUBLIC_EVIDENCE_SUMMARY_PREVIEW";
+    status: "INTERNAL_PREVIEW_NOT_APPROVED_FOR_EXTERNAL_DISCLOSURE";
+    external_access_enabled: false;
+    raw_evidence_included: false;
+    level_2_authorized_inspection: string;
+    level_3_restricted_source_inspection: string;
+  };
+  source_context: {
+    evidence_reference_candidates: number;
+    references_scanned: number;
+    canonical_registry_records_matched: number;
+    records_projected: number;
+    archived_records_withheld: number;
+    unmatched_reference_candidates: number | null;
+    unscanned_reference_candidates: number;
+    resolution_state: string;
+    identifier_disclosure: string;
+    raw_payload_disclosure: string;
+  };
+  observed_evidence_scope: {
+    period: {
+      period_start: string | null;
+      period_end: string | null;
+      basis: string;
+      not_claim_declared_scope: true;
+      timezone_state: string | null;
+    };
+    evidence_types: string[];
+    evidence_count_reported_by_ucs: number | null;
+    source_count_reported_by_ucs: number | null;
+    resolution_status_reported_by_ucs: string | null;
+    generated_at: string | null;
+    semantics: string;
+  };
+  coverage: {
+    assessment_state: string;
+    authority: string;
+    basis: string | null;
+    coverage_ratio: number | null;
+    required_evidence_coverage_ratio: number | null;
+    eligible_object_coverage_ratio: number | null;
+    eligible_evidence_class_coverage_ratio: number | null;
+    required_evidence_class_count: number | null;
+    observed_required_evidence_class_count: number | null;
+    denominators: Record<string, unknown>;
+    ptl_reassessment_performed: false;
+    interpretation: string;
+  };
+  freshness: {
+    status: string;
+    authority: string;
+    last_registry_registered_at: string | null;
+    no_client_side_freshness_calculation: true;
+  };
+  evidence_relationships: {
+    items: PTLEvidenceTransparencyItem[];
+    relationship_semantics: string;
+  };
+  version_history: {
+    evidence_record_versions_shown: true;
+    supersession_relationships: string;
+    historical_reconstruction: string;
+  };
+  limitations: string[];
+  source_authority: Record<string, string>;
+  ptl_publication_created: false;
+  external_access_enabled: false;
+};
+
+export function getPTLClaimEvidenceTransparency(
+  workspaceId: number,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLClaimEvidenceTransparency> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1) {
+    throw new Error("A valid canonical claim ID is required.");
+  }
+  if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A valid canonical claim version is required.");
+  }
+  return apiFetch<PTLClaimEvidenceTransparency>(
+    `${workspaceRoot(workspaceId)}/public-claims/${claimId}/versions/${versionNumber}/evidence-transparency`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
+}
+
+export type PTLTrustIntelligenceDisclosure = {
+  workspace_id: number;
+  claim: {
+    claim_id: number;
+    claim_number: number | null;
+    name: string | null;
+    claim_type: string;
+    version_number: number;
+    lifecycle: "LOCKED";
+    visibility: "PUBLIC";
+    subject_link_status: string;
+  };
+  assessment: {
+    availability: "AVAILABLE" | "NOT_AVAILABLE";
+    availability_basis?: string;
+    owner: "TRUST_INTELLIGENCE";
+    state: string;
+    confidence: string;
+    readiness: string;
+    stability: string;
+    trend: string;
+    historical_state: string;
+    generated_at: string | null;
+    snapshot_contract_version: string | null;
+    methodology_version: string | null;
+    basis: string | null;
+    state_reference_status: string;
+  };
+  scope: {
+    basis: string;
+    claim_version: number;
+    subject_period_scope: string;
+    profile_subject_link: string;
+  };
+  coverage: {
+    assessment_state: string;
+    evaluation_status: string;
+    required_pillar_count: number | null;
+    selected_pillar_count: number | null;
+    represented_pillar_count: number | null;
+    current_pillar_count: number | null;
+    stale_pillar_count: number | null;
+    missing_pillar_count: number | null;
+    unavailable_pillar_count: number | null;
+    unresolved_pillar_count: number | null;
+    consistency: { current: string; selected: string };
+    interpretation: string;
+  };
+  pillar_states: Array<{
+    pillar: string;
+    posture: string;
+    snapshot_state: string;
+    dependency_health: string;
+    analytics_state: string;
+    freshness_state: string;
+    dependency_state: string;
+    coverage_state: string;
+    authority_state: string;
+    revalidation_state: string;
+    limitations: string[];
+  }>;
+  history: {
+    status: string;
+    authority: string;
+    items: Array<{
+      state: string;
+      generated_at: string | null;
+      timestamp_basis: string;
+      methodology_version: string | null;
+    }>;
+    truncated: boolean;
+    limitation: string | null;
+  };
+  material_change: {
+    status: string;
+    prior_state: string | null;
+    current_state: string | null;
+    changed_dimensions: string[];
+    affected_pillars: string[];
+    revalidation_state: string;
+    limitations: string[];
+  };
+  temporal_context: {
+    state: string;
+    revalidation_required: boolean | null;
+    stale_since: string | null;
+    prior_state: string | null;
+    prior_generated_at: string | null;
+    authority: string;
+  };
+  signals: { status: string; items: string[] };
+  score_and_band_disclosure: {
+    status: string;
+    scores_included: false;
+    bands_included: false;
+    confidence_dimensions_included: false;
+  };
+  limitations: string[];
+  disclosure: {
+    status: "INTERNAL_PREVIEW_ONLY";
+    approval_status: "NOT_ESTABLISHED";
+    audience_class: null;
+    purpose_code: null;
+    external_access_enabled: false;
+    publication_snapshot_created: false;
+    authority: string;
+  };
+  source_authority: Record<string, string>;
+  limitations_notice: string;
+};
+
+export function getPTLClaimTrustIntelligenceDisclosure(
+  workspaceId: number,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLTrustIntelligenceDisclosure> {
+  return apiFetch<PTLTrustIntelligenceDisclosure>(
+    `${workspaceRoot(workspaceId)}/public-claims/${claimId}/versions/${versionNumber}/trust-intelligence-disclosure`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export type PTLHistoricalRegisterRecord = {
+  record_type: "SOURCE_EVIDENCE_OBSERVATION" | "MARKET_OBSERVATION" | "ANALYTICAL_OUTPUT_CHANGE_OBSERVED";
+  title?: string | null;
+  [key: string]: unknown;
+};
+
+export type PTLHistoricalSeries = {
+  metric_key: string;
+  status: string;
+  point_count: number;
+  points: Array<{ timestamp: string; value: number; timestamp_basis: string }>;
+  unit?: string | null;
+  display_unit?: string | null;
+  display_scale?: number;
+  currency_code?: string | null;
+  methodology?: string | null;
+  limitations?: string[];
+  authority?: string;
+};
+
+export type PTLHistoricalProfileIntelligence = {
+  workspace_id: number;
+  claim: {
+    claim_id: number;
+    version_number: number;
+    name: string | null;
+    claim_type: string | null;
+    lifecycle: "LOCKED";
+    visibility: "PUBLIC";
+    declared_period_start: string | null;
+    declared_period_end: string | null;
+    observed_period_start: string | null;
+    observed_period_end: string | null;
+    declared_strategy_scope_count: number;
+    declared_account_scope_count: number;
+    declared_account_scope_disclosed: false;
+  };
+  canonical_snapshot: {
+    composite_snapshot_present: boolean;
+    snapshot_generated_at: string | null;
+    performance_snapshot_present: boolean;
+    evidence_snapshot_present: boolean;
+    analytics_version: string | null;
+    analytics_generated_at: string | null;
+    reconstructed_from_exact_claim_version: boolean;
+  };
+  time_axis: {
+    basis: string;
+    claim_period_start: string | null;
+    claim_period_end: string | null;
+    selected_start_date: string | null;
+    selected_end_date: string | null;
+    shared_across_tracks: boolean;
+    chronology_precision: string;
+    mixed_timestamp_qualification_notice: string;
+  };
+  tracks: {
+    market_state: {
+      status: string;
+      points: Array<Record<string, unknown>>;
+      snapshot_versions: number[];
+      snapshot_history_truncated: boolean;
+      snapshot_integrity_failures: number;
+      latest_context: Record<string, unknown>;
+      notice: string;
+      authority: string;
+    };
+    strategy_performance: {
+      status: string;
+      capital_base_observations_status: string;
+      capital_base_observations: PTLHistoricalSeries | null;
+      return_series: unknown[];
+      return_basis: string;
+      canonical_performance_summary_available: boolean;
+      canonical_performance_version: string | null;
+      canonical_performance_generated_at: string | null;
+      scalar_performance_values_disclosed: false;
+      notice: string;
+      authority: string;
+    };
+    drawdown_recovery: {
+      status: string;
+      series: PTLHistoricalSeries[];
+      canonical_summaries: Array<Record<string, unknown>>;
+      notice: string;
+      authority: string;
+    };
+    material_events: {
+      status: string;
+      source_evidence_observation_count: number;
+      analytical_output_change_count: number;
+      account_strategy_event_records_available: boolean;
+      notice: string;
+      authority: string;
+    };
+    evidence_coverage: {
+      status: string;
+      assessment_state: string;
+      observed_scope_resolution: string;
+      observed_period_start: string | null;
+      observed_period_end: string | null;
+      required_evidence_coverage_ratio: number | null;
+      eligible_evidence_class_coverage_ratio: number | null;
+      object_coverage_ratio: number | null;
+      required_requirement_count: number | null;
+      missing_required_requirement_count: number | null;
+      registered_evidence_count: number | null;
+      eligible_evidence_count: number | null;
+      coverage_basis: string | null;
+      temporal_interval_coverage: string;
+      notice: string;
+      authority: string;
+    };
+  };
+  episode_windows: { status: string; windows: unknown[]; reason: string };
+  historical_findings: { status: string; items: unknown[]; reason: string };
+  register: {
+    items: PTLHistoricalRegisterRecord[];
+    pagination: {
+      page: number;
+      page_size: number;
+      total_filtered_records: number;
+      has_next: boolean;
+      source_history_truncated: boolean;
+      omitted_source_evidence_events: number;
+      register_projection_limit: number;
+    };
+    filters: { record_type: string | null; start_date: string | null; end_date: string | null };
+  };
+  source_authority: Record<string, string>;
+  interpretation_guardrails: Record<string, boolean | string>;
+  disclosure: {
+    status: string;
+    approval_status: string;
+    audience_class: string;
+    external_access_enabled: false;
+    publication_snapshot_created: false;
+    recipient_grant_created: false;
+    authority: string;
+  };
+  notices: string[];
+};
+
+export function getPTLClaimHistoricalProfileIntelligence(
+  workspaceId: number,
+  claimId: number,
+  versionNumber: number,
+  options: {
+    startDate?: string | null;
+    endDate?: string | null;
+    recordType?: string | null;
+    search?: string | null;
+    page?: number;
+    pageSize?: number;
+  } = {},
+): Promise<PTLHistoricalProfileIntelligence> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1) {
+    throw new Error("A valid canonical claim ID is required.");
+  }
+  if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A valid canonical claim version is required.");
+  }
+  const query = new URLSearchParams();
+  if (options.startDate) query.set("start_date", options.startDate);
+  if (options.endDate) query.set("end_date", options.endDate);
+  if (options.recordType) query.set("record_type", options.recordType);
+  if (options.search?.trim()) query.set("search", options.search.trim().slice(0, 100));
+  query.set("page", String(options.page ?? 1));
+  query.set("page_size", String(options.pageSize ?? 25));
+  return apiFetch<PTLHistoricalProfileIntelligence>(
+    `${workspaceRoot(workspaceId)}/public-claims/${claimId}/versions/${versionNumber}/historical-profile-intelligence?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export type PTLIISHandoffReviewState =
+  | "PENDING_PTL_INDEPENDENT_PUBLICATION_REVIEW"
+  | "EXPIRED_BEFORE_PTL_REVIEW"
+  | "BLOCKED_INTEGRITY_NOT_ESTABLISHED";
+
+export type PTLIISHandoffListItem = {
+  handoff_id: string;
+  review_state: PTLIISHandoffReviewState;
+  publication_state: "NOT_PUBLISHED";
+  publication_authorized: false;
+  public_url_created: false;
+  handoff_recorded_at: string;
+  report: {
+    title: string;
+    report_type: string;
+    version_number: number;
+    disclosure_layer: string;
+    source_report_version: string;
+    effective_at: string | null;
+    created_at: string | null;
+  } | null;
+  approval: {
+    quorum_status: "VERIFIED" | "NOT_ESTABLISHED";
+    required_approvals?: number;
+    approved_count?: number;
+  };
+  integrity: Record<string, string | number>;
+  projection: null;
+  limitations: string[];
+  grant_expires_at?: string;
+};
+
+export type PTLIISHandoffDetail = Omit<PTLIISHandoffListItem, "report" | "approval" | "projection" | "grant_expires_at"> & {
+  report: NonNullable<PTLIISHandoffListItem["report"]>;
+  approval: { quorum_status: "VERIFIED"; required_approvals: 2; approved_count: 2 };
+  grant_expires_at: string;
+  projection: {
+    metadata: Record<string, unknown>;
+    source_lineage: Record<string, unknown>;
+    sections: Array<Record<string, unknown>>;
+  };
+  disclosure_created_at: string;
+  purpose: "PUBLICATION_REVIEW";
+  audience: "ALLOCATOR_REDACTED_PREVIEW";
+  review_authority_required: "PUBLIC_TRUST_LAYER:PUBLISH";
+  publication_performed: false;
+};
+
+export type PTLIISHandoffList = {
+  items: PTLIISHandoffListItem[];
+  page: number;
+  page_size: number;
+  has_next: boolean;
+  items_returned: number;
+  review_authority_required: "PUBLIC_TRUST_LAYER:PUBLISH";
+  publication_performed: false;
+};
+
+export function listPTLIISHandoffs(
+  workspaceId: number,
+  options: { page?: number; pageSize?: number } = {},
+): Promise<PTLIISHandoffList> {
+  const query = new URLSearchParams();
+  query.set("page", String(options.page ?? 1));
+  query.set("page_size", String(options.pageSize ?? 25));
+  return apiFetch<PTLIISHandoffList>(
+    `${workspaceRoot(workspaceId)}/investigation-disclosure-handoffs?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLIISHandoff(workspaceId: number, handoffId: string): Promise<PTLIISHandoffDetail> {
+  if (!handoffId.trim() || handoffId.length > 256) {
+    throw new Error("A valid IIS disclosure handoff reference is required.");
+  }
+  return apiFetch<PTLIISHandoffDetail>(
+    `${workspaceRoot(workspaceId)}/investigation-disclosure-handoffs/${encodeURIComponent(handoffId)}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+
+// PTL-07 — immutable internal artifacts. PTL-08 will own all publication and sharing controls.
+export type PTLArtifactType =
+  | "VERIFICATION_CERTIFICATE"
+  | "ALLOCATOR_DUE_DILIGENCE_REPORT"
+  | "INSTITUTIONAL_CLAIM_REPORT"
+  | "EVIDENCE_BUNDLE"
+  | "INVESTIGATION_REPORT_PROJECTION";
+
+export type PTLArtifactRecord = {
+  artifact_id: string;
+  artifact_version: number;
+  artifact_type: PTLArtifactType;
+  title: string;
+  classification: string;
+  intended_audience: string;
+  purpose_code: string;
+  artifact_status: "GENERATED_INTERNAL_PREVIEW";
+  file_name: string;
+  media_type: string;
+  content_sha256: string;
+  byte_length: number;
+  render_input_sha256: string;
+  renderer: Record<string, unknown>;
+  source_summary: {
+    source_count: number;
+    method_count: number;
+    source_domains: string[];
+    limitations: string[];
+  };
+  scope: Record<string, unknown>;
+  publication_authorized: false;
+  external_access_enabled: false;
+  created_at: string | null;
+  download_available: boolean;
+  version_relationship?: { kind: "INITIAL_VERSION" | "NEW_VERSION"; predecessor_version: number | null };
+};
+
+export type PTLArtifactList = {
+  items: PTLArtifactRecord[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
+  publication_performed: false;
+};
+
+export type PTLArtifactCreatePayload = {
+  artifact_type: PTLArtifactType;
+  artifact_id?: string;
+  title?: string;
+  claim?: { claim_id: number; version_number: number };
+  claims?: Array<{ claim_id: number; version_number: number }>;
+  subject_id?: string;
+  handoff_id?: string;
+  included_artifacts?: Array<{ artifact_id: string; artifact_version: number }>;
+};
+
+export function listPTLArtifacts(
+  workspaceId: number,
+  options: { page?: number; pageSize?: number; artifactType?: PTLArtifactType } = {},
+): Promise<PTLArtifactList> {
+  const query = new URLSearchParams();
+  query.set("page", String(options.page ?? 1));
+  query.set("page_size", String(options.pageSize ?? 25));
+  if (options.artifactType) query.set("artifact_type", options.artifactType);
+  return apiFetch<PTLArtifactList>(`${workspaceRoot(workspaceId)}/artifacts?${query.toString()}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function createPTLArtifact(workspaceId: number, payload: PTLArtifactCreatePayload): Promise<PTLArtifactRecord> {
+  return apiFetch<PTLArtifactRecord>(`${workspaceRoot(workspaceId)}/artifacts`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadPTLArtifact(
+  workspaceId: number,
+  artifactId: string,
+  artifactVersion: number,
+): Promise<{ blob: Blob; fileName: string }> {
+  if (!artifactId.trim() || !Number.isSafeInteger(artifactVersion) || artifactVersion < 1) {
+    throw new Error("A valid PTL artifact version is required.");
+  }
+  const response = await browserFetch(
+    `/api${workspaceRoot(workspaceId)}/artifacts/${encodeURIComponent(artifactId)}/download?artifact_version=${artifactVersion}`,
+    { method: "GET", cache: "no-store" },
+  );
+  if (!response.ok) {
+    let message = `Artifact download failed (${response.status}).`;
+    try {
+      const payload = await response.clone().json() as { detail?: { message?: string } | string };
+      if (typeof payload.detail === "string") message = payload.detail;
+      else if (payload.detail && typeof payload.detail === "object" && payload.detail.message) message = payload.detail.message;
+    } catch {
+      // Preserve the status-derived message when the response is not JSON.
+    }
+    throw new Error(message);
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return { blob: await response.blob(), fileName: match?.[1] ?? `ptl-artifact-v${artifactVersion}` };
+}
+
+// PTL-08 Publication, Sharing & Disclosure Governance.
+export type PTLAudienceClass =
+  | "ALLOCATOR"
+  | "REGULATOR"
+  | "INDEPENDENT_AUDITOR"
+  | "MANAGEMENT_REPRESENTATIVE"
+  | "INTERNAL_USER";
+
+export type PTLPurposeCode =
+  | "ALLOCATOR_DUE_DILIGENCE"
+  | "REGULATORY_REQUEST"
+  | "INDEPENDENT_AUDIT"
+  | "LEGAL_PROCESS"
+  | "INTERNAL_OVERSIGHT"
+  | "MANAGEMENT_RESPONSE";
+
+export type PTLGovernancePublication = {
+  publication_id: string;
+  workspace_id: number;
+  subject_id: string;
+  lifecycle_state: string;
+  publication_version: number;
+  source_profile_version: number | null;
+  audience_class: PTLAudienceClass | null;
+  purpose_code: PTLPurposeCode | null;
+  valid_from: string | null;
+  valid_to: string | null;
+  published_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  latest_disclosure_snapshot: {
+    snapshot_id: string;
+    disclosure_sha256: string;
+    audience_class: PTLAudienceClass;
+    purpose_code: PTLPurposeCode;
+    policy_version: string;
+  } | null;
+  latest_source_snapshot: {
+    snapshot_id: string;
+    snapshot_sha256: string;
+    publication_version: number;
+    snapshot_kind: "DRAFT_PREVIEW";
+    created_at: string | null;
+  } | null;
+  active_recipient_grant_count: number;
+  external_access_enabled: boolean;
+  source_profile_current: boolean;
+  effective_access_state: string;
+};
+
+export type PTLDisclosureSnapshot = {
+  snapshot_id: string;
+  publication_version: number;
+  source_snapshot_id: string;
+  source_snapshot_sha256: string;
+  audience_class: PTLAudienceClass;
+  purpose_code: PTLPurposeCode;
+  policy_version: string;
+  permitted_fields: string[];
+  disclosure_sha256: string;
+  disclosure_payload: Record<string, unknown>;
+  created_by_user_id: number;
+  created_at: string | null;
+};
+
+export type PTLPublicationApproval = {
+  approval_id: string;
+  publication_version: number;
+  disclosure_snapshot_id: string;
+  disclosure_sha256: string;
+  approval_stage: "INSTITUTIONAL_ATTESTATION" | "TTL_PUBLICATION_APPROVAL";
+  decision: "APPROVED" | "REJECTED";
+  decision_reason: string | null;
+  actor_user_id: number;
+  created_at: string | null;
+};
+
+export type PTLRecipientGrantRecord = {
+  grant_id: string;
+  publication_version: number;
+  audience_class: PTLAudienceClass;
+  purpose_code: PTLPurposeCode;
+  recipient_reference_fingerprint: string;
+  issued_by_user_id: number;
+  created_at: string | null;
+  expires_at: string | null;
+  revoked: boolean;
+  revoked_at: string | null;
+  token_is_retrievable: false;
+};
+
+export type PTLRecipientAccessEvent = {
+  event_id: string;
+  grant_id: string;
+  disclosure_snapshot_id: string;
+  publication_version: number;
+  audience_class: PTLAudienceClass;
+  purpose_code: PTLPurposeCode;
+  recipient_reference_fingerprint: string;
+  accessed_at: string | null;
+};
+
+export type PTLPublicationGovernanceEvent = {
+  event_id: string;
+  event_sequence: number;
+  event_type: string;
+  actor_user_id: number;
+  event_payload: Record<string, unknown>;
+  disclosure_snapshot_id: string | null;
+  recipient_grant_id: string | null;
+  previous_event_sha256: string | null;
+  event_sha256: string;
+  created_at: string | null;
+};
+
+export type PTLPublicationGovernanceDetail = {
+  publication: PTLGovernancePublication;
+  eligibility: {
+    eligible: boolean;
+    source_snapshot_id: string | null;
+    source_snapshot_sha256: string | null;
+    source_profile_version: number;
+    reasons: string[];
+    supported_sections: string[];
+    supported_fields: string[];
+    policy_version: string;
+  } | null;
+  disclosure_snapshots: PTLDisclosureSnapshot[];
+  approvals: PTLPublicationApproval[];
+  recipient_grants: PTLRecipientGrantRecord[];
+  recipient_access_events: PTLRecipientAccessEvent[];
+  events: PTLPublicationGovernanceEvent[];
+  event_chain_integrity: "VERIFIED";
+  policy_version: string;
+};
+
+export type PTLRecipientGrantIssueResult = {
+  grant_id: string;
+  publication_id: string;
+  publication_version: number;
+  audience_class: PTLAudienceClass;
+  purpose_code: PTLPurposeCode;
+  recipient_reference_fingerprint: string;
+  expires_at: string;
+  recipient_token: string;
+  token_delivery_notice: string;
+};
+
+function governanceRoot(workspaceId: number): string {
+  return `${workspaceRoot(workspaceId)}/governance`;
+}
+
+export function listPTLGovernancePublications(workspaceId: number): Promise<{
+  items: PTLGovernancePublication[];
+  count: number;
+  policy_version: string;
+}> {
+  return apiFetch<{ items: PTLGovernancePublication[]; count: number; policy_version: string }>(`${governanceRoot(workspaceId)}/publications`, { method: "GET", cache: "no-store" });
+}
+
+export function getPTLPublicationGovernance(
+  workspaceId: number,
+  publicationId: string,
+): Promise<PTLPublicationGovernanceDetail> {
+  return apiFetch<PTLPublicationGovernanceDetail>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function getPTLPublicationEligibility(
+  workspaceId: number,
+  publicationId: string,
+): Promise<PTLPublicationGovernanceDetail["eligibility"]> {
+  return apiFetch<PTLPublicationGovernanceDetail["eligibility"]>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/eligibility`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function createPTLDisclosureSnapshot(
+  workspaceId: number,
+  publicationId: string,
+  payload: {
+    source_snapshot_id: string;
+    audience_class: PTLAudienceClass;
+    purpose_code: PTLPurposeCode;
+    permitted_fields: string[];
+  },
+): Promise<PTLDisclosureSnapshot> {
+  return apiFetch<PTLDisclosureSnapshot>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/disclosure-snapshots`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function submitPTLPublicationForReview(
+  workspaceId: number,
+  publicationId: string,
+  disclosureSnapshotId: string,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/submit-review`, {
+    method: "POST",
+    body: JSON.stringify({ disclosure_snapshot_id: disclosureSnapshotId }),
+  });
+}
+
+export function requestPTLPublicationApproval(
+  workspaceId: number,
+  publicationId: string,
+  disclosureSnapshotId: string,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/request-approval`, {
+    method: "POST",
+    body: JSON.stringify({ disclosure_snapshot_id: disclosureSnapshotId }),
+  });
+}
+
+export function recordPTLPublicationApproval(
+  workspaceId: number,
+  publicationId: string,
+  payload: {
+    disclosure_snapshot_id: string;
+    approval_stage: "INSTITUTIONAL_ATTESTATION" | "TTL_PUBLICATION_APPROVAL";
+    decision: "APPROVED" | "REJECTED";
+    decision_reason?: string | null;
+  },
+): Promise<PTLPublicationApproval> {
+  return apiFetch<PTLPublicationApproval>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/approvals`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function publishPTLPublication(
+  workspaceId: number,
+  publicationId: string,
+  payload: { disclosure_snapshot_id: string; valid_from: string; valid_to?: string | null; reason: string },
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/publish`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function transitionPTLPublication(
+  workspaceId: number,
+  publicationId: string,
+  transition: "suspend" | "withdraw" | "revalidate" | "revalidation-result" | "expire",
+  payload?: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/${transition}`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export function createPTLPublicationRevision(
+  workspaceId: number,
+  publicationId: string,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/revisions`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function issuePTLRecipientGrant(
+  workspaceId: number,
+  publicationId: string,
+  payload:
+    | {
+        disclosure_snapshot_id: string;
+        recipient_reference: string;
+        recipient_user_id?: never;
+        expires_at: string;
+      }
+    | {
+        disclosure_snapshot_id: string;
+        recipient_user_id: number;
+        recipient_reference?: never;
+        expires_at: string;
+      },
+): Promise<PTLRecipientGrantIssueResult> {
+  return apiFetch<PTLRecipientGrantIssueResult>(`${governanceRoot(workspaceId)}/publications/${encodeURIComponent(publicationId)}/recipient-grants`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokePTLRecipientGrant(
+  workspaceId: number,
+  grantId: string,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`${governanceRoot(workspaceId)}/recipient-grants/${encodeURIComponent(grantId)}/revoke`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+// TTL-PTL-RECIPIENT-REGISTRY-API-V5
+export type PTLRecipientRegistryAudienceClass =
+  | "ALLOCATOR"
+  | "REGULATOR"
+  | "INDEPENDENT_AUDITOR"
+  | "MANAGEMENT_REPRESENTATIVE";
+
+export type PTLRecipientRegistrationState =
+  | "PENDING_VERIFICATION"
+  | "VERIFIED"
+  | "SUSPENDED"
+  | "REVOKED";
+
+export type PTLRecipientRegistration = {
+  registration_id: string;
+  workspace_id: number;
+  recipient_entity_id: string;
+  recipient_reference: string;
+  legal_name: string;
+  institution_type: string;
+  jurisdiction: string | null;
+  registry_authority: string | null;
+  external_registry_reference: string | null;
+  audience_class: PTLRecipientRegistryAudienceClass;
+  lifecycle_state: PTLRecipientRegistrationState;
+  identity_assurance_level: "DECLARED" | "DOCUMENTED" | "REGISTRY_CONFIRMED";
+  evidence_source_type: string | null;
+  evidence_reference_fingerprint: string | null;
+  evidence_sha256: string | null;
+  created_by_user_id: number;
+  verified_by_user_id: number | null;
+  verified_at: string | null;
+  suspended_at: string | null;
+  revoked_at: string | null;
+  version_number: number;
+  created_at: string | null;
+  updated_at: string | null;
+  event_chain_integrity: "VERIFIED";
+  event_count: number;
+};
+
+export type PTLRecipientRegistrationList = {
+  items: PTLRecipientRegistration[];
+  count: number;
+  workspace_id: number;
+};
+
+export type PTLRecipientRegistrationCreate = {
+  audience_class: PTLRecipientRegistryAudienceClass;
+  reason: string;
+  recipient_reference?: string | null;
+  legal_name?: string | null;
+  institution_type?: string | null;
+  jurisdiction?: string | null;
+  registry_authority?: string | null;
+  external_registry_reference?: string | null;
+};
+
+export type PTLRecipientRegistrationVerify = {
+  identity_assurance_level: "DOCUMENTED" | "REGISTRY_CONFIRMED";
+  evidence_source_type: "EVIDENCE_REGISTRY";
+  evidence_reference: string;
+  evidence_version: number;
+  evidence_sha256: string;
+  reason: string;
+};
+
+export type PTLRecipientRegistrationTransition = { reason: string };
+
+export function listPTLRecipientRegistrations(
+  workspaceId: number,
+): Promise<PTLRecipientRegistrationList> {
+  return apiFetch<PTLRecipientRegistrationList>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations`,
+    { cache: "no-store" },
+  );
+}
+
+export function createPTLRecipientRegistration(
+  workspaceId: number,
+  payload: PTLRecipientRegistrationCreate,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function verifyPTLRecipientRegistration(
+  workspaceId: number,
+  registrationId: string,
+  payload: PTLRecipientRegistrationVerify,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/verify`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function suspendPTLRecipientRegistration(
+  workspaceId: number,
+  registrationId: string,
+  payload: PTLRecipientRegistrationTransition,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/suspend`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function revokePTLRecipientRegistration(
+  workspaceId: number,
+  registrationId: string,
+  payload: PTLRecipientRegistrationTransition,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/revoke`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}

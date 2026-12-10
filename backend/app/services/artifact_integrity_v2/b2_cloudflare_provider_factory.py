@@ -1,0 +1,211 @@
+"""Backblaze B2 + Cloudflare Worker provider composition and startup preflight."""
+from __future__ import annotations
+
+import os
+import re
+from typing import Any, Callable
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .backblaze_b2_object_lock import BackblazeB2ObjectLockBlobStore
+from .cloudflare_worker_key_provider import CloudflareWorkerEd25519KeyProvider
+from .key_registry import SqlAlchemySigningKeyDirectory
+from .preservation_store import PreservationStorageError
+
+PROVIDER_FACTORY_APP_STATE_ATTR = "ttl_artifact_integrity_provider_factory_v2"
+
+
+class B2CloudflareArtifactIntegrityConfigurationError(RuntimeError):
+    """B2 or Cloudflare provider configuration is missing, unsafe or unverified."""
+
+
+class B2CloudflareArtifactIntegrityProviderFactory:
+    def __init__(self, *, immutable_store: BackblazeB2ObjectLockBlobStore,
+                 private_key_provider: CloudflareWorkerEd25519KeyProvider) -> None:
+        self.immutable_store = immutable_store
+        self.private_key_provider = private_key_provider
+
+    @classmethod
+    def from_environment(cls, environ: dict[str, str] | None = None) -> "B2CloudflareArtifactIntegrityProviderFactory":
+        source = os.environ if environ is None else environ
+        region = str(source.get("TTL_ARTIFACT_INTEGRITY_B2_REGION", "")).strip()
+        bucket = str(source.get("TTL_ARTIFACT_INTEGRITY_B2_BUCKET", "")).strip()
+        key_id = str(source.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY_ID", "")).strip()
+        key_secret = str(source.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY", ""))
+        retention_raw = str(source.get("TTL_ARTIFACT_INTEGRITY_B2_RETENTION_DAYS", "")).strip()
+        worker_url = str(source.get("TTL_ARTIFACT_INTEGRITY_CLOUDFLARE_WORKER_URL", "")).strip()
+        worker_token = str(source.get("TTL_ARTIFACT_INTEGRITY_CLOUDFLARE_SERVICE_TOKEN", ""))
+        missing = [name for name, value in (
+            ("TTL_ARTIFACT_INTEGRITY_B2_REGION", region),
+            ("TTL_ARTIFACT_INTEGRITY_B2_BUCKET", bucket),
+            ("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY_ID", key_id),
+            ("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY", key_secret),
+            ("TTL_ARTIFACT_INTEGRITY_B2_RETENTION_DAYS", retention_raw),
+            ("TTL_ARTIFACT_INTEGRITY_CLOUDFLARE_WORKER_URL", worker_url),
+            ("TTL_ARTIFACT_INTEGRITY_CLOUDFLARE_SERVICE_TOKEN", worker_token),
+        ) if not value]
+        if missing:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "B2/Cloudflare provider configuration is missing: " + ", ".join(missing)
+            )
+        try:
+            retention_days = int(retention_raw)
+        except ValueError:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "TTL_ARTIFACT_INTEGRITY_B2_RETENTION_DAYS must be an integer"
+            ) from None
+        if not 1 <= retention_days <= 3000:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "TTL_ARTIFACT_INTEGRITY_B2_RETENTION_DAYS must be from 1 through 3000"
+            )
+        expected_endpoint = f"https://s3.{region}.backblazeb2.com"
+        supplied_endpoint = str(source.get("TTL_ARTIFACT_INTEGRITY_B2_ENDPOINT_URL", expected_endpoint)).strip().rstrip("/")
+        if supplied_endpoint != expected_endpoint:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "B2 S3 endpoint must match the configured Backblaze region"
+            )
+        try:
+            import boto3
+            from botocore.config import Config
+        except ImportError:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "boto3 and botocore are required for the Backblaze B2 provider"
+            ) from None
+        client = None
+        try:
+            session = boto3.session.Session()
+            client = session.client(
+                "s3",
+                endpoint_url=expected_endpoint,
+                region_name=region,
+                aws_access_key_id=key_id,
+                aws_secret_access_key=key_secret,
+                config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            )
+            store = BackblazeB2ObjectLockBlobStore(
+                client,
+                bucket_name=bucket,
+                region_name=region,
+                retention_days=retention_days,
+                verify_bucket_configuration=True,
+            )
+            signer = CloudflareWorkerEd25519KeyProvider(worker_url, worker_token)
+            return cls(immutable_store=store, private_key_provider=signer)
+        except (ValueError, PreservationStorageError, B2CloudflareArtifactIntegrityConfigurationError):
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+            raise
+        except Exception:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "B2 client initialization failed; verify the region-specific endpoint and bucket-restricted app key"
+            ) from None
+
+    def __call__(self, *, session: Any, workspace_id: int, actor_user_id: int, producer: str) -> Any:
+        if session is None or not callable(getattr(session, "execute", None)):
+            raise B2CloudflareArtifactIntegrityConfigurationError("authorized request database session is required")
+        if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
+            raise B2CloudflareArtifactIntegrityConfigurationError("authorized workspace identifier is invalid")
+        if isinstance(actor_user_id, bool) or not isinstance(actor_user_id, int) or actor_user_id <= 0:
+            raise B2CloudflareArtifactIntegrityConfigurationError("authorized actor identifier is invalid")
+        if str(producer or "").strip().upper() not in {"PTL", "IIS"}:
+            raise B2CloudflareArtifactIntegrityConfigurationError("unsupported artifact producer")
+        from .request_bootstrap import ArtifactIntegrityProviderBundle
+        return ArtifactIntegrityProviderBundle(
+            immutable_store=self.immutable_store,
+            private_key_provider=self.private_key_provider,
+        )
+
+    def preflight(self, session_factory: Callable[[], Any]) -> dict[str, str]:
+        self.immutable_store.verify_bucket_configuration()
+        storage_probe = self.immutable_store.verify_write_read_capability()
+        session = session_factory()
+        try:
+            directory = SqlAlchemySigningKeyDirectory(session)
+            record, _lifecycle = directory.get_active_key()
+            challenge = ("TTL-ARTIFACT-INTEGRITY-B2-CLOUDFLARE-PREFLIGHT-V1\x00" + record.key_id).encode("utf-8")
+            signature = self.private_key_provider.sign(record.key_id, challenge)
+            try:
+                Ed25519PublicKey.from_public_bytes(record.public_key_bytes).verify(signature, challenge)
+            except (InvalidSignature, ValueError):
+                raise B2CloudflareArtifactIntegrityConfigurationError(
+                    "Cloudflare Worker signing key does not match the single active public key in the TTL registry"
+                ) from None
+            return {
+                "provider_id": self.immutable_store.provider_id,
+                "active_key_id": record.key_id,
+                "public_key_sha256": record.public_key_sha256,
+                "retention_days": str(self.immutable_store.retention_days),
+                "signing_provider": "CLOUDFLARE_WORKER_ED25519",
+                **storage_probe,
+            }
+        except B2CloudflareArtifactIntegrityConfigurationError:
+            raise
+        except Exception:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "Cloudflare signing preflight failed; verify the active TTL key, Worker secret bindings and service token"
+            ) from None
+        finally:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+            close = getattr(session, "close", None)
+            if callable(close):
+                close()
+
+    def close(self) -> None:
+        self.immutable_store.close()
+
+
+def initialize_artifact_integrity_provider(
+    app: Any,
+    session_factory: Callable[[], Any],
+    environ: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Initialize only when explicitly ENFORCE; never changes either feature flag."""
+    source = os.environ if environ is None else environ
+    integrity_mode = str(source.get("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED")).strip().upper()
+    public_mode = str(source.get("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "DISABLED")).strip().upper()
+    if integrity_mode not in {"DISABLED", "ENFORCE"}:
+        raise B2CloudflareArtifactIntegrityConfigurationError(
+            "TTL_ARTIFACT_INTEGRITY_V2_MODE must be DISABLED or ENFORCE"
+        )
+    if public_mode not in {"DISABLED", "ENABLED"}:
+        raise B2CloudflareArtifactIntegrityConfigurationError(
+            "TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE must be DISABLED or ENABLED"
+        )
+    if public_mode == "ENABLED" and integrity_mode != "ENFORCE":
+        raise B2CloudflareArtifactIntegrityConfigurationError(
+            "Public artifact verification requires TTL_ARTIFACT_INTEGRITY_V2_MODE=ENFORCE"
+        )
+    existing = getattr(app.state, PROVIDER_FACTORY_APP_STATE_ATTR, None)
+    if integrity_mode == "DISABLED":
+        if existing is not None:
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                "Artifact Integrity provider factory is registered while global mode is DISABLED"
+            )
+        return {"provider_status": "DISABLED"}
+    if existing is not None:
+        raise B2CloudflareArtifactIntegrityConfigurationError(
+            "another Artifact Integrity provider factory is already registered"
+        )
+    factory = B2CloudflareArtifactIntegrityProviderFactory.from_environment(source)
+    try:
+        result = factory.preflight(session_factory)
+        setattr(app.state, PROVIDER_FACTORY_APP_STATE_ATTR, factory)
+    except Exception:
+        factory.close()
+        raise
+    return {"provider_status": "READY", **result}
+
+
+__all__ = [
+    "B2CloudflareArtifactIntegrityConfigurationError",
+    "B2CloudflareArtifactIntegrityProviderFactory",
+    "initialize_artifact_integrity_provider",
+]

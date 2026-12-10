@@ -3,24 +3,32 @@ import csv
 import hashlib
 import io
 import json
+import re
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_workspace_member
+from app.api.authorization_v2_deps import V2WorkspaceAuthorization
+from app.api.route_policy_dependencies import require_route_policy
 from app.core.db import get_db
 from app.models.claim_schema import ClaimSchema
 from app.models.trade import Trade
-from app.models.user import User
 from app.models.workspace import Workspace
-from app.models.workspace_membership import WorkspaceMembership
 from app.services.analytics_service import get_strategy_performance
 from app.services.entitlements import enforce_trade_import_allowed
 from app.services.ingestion_service import import_csv_trades
 from app.services.entitlements import enforce_claim_creation_allowed
 from app.models.trade_tag import TradeTag
 from app.models.trade_tag_map import TradeTagMap
+from app.core.temporal_values import (
+    TemporalValueError,
+    parse_temporal_value,
+    build_trade_temporal_provenance,
+    serialize_temporal_event,
+    utc_now_naive,
+)
+from datetime import timezone
 from typing import Optional
 from fastapi import Query
 from app.services.metrics_service import (
@@ -34,6 +42,7 @@ router = APIRouter()
 class TradeCreate(BaseModel):
     member_id: int
     source_type: str | None = None
+    source_timezone: str | None = None
     symbol: str
     side: str
     opened_at: datetime
@@ -50,8 +59,17 @@ class TradeCreate(BaseModel):
     tags: list[str] = []
 
 
+    @field_validator("opened_at", "closed_at", mode="before")
+    @classmethod
+    def reject_date_only_trade_times(cls, value):
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+            raise ValueError("Trade event times require a time component; date-only values are not instants.")
+        return value
+
+
 class TradeUpdate(BaseModel):
     member_id: int
+    source_timezone: str | None = None
     symbol: str
     side: str
     opened_at: datetime
@@ -65,27 +83,13 @@ class TradeUpdate(BaseModel):
     source_system: str | None = None
     tags: list[str] = []   
 
+    @field_validator("opened_at", "closed_at", mode="before")
+    @classmethod
+    def reject_date_only_trade_times(cls, value):
+        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+            raise ValueError("Trade event times require a time component; date-only values are not instants.")
+        return value
 
-def require_workspace_operator_or_owner(workspace_id: int, current_user: User, db: Session):
-    membership = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.workspace_id == workspace_id,
-            WorkspaceMembership.user_id == current_user.id,
-        )
-        .first()
-    )
-
-    if not membership:
-        raise HTTPException(status_code=403, detail="User is not a member of this workspace")
-
-    if membership.role not in {"owner", "operator"}:
-        raise HTTPException(
-            status_code=403,
-            detail="Operator or owner role required for this workspace",
-        )
-
-    return membership
 
 
 def get_workspace_or_404(workspace_id: int, db: Session) -> Workspace:
@@ -275,25 +279,62 @@ def compute_trade_net_pnl(
     return fallback_net_pnl
 
 
-def serialize_trade(trade: Trade, tags: list[str]):
+def serialize_trade(trade: Trade, tags: list[str] | None = None):
+    provenance = getattr(trade, "temporal_provenance", None)
+    opened_temporal = serialize_temporal_event(provenance, "opened_at")
+    closed_temporal = (
+        serialize_temporal_event(provenance, "closed_at")
+        if trade.closed_at is not None
+        else {
+            "status": "NOT_PRESENT",
+            "canonical_utc": None,
+            "source_value": None,
+            "source_timezone": None,
+            "source_offset_seconds": None,
+            "precision": None,
+            "precision_digits": None,
+            "time_basis": "NO_CLOSE_EVENT",
+        }
+    )
+
+    # New rows with captured provenance expose an explicit canonical UTC
+    # instant. Historical rows keep their historical string untouched and are
+    # explicitly marked unverified rather than having UTC invented for them.
+    opened_value = (
+        opened_temporal["canonical_utc"]
+        if opened_temporal["status"] == "CAPTURED"
+        else (trade.opened_at.isoformat() if trade.opened_at else None)
+    )
+    closed_value = (
+        closed_temporal["canonical_utc"]
+        if closed_temporal["status"] == "CAPTURED"
+        else (trade.closed_at.isoformat() if trade.closed_at else None)
+    )
+
     return {
         "id": trade.id,
         "workspace_id": trade.workspace_id,
         "member_id": trade.member_id,
         "symbol": trade.symbol,
         "side": trade.side,
-        "opened_at": trade.opened_at.isoformat(),
-        "closed_at": trade.closed_at.isoformat() if trade.closed_at else None,
+        "opened_at": opened_value,
+        "closed_at": closed_value,
+        "opened_at_temporal": opened_temporal,
+        "closed_at_temporal": closed_temporal,
+        "ingested_at_utc": (
+            provenance.get("ingested_at_utc")
+            if isinstance(provenance, dict) else None
+        ),
+        "temporal_provenance_status": (
+            "CAPTURED" if opened_temporal["status"] == "CAPTURED" else "LEGACY_UNVERIFIED"
+        ),
         "entry_price": trade.entry_price,
         "exit_price": trade.exit_price,
         "quantity": trade.quantity,
         "net_pnl": trade.net_pnl,
         "currency": trade.currency,
-
-        # CRITICAL FIX
         "strategy_tag": trade.strategy_tag,
-
-        "tags": tags,
+        "tags": tags or [],
         "source_system": trade.source_system,
     }
 
@@ -308,9 +349,8 @@ def list_trades(
     limit: int = 1000,
     offset: int = 0,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.list')),
 ):
-    require_workspace_member(workspace_id, current_user, db)
 
     query = db.query(Trade).filter(Trade.workspace_id == workspace_id)
 
@@ -367,13 +407,8 @@ def list_trades(
 def get_workspace_usage(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.metrics.read')),
 ):
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
 
     metrics = get_workspace_trade_metrics(
         db,
@@ -414,23 +449,29 @@ def create_trade(
     workspace_id: int,
     payload: TradeCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-    ):
-
-    print("USER:", current_user)
-    print("PAYLOAD:", payload.dict())
-
-    if payload.closed_at and payload.closed_at < payload.opened_at:
-        raise HTTPException(
-            status_code=400,
-            detail="closed_at cannot be before opened_at"
-        )
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.create')),
+):
 
     try:
-        require_workspace_operator_or_owner(workspace_id, current_user, db)
-    except HTTPException as e:
-        print("❌ MEMBERSHIP ERROR:", e.detail)
-        raise e
+        opened_temporal = parse_temporal_value(
+            payload.opened_at,
+            source_timezone=payload.source_timezone,
+            field_name="opened_at",
+        )
+        closed_temporal = (
+            parse_temporal_value(
+                payload.closed_at,
+                source_timezone=payload.source_timezone,
+                field_name="closed_at",
+            )
+            if payload.closed_at else None
+        )
+    except TemporalValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if closed_temporal and closed_temporal.instant_utc < opened_temporal.instant_utc:
+        raise HTTPException(status_code=400, detail="closed_at cannot be before opened_at")
+
     workspace = get_workspace_or_404(workspace_id, db)
 
     normalized_symbol = payload.symbol.strip().upper()
@@ -444,7 +485,7 @@ def create_trade(
         member_id=payload.member_id,
         symbol=normalized_symbol,
         side=normalized_side,
-        opened_at=payload.opened_at,
+        opened_at=opened_temporal.fingerprint_value,
         entry_price=payload.entry_price,
         quantity=payload.quantity,
     )
@@ -510,8 +551,8 @@ def create_trade(
         symbol=normalized_symbol,
         side=normalized_side,
 
-        opened_at=payload.opened_at,
-        closed_at=payload.closed_at,
+        opened_at=opened_temporal.storage_utc_naive,
+        closed_at=closed_temporal.storage_utc_naive if closed_temporal else None,
 
         entry_price=payload.entry_price,
         exit_price=payload.exit_price,
@@ -534,13 +575,14 @@ def create_trade(
         evidence_trust_tier="tier_3",
 
         trade_fingerprint=fingerprint,
+        temporal_provenance=build_trade_temporal_provenance(
+            source_system=normalized_source_system,
+            opened_at=opened_temporal,
+            closed_at=closed_temporal,
+            ingested_at=datetime.now(timezone.utc),
+        ),
+        ingestion_timestamp=utc_now_naive(),
     )
-
-    print("CREATING TRADE:", {
-        "workspace_id": workspace_id,
-        "member_id": payload.member_id,
-        "symbol": normalized_symbol
-    })
 
     try:
         db.add(trade)
@@ -579,9 +621,8 @@ def update_trade(
     trade_id: int,
     payload: TradeUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.update')),
 ):
-    require_workspace_operator_or_owner(workspace_id, current_user, db)
 
     trade = (
         db.query(Trade)
@@ -603,6 +644,25 @@ def update_trade(
             ),
         )
 
+    try:
+        opened_temporal = parse_temporal_value(
+            payload.opened_at,
+            source_timezone=payload.source_timezone,
+            field_name="opened_at",
+        )
+        closed_temporal = (
+            parse_temporal_value(
+                payload.closed_at,
+                source_timezone=payload.source_timezone,
+                field_name="closed_at",
+            )
+            if payload.closed_at else None
+        )
+    except TemporalValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if closed_temporal and closed_temporal.instant_utc < opened_temporal.instant_utc:
+        raise HTTPException(status_code=400, detail="closed_at cannot be before opened_at")
+
     normalized_symbol = payload.symbol.strip().upper()
     normalized_side = payload.side.strip().upper()
     normalized_currency = payload.currency.strip().upper()
@@ -614,10 +674,29 @@ def update_trade(
         member_id=payload.member_id,
         symbol=normalized_symbol,
         side=normalized_side,
-        opened_at=payload.opened_at,
+        opened_at=opened_temporal.fingerprint_value,
         entry_price=payload.entry_price,
         quantity=payload.quantity,
     )
+
+    # A captured trade may have been fingerprinted from a source-local wall
+    # time or an explicit offset representation. A no-op edit that preserves
+    # the same canonical instant and fingerprint identity must not silently
+    # rewrite that existing identity merely because the UI displays UTC.
+    existing_provenance = getattr(trade, "temporal_provenance", None)
+    existing_opened_temporal = serialize_temporal_event(existing_provenance, "opened_at")
+    same_captured_identity = (
+        existing_opened_temporal.get("status") == "CAPTURED"
+        and trade.opened_at == opened_temporal.storage_utc_naive
+        and int(trade.member_id) == int(payload.member_id)
+        and str(trade.symbol or "").strip().upper() == normalized_symbol
+        and str(trade.side or "").strip().upper() == normalized_side
+        and float(trade.entry_price or 0) == float(payload.entry_price or 0)
+        and float(trade.quantity or 0) == float(payload.quantity or 0)
+        and bool(trade.trade_fingerprint)
+    )
+    if same_captured_identity:
+        new_fingerprint = trade.trade_fingerprint
 
     new_conflict = find_locked_claim_conflict_for_fingerprint(
         fingerprint_to_claim=fingerprint_to_claim,
@@ -657,8 +736,19 @@ def update_trade(
     trade.member_id = payload.member_id
     trade.symbol = normalized_symbol
     trade.side = normalized_side
-    trade.opened_at = payload.opened_at
-    trade.closed_at = payload.closed_at
+    trade.opened_at = opened_temporal.storage_utc_naive
+    trade.closed_at = closed_temporal.storage_utc_naive if closed_temporal else None
+    previous_temporal_provenance = getattr(trade, "temporal_provenance", None)
+    replacement_temporal_provenance = build_trade_temporal_provenance(
+        source_system=normalized_source_system,
+        opened_at=opened_temporal,
+        closed_at=closed_temporal,
+        ingested_at=datetime.now(timezone.utc),
+    )
+    if isinstance(previous_temporal_provenance, dict):
+        replacement_temporal_provenance["supersedes"] = previous_temporal_provenance
+    trade.temporal_provenance = replacement_temporal_provenance
+    trade.ingestion_timestamp = utc_now_naive()
     trade.entry_price = payload.entry_price
     trade.exit_price = payload.exit_price
     trade.quantity = payload.quantity
@@ -725,9 +815,8 @@ def delete_trade(
     workspace_id: int,
     trade_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.delete')),
 ):
-    require_workspace_operator_or_owner(workspace_id, current_user, db)
 
     trade = (
         db.query(Trade)
@@ -767,10 +856,10 @@ def delete_trade(
 async def import_trades_csv(
     workspace_id: int,
     file: UploadFile = File(...),
+    source_timezone: str | None = Form(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.csv_import')),
 ):
-    require_workspace_operator_or_owner(workspace_id, current_user, db)
 
     if not file.filename or not file.filename.lower().endswith(".csv"):
         return {
@@ -809,7 +898,8 @@ async def import_trades_csv(
             workspace_id=workspace_id,
             filename=file.filename,
             content=content,
-            actor_user_id=current_user.id,
+            actor_user_id=access.user_id,
+            source_timezone=source_timezone,
         )
 
         rows_imported = int(result.get("rows_imported", 0) or 0)
@@ -836,37 +926,15 @@ async def import_trades_csv(
         }
  
 
-@router.get("/debug/trades")
-def debug_trades(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-):
-    rows = db.query(Trade.id, Trade.strategy_tag, Trade.net_pnl).filter(
-        Trade.workspace_id == workspace_id
-    ).all()
-
-    return [
-        {
-            "id": r.id,
-            "strategy_tag": r.strategy_tag,
-            "net_pnl": r.net_pnl,
-        }
-        for r in rows
-    ]    
-
-
 @router.get("/workspaces/{workspace_id}/strategy-performance")
 def strategy_performance(
     workspace_id: int,
      strategy: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('trades.strategy_performance.read')),
 ):
-    require_workspace_member(workspace_id, current_user, db)
 
     data = get_strategy_performance(db, workspace_id, strategy)
-
-    print("✅ STRATEGY API:", data)
 
     return data    
 

@@ -44,6 +44,7 @@ def build_import_preview(
     workspace_id: int,
     source_type: str,
     file_bytes: bytes,
+    source_timezone: str | None = None,
     existing_fingerprints: set[str] | None = None,
 ) -> dict[str, Any]:
 
@@ -55,6 +56,7 @@ def build_import_preview(
     result = process_import_rows(
         rows,
         source_type=source_type,
+        source_timezone=source_timezone,
         existing_fingerprints=(
             existing_fingerprints or set()
         ),
@@ -63,6 +65,7 @@ def build_import_preview(
     return {
         "workspace_id": workspace_id,
         "source_type": source_type,
+        "source_timezone": source_timezone,
 
         "rows_received": result["stats"]["received"],
         "rows_accepted": result["stats"]["accepted"],

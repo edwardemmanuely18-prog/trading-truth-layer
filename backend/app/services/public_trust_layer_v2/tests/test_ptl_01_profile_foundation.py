@@ -1,0 +1,593 @@
+from __future__ import annotations
+
+from datetime import date
+from uuid import UUID
+
+import pytest
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.db import Base
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
+from app.models.public_trust_layer_v2 import (
+    PTLProfileConfigurationV2,
+    PTLPublicationSnapshotV2,
+    PTLPublicationV2,
+    PTLSubjectRelationshipV2,
+    PTLSubjectV2,
+)
+from app.services.public_trust_layer_v2.domain.snapshot import (
+    build_draft_snapshot,
+    canonical_snapshot_sha256,
+)
+from app.services.public_trust_layer_v2.domain.subject_rules import (
+    normalize_subject_code,
+    validate_profile_sections,
+    validate_subject_relationship,
+    validate_website_url,
+)
+from app.services.public_trust_layer_v2.services import profile_service
+from app.services.public_trust_layer_v2.services.profile_service import (
+    PTLConflict,
+    PTLNotFound,
+    PTLValidationError,
+    create_draft_snapshot,
+    create_publication_draft,
+    create_relationship,
+    create_subject,
+    end_relationship,
+    get_profile_configuration,
+    get_subject,
+    list_publication_drafts,
+    set_profile_configuration,
+    update_subject,
+)
+
+
+@pytest.fixture()
+def db(monkeypatch: pytest.MonkeyPatch):
+    engine = create_engine("sqlite:///:memory:")
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(connection, _record):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    tables = [
+        Workspace.__table__,
+        User.__table__,
+        IECInstitutionalProfileModel.__table__,
+        PTLSubjectV2.__table__,
+        PTLSubjectRelationshipV2.__table__,
+        PTLProfileConfigurationV2.__table__,
+        PTLPublicationV2.__table__,
+        PTLPublicationSnapshotV2.__table__,
+    ]
+    Base.metadata.create_all(engine, tables=tables)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    session: Session = factory()
+    session.add(Workspace(id=11, name="PTL test workspace"))
+    session.add(User(id=21, email="ptl-test@example.invalid", name="PTL test actor"))
+    session.commit()
+    monkeypatch.setattr(profile_service, "_record_audit", lambda *_args, **_kwargs: None)
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _subject(db: Session, subject_type: str, code: str, name: str):
+    return create_subject(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        subject_type=subject_type,
+        subject_code=code,
+        display_name=name,
+    )
+
+
+def _iec_profile(db: Session, profile_id: str, workspace_id: int = 11):
+    profile = IECInstitutionalProfileModel(
+        institutional_profile_id=profile_id,
+        workspace_id=workspace_id,
+        legal_name=f"{profile_id} Legal Entity",
+        institution_type="ASSET_MANAGER",
+        jurisdiction="Tanzania",
+        operating_model="TEST",
+        metadata_json={"fixture": True},
+    )
+    db.add(profile)
+    db.commit()
+    return profile
+
+
+def test_institution_subject_can_link_existing_same_workspace_iec_identity(db: Session, monkeypatch: pytest.MonkeyPatch):
+    profile = _iec_profile(db, "institution:iec-linked-001")
+    audit_events = []
+    monkeypatch.setattr(profile_service, "_record_audit", lambda _db, **kwargs: audit_events.append(kwargs))
+
+    linked = create_subject(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        subject_type="INSTITUTION",
+        subject_code="linked-institution",
+        display_name="PTL Profile Display Name",
+        legal_name="PTL Declared Legal Name",
+        iec_institutional_profile_id=profile.institutional_profile_id,
+    )
+
+    assert linked["subject_type"] == "INSTITUTION"
+    assert linked["iec_institutional_profile_id"] == profile.institutional_profile_id
+    assert linked["display_name"] == "PTL Profile Display Name"
+    assert linked["legal_name"] == "PTL Declared Legal Name"
+    assert audit_events[0]["event_type"] == "ptl.subject.created"
+    assert audit_events[0]["new_state"]["iec_institutional_profile_id"] == profile.institutional_profile_id
+
+
+def test_iec_identity_link_rejects_cross_workspace_and_non_institution_subjects(db: Session):
+    _iec_profile(db, "institution:iec-private-002", workspace_id=12)
+
+    with pytest.raises(PTLNotFound, match="not found in this workspace"):
+        create_subject(
+            db,
+            workspace_id=11,
+            actor_user_id=21,
+            subject_type="INSTITUTION",
+            subject_code="cross-workspace-link",
+            display_name="Must Not Link",
+            iec_institutional_profile_id="institution:iec-private-002",
+        )
+
+    _iec_profile(db, "institution:iec-valid-003")
+    with pytest.raises(PTLValidationError, match="Only an institution subject"):
+        create_subject(
+            db,
+            workspace_id=11,
+            actor_user_id=21,
+            subject_type="FUND",
+            subject_code="fund-with-iec-link",
+            display_name="Invalid Fund Link",
+            iec_institutional_profile_id="institution:iec-valid-003",
+        )
+
+
+def test_iec_identity_can_be_linked_to_only_one_ptl_subject_per_workspace(db: Session):
+    _iec_profile(db, "institution:iec-single-link-004")
+    create_subject(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        subject_type="INSTITUTION",
+        subject_code="first-iec-link",
+        display_name="First PTL Institution",
+        iec_institutional_profile_id="institution:iec-single-link-004",
+    )
+    with pytest.raises(PTLConflict, match="already linked"):
+        create_subject(
+            db,
+            workspace_id=11,
+            actor_user_id=21,
+            subject_type="INSTITUTION",
+            subject_code="second-iec-link",
+            display_name="Second PTL Institution",
+            iec_institutional_profile_id="institution:iec-single-link-004",
+        )
+
+
+def test_iec_identity_reference_is_not_included_in_draft_or_public_projection(db: Session):
+    _iec_profile(db, "institution:iec-private-snapshot-005")
+    subject = create_subject(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        subject_type="INSTITUTION",
+        subject_code="private-iec-reference",
+        display_name="Internal Profile",
+        iec_institutional_profile_id="institution:iec-private-snapshot-005",
+    )
+    publication = create_publication_draft(
+        db, workspace_id=11, subject_id=subject["subject_id"], actor_user_id=21
+    )
+    snapshot = create_draft_snapshot(
+        db,
+        workspace_id=11,
+        publication_id=publication["publication_id"],
+        actor_user_id=21,
+    )
+    import json
+    serialized_snapshot = json.dumps(snapshot["snapshot_payload"], sort_keys=True)
+    assert "iec_institutional_profile_id" not in serialized_snapshot
+    assert "institution:iec-private-snapshot-005" not in serialized_snapshot
+    assert snapshot["external_access_enabled"] is False
+
+
+def test_subject_types_remain_distinct_and_workspace_scoped(db: Session):
+    institution = _subject(db, "INSTITUTION", "Aurum Capital", "Aurum Capital")
+    fund = _subject(db, "FUND", "Aurum Global Fund", "Aurum Global Fund")
+    strategy = _subject(db, "STRATEGY", "Macro Trend", "Macro Trend")
+
+    assert institution["subject_type"] == "INSTITUTION"
+    assert fund["subject_type"] == "FUND"
+    assert strategy["subject_type"] == "STRATEGY"
+    assert len({institution["subject_id"], fund["subject_id"], strategy["subject_id"]}) == 3
+    assert get_subject(db, workspace_id=11, subject_id=institution["subject_id"])["display_name"] == "Aurum Capital"
+    with pytest.raises(PTLNotFound):
+        get_subject(db, workspace_id=12, subject_id=institution["subject_id"])
+
+
+def test_subject_codes_normalize_to_stable_workspace_identifiers():
+    assert normalize_subject_code(" Aurum / Global Fund ") == "aurum-global-fund"
+    with pytest.raises(ValueError):
+        normalize_subject_code("---")
+
+
+def test_website_url_rejects_non_http_and_embedded_credentials():
+    assert validate_website_url("https://example.com/profile") == "https://example.com/profile"
+    with pytest.raises(ValueError):
+        validate_website_url("javascript:alert(1)")
+    with pytest.raises(ValueError):
+        validate_website_url("https://user:secret@example.com")
+
+
+def test_relationship_direction_is_explicit_and_rejects_invalid_pair(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-a", "Institution A")
+    fund = _subject(db, "FUND", "fund-a", "Fund A")
+    strategy = _subject(db, "STRATEGY", "strategy-a", "Strategy A")
+
+    link = create_relationship(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        source_subject_id=institution["subject_id"],
+        target_subject_id=fund["subject_id"],
+        relationship_type="INSTITUTION_MANAGES_FUND",
+        effective_from=date(2026, 1, 1),
+    )
+    assert link["status"] == "ACTIVE"
+    assert link["effective_from"] == "2026-01-01"
+
+    strategy_link = create_relationship(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        source_subject_id=fund["subject_id"],
+        target_subject_id=strategy["subject_id"],
+        relationship_type="FUND_HAS_STRATEGY",
+        effective_from=date(2026, 2, 1),
+    )
+    assert strategy_link["relationship_type"] == "FUND_HAS_STRATEGY"
+
+    with pytest.raises(PTLValidationError):
+        create_relationship(
+            db,
+            workspace_id=11,
+            actor_user_id=21,
+            source_subject_id=fund["subject_id"],
+            target_subject_id=institution["subject_id"],
+            relationship_type="INSTITUTION_MANAGES_FUND",
+            effective_from=date(2026, 1, 1),
+        )
+
+
+def test_relationship_end_preserves_history_and_rejects_invalid_date(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-b", "Institution B")
+    fund = _subject(db, "FUND", "fund-b", "Fund B")
+    link = create_relationship(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        source_subject_id=institution["subject_id"],
+        target_subject_id=fund["subject_id"],
+        relationship_type="INSTITUTION_MANAGES_FUND",
+        effective_from=date(2026, 3, 1),
+    )
+    with pytest.raises(PTLValidationError):
+        end_relationship(
+            db,
+            workspace_id=11,
+            relationship_id=link["relationship_id"],
+            actor_user_id=21,
+            effective_to=date(2026, 2, 28),
+        )
+    ended = end_relationship(
+        db,
+        workspace_id=11,
+        relationship_id=link["relationship_id"],
+        actor_user_id=21,
+        effective_to=date(2026, 6, 30),
+    )
+    assert ended["status"] == "ENDED"
+    assert ended["effective_to"] == "2026-06-30"
+    with pytest.raises(PTLConflict):
+        create_relationship(
+            db,
+            workspace_id=11,
+            actor_user_id=21,
+            source_subject_id=institution["subject_id"],
+            target_subject_id=fund["subject_id"],
+            relationship_type="INSTITUTION_MANAGES_FUND",
+            effective_from=date(2026, 6, 30),
+        )
+    restarted = create_relationship(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        source_subject_id=institution["subject_id"],
+        target_subject_id=fund["subject_id"],
+        relationship_type="INSTITUTION_MANAGES_FUND",
+        effective_from=date(2026, 7, 1),
+    )
+    assert restarted["status"] == "ACTIVE"
+
+
+def test_duplicate_active_relationship_is_rejected(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-c", "Institution C")
+    fund = _subject(db, "FUND", "fund-c", "Fund C")
+    kwargs = dict(
+        workspace_id=11,
+        actor_user_id=21,
+        source_subject_id=institution["subject_id"],
+        target_subject_id=fund["subject_id"],
+        relationship_type="INSTITUTION_MANAGES_FUND",
+        effective_from=date(2026, 4, 1),
+    )
+    create_relationship(db, **kwargs)
+    with pytest.raises(PTLConflict):
+        create_relationship(db, **kwargs)
+
+
+def test_profile_sections_are_subject_specific_and_ordered():
+    included, order = validate_profile_sections(
+        "INSTITUTION",
+        ["governance", "institutional_identity"],
+        ["institutional_identity", "governance"],
+    )
+    assert set(included) == {"governance", "institutional_identity"}
+    assert order == ["institutional_identity", "governance"]
+    with pytest.raises(ValueError):
+        validate_profile_sections("STRATEGY", ["ownership_and_structure"], ["ownership_and_structure"])
+    with pytest.raises(ValueError):
+        validate_profile_sections("INSTITUTION", ["governance"], [])
+
+
+def test_profile_configuration_uses_optimistic_versioning(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-d", "Institution D")
+    initial = get_profile_configuration(db, workspace_id=11, subject_id=institution["subject_id"])
+    assert initial["version"] == 0
+
+    saved = set_profile_configuration(
+        db,
+        workspace_id=11,
+        subject_id=institution["subject_id"],
+        actor_user_id=21,
+        expected_version=0,
+        included_sections=["institutional_identity", "governance"],
+        section_order=["governance", "institutional_identity"],
+    )
+    assert saved["version"] == 1
+    assert saved["section_order"] == ["governance", "institutional_identity"]
+
+    with pytest.raises(PTLConflict):
+        set_profile_configuration(
+            db,
+            workspace_id=11,
+            subject_id=institution["subject_id"],
+            actor_user_id=21,
+            expected_version=0,
+            included_sections=["institutional_identity"],
+            section_order=["institutional_identity"],
+        )
+
+
+def test_subject_update_uses_optimistic_versioning(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-e", "Institution E")
+    updated = update_subject(
+        db,
+        workspace_id=11,
+        subject_id=institution["subject_id"],
+        actor_user_id=21,
+        expected_version=1,
+        display_name="Institution E Holdings",
+    )
+    assert updated["version"] == 2
+    with pytest.raises(PTLConflict):
+        update_subject(
+            db,
+            workspace_id=11,
+            subject_id=institution["subject_id"],
+            actor_user_id=21,
+            expected_version=1,
+            display_name="Stale write",
+        )
+
+
+def test_draft_publication_and_snapshot_never_enable_external_access(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-f", "Institution F")
+    fund = _subject(db, "FUND", "fund-f", "Fund F")
+    create_relationship(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        source_subject_id=institution["subject_id"],
+        target_subject_id=fund["subject_id"],
+        relationship_type="INSTITUTION_MANAGES_FUND",
+        effective_from=date(2026, 1, 1),
+    )
+    set_profile_configuration(
+        db,
+        workspace_id=11,
+        subject_id=institution["subject_id"],
+        actor_user_id=21,
+        expected_version=0,
+        included_sections=["institutional_identity"],
+        section_order=["institutional_identity"],
+    )
+    publication = create_publication_draft(
+        db,
+        workspace_id=11,
+        subject_id=institution["subject_id"],
+        actor_user_id=21,
+    )
+    assert publication["lifecycle_state"] == "DRAFT"
+    assert publication["external_access_enabled"] is False
+    assert publication["audience_class"] is None
+
+    snapshot = create_draft_snapshot(
+        db,
+        workspace_id=11,
+        publication_id=publication["publication_id"],
+        actor_user_id=21,
+    )
+    assert snapshot["snapshot_kind"] == "DRAFT_PREVIEW"
+    assert snapshot["external_access_enabled"] is False
+    assert snapshot["snapshot_payload"]["disclosure"]["audience_class"] is None
+    assert snapshot["snapshot_payload"]["disclosure"]["external_access_enabled"] is False
+    assert len(snapshot["snapshot_payload"]["subject_relationships"]) == 1
+    assert snapshot["snapshot_payload"]["subject_relationships"][0]["relationship_type"] == "INSTITUTION_MANAGES_FUND"
+    assert snapshot["snapshot_sha256"] == canonical_snapshot_sha256(snapshot["snapshot_payload"])
+    assert list_publication_drafts(db, workspace_id=11, subject_id=institution["subject_id"])[0]["latest_snapshot"]["snapshot_sha256"] == snapshot["snapshot_sha256"]
+
+
+def test_second_open_publication_draft_is_rejected(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-g", "Institution G")
+    create_publication_draft(db, workspace_id=11, subject_id=institution["subject_id"], actor_user_id=21)
+    with pytest.raises(PTLConflict):
+        create_publication_draft(db, workspace_id=11, subject_id=institution["subject_id"], actor_user_id=21)
+
+
+def test_snapshot_hash_is_deterministic_for_same_canonical_payload():
+    payload = {
+        "schema_version": 1,
+        "identity": {"workspace_id": 11, "subject_id": "subject-a"},
+        "disclosure": {"external_access_enabled": False, "audience_class": None},
+    }
+    assert canonical_snapshot_sha256(payload) == canonical_snapshot_sha256(dict(reversed(list(payload.items()))))
+
+
+def test_subject_type_and_relationship_contracts_are_closed():
+    assert validate_subject_relationship("INSTITUTION", "FUND", "INSTITUTION_MANAGES_FUND", __import__("uuid").uuid4(), __import__("uuid").uuid4()) == "INSTITUTION_MANAGES_FUND"
+    with pytest.raises(ValueError):
+        validate_subject_relationship("STRATEGY", "INSTITUTION", "AFFILIATED_WITH", __import__("uuid").uuid4(), __import__("uuid").uuid4())
+
+
+def test_later_profile_change_creates_new_snapshot_without_rewriting_prior_snapshot(db: Session):
+    institution = _subject(db, "INSTITUTION", "institution-h", "Institution H")
+    publication = create_publication_draft(
+        db, workspace_id=11, subject_id=institution["subject_id"], actor_user_id=21
+    )
+    first = create_draft_snapshot(
+        db, workspace_id=11, publication_id=publication["publication_id"], actor_user_id=21
+    )
+    update_subject(
+        db, workspace_id=11, subject_id=institution["subject_id"], actor_user_id=21,
+        expected_version=1, display_name="Institution H Updated",
+    )
+    second = create_draft_snapshot(
+        db, workspace_id=11, publication_id=publication["publication_id"], actor_user_id=21
+    )
+    assert second["publication_version"] == first["publication_version"] + 1
+    prior = db.query(PTLPublicationSnapshotV2).filter(
+        PTLPublicationSnapshotV2.workspace_id == 11,
+        PTLPublicationSnapshotV2.snapshot_id == UUID(first["snapshot_id"]),
+    ).first()
+    assert prior.snapshot_payload["subject_projection"]["display_name"] == "Institution H"
+    assert prior.snapshot_sha256 == first["snapshot_sha256"]
+    assert second["snapshot_payload"]["subject_projection"]["display_name"] == "Institution H Updated"
+
+
+
+def test_subject_activation_is_explicit_versioned_and_audited(db: Session, monkeypatch: pytest.MonkeyPatch):
+    draft = _subject(db, "INSTITUTION", "activation-institution", "Activation Institution")
+    audit_events = []
+    monkeypatch.setattr(profile_service, "_record_audit", lambda _db, **kwargs: audit_events.append(kwargs))
+
+    activated = profile_service.activate_subject(
+        db,
+        workspace_id=11,
+        subject_id=draft["subject_id"],
+        actor_user_id=21,
+        expected_version=draft["version"],
+        reason="Identity record reviewed for internal allocator due diligence.",
+    )
+
+    assert activated["profile_status"] == "ACTIVE"
+    assert activated["version"] == draft["version"] + 1
+    assert activated["updated_by_user_id"] == 21
+    assert audit_events == [{
+        "workspace_id": 11,
+        "actor_user_id": 21,
+        "event_type": "ptl.subject.activated",
+        "entity_type": "ptl_subject",
+        "entity_id": draft["subject_id"],
+        "old_state": {"profile_status": "DRAFT", "version": draft["version"]},
+        "new_state": {
+            "profile_status": "ACTIVE",
+            "version": draft["version"] + 1,
+            "activation_reason": "Identity record reviewed for internal allocator due diligence.",
+        },
+    }]
+
+    persisted = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(draft["subject_id"])).one()
+    assert persisted.profile_status == "ACTIVE"
+    assert persisted.version == draft["version"] + 1
+    assert persisted.updated_by_user_id == 21
+
+
+def test_subject_activation_rejects_stale_version_and_repeated_activation(db: Session):
+    draft = _subject(db, "FUND", "activation-fund", "Activation Fund")
+
+    with pytest.raises(PTLConflict, match="changed after it was loaded"):
+        profile_service.activate_subject(
+            db, workspace_id=11, subject_id=draft["subject_id"], actor_user_id=21,
+            expected_version=draft["version"] + 1, reason="Stale request test",
+        )
+    unchanged = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(draft["subject_id"])).one()
+    assert unchanged.profile_status == "DRAFT"
+    assert unchanged.version == draft["version"]
+
+    active = profile_service.activate_subject(
+        db, workspace_id=11, subject_id=draft["subject_id"], actor_user_id=21,
+        expected_version=draft["version"], reason="Approved for internal reporting",
+    )
+    with pytest.raises(PTLConflict, match="already active"):
+        profile_service.activate_subject(
+            db, workspace_id=11, subject_id=draft["subject_id"], actor_user_id=21,
+            expected_version=active["version"], reason="Repeated action",
+        )
+    persisted = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(draft["subject_id"])).one()
+    assert persisted.profile_status == "ACTIVE"
+    assert persisted.version == active["version"]
+
+
+def test_subject_activation_rejects_archived_cross_workspace_and_blank_reason(db: Session):
+    archived = _subject(db, "STRATEGY", "activation-archived", "Archived Strategy")
+    archived_row = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(archived["subject_id"])).one()
+    archived_row.profile_status = "ARCHIVED"
+    archived_row.version = archived["version"] + 1
+    db.commit()
+    with pytest.raises(PTLConflict, match="Archived profile subjects"):
+        profile_service.activate_subject(
+            db, workspace_id=11, subject_id=archived["subject_id"], actor_user_id=21,
+            expected_version=archived_row.version, reason="Archived record review",
+        )
+
+    draft = _subject(db, "INSTITUTION", "activation-reason", "Reason Test Institution")
+    with pytest.raises(PTLValidationError, match="Activation reason"):
+        profile_service.activate_subject(
+            db, workspace_id=11, subject_id=draft["subject_id"], actor_user_id=21,
+            expected_version=draft["version"], reason="   ",
+        )
+    with pytest.raises(PTLNotFound, match="not found"):
+        profile_service.activate_subject(
+            db, workspace_id=12, subject_id=draft["subject_id"], actor_user_id=21,
+            expected_version=draft["version"], reason="Cross-workspace isolation test",
+        )
+    persisted = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(draft["subject_id"])).one()
+    assert persisted.profile_status == "DRAFT"
+    assert persisted.version == draft["version"]

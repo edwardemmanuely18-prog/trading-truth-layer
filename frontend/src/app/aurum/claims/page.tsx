@@ -1,5 +1,7 @@
 "use client";
 
+import { browserFetch } from "../../../lib/api";
+
 import { useEffect, useState } from "react";
 import AurumNav from "../../../components/AurumNav";
 
@@ -8,9 +10,7 @@ export default function ClaimsPage() {
     useState<any[]>([]);
 
   useEffect(() => {
-    fetch(
-      `${process.env.NEXT_PUBLIC_API_URL}/aurum/claims`
-    )
+    browserFetch("/api/aurum/claims", { method: "GET", cache: "no-store" })
       .then(async (r) => {
         const data = await r.json();
 

@@ -21,6 +21,7 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
 
 type Props = {
   params: Promise<{
@@ -40,6 +41,8 @@ export default function Page(
 
   const router =
     useRouter();
+
+  const [requestFailure, setRequestFailure] = useState<unknown>(null);
 
   const [
     claims,
@@ -74,6 +77,8 @@ export default function Page(
     const loadClaims =
       async () => {
 
+        setRequestFailure(null);
+
         try {
 
           const rows =
@@ -106,27 +111,15 @@ export default function Page(
           error: any
         ) {
 
-          console.error(
-            error
-          );
-
           if (
-
             error?.payload?.code === "page_locked" ||
-
             error?.payload?.upgrade_required === true
-
           ) {
-
-            router.replace(
-              `/workspace/${workspaceId}/billing?upgrade=true`
-            );
-
+            router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
             return;
-
           }
 
-          throw error;
+          setRequestFailure(error);
 
         }
       };
@@ -182,6 +175,8 @@ export default function Page(
 
     try {
 
+      setRequestFailure(null);
+
       setLoadingAction(
         actionId
       );
@@ -208,27 +203,15 @@ export default function Page(
       error: any
     ) {
 
-      console.error(
-        error
-      );
-
       if (
-
         error?.payload?.code === "page_locked" ||
-
         error?.payload?.upgrade_required === true
-
       ) {
-
-        router.replace(
-          `/workspace/${workspaceId}/billing?upgrade=true`
-        );
-
+        router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
         return;
-
       }
 
-      throw error;
+      setRequestFailure(error);
 
     } finally {
 
@@ -246,12 +229,29 @@ export default function Page(
         selectedClaimId
     );
 
+  if (requestFailure && claims.length === 0) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-7xl px-6 py-10">
+          <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Report Center" />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
 
       <Navbar />
 
       <div className="mx-auto max-w-7xl px-6 py-10">
+
+        {requestFailure ? (
+          <div className="mb-6">
+            <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Report Center" />
+          </div>
+        ) : null}
 
         <div className="mb-10">
 

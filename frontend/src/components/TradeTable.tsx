@@ -1,4 +1,6 @@
 import { Trade } from "../lib/api";
+import { useOptionalWorkspaceTime } from "./WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../lib/workspace-time";
 
 type Props = {
   trades: Trade[];
@@ -8,13 +10,30 @@ type Props = {
   deletingTradeId?: number | null;
 };
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
+}
+
+function formatTradeEvent(
+  value: string | null | undefined,
+  temporal: Trade["opened_at_temporal"] | Trade["closed_at_temporal"],
+  timezone: string,
+  locale: string,
+  dateFormat: string,
+) {
+  if (temporal?.status === "NOT_PRESENT") return "—";
+  if (temporal?.status === "CAPTURED" && temporal.canonical_utc) {
+    return formatDateTime(temporal.canonical_utc, timezone, locale, dateFormat);
+  }
+  if (temporal?.status === "LEGACY_UNVERIFIED") {
+    return value ? `Unverified legacy time · ${value}` : "Legacy time unverified";
+  }
+  return formatDateTime(value, timezone, locale, dateFormat);
 }
 
 function formatNumber(value?: number | null, digits = 4) {
@@ -87,6 +106,10 @@ export default function TradeTable({
   onDeleteTrade,
   deletingTradeId = null,
 }: Props) {
+  const workspaceTime = useOptionalWorkspaceTime();
+  const workspaceTimezone = workspaceTime?.timezone ?? "UTC";
+  const workspaceLocale = workspaceTime?.locale ?? "en-US";
+  const workspaceDateFormat = workspaceTime?.dateFormat ?? "YYYY-MM-DD";
   const showActions = canWriteTrades && (Boolean(onEditTrade) || Boolean(onDeleteTrade));
 
   return (
@@ -127,8 +150,8 @@ export default function TradeTable({
                 <td className="px-4 py-3">{trade.member_id}</td>
                 <td className="px-4 py-3">{trade.symbol || "—"}</td>
                 <td className="px-4 py-3">{trade.side || "—"}</td>
-                <td className="px-4 py-3">{formatDateTime(trade.opened_at)}</td>
-                <td className="px-4 py-3">{formatDateTime(trade.closed_at)}</td>
+                <td className="px-4 py-3" title={trade.opened_at_temporal?.source_timezone ?? trade.opened_at_temporal?.time_basis ?? undefined}>{formatTradeEvent(trade.opened_at, trade.opened_at_temporal, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td>
+                <td className="px-4 py-3" title={trade.closed_at_temporal?.source_timezone ?? trade.closed_at_temporal?.time_basis ?? undefined}>{formatTradeEvent(trade.closed_at, trade.closed_at_temporal, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td>
                 <td className="px-4 py-3">{formatNumber(trade.entry_price)}</td>
                 <td className="px-4 py-3">{formatNumber(trade.exit_price)}</td>
                 <td className="px-4 py-3">{formatNumber(trade.quantity)}</td>

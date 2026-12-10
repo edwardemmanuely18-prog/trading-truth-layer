@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from app.core.rls_context import set_rls_workspace_context
+
 from fastapi import HTTPException
 
 from app.models.workspace import Workspace
@@ -54,6 +56,10 @@ class WorkspaceContextBuilder:
                 status_code=403,
                 detail="Not a workspace member.",
             )
+
+        # Workspace context is trusted only after the current user has a
+        # verified membership in the requested workspace.
+        set_rls_workspace_context(db, current_user.id, workspace_id)
 
         access = AccessContextBuilder.build(
             db=db,

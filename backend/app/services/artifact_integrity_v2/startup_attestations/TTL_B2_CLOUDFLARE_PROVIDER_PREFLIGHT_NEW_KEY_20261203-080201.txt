@@ -1,0 +1,33 @@
+﻿TTL B2 + CLOUDFLARE PROVIDER PREFLIGHT â€” REPLACEMENT KEY
+Generated: 2026-12-03T08:02:01.2101221+03:00
+Target: notifications_acceptance
+B2 key ID: 00361a46deb54660000000005
+Bucket: ttl-artifact-integrity-v2-20261202-ew18
+Region: eu-central-003
+Retention days: 1825
+Preflight source SHA256: CFF712400AC13B6B7EE3219ED5B352F76A83486364CB1A277ED9E6EBC106A4FE
+Adapter source SHA256: 8E699010AF96C400FF8102EC06FA11F40528087A40FF1B611C9E873A508E439E
+Factory source SHA256: 5FF0E58D3AA4AC70DDB0D6EF18B3CDB2D81342096A9ACD9731044D2B0FF11A38
+Wrapper SHA256: BA7941C2401E02A25BF9E97AF3AF0B06A30554CFAEF54C6B9FDD3687402C4C23
+Replacement credential identity: VERIFIED
+Cloudflare token: PRESENT; value withheld
+Feature flags: not changed by this script
+backend/.env: not read or modified
+Old B2 runtime key: preserved
+
+TTL DATABASE TARGET PREFLIGHT PASSED
+Target: notifications_acceptance
+Neon endpoint: ep-misty-base-al1g71ux.c-3.eu-central-1.aws.neon.tech
+Database: neondb
+Service: api
+Verified PostgreSQL role: ttl_app_runtime
+Application name: ttl-api
+
+Starting isolated process against notifications_acceptance (api).
+The process-scoped DATABASE_URL will be restored when this command exits.
+TTL_B2_PROVIDER_PREFLIGHT={"b2_probe_may_have_been_created_or_reused": true, "database_target": "notifications_acceptance", "provider_result": {"active_key_id": "ttl-ed25519-6fa8eff9c13b48f2ba6db33651c2d3f8", "provider_id": "BACKBLAZE_B2_OBJECT_LOCK_V1", "public_key_sha256": "6f6c61d3392f554ea6533ecad06662f082cabc87c4b92fb7e4915f3e94ac330a", "retention_days": "1825", "signing_provider": "CLOUDFLARE_WORKER_ED25519", "storage_probe": "WRITE_READ_VERIFIED", "storage_probe_sha256": "6e301f2a1afa9e7fb1c4d9e28fb85e2002f4aaff0ba1ea426c9b1d2f21bc48a5", "storage_probe_version": "PINNED"}, "status": "READY"}
+
+
+ROUTER_CHILD_EXIT_CODE=0
+PREFLIGHT_RESULT=READY
+FEATURE_FLAGS_PRESERVED=True

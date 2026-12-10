@@ -1,0 +1,123 @@
+{
+  "documentKey": "privacy_notice",
+  "title": "Privacy Policy",
+  "version": "0.1.0",
+  "locale": "en",
+  "jurisdictionScope": "UNCONFIRMED",
+  "routePath": "/privacy",
+  "lifecycleStatus": "DRAFT",
+  "publishedAt": null,
+  "effectiveAt": null,
+  "lastUpdatedAt": null,
+  "draftPreparedOn": "2026-11-17",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": null,
+  "approvalReference": null,
+  "sourceDisposition": "LEGACY_COPY_PRESERVED_NO_SUBSTANTIVE_LEGAL_REVISION",
+  "summary": "The current published Privacy Policy copy, migrated into a controlled and reviewable document structure.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "This service is operated by Aurum Hybrid (Tanzania). We are committed to protecting user privacy, operational records, and platform data."
+    }
+  ],
+  "sections": [
+    {
+      "id": "data-we-collect",
+      "title": "Data We Collect",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Email address",
+            "Name and account profile information",
+            "Workspace and operational usage data",
+            "Technical logs and device activity",
+            "Subscription and billing metadata"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "how-we-use-data",
+      "title": "How We Use Data",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Data is used to operate the platform, authenticate users, manage subscriptions, enforce platform limits, process billing, improve services, maintain operational continuity, and strengthen platform security."
+        }
+      ]
+    },
+    {
+      "id": "third-party-providers",
+      "title": "Third-Party Providers",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "We use trusted infrastructure and operational providers including:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Payment and billing infrastructure providers",
+            "Vercel (frontend hosting)",
+            "Render (backend infrastructure)",
+            "Neon (database infrastructure)"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Third-party providers process data solely for infrastructure, hosting, billing, analytics, operational delivery, platform security, and service continuity purposes."
+        },
+        {
+          "type": "paragraph",
+          "text": "We do not sell personal data to advertisers or unrelated third parties."
+        }
+      ]
+    },
+    {
+      "id": "data-security",
+      "title": "Data Security",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "We apply commercially reasonable safeguards and operational controls designed to protect platform and user data."
+        }
+      ]
+    },
+    {
+      "id": "data-retention",
+      "title": "Data Retention",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Data may be retained as necessary for operational continuity, compliance, dispute resolution, security analysis, infrastructure integrity, and analytics purposes."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Aurum Hybrid"
+        },
+        {
+          "type": "paragraph",
+          "text": "Tanzania"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

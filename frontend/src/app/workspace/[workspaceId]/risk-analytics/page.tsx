@@ -8,6 +8,7 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
 
 import {
   getRiskAnalytics,
@@ -41,11 +42,14 @@ export default function Page(
   const [loading, setLoading] =
     useState(true);
 
+  const [requestFailure, setRequestFailure] = useState<unknown>(null);
+
   const [claimLimit, setClaimLimit] =
     useState(20);
 
   useEffect(() => {
     async function load() {
+      setRequestFailure(null);
       try {
         const response =
           await getRiskAnalytics(
@@ -56,25 +60,15 @@ export default function Page(
 
       } catch (err: any) {
 
-          console.error(err);
-
           if (
-
               err?.payload?.code === "page_locked" ||
-
               err?.payload?.upgrade_required === true
-
           ) {
-
-              router.replace(
-                  `/workspace/${workspaceId}/billing?upgrade=true`
-              );
-
+              router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
               return;
-
           }
 
-          throw err;
+          setRequestFailure(err);
 
       } finally {
 
@@ -99,6 +93,17 @@ export default function Page(
         <div className="mx-auto max-w-7xl px-6 py-10">
           Loading...
         </div>
+      </div>
+    );
+  }
+
+  if (requestFailure) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-7xl px-6 py-10">
+          <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Risk Analytics" />
+        </main>
       </div>
     );
   }

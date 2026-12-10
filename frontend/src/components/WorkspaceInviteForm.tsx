@@ -53,6 +53,8 @@ export default function WorkspaceInviteForm({
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [oneTimeInviteUrl, setOneTimeInviteUrl] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   const canManage = normalizeText(workspaceRole) === "owner";
 
@@ -198,7 +200,15 @@ export default function WorkspaceInviteForm({
         role,
       });
 
-      setSuccess("Workspace invite created successfully.");
+      const rawInviteToken = typeof created.token === "string" ? created.token : "";
+      const inviteUrl = rawInviteToken
+        ? `${window.location.origin}/invites/accept#token=${encodeURIComponent(rawInviteToken)}`
+        : null;
+      setOneTimeInviteUrl(inviteUrl);
+      setCopiedInvite(false);
+      setSuccess(inviteUrl
+        ? "Workspace invite created. Copy and send the one-time link to the invited person now."
+        : "Workspace invite created. No one-time link was returned; revoke and reissue if required.");
       setEmail("");
       setRole("member");
 
@@ -431,6 +441,21 @@ export default function WorkspaceInviteForm({
       {success ? (
         <div className="mt-6 rounded-2xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">
           {success}
+        </div>
+      ) : null}
+      {oneTimeInviteUrl ? (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="font-semibold">One-time invitation link</div>
+          <p className="mt-1">This secret is shown only immediately after issuance. It is not retained in the invitation ledger.</p>
+          <div className="mt-2 break-all rounded-lg bg-white p-3 font-mono text-xs">{oneTimeInviteUrl}</div>
+          <button
+            type="button"
+            onClick={async () => {
+              try { await navigator.clipboard.writeText(oneTimeInviteUrl); setCopiedInvite(true); }
+              catch { setError("Could not access the clipboard. Copy the link manually."); }
+            }}
+            className="mt-3 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white"
+          >{copiedInvite ? "Copied" : "Copy invitation link"}</button>
         </div>
       ) : null}
 

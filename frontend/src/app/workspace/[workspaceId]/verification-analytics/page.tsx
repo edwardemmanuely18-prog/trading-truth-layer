@@ -8,6 +8,9 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTimeWithPreferences } from "../../../../lib/workspace-time";
 
 import {
   getVerificationAnalytics,
@@ -32,6 +35,8 @@ export default function Page(
     );
 
   const router = useRouter();
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const workspaceDatePreferences = { timezone, locale: locale || "en-US", dateFormat };
 
   const [data, setData] =
     useState<any>(null);
@@ -39,12 +44,16 @@ export default function Page(
   const [loading, setLoading] =
     useState(true);
 
+  const [requestFailure, setRequestFailure] = useState<unknown>(null);
+
   const [feedLimit, setFeedLimit] =
     useState(20);
 
   useEffect(() => {
 
     async function load() {
+
+      setRequestFailure(null);
 
       try {
 
@@ -57,25 +66,15 @@ export default function Page(
 
       } catch (err: any) {
 
-          console.error(err);
-
           if (
-
               err?.payload?.code === "page_locked" ||
-
               err?.payload?.upgrade_required === true
-
           ) {
-
-              router.replace(
-                  `/workspace/${workspaceId}/billing?upgrade=true`
-              );
-
+              router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
               return;
-
           }
 
-          throw err;
+          setRequestFailure(err);
 
       } finally {
 
@@ -92,6 +91,17 @@ export default function Page(
     }
 
   }, [workspaceId]);
+
+  if (requestFailure) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-7xl px-6 py-10">
+          <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Verification Analytics" />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -359,25 +369,31 @@ export default function Page(
 
                         <td className="p-4">
                           {event.verified_at
-                            ? new Date(
-                                event.verified_at
-                              ).toLocaleDateString()
+                            ? formatWorkspaceDateTimeWithPreferences(
+                                event.verified_at,
+                                workspaceDatePreferences,
+                                { year: "numeric", month: "short", day: "2-digit" },
+                              )
                             : "-"}
                         </td>
 
                         <td className="p-4">
                           {event.published_at
-                            ? new Date(
-                                event.published_at
-                              ).toLocaleDateString()
+                            ? formatWorkspaceDateTimeWithPreferences(
+                                event.published_at,
+                                workspaceDatePreferences,
+                                { year: "numeric", month: "short", day: "2-digit" },
+                              )
                             : "-"}
                         </td>
 
                         <td className="p-4">
                           {event.locked_at
-                            ? new Date(
-                                event.locked_at
-                              ).toLocaleDateString()
+                            ? formatWorkspaceDateTimeWithPreferences(
+                                event.locked_at,
+                                workspaceDatePreferences,
+                                { year: "numeric", month: "short", day: "2-digit" },
+                              )
                             : "-"}
                         </td>
 

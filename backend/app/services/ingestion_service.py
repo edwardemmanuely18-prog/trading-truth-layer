@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models.trade import Trade
@@ -20,6 +20,14 @@ from app.services.trade_import import (
 )
 from app.services.strategy_classifier import (
     classify_symbol,
+)
+from app.core.temporal_values import (
+    TemporalValueError,
+    parse_temporal_value,
+    restore_trade_temporal_provenance,
+    build_trade_temporal_provenance,
+    serialize_temporal_event,
+    utc_now_naive,
 )
 
 
@@ -131,25 +139,35 @@ def coerce_runtime_trade_row(
     source_type: str,
     default_member_id: int = 1,
     default_currency: str = "USD",
+    source_timezone: str | None = None,
 ) -> dict:
     normalized_source = (source_type or "csv").strip().lower()
+    temporal_provenance = trade_row.get("temporal_provenance")
+    opened_parsed = None
+    closed_parsed = None
 
-    opened_at = trade_row.get("opened_at")
-    if not isinstance(opened_at, datetime):
-        opened_at = parse_datetime(opened_at)
+    if isinstance(temporal_provenance, dict):
+        opened_parsed, closed_parsed = restore_trade_temporal_provenance(temporal_provenance)
 
-    closed_at = trade_row.get("closed_at")
-    if closed_at is not None and not isinstance(closed_at, datetime):
-        closed_at = parse_datetime(closed_at)
+    if opened_parsed is None:
+        opened_parsed = parse_temporal_value(
+            trade_row.get("opened_at_source_value", trade_row.get("opened_at")),
+            source_timezone=trade_row.get("source_timezone") or source_timezone,
+            field_name="opened_at",
+        )
+    if trade_row.get("closed_at_source_value", trade_row.get("closed_at")) not in (None, "") and closed_parsed is None:
+        closed_parsed = parse_temporal_value(
+            trade_row.get("closed_at_source_value", trade_row.get("closed_at")),
+            source_timezone=trade_row.get("source_timezone") or source_timezone,
+            field_name="closed_at",
+        )
 
     symbol = normalize_symbol(trade_row.get("symbol"))
     side = normalize_side(trade_row.get("side"))
     quantity = safe_float(trade_row.get("quantity"), 0.0)
     entry_price = safe_float(trade_row.get("entry_price"), 0.0)
-
     exit_price_raw = trade_row.get("exit_price")
     exit_price = safe_float(exit_price_raw, None) if exit_price_raw not in (None, "") else None
-
     net_pnl_raw = trade_row.get("net_pnl")
     net_pnl = safe_float(net_pnl_raw, None) if net_pnl_raw not in (None, "") else None
 
@@ -160,47 +178,23 @@ def coerce_runtime_trade_row(
         member_id = default_member_id
 
     currency = str(trade_row.get("currency") or default_currency).strip().upper() or default_currency
-    strategy_tag_raw = (
-        str(
-            trade_row.get("strategy_tag") or ""
-        ).strip()
-    )
-
+    strategy_tag_raw = str(trade_row.get("strategy_tag") or "").strip()
     classified_strategy = classify_symbol(symbol)
-
-    # -------------------------------------------------
-    # PRIORITY:
-    # 1. Explicit manual strategy
-    # 2. Institutional classifier
-    # 3. fallback unclassified
-    # -------------------------------------------------
-
-    if (
-        strategy_tag_raw
-        and strategy_tag_raw.lower()
-        not in {
-            "ibkr_import",
-            "mt5_import",
-            "csv_import",
-            "macro",
-            "unclassified",
-        }
-    ):
+    if strategy_tag_raw and strategy_tag_raw.lower() not in {
+        "ibkr_import", "mt5_import", "csv_import", "macro", "unclassified",
+    }:
         strategy_tag = strategy_tag_raw.lower()
-
     else:
         strategy_tag = classified_strategy
 
-
     source_system = (
-        str(
-            trade_row.get("source_system")
-            or normalized_source.upper()
-        )
-        .strip()
-        .upper()
+        str(trade_row.get("source_system") or normalized_source.upper()).strip().upper()
         or normalized_source.upper()
     )
+    events = {
+        "opened_at": opened_parsed.to_provenance(),
+        "closed_at": closed_parsed.to_provenance() if closed_parsed else None,
+    }
 
     return {
         "symbol": symbol,
@@ -209,8 +203,10 @@ def coerce_runtime_trade_row(
         "entry_price": entry_price,
         "exit_price": exit_price,
         "net_pnl": net_pnl,
-        "opened_at": opened_at,
-        "closed_at": closed_at,
+        "opened_at": opened_parsed.storage_utc_naive,
+        "closed_at": closed_parsed.storage_utc_naive if closed_parsed else None,
+        "fingerprint_opened_at": opened_parsed.fingerprint_value,
+        "temporal_events": events,
         "member_id": member_id,
         "currency": currency,
         "strategy_tag": strategy_tag,
@@ -218,6 +214,7 @@ def coerce_runtime_trade_row(
         "source_type": normalized_source,
         "external_id": trade_row.get("external_id"),
     }
+
 
 
 def persist_runtime_trade_rows(
@@ -230,6 +227,7 @@ def persist_runtime_trade_rows(
     actor_user_id: int | None = None,
     audit_source: str = "ingestion_service.persist_runtime_trade_rows",
     ingestion_mode: str = "runtime_import",
+    source_timezone: str | None = None,
 ):
     normalized_source = (source_type or "csv").strip().lower()
 
@@ -247,26 +245,19 @@ def persist_runtime_trade_rows(
 
     for idx, trade_row in enumerate(normalized_rows, start=1):
 
-        print("----- ROW START -----", flush=True)
-        print("ROW INDEX:", idx, flush=True)
-        print("RAW ROW:", trade_row, flush=True)
-       
-        runtime_trade = coerce_runtime_trade_row(
-            trade_row=trade_row,
-            source_type=normalized_source,
-        )
+        try:
+            runtime_trade = coerce_runtime_trade_row(
+                trade_row=trade_row,
+                source_type=normalized_source,
+                source_timezone=source_timezone,
+            )
+        except (TemporalValueError, ValueError, TypeError) as temporal_error:
+            rows_rejected += 1
+            rejected_preview.append({"row_number": idx, "reason": str(temporal_error)})
+            errors.append(f"Row {idx}: {temporal_error}")
+            continue
 
         opened_at = runtime_trade["opened_at"]
-        if opened_at is None:
-            rows_rejected += 1
-            rejected_preview.append(
-                {
-                    "row": trade_row,
-                    "reason": "Invalid opened_at",
-                }
-            )
-            errors.append(f"Row {idx}: invalid opened_at")
-            continue
 
         if not runtime_trade["symbol"]:
             rows_rejected += 1
@@ -317,7 +308,7 @@ def persist_runtime_trade_rows(
             member_id=runtime_trade["member_id"],
             symbol=runtime_trade["symbol"],
             side=runtime_trade["side"],
-            opened_at=runtime_trade["opened_at"],
+            opened_at=runtime_trade["fingerprint_opened_at"],
             entry_price=runtime_trade["entry_price"],
             quantity=runtime_trade["quantity"],
         )
@@ -329,12 +320,6 @@ def persist_runtime_trade_rows(
                 Trade.trade_fingerprint == fingerprint,
             )
             .first()
-        )
-
-        print(
-            "EXISTING DUPLICATE:",
-            existing.id if existing else None,
-            flush=True,
         )
 
         if existing:
@@ -363,10 +348,14 @@ def persist_runtime_trade_rows(
 
             continue
 
-        print("CREATING TRADE OBJECT", flush=True)
-        print("FINGERPRINT:", fingerprint, flush=True)
+        ingested_at = datetime.now(timezone.utc)
+        row_temporal_provenance = build_trade_temporal_provenance(
+            source_system=runtime_trade["source_system"],
+            opened_at=restore_trade_temporal_provenance({"events": runtime_trade["temporal_events"]})[0],
+            closed_at=restore_trade_temporal_provenance({"events": runtime_trade["temporal_events"]})[1],
+            ingested_at=ingested_at,
+        )
 
-        
         trade = Trade(
             workspace_id=workspace_id,
             member_id=runtime_trade["member_id"],
@@ -385,9 +374,9 @@ def persist_runtime_trade_rows(
             verification_state="verified",
             evidence_trust_tier="tier_2",
             trade_fingerprint=fingerprint,
+            temporal_provenance=row_temporal_provenance,
+            ingestion_timestamp=utc_now_naive(),
         )
-        print("ADDING TRADE TO DB SESSION", flush=True)
-
         db.add(trade)
 
         try:
@@ -401,7 +390,21 @@ def persist_runtime_trade_rows(
 
             accepted_preview.append(
                 {
-                    **runtime_trade,
+                    "symbol": runtime_trade["symbol"],
+                    "side": runtime_trade["side"],
+                    "quantity": runtime_trade["quantity"],
+                    "entry_price": runtime_trade["entry_price"],
+                    "exit_price": runtime_trade["exit_price"],
+                    "net_pnl": runtime_trade["net_pnl"],
+                    "opened_at": row_temporal_provenance["events"]["opened_at"]["canonical_utc"],
+                    "closed_at": (
+                        row_temporal_provenance["events"]["closed_at"]["canonical_utc"]
+                        if row_temporal_provenance["events"]["closed_at"] else None
+                    ),
+                    "opened_at_temporal": serialize_temporal_event(row_temporal_provenance, "opened_at"),
+                    "closed_at_temporal": serialize_temporal_event(row_temporal_provenance, "closed_at"),
+                    "temporal_provenance_status": "CAPTURED",
+                    "ingested_at_utc": row_temporal_provenance["ingested_at_utc"],
                     "fingerprint": fingerprint,
                 }
             )
@@ -521,9 +524,11 @@ def import_csv_trades(
     filename: str,
     content: bytes,
     actor_user_id: int | None = None,
+    source_timezone: str | None = None,
 ):
+    normalized_source = "csv"
     adapter = CSVTradeAdapter()
-    normalized_rows, format_type = adapter.parse(content)
+    normalized_rows, format_type = adapter.parse(content, source_timezone=source_timezone)
 
     rows_received = len(normalized_rows)
     rows_imported = 0
@@ -582,8 +587,8 @@ def import_csv_trades(
                 member_id=row.member_id,
                 symbol=row.symbol,
                 side=row.side,
-                opened_at=row.opened_at,
-                closed_at=row.closed_at,
+                opened_at=row.opened_at_storage_utc,
+                closed_at=row.closed_at_storage_utc,
                 entry_price=row.entry_price,
                 exit_price=row.exit_price,
                 quantity=row.quantity,
@@ -595,6 +600,13 @@ def import_csv_trades(
                 verification_state="verified",
                 evidence_trust_tier="tier_2",
                 trade_fingerprint=fingerprint,
+                temporal_provenance=build_trade_temporal_provenance(
+                    source_system=row.source_system or "CSV",
+                    opened_at=restore_trade_temporal_provenance({"events": row.temporal_provenance["events"]})[0],
+                    closed_at=restore_trade_temporal_provenance({"events": row.temporal_provenance["events"]})[1],
+                    ingested_at=datetime.now(timezone.utc),
+                ),
+                ingestion_timestamp=utc_now_naive(),
             )
             db.add(trade)
             rows_imported += 1
@@ -677,6 +689,7 @@ def import_broker_trades(
     content: bytes,
     source_type: str,
     actor_user_id: int | None = None,
+    source_timezone: str | None = None,
 ):
     normalized_source = (source_type or "csv").strip().lower()
 
@@ -688,7 +701,19 @@ def import_broker_trades(
         normalized_source
     )
 
-    parsed = adapter.parse(content)
+    # Adapter APIs are transitional: pass the source timezone where the
+    # adapter declares support, while keeping older providers compatible.
+    import inspect
+    parse_parameters = inspect.signature(adapter.parse).parameters
+    supports_source_timezone = (
+        "source_timezone" in parse_parameters
+        or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parse_parameters.values())
+    )
+    parsed = (
+        adapter.parse(content, source_timezone=source_timezone)
+        if supports_source_timezone
+        else adapter.parse(content)
+    )
 
     if isinstance(parsed, tuple):
         normalized_rows, detected_format = parsed
@@ -696,9 +721,17 @@ def import_broker_trades(
         normalized_rows = parsed
         detected_format = normalized_source
 
+    # Adapters may return dataclass rows; the shared normalizer consumes plain
+    # mappings and restores temporal provenance from the dataclass payload.
+    normalized_rows = [
+        vars(row) if hasattr(row, "__dataclass_fields__") else row
+        for row in normalized_rows
+    ]
+
     result = process_import_rows(
         normalized_rows,
         source_type=detected_format,
+        source_timezone=source_timezone,
     )
 
     persisted = persist_runtime_trade_rows(
@@ -710,6 +743,7 @@ def import_broker_trades(
         actor_user_id=actor_user_id,
         audit_source="ingestion_service.import_broker_trades",
         ingestion_mode="broker_import",
+        source_timezone=source_timezone,
     )
 
     persisted["rows_received"] = int(result["stats"]["received"] or 0)

@@ -31,6 +31,7 @@ export default function InviteWorkspaceMemberForm({
   const [usage, setUsage] = useState<WorkspaceUsageSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [oneTimeInviteUrl, setOneTimeInviteUrl] = useState<string | null>(null);
 
   const workspaceRole = getWorkspaceRole(workspaceId);
   const isOwner = useMemo(() => workspaceRole === "owner", [workspaceRole]);
@@ -103,7 +104,11 @@ const memberLimitReached =
         role,
       });
 
-      setSuccessMessage(`Invite created for ${invite.email}`);
+      const rawInviteToken = typeof invite.token === "string" ? invite.token : "";
+      setOneTimeInviteUrl(rawInviteToken
+        ? `${window.location.origin}/invites/accept#token=${encodeURIComponent(rawInviteToken)}`
+        : null);
+      setSuccessMessage(`Invite created for ${invite.email}. Copy the one-time link now; it will not be shown again.`);
       setEmail("");
       setRole("member");
       onInviteCreated?.();
@@ -206,6 +211,13 @@ const memberLimitReached =
           {successMessage ? (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
               {successMessage}
+            </div>
+          ) : null}
+          {oneTimeInviteUrl ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <div className="font-semibold">One-time invitation link</div>
+              <div className="mt-2 break-all rounded-lg bg-white p-3 font-mono text-xs">{oneTimeInviteUrl}</div>
+              <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(oneTimeInviteUrl); } catch { setError("Could not access the clipboard. Copy the link manually."); } }} className="mt-3 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white">Copy invitation link</button>
             </div>
           ) : null}
 

@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from app.schemas.ptl_artifacts_v2 import PTLArtifactCreate
+
+
+def test_verification_certificate_requires_one_exact_claim_version() -> None:
+    payload = PTLArtifactCreate(
+        artifact_type="VERIFICATION_CERTIFICATE",
+        claim={"claim_id": 41, "version_number": 3},
+    )
+    assert payload.claim is not None
+    assert payload.claim.claim_id == 41
+    assert payload.claim.version_number == 3
+
+
+def test_institutional_claim_report_accepts_exact_claim_version_and_title() -> None:
+    payload = PTLArtifactCreate(
+        artifact_type="INSTITUTIONAL_CLAIM_REPORT",
+        title="Institutional claim report — period and scope",
+        claim={"claim_id": 42, "version_number": 1},
+    )
+    assert payload.title == "Institutional claim report — period and scope"
+    assert payload.claim is not None
+
+
+def test_allocator_report_requires_active_subject_reference_and_explicit_claims() -> None:
+    subject_id = uuid4()
+    payload = PTLArtifactCreate(
+        artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+        subject_id=subject_id,
+        claims=[{"claim_id": 10, "version_number": 2}],
+    )
+    assert payload.subject_id == subject_id
+    assert [(item.claim_id, item.version_number) for item in payload.claims] == [(10, 2)]
+
+
+def test_allocator_report_rejects_duplicate_claim_versions() -> None:
+    with pytest.raises(ValidationError, match="unique"):
+        PTLArtifactCreate(
+            artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+            subject_id=uuid4(),
+            claims=[
+                {"claim_id": 10, "version_number": 2},
+                {"claim_id": 10, "version_number": 2},
+            ],
+        )
+
+
+def test_browser_cannot_submit_raw_report_content_or_metadata() -> None:
+    with pytest.raises(ValidationError):
+        PTLArtifactCreate(
+            artifact_type="INSTITUTIONAL_CLAIM_REPORT",
+            claim={"claim_id": 10, "version_number": 1},
+            sections=[{"title": "Injected report content", "body": "arbitrary"}],
+        )
+    with pytest.raises(ValidationError):
+        PTLArtifactCreate(
+            artifact_type="VERIFICATION_CERTIFICATE",
+            claim={"claim_id": 10, "version_number": 1},
+            publication_authorized=True,
+        )
+
+
+def test_investigation_projection_requires_opaque_ptl_handoff_reference() -> None:
+    with pytest.raises(ValidationError, match="handoff reference is invalid"):
+        PTLArtifactCreate(
+            artifact_type="INVESTIGATION_REPORT_PROJECTION",
+            handoff_id="CASE-HANDOFF-123456",
+        )
+    valid = PTLArtifactCreate(
+        artifact_type="INVESTIGATION_REPORT_PROJECTION",
+        handoff_id="IIS-RPT-DIST-1234567890",
+    )
+    assert valid.handoff_id == "IIS-RPT-DIST-1234567890"
+
+
+def test_evidence_bundle_requires_unique_existing_artifact_versions() -> None:
+    artifact_id = uuid4()
+    with pytest.raises(ValidationError, match="unique"):
+        PTLArtifactCreate(
+            artifact_type="EVIDENCE_BUNDLE",
+            included_artifacts=[
+                {"artifact_id": artifact_id, "artifact_version": 1},
+                {"artifact_id": artifact_id, "artifact_version": 1},
+            ],
+        )
+
+    payload = PTLArtifactCreate(
+        artifact_type="EVIDENCE_BUNDLE",
+        included_artifacts=[{"artifact_id": artifact_id, "artifact_version": 2}],
+    )
+    assert payload.included_artifacts[0].artifact_version == 2
+
+
+def test_service_reuses_canonical_report_renderer_and_storage_contracts() -> None:
+    backend_root = Path(__file__).resolve().parents[4]
+    source = (backend_root / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text(encoding="utf-8")
+    assert "ReportRenderService" in source
+    assert "PDFRenderer" in source
+    assert "LocalArtifactStorage" in source
+    assert "_project_public_claim(" in source
+    assert "_snapshot_public_claim_projections(" in source
+    assert "_locate_public_verification_records(" in source
+    assert "get_ptl_iis_disclosure_handoff(" in source
+
+
+def test_restricted_investigation_artifact_is_revalidated_at_every_access() -> None:
+    backend_root = Path(__file__).resolve().parents[4]
+    source = (backend_root / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text(encoding="utf-8")
+    assert "def _revalidate_restricted_sources(" in source
+    assert 'row.artifact_type == "INVESTIGATION_REPORT_PROJECTION"' in source
+    assert 'get_ptl_iis_disclosure_handoff(db, workspace_id=workspace_id, handoff_id=handoff_id)' in source
+    assert "_revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)" in source
+
+
+def test_artifact_index_never_records_publication_or_external_access() -> None:
+    backend_root = Path(__file__).resolve().parents[4]
+    source = (backend_root / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text(encoding="utf-8")
+    assert 'publication_authorized=False' in source
+    assert 'external_access_enabled=False' in source
+    assert 'GENERATED_INTERNAL_PREVIEW' in source
+    assert 'PTL_EVIDENCE_BUNDLE_GENERATED' in source
+
+
+def test_artifact_register_revalidates_before_exposing_restricted_metadata() -> None:
+    backend_root = Path(__file__).resolve().parents[4]
+    source = (backend_root / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text(encoding="utf-8")
+    listing = source.split("def list_artifacts(", 1)[1].split("\ndef _revalidate_restricted_sources", 1)[0]
+    assert "_revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)" in listing
+    assert "except PTLArtifactNotFound" in listing
+
+
+def test_artifact_routes_require_workspace_and_elevated_review_authority() -> None:
+    backend_root = Path(__file__).resolve().parents[4]
+    source = (backend_root / "app/api/routes/public_trust_layer_v2.py").read_text(encoding="utf-8")
+    for route in (
+        '@router.get("/artifacts")',
+        '@router.post("/artifacts", status_code=201)',
+        '@router.get("/artifacts/{artifact_id}")',
+        '@router.get("/artifacts/{artifact_id}/download")',
+    ):
+        assert route in source
+    artifact_routes = source.split('# PTL-07 — private, workspace-scoped artifact generation and retrieval.', 1)[1]
+    from app.services.authorization_v2.route_policy_registry import get_route_policy
+
+    expected_policies = {
+        "ptl.artifacts.list": (
+            "read_only",
+            "GET|/api/workspaces/{workspace_id}/public-trust-layer/artifacts|app.api.routes.public_trust_layer_v2.get_ptl_artifacts",
+        ),
+        "ptl.artifacts.create": (
+            "operating",
+            "POST|/api/workspaces/{workspace_id}/public-trust-layer/artifacts|app.api.routes.public_trust_layer_v2.post_ptl_artifact",
+        ),
+        "ptl.artifacts.read": (
+            "read_only",
+            "GET|/api/workspaces/{workspace_id}/public-trust-layer/artifacts/{artifact_id}|app.api.routes.public_trust_layer_v2.get_ptl_artifact",
+        ),
+        "ptl.artifacts.download": (
+            "read_only",
+            "GET|/api/workspaces/{workspace_id}/public-trust-layer/artifacts/{artifact_id}/download|app.api.routes.public_trust_layer_v2.download_ptl_artifact",
+        ),
+    }
+
+    for policy_id, (minimum_level, route_id) in expected_policies.items():
+        assert f'Depends(require_route_policy("{policy_id}"))' in artifact_routes
+
+        policy = get_route_policy(policy_id)
+        assert policy.domain.value == "public_trust_layer"
+        assert policy.minimum_level.value == minimum_level
+        assert policy.scope_kind == "workspace"
+        assert policy.elevated_action is not None
+        assert policy.elevated_action.value == "publish"
+        assert policy.route_ids == (route_id,)
+    assert "X-PTL-External-Access\": \"disabled\"" in artifact_routes
+
+
+def test_claim_artifact_uses_exact_current_public_projection_and_verification_locator(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    workspace_id, claim_id, version_number = 1, 61, 1
+    certificate_id = "TVS2-canonical-claim-61-v1"
+    calls: dict[str, object] = {}
+
+    identity = SimpleNamespace(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+        claim_number="CLM-061",
+    )
+    specification = SimpleNamespace(
+        identity=identity,
+        name="Institutional Trust Assessment",
+        claim_type="TRUST_INTELLIGENCE",
+        purpose="Assess institutional readiness",
+        institutional_question="What can be relied upon?",
+        scope=SimpleNamespace(),
+        verification_method=SimpleNamespace(),
+    )
+    claim = SimpleNamespace(
+        specification=specification,
+        lifecycle=SimpleNamespace(lifecycle="LOCKED", visibility="PUBLIC"),
+        lineage=SimpleNamespace(claim_hash="claim-hash-61"),
+    )
+
+    class FakeUCS:
+        def load_claim_state(self, **kwargs):
+            calls["load_claim_state"] = kwargs
+            return SimpleNamespace(found=True, claim=claim)
+
+    projection = {
+        "canonical_workspace_id": "1",
+        "canonical_claim_id": "61",
+        "canonical_version_number": "1",
+        "canonical_lifecycle": "LOCKED",
+        "canonical_visibility": "PUBLIC",
+        "composite_snapshot_id": "ucs-v2:61:1:registry",
+        "snapshot_generated_at": "2026-11-30T00:00:00+00:00",
+        "certificate_id": certificate_id,
+    }
+    locator_result = {certificate_id: (workspace_id, claim_id, version_number)}
+    ambiguous_ids = frozenset()
+
+    def fake_snapshot_projection(db, *, workspace_id, claim_versions):
+        calls["snapshot_projection"] = (workspace_id, claim_versions)
+        return {(claim_id, version_number): projection}
+
+    def fake_locators(db, *, certificate_ids):
+        calls["certificate_ids"] = certificate_ids
+        return locator_result, ambiguous_ids
+
+    def fake_project(**kwargs):
+        calls["project_kwargs"] = kwargs
+        return {"verification": {"available": True, "certificate_id": certificate_id}}
+
+    monkeypatch.setattr(artifact_service, "_snapshot_public_claim_projections", fake_snapshot_projection)
+    monkeypatch.setattr(artifact_service, "_locate_public_verification_records", fake_locators)
+    monkeypatch.setattr(artifact_service, "_project_public_claim", fake_project)
+
+    result = artifact_service._clean_source_claim(
+        db=SimpleNamespace(),
+        ucs=FakeUCS(),
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+
+    assert calls["snapshot_projection"] == (workspace_id, ((claim_id, version_number),))
+    assert calls["certificate_ids"] == (certificate_id,)
+    project_kwargs = calls["project_kwargs"]
+    assert project_kwargs["workspace_id"] == workspace_id
+    assert project_kwargs["snapshot_projection"] is projection
+    assert project_kwargs["verification_locators"] is locator_result
+    assert project_kwargs["ambiguous_locator_ids"] is ambiguous_ids
+    assert "verifier" not in project_kwargs
+    assert result["canonical_snapshot_ref"] == "ucs-v2:61:1:registry"
+    assert result["public_claim"]["verification"]["available"] is True
+
+
+def test_claim_artifact_fails_closed_when_exact_public_projection_is_missing(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    identity = SimpleNamespace(
+        workspace_id=1, claim_id=61, version_number=1, claim_number="CLM-061"
+    )
+    claim = SimpleNamespace(
+        specification=SimpleNamespace(
+            identity=identity,
+            name="Institutional Trust Assessment",
+            claim_type="TRUST_INTELLIGENCE",
+            purpose=None,
+            institutional_question=None,
+            scope=SimpleNamespace(),
+            verification_method=SimpleNamespace(),
+        ),
+        lifecycle=SimpleNamespace(lifecycle="LOCKED", visibility="PUBLIC"),
+        lineage=SimpleNamespace(claim_hash="claim-hash-61"),
+    )
+
+    class FakeUCS:
+        def load_claim_state(self, **_kwargs):
+            return SimpleNamespace(found=True, claim=claim)
+
+    monkeypatch.setattr(artifact_service, "_snapshot_public_claim_projections", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        artifact_service,
+        "_locate_public_verification_records",
+        lambda *_args, **_kwargs: pytest.fail("Locator must not run without an exact canonical projection"),
+    )
+    monkeypatch.setattr(
+        artifact_service,
+        "_project_public_claim",
+        lambda **_kwargs: pytest.fail("Projector must not run without an exact canonical projection"),
+    )
+
+    with pytest.raises(artifact_service.PTLArtifactSourceUnavailable, match="exact canonical public claim projection"):
+        artifact_service._clean_source_claim(
+            db=SimpleNamespace(), ucs=FakeUCS(), workspace_id=1, claim_id=61, version_number=1
+        )
+

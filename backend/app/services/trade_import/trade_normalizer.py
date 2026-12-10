@@ -1,5 +1,7 @@
 from hashlib import sha256
-from datetime import datetime
+from datetime import datetime, timezone
+
+from app.core.temporal_values import TemporalValueError, parse_temporal_value
 
 
 def normalize_symbol(value):
@@ -55,24 +57,20 @@ def safe_float(
         return default
 
 
-def parse_datetime(value):
+def parse_datetime(value, *, source_timezone=None):
+    """Parse an event instant without assuming a timezone for naive values.
 
-    if value is None:
+    Empty values retain the legacy ``None`` result. Non-empty but ambiguous
+    values raise ``TemporalValueError`` so the caller can reject/quarantine the
+    row rather than silently treating browser or host-local wall time as UTC.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
         return None
-
-    if isinstance(
+    return parse_temporal_value(
         value,
-        datetime,
-    ):
-        return value
-
-    try:
-        return datetime.fromisoformat(
-            str(value)
-        )
-
-    except Exception:
-        return None
+        source_timezone=source_timezone,
+        field_name="trade timestamp",
+    ).fingerprint_value
 
 
 def build_trade_fingerprint(
@@ -147,36 +145,53 @@ def parse_rows_by_source(
     )
 
 
+def _load_legacy_trade_import_module():
+    import importlib.util
+    from pathlib import Path
+
+    legacy_path = Path(__file__).resolve().parent.parent / "trade_import.py"
+    spec = importlib.util.spec_from_file_location("ttl_trade_import_legacy", legacy_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Unable to load canonical trade-import implementation.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def process_import_rows(
     rows,
     source_type,
     existing_fingerprints=None,
+    *,
+    source_timezone=None,
 ):
-    import importlib.util
-    from pathlib import Path
-
-    legacy_path = (
-        Path(__file__)
-        .resolve()
-        .parent.parent
-        / "trade_import.py"
-    )
-
-    spec = importlib.util.spec_from_file_location(
-        "ttl_trade_import_legacy",
-        legacy_path,
-    )
-
-    module = importlib.util.module_from_spec(
-        spec)
-
-    spec.loader.exec_module(module)
-
+    """Public package bridge to the canonical importer with timezone context."""
+    module = _load_legacy_trade_import_module()
     return module.process_import_rows(
         rows,
         source_type=source_type,
-        existing_fingerprints=(
-            existing_fingerprints
-            or set()
-        ),
+        source_timezone=source_timezone,
+        existing_fingerprints=existing_fingerprints or set(),
     )
+
+
+def build_stream_event_payload(
+    workspace_id,
+    source_type,
+    trade,
+    *,
+    source_timezone=None,
+):
+    """Build a normalized stream event through the canonical importer."""
+    module = _load_legacy_trade_import_module()
+    normalized = module.normalize_trade(
+        {**trade, "source_type": source_type},
+        source_timezone=source_timezone,
+    )
+    return {
+        "workspace_id": workspace_id,
+        "source_type": str(source_type or "").strip().lower(),
+        "event_type": "trade",
+        "ingested_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "trade": normalized,
+    }

@@ -6,7 +6,15 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:timeline-window": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-timeline-tests src/components/claim-operations/claimEvidenceIntelligenceContracts.ts src/components/claim-operations/timelineTemporalWindow.ts tests/timelineTemporalWindow.regression.ts && node node_modules/.cache/ttl-timeline-tests/tests/timelineTemporalWindow.regression.js",
+    "test:v2-timezone": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-v2-timezone-tests src/components/claim-operations/v2WorkspaceTimezone.ts tests/v2WorkspaceTimezone.regression.ts && node node_modules/.cache/ttl-v2-timezone-tests/tests/v2WorkspaceTimezone.regression.js",
+    "test:iis-text-integrity": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-iis-text-integrity-tests src/lib/iis-text-integrity.ts src/lib/iis-access-purpose-session.ts tests/iisTextIntegrity.regression.ts && node node_modules/.cache/ttl-iis-text-integrity-tests/tests/iisTextIntegrity.regression.js",
+    "test:billing-v2": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-billing-v2-tests src/lib/billing-v2-contracts.ts tests/billingV2Contracts.regression.ts && node node_modules/.cache/ttl-billing-v2-tests/tests/billingV2Contracts.regression.js",
+    "test:cil-materialization-progress": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-cil-materialization-tests src/lib/ucsMaterializationProgress.ts tests/ucsMaterializationProgress.regression.ts && node node_modules/.cache/ttl-cil-materialization-tests/tests/ucsMaterializationProgress.regression.js && node tests/ucsMaterializationProgressSource.regression.mjs",
+    "test:iis-report-section-content": "tsc --target ES2020 --lib ES2020,DOM,ESNext.Intl --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-iis-report-section-content-tests src/lib/report-section-content.ts tests/reportSectionContent.regression.ts && node node_modules/.cache/ttl-iis-report-section-content-tests/tests/reportSectionContent.regression.js",
+    "test:notifications-v2-transport": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-notifications-v2-transport-tests src/lib/notifications-v2-sse.ts tests/notificationsV2SseParser.regression.ts && node node_modules/.cache/ttl-notifications-v2-transport-tests/tests/notificationsV2SseParser.regression.js",
+    "test:notifications-v2-runtime": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-notifications-v2-runtime-tests src/lib/notifications-v2-runtime-contracts.ts tests/notificationsV2Runtime.regression.ts && node node_modules/.cache/ttl-notifications-v2-runtime-tests/tests/notificationsV2Runtime.regression.js"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",

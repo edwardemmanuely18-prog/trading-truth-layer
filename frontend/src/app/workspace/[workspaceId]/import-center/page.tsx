@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 
 import {
   getBrokerAdapters,
@@ -29,7 +31,7 @@ type ImportPreviewData = {
     rows_rejected: number;
     rows_duplicates: number;
 
-    normalized_preview: any[];
+    normalized_preview: Array<any>;
     rejected_preview: any[];
     duplicate_preview: any[];
   };
@@ -64,6 +66,7 @@ function mapAdapterToSourceType(
 }
 
 export default function ImportCenterPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
 
   const workspaceId = Number(
@@ -92,6 +95,8 @@ export default function ImportCenterPage() {
   const [selectedFile,
     setSelectedFile] =
       useState<File | null>(null);
+
+  const [sourceTimezone, setSourceTimezone] = useState("");
 
   const [previewResult,
     setPreviewResult] =
@@ -350,6 +355,24 @@ export default function ImportCenterPage() {
 
           </div>
 
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <label htmlFor="import-center-source-timezone" className="block text-sm font-medium text-slate-800">
+              Source timezone (only for timestamps without an offset)
+            </label>
+            <input
+              id="import-center-source-timezone"
+              type="text"
+              value={sourceTimezone}
+              onChange={(event) => setSourceTimezone(event.target.value)}
+              placeholder="e.g. Africa/Dar_es_Salaam"
+              autoComplete="off"
+              className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+            <p className="mt-2 text-xs text-slate-600">
+              Leave blank when timestamps carry explicit UTC offsets. Otherwise enter the source provider's IANA timezone. TTL will not assume the workspace timezone or browser timezone for imported event times.
+            </p>
+          </div>
+
           <div className="md:col-span-2">
 
             <button
@@ -380,7 +403,8 @@ export default function ImportCenterPage() {
                       mapAdapterToSourceType(
                         selectedAdapter
                       ),
-                      selectedFile
+                      selectedFile,
+                      sourceTimezone.trim() || undefined
                     );
 
                   console.log(
@@ -689,7 +713,11 @@ export default function ImportCenterPage() {
                     </th>
 
                     <th className="p-4 text-left">
-                      Opened
+                      Opened (UTC)
+                    </th>
+
+                    <th className="p-4 text-left">
+                      Source Time / Basis
                     </th>
 
                   </tr>
@@ -729,8 +757,15 @@ export default function ImportCenterPage() {
                       {trade.exit_price}
                     </td>
 
-                    <td className="p-4">
+                    <td className="p-4 font-mono text-xs">
                       {trade.opened_at}
+                    </td>
+
+                    <td className="p-4 text-xs">
+                      <div className="font-mono">{trade.temporal_provenance?.events?.opened_at?.source_value ?? "—"}</div>
+                      <div className="mt-1 text-slate-500">
+                        {trade.temporal_provenance?.events?.opened_at?.source_timezone ?? trade.temporal_provenance?.events?.opened_at?.time_basis ?? "NOT_ESTABLISHED"}
+                      </div>
                     </td>
 
                   </tr>
@@ -992,9 +1027,7 @@ export default function ImportCenterPage() {
 
                       <td className="p-4">
                         {batch.created_at
-                          ? new Date(
-                              batch.created_at
-                            ).toLocaleString()
+                          ? formatWorkspaceDateTime(batch.created_at, workspaceTimezone, { dateStyle: "medium", timeStyle: "short" }, workspaceLocale, workspaceDateFormat)
                           : "-"}
                       </td>
                     </tr>

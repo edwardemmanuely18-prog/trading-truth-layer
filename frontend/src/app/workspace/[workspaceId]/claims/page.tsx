@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 import { useAuth } from "../../../../components/AuthProvider";
 import {
   api,
@@ -13,10 +15,10 @@ import {
 import PaywallModal from "../../../../components/PaywallModal";
 import { useWorkspaceGate } from "../../../../hooks/useWorkspaceGate";
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -247,6 +249,7 @@ function ClaimCard({
   claim: PublicClaimDirectoryItem;
   workspaceId: number;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const scope = safeScope(claim);
   const lifecycle = safeLifecycle(claim);
   const leaderboard = safeLeaderboard(claim);
@@ -353,9 +356,9 @@ function ClaimCard({
         <div>
           <div className="text-sm text-slate-500">Lifecycle</div>
           <div className="mt-2 space-y-2 rounded-xl bg-slate-50 p-4 text-sm">
-            <div>verified: {formatDateTime(lifecycle.verified_at)}</div>
-            <div>published: {formatDateTime(lifecycle.published_at)}</div>
-            <div>locked: {formatDateTime(lifecycle.locked_at)}</div>
+            <div>verified: {formatDateTime(lifecycle.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+            <div>published: {formatDateTime(lifecycle.published_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+            <div>locked: {formatDateTime(lifecycle.locked_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
           </div>
 
           <div className="mt-4 text-sm text-slate-500">Claim Hash</div>

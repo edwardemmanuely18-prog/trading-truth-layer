@@ -3,12 +3,14 @@
 import {
     InvestigationReport,
 } from "@/lib/api";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "@/lib/workspace-time";
 
 interface InvestigationMetadataPanelProps {
     report: InvestigationReport;
 }
 
-function formatTimestamp(value?: string | null) {
+function formatTimestamp(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
 
     if (!value) {
         return "Unavailable";
@@ -20,7 +22,7 @@ function formatTimestamp(value?: string | null) {
         return value;
     }
 
-    return date.toLocaleString();
+    return formatWorkspaceDateTime(date, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
 }
 
 function MetadataItem({
@@ -54,6 +56,7 @@ function MetadataItem({
 export default function InvestigationMetadataPanel({
     report,
 }: InvestigationMetadataPanelProps) {
+    const { timezone, locale, dateFormat } = useWorkspaceTime();
 
     const allocatorMetadata =
         report.allocator?.metadata ?? {};
@@ -151,9 +154,10 @@ export default function InvestigationMetadataPanel({
                     value={
                         formatTimestamp(
                             report.generated_at ??
-                            (
-                                reportMetadata as Record<string, unknown>
-                            ).generated_at as string | undefined,
+                            ((reportMetadata as Record<string, unknown>).generated_at as string | undefined),
+                            timezone,
+                            locale,
+                            dateFormat,
                         )
                     }
                 />

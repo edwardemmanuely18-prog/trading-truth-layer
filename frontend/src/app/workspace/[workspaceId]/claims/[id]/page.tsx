@@ -12,13 +12,15 @@ import {
   type ClaimVersion,
 } from "../../../../../lib/api";
 import Navbar from "../../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 import ClaimLifecycleActions from "../../../../../components/ClaimLifecycleActions";
 import CreateClaimVersionButton from "../../../../../components/CreateClaimVersionButton";
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -82,6 +84,7 @@ function IntegrityBadge({ integrity }: { integrity?: ClaimIntegrityResult | null
 }
 
 export default function WorkspaceClaimDetailPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
 
   const workspaceId = useMemo(
@@ -111,7 +114,7 @@ export default function WorkspaceClaimDetailPage() {
         api.getClaimSchema(claimId),
         api.getClaimPreview(claimId),
         api.getClaimVersions(claimId),
-        api.getAuditEventsForEntity("claim_schema", claimId),
+        api.getAuditEventsForEntity(workspaceId, "claim_schema", claimId),
       ]);
 
       setClaim(claimRes);
@@ -327,15 +330,15 @@ export default function WorkspaceClaimDetailPage() {
                 </div>
                 <div>
                   <div className="text-sm text-slate-500">Verified At</div>
-                  <div className="mt-1 font-medium">{formatDateTime(claim.verified_at)}</div>
+                  <div className="mt-1 font-medium">{formatDateTime(claim.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                 </div>
                 <div>
                   <div className="text-sm text-slate-500">Published At</div>
-                  <div className="mt-1 font-medium">{formatDateTime(claim.published_at)}</div>
+                  <div className="mt-1 font-medium">{formatDateTime(claim.published_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                 </div>
                 <div>
                   <div className="text-sm text-slate-500">Locked At</div>
-                  <div className="mt-1 font-medium">{formatDateTime(claim.locked_at)}</div>
+                  <div className="mt-1 font-medium">{formatDateTime(claim.locked_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                 </div>
                 <div>
                   <div className="text-sm text-slate-500">Parent Claim</div>
@@ -368,7 +371,7 @@ export default function WorkspaceClaimDetailPage() {
                     </div>
                     <div>
                       <div className="text-xs text-slate-500">Verified At</div>
-                      <div className="mt-1 font-medium">{formatDateTime(integrity.verified_at)}</div>
+                      <div className="mt-1 font-medium">{formatDateTime(integrity.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                     </div>
                   </div>
                 </div>
@@ -430,7 +433,7 @@ export default function WorkspaceClaimDetailPage() {
                       <div key={event.id} className="rounded-xl border border-slate-200 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="font-medium">{event.event_type}</div>
-                          <div className="text-xs text-slate-500">{formatDateTime(event.created_at)}</div>
+                          <div className="text-xs text-slate-500">{formatDateTime(event.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                         </div>
 
                         <div className="mt-2 text-xs text-slate-500">

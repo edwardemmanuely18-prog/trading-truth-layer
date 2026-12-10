@@ -2,6 +2,8 @@ import csv
 import io
 from datetime import datetime
 
+from app.core.temporal_values import parse_temporal_value
+
 from app.services.adapters.base import (
     NormalizedTradeRow,
 )
@@ -33,25 +35,19 @@ class IBKRTradeAdapter:
         return float(text)
 
     @staticmethod
-    def _parse_datetime(value: str):
-        value = value.strip()
-
-        formats = [
-            "%Y-%m-%d, %H:%M:%S",
-            "%Y-%m-%d %H:%M:%S",
-            "%Y%m%d  %H:%M:%S",
-            "%d/%m/%Y %H:%M",
-        ]
-
-        for fmt in formats:
-            try:
-                return datetime.strptime(value, fmt)
-            except Exception:
-                pass
-
-        raise ValueError(
-            f"Unsupported IBKR datetime format: {value}"
+    def _parse_datetime(value: str, *, source_timezone: str | None = None):
+        parsed = parse_temporal_value(
+            value,
+            source_timezone=source_timezone,
+            formats=(
+                "%Y-%m-%d, %H:%M:%S",
+                "%Y-%m-%d %H:%M:%S",
+                "%Y%m%d  %H:%M:%S",
+                "%d/%m/%Y %H:%M",
+            ),
+            field_name="IBKR CSV execution time",
         )
+        return parsed
 
     def detect_format(self, fieldnames):
         if not fieldnames:
@@ -73,6 +69,8 @@ class IBKRTradeAdapter:
     def parse(
         self,
         content: bytes,
+        *,
+        source_timezone: str | None = None,
     ) -> tuple[list[NormalizedTradeRow], str]:
 
         text = content.decode(
@@ -116,8 +114,8 @@ class IBKRTradeAdapter:
                     0,
                 )
 
-                opened_at = self._parse_datetime(
-                    row["Date/Time"]
+                opened_temporal = self._parse_datetime(
+                    row["Date/Time"], source_timezone=source_timezone
                 )
 
                 currency = (
@@ -136,7 +134,17 @@ class IBKRTradeAdapter:
                         member_id=999,
                         symbol=symbol,
                         side=side,
-                        opened_at=opened_at,
+                        opened_at=opened_temporal.fingerprint_value,
+                        opened_at_storage_utc=opened_temporal.storage_utc_naive,
+                        temporal_provenance={
+                            "schema_version": 1,
+                            "parser_version": "ttl-temporal-provenance/1.0",
+                            "source_system": "IBKR",
+                            "events": {
+                                "opened_at": opened_temporal.to_provenance(),
+                                "closed_at": None,
+                            },
+                        },
                         entry_price=entry_price,
                         quantity=quantity,
                         currency=currency,

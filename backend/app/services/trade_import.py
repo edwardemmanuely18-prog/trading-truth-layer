@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple, Set
-from datetime import datetime
+from datetime import datetime, timezone
 import csv
 from io import StringIO
 from app.services.broker_detection_service import (
@@ -9,6 +9,11 @@ from app.services.broker_detection_service import (
 )
 from app.services.strategy_classifier import (
     classify_symbol,
+)
+from app.core.temporal_values import (
+    TemporalValueError,
+    parse_temporal_value,
+    restore_trade_temporal_provenance,
 )
 
 
@@ -79,45 +84,16 @@ def normalize_symbol(value: Any) -> str:
     return normalize_text(value).upper()
 
 
-def parse_datetime(value: Any) -> datetime | None:
+def parse_datetime(value: Any, *, source_timezone: str | None = None) -> datetime | None:
+    """Strict compatibility wrapper; naive values require an IANA timezone."""
     raw = normalize_text(value)
-
     if not raw:
         return None
-
-    raw = raw.replace(",", " ")
-
-    while "  " in raw:
-        raw = raw.replace("  ", " ")
-
-    raw = raw.strip()
-
-    candidates = [
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y.%m.%d %H:%M:%S",
-        "%Y.%m.%d %H:%M",
-        "%Y%m%d %H:%M:%S",
-        "%d/%m/%Y %H:%M:%S",
-        "%d/%m/%Y %H:%M",
-        "%m/%d/%Y %H:%M:%S",
-        "%m/%d/%Y %H:%M",
-    ]
-
-    for fmt in candidates:
-        try:
-            return datetime.strptime(raw, fmt)
-        except Exception:
-            pass
-
-    print(
-        "DATETIME PARSE FAILURE:",
+    return parse_temporal_value(
         raw,
-        flush=True,
-    )
-
-    return None
+        source_timezone=source_timezone,
+        field_name="trade timestamp",
+    ).fingerprint_value
 
 
 def normalize_side(value: Any) -> str:
@@ -176,6 +152,7 @@ def map_mt5_row(row: Dict[str, Any]) -> Dict[str, Any]:
         ),
         "external_id": row.get("Ticket"),
         "source_type": "mt5",
+        "source_timezone": row.get("source_timezone") or row.get("timezone"),
         "raw_row": row,
     }
 
@@ -205,6 +182,7 @@ def map_ibkr_row(row: Dict[str, Any]) -> Dict[str, Any]:
         "closed_at": row.get("Date/Time"),
         "external_id": row.get("TradeID"),
         "source_type": "ibkr",
+        "source_timezone": row.get("source_timezone") or row.get("timezone"),
         "strategy_tag": "ibkr_import",
         "raw_row": row,
     }
@@ -259,6 +237,7 @@ def map_csv_row(row: Dict[str, Any]) -> Dict[str, Any]:
             or row.get("TradeID")
         ),
         "source_type": "csv",
+        "source_timezone": row.get("source_timezone") or row.get("timezone"),
         "raw_row": row,
     }
 
@@ -267,80 +246,87 @@ def map_csv_row(row: Dict[str, Any]) -> Dict[str, Any]:
 # NORMALIZATION (UPGRADED)
 # ----------------------------------------
 
-def normalize_trade(raw: Dict[str, Any]) -> Dict[str, Any]:
-    opened_at = parse_datetime(raw.get("opened_at"))
-    closed_at = parse_datetime(raw.get("closed_at"))
+def normalize_trade(
+    raw: Dict[str, Any],
+    *,
+    source_timezone: str | None = None,
+) -> Dict[str, Any]:
+    """Normalize a trade while retaining original temporal provenance.
 
-    print(
-        "RAW NORMALIZE INPUT:",
-        raw,
-        flush=True,
+    ``opened_at``/``closed_at`` in the returned row are UTC-naive persistence
+    values for the legacy SQL timestamp columns. ``temporal_provenance`` keeps
+    the source representation and the original fingerprint representation.
+    """
+    existing_provenance = raw.get("temporal_provenance")
+    opened_value = raw.get("opened_at_source_value", raw.get("opened_at"))
+    closed_value = raw.get("closed_at_source_value", raw.get("closed_at"))
+
+    if isinstance(existing_provenance, dict):
+        opened_parsed, closed_parsed = restore_trade_temporal_provenance(existing_provenance)
+    else:
+        opened_parsed = None
+        closed_parsed = None
+
+    if opened_parsed is None:
+        opened_parsed = parse_temporal_value(
+            opened_value,
+            source_timezone=raw.get("source_timezone") or source_timezone,
+            field_name="opened_at",
+        )
+    if closed_value not in (None, "") and closed_parsed is None:
+        closed_parsed = parse_temporal_value(
+            closed_value,
+            source_timezone=raw.get("source_timezone") or source_timezone,
+            field_name="closed_at",
+        )
+
+    source_system = (
+        normalize_text(raw.get("source_system") or raw.get("source_type") or "UNKNOWN")
+        .strip()
+        .upper()
+        or "UNKNOWN"
     )
+    temporal_provenance = {
+        "schema_version": 1,
+        "parser_version": "ttl-temporal-provenance/1.0",
+        "source_system": source_system,
+        "events": {
+            "opened_at": opened_parsed.to_provenance(),
+            "closed_at": closed_parsed.to_provenance() if closed_parsed else None,
+        },
+    }
 
     normalized = {
         "symbol": normalize_symbol(raw.get("symbol")),
         "side": normalize_side(raw.get("side")),
-        "quantity": abs(
-            safe_float(raw.get("quantity"))
-        ),
+        "quantity": abs(safe_float(raw.get("quantity"))),
         "entry_price": safe_float(raw.get("entry_price")),
         "exit_price": safe_float(raw.get("exit_price"), None),
         "net_pnl": safe_float(raw.get("net_pnl"), None),
-        "opened_at": opened_at,
-        "closed_at": closed_at,
+        # Preview/API values are explicit UTC instants. Legacy SQL timestamp
+        # conversion occurs only in the persistence service.
+        "opened_at": opened_parsed.canonical_utc,
+        "closed_at": closed_parsed.canonical_utc if closed_parsed else None,
+        "member_id": raw.get("member_id"),
+        "workspace_id": raw.get("workspace_id"),
+        "temporal_provenance": temporal_provenance,
         "external_id": normalize_text(raw.get("external_id")) or None,
         "source_type": normalize_text(raw.get("source_type")),
+        "source_system": source_system,
         "strategy_tag": (
             normalize_text(raw.get("strategy_tag"))
-            or classify_symbol(
-                normalize_symbol(raw.get("symbol"))
-            )
+            or classify_symbol(normalize_symbol(raw.get("symbol")))
         ),
     }
-
-    if normalized.get("opened_at") is None:
-        print(
-            "WARNING: opened_at missing during normalize_trade",
-            normalized,
-            flush=True,
-        )
-
     normalized["fingerprint"] = build_trade_fingerprint(
         workspace_id=normalized.get("workspace_id", 0),
         member_id=normalized.get("member_id", 0),
         symbol=normalized.get("symbol", ""),
         side=normalized.get("side", ""),
-        opened_at=normalized.get("opened_at"),
-        entry_price=float(
-            normalized.get("entry_price") or 0
-        ),
-        quantity=float(
-            normalized.get("quantity") or 0
-        ),
+        opened_at=opened_parsed.fingerprint_value,
+        entry_price=float(normalized.get("entry_price") or 0),
+        quantity=float(normalized.get("quantity") or 0),
     )
-    if normalized.get("opened_at") is None:
-        print(
-            "NORMALIZATION FAILURE RAW:",
-            raw,
-            flush=True,
-        )
-
-        print(
-            "NORMALIZATION FAILURE NORMALIZED:",
-            normalized,
-            flush=True,
-        )
-
-        raise ValueError(
-            "Trade missing opened_at after normalization"
-        )
-
-    print(
-        "NORMALIZED TRADE:",
-        normalized,
-        flush=True,
-    )
-
     return normalized
 
 
@@ -372,37 +358,33 @@ def process_import_rows(
     rows: List[Dict[str, Any]],
     *,
     source_type: str = "csv",
+    source_timezone: str | None = None,
     existing_fingerprints: Set[str] | None = None,
 ) -> Dict[str, Any]:
-
     normalized: List[Dict[str, Any]] = []
     rejected: List[Dict[str, Any]] = []
     duplicates: List[Dict[str, Any]] = []
-
     seen: Set[str] = set()
     existing = existing_fingerprints or set()
 
-    for row in rows:
-
-        print(
-            "PROCESSING ROW:",
-            row,
-            flush=True,
-        )
-
-        trade = normalize_trade(row)
-        ok, reason = validate_trade(trade)
-
-        if not ok:
-            rejected.append({"row": row, "reason": reason})
+    for index, row in enumerate(rows, start=1):
+        try:
+            trade = normalize_trade(
+                {**row, "source_type": row.get("source_type") or source_type},
+                source_timezone=source_timezone,
+            )
+            ok, reason = validate_trade(trade)
+            if not ok:
+                rejected.append({"row_number": index, "reason": reason})
+                continue
+        except (TemporalValueError, ValueError, TypeError) as exc:
+            rejected.append({"row_number": index, "reason": str(exc)})
             continue
 
         fingerprint = trade["fingerprint"]
-
         if fingerprint in seen or fingerprint in existing:
-            duplicates.append({"row": row, "reason": "Duplicate", "fingerprint": fingerprint})
+            duplicates.append({"row_number": index, "reason": "Duplicate", "fingerprint": fingerprint})
             continue
-
         seen.add(fingerprint)
         normalized.append(trade)
 
@@ -432,17 +414,7 @@ def parse_rows_by_source(source_type: str, file_bytes: bytes) -> List[Dict[str, 
     if source_type == "auto":
         source_type = detect_source_from_headers(headers)
 
-    print(
-        "DETECTED SOURCE TYPE:",
-        source_type,
-        flush=True,
-    )
-
-    print(
-        "CSV HEADERS:",
-        headers,
-        flush=True,
-    )
+    print(f"Detected trade import source type: {source_type}", flush=True)
 
     if source_type == "mt5":
         return [map_mt5_row(row) for row in reader]
@@ -468,7 +440,7 @@ def build_import_job_payload(
         "source_type": source_type,
         "filename": filename,
         "mode": mode,
-        "requested_at": datetime.utcnow().isoformat(),
+        "requested_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
 
 # ----------------------------------------
@@ -479,18 +451,18 @@ def build_stream_event_payload(
     workspace_id: int,
     source_type: str,
     trade: Dict[str, Any],
+    *,
+    source_timezone: str | None = None,
 ) -> Dict[str, Any]:
     normalized = normalize_trade(
-        {
-            **trade,
-            "source_type": source_type,
-        }
+        {**trade, "source_type": source_type},
+        source_timezone=source_timezone,
     )
 
     return {
         "workspace_id": workspace_id,
         "source_type": normalize_text(source_type).lower(),
         "event_type": "trade_ingested",
-        "ingested_at": datetime.utcnow().isoformat(),
+        "ingested_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "trade": normalized,
     }

@@ -1,33 +1,37 @@
 "use client";
-
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  api,
+  getStoredActiveWorkspaceId,
   getWorkspaceEntitlements,
+  setStoredActiveWorkspaceId,
 } from "../lib/api";
+import { formatWorkspaceRelationship } from "../lib/active-workspace-context";
+import { getMyWorkspaceAuthorizationV2 } from "../lib/active-workspace-api";
 import { useAuth } from "./AuthProvider";
-import WorkspaceSwitcher from "./WorkspaceSwitcher";
-
-import { Lock } from "lucide-react";
-
+import LogoutButton from "./LogoutButton";
+import { Bell, Fingerprint, Lock, MonitorSmartphone } from "lucide-react";
 import UpgradeRequired from "./UpgradeRequired";
-
+import { useNotificationRuntime } from "./notifications-v2/NotificationRuntimeProvider";
 type Props = {
   workspaceId?: number;
 };
-
+type EntitlementAccessMap = Record<string, boolean | undefined>;
+type NavbarEntitlements = {
+  navigation_items?: EntitlementAccessMap;
+  navigation_domains?: EntitlementAccessMap;
+  pages?: EntitlementAccessMap;
+};
 function normalizePath(value?: string | null) {
   return String(value || "").replace(/\/+$/, "");
 }
-
 function startsWithPath(currentPath: string, basePath: string) {
   const current = normalizePath(currentPath);
   const base = normalizePath(basePath);
   return current === base || current.startsWith(`${base}/`);
 }
-
 function isPublicTrustPath(currentPath: string) {
   return (
     currentPath === "/claims" ||
@@ -37,768 +41,838 @@ function isPublicTrustPath(currentPath: string) {
     startsWithPath(currentPath, "/claim") ||
     startsWithPath(currentPath, "/verify") ||
     startsWithPath(currentPath, "/profile") ||
+    /^\/workspace\/\d+\/public-trust-layer(?:\/|$)/.test(currentPath) ||
     /^\/workspace\/\d+\/public-records(?:\/|$)/.test(currentPath) ||
     /^\/workspace\/\d+\/leaderboard(?:\/|$)/.test(currentPath)
   );
 }
+type NavItem = {
+  href: string;
+  label: string;
+  active: boolean;
+  feature?: string;
+};
+type TrustIntelligenceRoute = {
+  slug:
+    | "overview"
+    | "cross-pillar-state"
+    | "institutional-state"
+    | "composition-drivers"
+    | "coverage-confidence-readiness"
+    | "stability-trend"
+    | "material-change"
+    | "revalidation"
+    | "decision-context";
+  label: string;
+  path?: string;
+};
+const TRUST_INTELLIGENCE_ROUTES: readonly TrustIntelligenceRoute[] = [
+  { slug: "overview", label: "Trust Intelligence Overview" },
+  {
+    slug: "cross-pillar-state",
+    label: "Cross-Pillar State",
+    path: "cross-pillar-state",
+  },
+  {
+    slug: "institutional-state",
+    label: "Institutional Trust State",
+    path: "institutional-state",
+  },
+  {
+    slug: "composition-drivers",
+    label: "Composition & Drivers",
+    path: "composition-drivers",
+  },
+  {
+    slug: "coverage-confidence-readiness",
+    label: "Coverage, Confidence & Readiness",
+    path: "coverage-confidence-readiness",
+  },
+  {
+    slug: "stability-trend",
+    label: "Stability & Trend",
+    path: "stability-trend",
+  },
+  {
+    slug: "material-change",
+    label: "Material Change & Trust Events",
+    path: "material-change",
+  },
+  {
+    slug: "revalidation",
+    label: "Revalidation",
+    path: "revalidation",
+  },
+  {
+    slug: "decision-context",
+    label: "Decision Context",
+    path: "decision-context",
+  },
+];
+type IISCaseWorkspaceRoute = {
+  slug: "overview" | "scope-plan" | "governance-access" | "evidence-coordination" | "temporal-reconstruction" | "investigative-analysis" | "findings-conclusions" | "recommendations-actions" | "reporting-closure";
+  label: string;
+};
+
+const IIS_CASE_WORKSPACE_ROUTES: readonly IISCaseWorkspaceRoute[] = [
+  { slug: "overview", label: "Overview" },
+  { slug: "scope-plan", label: "Authority & Scope" },
+  { slug: "governance-access", label: "Governance" },
+  { slug: "evidence-coordination", label: "Evidence & Preservation" },
+  { slug: "temporal-reconstruction", label: "Temporal Reconstruction" },
+  { slug: "investigative-analysis", label: "Investigative Analysis" },
+  { slug: "findings-conclusions", label: "Findings & Conclusions" },
+  { slug: "recommendations-actions", label: "Recommendations" },
+  { slug: "reporting-closure", label: "Reporting & Closure" },
+];
+
+type DashboardRoute = { slug: string; label: string; path?: string };
+const DASHBOARD_V2_ROUTES: readonly DashboardRoute[] = [
+  { slug: "overview", label: "Institutional Overview" },
+  { slug: "evidence-source-coverage", label: "Evidence & Source Coverage", path: "evidence-source-coverage" },
+  { slug: "claims-verification-oversight", label: "Claims & Verification Oversight", path: "claims-verification-oversight" },
+  { slug: "trust-intelligence-assessment", label: "Trust Intelligence & Assessment", path: "trust-intelligence-assessment" },
+  { slug: "investigation-action-oversight", label: "Investigation & Action Oversight", path: "investigation-action-oversight" },
+  { slug: "market-environment-context", label: "Market Environment Context", path: "market-environment-context" },
+  { slug: "operational-health-control-posture", label: "Operational Health & Control Posture", path: "operational-health-control-posture" },
+];
+
+type PublicTrustRoute = { slug: string; label: string; path?: string };
+const PUBLIC_TRUST_V2_ROUTES: readonly PublicTrustRoute[] = [
+  { slug: "overview", label: "Overview" },
+  { slug: "fund-institution-strategy-profile", label: "Fund / Institution & Strategy Profile", path: "fund-institution-strategy-profile" },
+  { slug: "public-claims-verification-records", label: "Public Claims & Verification Records", path: "public-claims-verification-records" },
+  { slug: "evidence-transparency-provenance", label: "Evidence Transparency & Provenance", path: "evidence-transparency-provenance" },
+  { slug: "trust-intelligence-disclosure", label: "Trust Intelligence Disclosure", path: "trust-intelligence-disclosure" },
+  { slug: "institutional-reports-certificates-evidence-packages", label: "Institutional Reports, Certificates & Evidence Packages", path: "institutional-reports-certificates-evidence-packages" },
+  { slug: "publication-sharing-disclosure-governance", label: "Publication, Sharing & Disclosure Governance", path: "publication-sharing-disclosure-governance" },
+];
 
 export default function Navbar({ workspaceId }: Props) {
   const pathname = usePathname();
-  const { user, logout, getWorkspaceRole, loading, workspaces } = useAuth();
-
+  const router = useRouter();
+  const { user, getWorkspaceRole, loading, workspaces } = useAuth();
+  const { unreadCount } = useNotificationRuntime();
+  const currentPath = normalizePath(pathname);
+  const [storedWorkspaceId, setStoredWorkspaceId] = useState<number | null>(null);
+  const [workspaceSwitchingTo, setWorkspaceSwitchingTo] = useState<number | null>(null);
+  const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
+  useEffect(() => {
+    setStoredWorkspaceId(getStoredActiveWorkspaceId());
+  }, []);
   const [
     entitlements,
     setEntitlements,
-  ] = useState<any>(null);
-
+  ] = useState<NavbarEntitlements | null>(null);
   const [
-      upgradeFeature,
+    upgradeFeature,
       setUpgradeFeature,
   ] = useState<string | null>(null);
-
   const resolvedWorkspaceId = useMemo(() => {
-    if (typeof workspaceId === "number" && !Number.isNaN(workspaceId)) {
-      return workspaceId;
+    const routeMatch = currentPath.match(/^\/workspace\/(\d+)(?:\/|$)/);
+    if (routeMatch) {
+      const routeWorkspaceId = Number(routeMatch[1]);
+      return workspaces.some((item) => item.workspace_id === routeWorkspaceId)
+        ? routeWorkspaceId
+        : null;
     }
-
-    if (Array.isArray(workspaces) && workspaces.length > 0) {
-      return workspaces[0].workspace_id;
+    if (typeof workspaceId === "number" && Number.isSafeInteger(workspaceId) && workspaceId > 0) {
+      return workspaces.some((item) => item.workspace_id === workspaceId) ? workspaceId : null;
     }
-
-    return null;
-  }, [workspaceId, workspaces]);
+    if (storedWorkspaceId !== null && workspaces.some((item) => item.workspace_id === storedWorkspaceId)) {
+      return storedWorkspaceId;
+    }
+    return workspaces.length === 1 ? workspaces[0].workspace_id : null;
+  }, [workspaceId, workspaces, currentPath, storedWorkspaceId]);
 
   useEffect(() => {
-
+    const routeMatch = currentPath.match(/^\/workspace\/(\d+)(?:\/|$)/);
+    if (!routeMatch) return;
+    const routeWorkspaceId = Number(routeMatch[1]);
+    if (workspaces.some((item) => item.workspace_id === routeWorkspaceId)) {
+      setStoredActiveWorkspaceId(routeWorkspaceId);
+      setStoredWorkspaceId(routeWorkspaceId);
+    }
+  }, [currentPath, workspaces]);
+  useEffect(() => {
       if (!resolvedWorkspaceId) {
           return;
       }
-
       let mounted = true;
-
       async function loadEntitlements() {
-
           try {
-
               if (resolvedWorkspaceId == null) {
                   return;
               }
-
               const result =
                   await getWorkspaceEntitlements(
                       resolvedWorkspaceId,
                   );
-
               if (mounted) {
-
                   setEntitlements(
                       result,
                   );
-
               }
-
           } catch {
-
               // Leave navigation visible if
               // entitlements cannot be loaded.
-
           }
-
       }
-
       void loadEntitlements();
-
       return () => {
-
           mounted = false;
-
       };
-
   }, [
       resolvedWorkspaceId,
   ]);
-
-  const currentPath = normalizePath(pathname);
+  // Resolve the workspace route before building Trust Intelligence hrefs.
+  const base = resolvedWorkspaceId
+    ? `/workspace/${resolvedWorkspaceId}`
+    : "";
+  const caseRouteMatch = currentPath.match(/^\/workspace\/(\d+)\/institutional-investigation-v2\/cases\/([^/]+)(?:\/|$)/);
+  const caseWorkspaceBaseHref = caseRouteMatch && Number(caseRouteMatch[1]) === resolvedWorkspaceId
+    ? `/workspace/${caseRouteMatch[1]}/institutional-investigation-v2/cases/${caseRouteMatch[2]}`
+    : null;
+  const isIISCaseWorkspaceRoute = caseWorkspaceBaseHref !== null;
+  const trustIntelligenceCurrentHref = `${base}/trust-intelligence`;
   const publicTrustActive = isPublicTrustPath(currentPath);
-
+  // TTL_INSTITUTIONAL_NAVBAR_COMPACT_UPPERCASE_LABELS_V1
+  // TTL_INSTITUTIONAL_NAVBAR_UPPERCASE_BOLD_V1
+  // TTL_INSTITUTIONAL_NAVBAR_TYPE_SCALE_V1
+  // TTL_INSTITUTIONAL_NAVBAR_LABEL_FIX_V1
+  // TTL_INSTITUTIONAL_NAVIGATION_V1
+  // MARKET_ENVIRONMENT_V2_NAVIGATION
+  const marketEnvironmentActive = Boolean(resolvedWorkspaceId) &&
+    startsWithPath(currentPath, `${base}/market-environment`);
   const workspaceRole = useMemo(() => {
     if (resolvedWorkspaceId == null) return null;
     return getWorkspaceRole(resolvedWorkspaceId);
   }, [getWorkspaceRole, resolvedWorkspaceId]);
-
   if (!publicTrustActive && !resolvedWorkspaceId) {
     return null;
   }
-
   const canSeeImport =
     workspaceRole === "owner" ||
     workspaceRole === "operator" ||
     workspaceRole === "auditor";
-  const canSeeSchema = workspaceRole === "owner" || workspaceRole === "operator";
-  const canSeeMembers =
-    workspaceRole === "owner" ||
-    workspaceRole === "operator" ||
-    workspaceRole === "auditor" ||
-    workspaceRole === "member";
-
   const homeHref = "/";
   const howItWorksHref = "/how-it-works";
   const guidebooksHref = "/guidebooks";
-  const base = resolvedWorkspaceId ? `/workspace/${resolvedWorkspaceId}` : "";
-
   const publicClaimsHref = resolvedWorkspaceId
-    ? `${base}/public-records`
+    ? `${base}/public-trust-layer`
     : "/claims";
-
-  const leaderboardHref = resolvedWorkspaceId
-    ? `${base}/leaderboard`
-    : "/leaderboard";
-
-  const publicProfileHref = resolvedWorkspaceId
-    ? `/profile/${resolvedWorkspaceId}`
-    : "/profile";
-
-  const claimBuilderHref = resolvedWorkspaceId
-    ? `${base}/claims`
-    : "/claims";
-  const dashboardHref = resolvedWorkspaceId ? `${base}/dashboard` : "/";
-  const importHref =
+  const dashboardHref = resolvedWorkspaceId
+    ? `${base}/dashboard`
+    : "/";
+  const importHref = resolvedWorkspaceId
+    ? `${base}/evidence-acquisition`
+    : "/";
+  const evidenceExplorerHref =
     resolvedWorkspaceId
-      ? `${base}/import-center`
+      ? `${base}/evidence-explorer`
       : "/";
-  const ledgerHref = resolvedWorkspaceId ? `${base}/ledger` : "/";
-  const workspaceSchemaHref =
+  const claimOperationsHref =
     resolvedWorkspaceId
-      ? `${base}/claims`
+      ? `${base}/claim-operations`
       : "/";
-  const claimsHref = resolvedWorkspaceId ? `${base}/claims` : "/";
-  const latestClaimHref = null;
-  const evidenceHref =
+  const claimBuilderHref =
     resolvedWorkspaceId
-      ? `${base}/evidence`
+      ? `${base}/claim-operations/builder`
       : "/";
+  const claimLibraryHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/library`
+      : "/";
+  const claimEvidenceReviewHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/evidence-review`
+      : "/";
+  const claimSchemaRegistryHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/schema-registry`
+      : "/";
+  const claimTemplatesHref =
+    resolvedWorkspaceId
+      ? `${base}/claim-operations/templates`
+      : "/";
+  /*
+  * V1 compatibility surfaces remain available during migration.
+  */
   const membersHref = resolvedWorkspaceId ? `${base}/members` : "/";
+  // IEAN is one Administration module; its Control Center, Participants and
+  // Evidence Requests remain tabs within the protected IEAN V2 experience.
+  const administrationHref = resolvedWorkspaceId ? `${base}/administration` : "/";
   const settingsHref = resolvedWorkspaceId ? `${base}/settings` : "/";
-
   const homeActive = currentPath === "/";
   const howItWorksActive =
       currentPath === "/how-it-works";
   const guidebooksActive =
       currentPath === "/guidebooks";
-
-  const publicClaimsActive = resolvedWorkspaceId
-    ? startsWithPath(currentPath, publicClaimsHref) || startsWithPath(currentPath, "/claim")
-    : currentPath === "/claims" || startsWithPath(currentPath, "/claim");
-
-  const leaderboardActive = resolvedWorkspaceId
-    ? startsWithPath(currentPath, leaderboardHref)
-    : currentPath === "/leaderboard";
-
-  const schemaBuilderActive = resolvedWorkspaceId
-    ? startsWithPath(currentPath, `${base}/claims`)
-    : false;
-
-  const publicProfileActive = startsWithPath(currentPath, "/profile");
-
   const dashboardActive = resolvedWorkspaceId
     ? startsWithPath(currentPath, dashboardHref)
     : false;
-  const importActive = resolvedWorkspaceId ? startsWithPath(currentPath, importHref) : false;
-  const ledgerActive = resolvedWorkspaceId ? startsWithPath(currentPath, ledgerHref) : false;
-  const workspaceSchemaActive = resolvedWorkspaceId
-    ? startsWithPath(currentPath, workspaceSchemaHref)
+  const ieanActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, administrationHref)
     : false;
-  const claimsActive = resolvedWorkspaceId
-    ? startsWithPath(currentPath, claimsHref) ||
-      startsWithPath(currentPath, `${base}/claim`)
+  const membersActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, membersHref)
     : false;
-  const latestClaimActive = latestClaimHref
-    ? startsWithPath(currentPath, latestClaimHref)
+  const settingsActive = resolvedWorkspaceId
+    ? startsWithPath(currentPath, settingsHref)
     : false;
-  const evidenceActive = resolvedWorkspaceId
-    ? startsWithPath(currentPath, `${base}/evidence`) ||
-      (startsWithPath(currentPath, `${base}/claim`) && currentPath.endsWith("/evidence"))
-    : false;
-  const membersActive = resolvedWorkspaceId ? startsWithPath(currentPath, membersHref) : false;
-  const settingsActive = resolvedWorkspaceId ? startsWithPath(currentPath, settingsHref) : false;
   const intakeActive =
+    startsWithPath(currentPath, `${base}/evidence-acquisition`) ||
+    startsWithPath(currentPath, `${base}/sources`) ||
     startsWithPath(currentPath, `${base}/broker-connections`) ||
-    startsWithPath(currentPath, `${base}/import`) ||
+    startsWithPath(currentPath, `${base}/provider-connections`) ||
+    startsWithPath(
+      currentPath,
+      `${base}/institutional-evidence-connectivity`,
+    ) ||
+    startsWithPath(currentPath, `${base}/gateway`) ||
+    startsWithPath(currentPath, `${base}/desktop`) ||
+    startsWithPath(currentPath, `${base}/documents`) ||
     startsWithPath(currentPath, `${base}/import-center`) ||
     startsWithPath(currentPath, `${base}/sync-jobs`) ||
-    startsWithPath(currentPath, `${base}/adapter-registry`);
-
+    startsWithPath(currentPath, `${base}/sync-center`) ||
+    startsWithPath(currentPath, `${base}/adapter-registry`) ||
+    startsWithPath(currentPath, `${base}/diagnostics`);
   const registryActive =
+    startsWithPath(currentPath, `${base}/evidence-explorer`) ||
+    startsWithPath(currentPath, `${base}/trading-records`) ||
+    startsWithPath(currentPath, `${base}/account-records`) ||
+    startsWithPath(currentPath, `${base}/document-records`) ||
+    startsWithPath(currentPath, `${base}/system-records`) ||
+    startsWithPath(currentPath, `${base}/evidence-packages`) ||
+    startsWithPath(currentPath, `${base}/audit-integrity`) ||
+    startsWithPath(currentPath, `${base}/artifact-integrity-assurance`) ||
+    // V1 compatibility surfaces
     startsWithPath(currentPath, `${base}/ledger`) ||
     startsWithPath(currentPath, `${base}/evidence-records`) ||
     startsWithPath(currentPath, `${base}/import-batches`) ||
     startsWithPath(currentPath, `${base}/audit-timeline`) ||
     startsWithPath(currentPath, `${base}/integrity-registry`);
-
   const claimOperationsActive =
+    currentPath === `${base}/claim-operations` ||
+    startsWithPath(
+      currentPath,
+      `${base}/claim-operations/`
+    ) ||
+    /*
+    * V1 compatibility surfaces.
+    * These remain visually under Claim Operations until
+    * their replacement pages are fully migrated.
+    */
     currentPath === "/schema" ||
     startsWithPath(currentPath, `${base}/claims`) ||
     startsWithPath(currentPath, `${base}/evidence`) ||
     startsWithPath(currentPath, `${base}/schema`) ||
-    startsWithPath(currentPath, `${base}/claim-templates`);
-
-  const trustActive =
-    startsWithPath(currentPath, `${base}/trust-scores`) ||
-    startsWithPath(currentPath, `${base}/leaderboard`) ||
-    startsWithPath(currentPath, `${base}/verification-analytics`) ||
-    startsWithPath(currentPath, `${base}/integrity-analytics`) ||
-    startsWithPath(currentPath, `${base}/evidence-analytics`) ||
-    startsWithPath(currentPath, `${base}/risk-analytics`) ||
-    startsWithPath(currentPath, `${base}/due-diligence`) ||
-    startsWithPath(currentPath, `${base}/report-center`);
-
+    startsWithPath(
+      currentPath,
+      `${base}/claim-templates`
+    );
+  const ucsClaimActive =
+    /^\/workspace\/\d+\/ucs\/\d+(?:\/|$)/.test(currentPath);
+  const trustActive = startsWithPath(
+    currentPath,
+    `${base}/trust-intelligence`,
+  );
   const investigationActive =
+    startsWithPath(
+        currentPath,
+        `${base}/institutional-investigation-v2`,
+    ) ||
     startsWithPath(
         currentPath,
         `${base}/investigation-overview`,
     ) ||
-
     startsWithPath(
         currentPath,
         `${base}/investigation-timeline`,
     ) ||
-
     startsWithPath(
         currentPath,
         `${base}/investigation-evidence`,
     ) ||
-
     startsWithPath(
         currentPath,
         `${base}/investigation-domains`,
     ) ||
-
     startsWithPath(
         currentPath,
         `${base}/investigation-findings`,
     ) ||
-
     startsWithPath(
         currentPath,
         `${base}/investigation-reports`,
     ) ||
-
     startsWithPath(
         currentPath,
         `${base}/investigations`,
     );
-
-
   const publicActive =
-    startsWithPath(currentPath, `${base}/public-records`) ||
-    startsWithPath(currentPath, `${base}/verification-routes`) ||
-    startsWithPath(currentPath, `${base}/trust-directory`) ||
-    startsWithPath(currentPath, `${base}/verification-network`) ||
-    startsWithPath(currentPath, `${base}/external-reviews`) ||
-    startsWithPath(currentPath, `${base}/evidence-graph`) ||
-    startsWithPath(currentPath, `${base}/public-profiles`) ||
-    startsWithPath(currentPath, "/claim") ||
-    startsWithPath(currentPath, "/verify") ||
-    startsWithPath(currentPath, "/profile");
-
+    startsWithPath(
+      currentPath,
+      `${base}/public-trust-layer`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/public-records`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/verification-routes`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/trust-directory`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/verification-network`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/external-reviews`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/evidence-graph`
+    ) ||
+    startsWithPath(
+      currentPath,
+      `${base}/public-profiles`
+    ) ||
+    startsWithPath(
+      currentPath,
+      "/verify"
+    ) ||
+    startsWithPath(
+      currentPath,
+      "/profile"
+    );
   const administrationActive =
+    startsWithPath(currentPath, `${base}/administration`) ||
     startsWithPath(currentPath, `${base}/members`) ||
     startsWithPath(currentPath, `${base}/roles`) ||
     startsWithPath(currentPath, `${base}/billing`) ||
     startsWithPath(currentPath, `${base}/settings`);
-    
   const activeDomain =
-    dashboardActive
-        ? "dashboard"
-        : intakeActive
-            ? "intake"
-            : registryActive
-                ? "registry"
-                : claimOperationsActive
-                    ? "claims"
-                    : trustActive
-                        ? "trust"
-                        : investigationActive
-                            ? "investigation"
-                            : publicActive
-                                ? "public"
-                                : administrationActive
-                                    ? "admin"
-                                    : "dashboard";
-
-  function pageEnabled(
-      page: string,
-  ) {
-
-      if (!entitlements) {
-          return true;
-      }
-
-      if (
-          entitlements.navigation_items?.__all__
-      ) {
-          return true;
-      }
-
-      if (
-          entitlements.pages?.__all__
-      ) {
-          return true;
-      }
-
-      return Boolean(
-
-          entitlements.navigation_items?.[page] ??
-
-          entitlements.pages?.[page]
-
-      );
-
+    marketEnvironmentActive
+      ? "market"
+      : dashboardActive
+      ? "dashboard"
+      : intakeActive
+          ? "intake"
+          : registryActive
+              ? "registry"
+              : claimOperationsActive || ucsClaimActive
+                  ? "claims"
+                  : trustActive
+                      ? "trust"
+                      : investigationActive
+                          ? "investigation"
+                          : publicActive
+                              ? "public"
+                              : administrationActive
+                                  ? "admin"
+                                  : "dashboard";
+  function pageEnabled(page: string): boolean {
+    if (!entitlements) {
+      return true;
+    }
+    if (entitlements.navigation_items?.__all__) {
+      return true;
+    }
+    if (entitlements.pages?.__all__) {
+      return true;
+    }
+    return Boolean(
+      entitlements.navigation_items?.[page] ??
+      entitlements.pages?.[page],
+    );
   }
-
-  function domainEnabled(
-      ...pages: string[]
-  ) {
-
-      if (!entitlements) {
-          return true;
-      }
-
-      if (
-          entitlements.navigation_domains?.__all__
-      ) {
-          return true;
-      }
-
-      if (
-          entitlements.pages?.__all__
-      ) {
-          return true;
-      }
-
-      return pages.some(
-
-          page =>
-
-              Boolean(
-
-                  entitlements.navigation_domains?.[
-                      page
-                  ]
-
-                  ??
-
-                  entitlements.pages?.[
-                      page
-                  ]
-
-              )
-
-      );
-
+  function domainEnabled(...pages: string[]): boolean {
+    if (!entitlements) {
+      return true;
+    }
+    if (entitlements.navigation_domains?.__all__) {
+      return true;
+    }
+    if (entitlements.pages?.__all__) {
+      return true;
+    }
+    return pages.some((page) =>
+      Boolean(
+        entitlements.navigation_domains?.[page] ??
+        entitlements.pages?.[page],
+      ),
+    );
   }
-
   function navClass(active: boolean) {
     return active
-      ? "rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm"
-      : "rounded-xl px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100";
+      ? "group relative flex min-h-[66px] w-full items-center rounded-xl border border-slate-900 bg-slate-950 px-2.5 py-2 text-left text-white shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+      : "group relative flex min-h-[66px] w-full items-center rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2";
   }
-
   function disabledNavClass() {
-
-      return `
-          rounded-xl
-          border
-          border-slate-200
-          bg-slate-100
-          px-4
-          py-2
-          text-sm
-          font-medium
-          text-slate-400
-          cursor-not-allowed
-          opacity-70
-      `;
-
+    return "group relative flex min-h-[66px] w-full cursor-not-allowed items-center rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-slate-400";
   }
-
   function utilityNavClass(active: boolean) {
     return active
-      ? "rounded-lg border border-slate-300 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
-      : "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50";
+      ? "inline-flex min-w-max items-center rounded-full border border-slate-300 bg-slate-950 px-3 py-1.5 text-[11px] font-semibold text-white"
+      : "inline-flex min-w-max items-center rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950";
   }
-
-  const dashboardLinks = resolvedWorkspaceId
-    ? [
-        {
-          href: dashboardHref,
-          label: "Executive Dashboard",
-          active: dashboardActive,
-        },
-      ]
+  const domainMeta: Record<string, { code: string; descriptor: string }> = {
+    Dashboard: { code: "OV", descriptor: "Dashboard & Insights" },
+    "Evidence Acquisition": { code: "EA", descriptor: "External & Internal Data" },
+    "Market Environment": { code: "ME", descriptor: "Macro & Market Conditions" },
+    "Evidence Registry": { code: "ER", descriptor: "Canonical Records" },
+    "Claim Operations": { code: "CO", descriptor: "Build, Verify & Govern" },
+    "Trust Intelligence": { code: "TI", descriptor: "Institutional trust synthesis and observation" },
+    "Investigation Centre": { code: "II", descriptor: "Material Findings & Decision Impact" },
+    "Public Trust Layer": { code: "PT", descriptor: "External Verification & Institutional Reliance" },
+    Administration: { code: "AD", descriptor: "Workspace & Settings" },
+  };
+  function domainCode(label: string) {
+    return domainMeta[label]?.code ?? label.slice(0, 2).toUpperCase();
+  }
+  function domainDescriptor(label: string) {
+    return domainMeta[label]?.descriptor ?? "Institutional system";
+  }
+  const workspaceOptions = Array.isArray(workspaces) ? workspaces : [];
+  async function handleWorkspaceChange(nextWorkspaceId: number) {
+    if (!Number.isSafeInteger(nextWorkspaceId) || nextWorkspaceId < 1 || workspaceSwitchingTo !== null) return;
+    if (nextWorkspaceId === resolvedWorkspaceId) return;
+    if (!workspaceOptions.some((item) => item.workspace_id === nextWorkspaceId)) return;
+    setWorkspaceSwitchError(null);
+    setWorkspaceSwitchingTo(nextWorkspaceId);
+    try {
+      // Preflight the existing read-only workspace-access endpoint. The selector never chooses a role.
+      await getMyWorkspaceAuthorizationV2(nextWorkspaceId);
+      setStoredActiveWorkspaceId(nextWorkspaceId);
+      setStoredWorkspaceId(nextWorkspaceId);
+      router.push(`/workspace/${nextWorkspaceId}/dashboard`);
+    } catch {
+      setWorkspaceSwitchError("We could not confirm your access to that workspace, so no switch was made. You remain in your current workspace. Ask the workspace administrator to review your membership and access.");
+    } finally {
+      setWorkspaceSwitchingTo(null);
+    }
+  }
+  const dashboardLinks: NavItem[] = resolvedWorkspaceId
+    ? DASHBOARD_V2_ROUTES.map((route) => {
+        const href = route.path ? `${dashboardHref}/${route.path}` : dashboardHref;
+        return {
+          href,
+          label: route.label,
+          active: route.path ? currentPath === href : currentPath === dashboardHref,
+        };
+      })
     : [];
-
-  const intakeLinks =
-      resolvedWorkspaceId && canSeeImport
-          ? [
-              {
-                  href: `${base}/broker-connections`,
-                  label: "Broker Connections",
-                  feature: "broker_connections",
-                  active: startsWithPath(
-                      currentPath,
-                      `${base}/broker-connections`
-                  ),
-              },
-              {
-                  href: `${base}/import-center`,
-                  label: "Import Center",
-                  feature: "import_center",
-                  active:
-                      startsWithPath(
-                          currentPath,
-                          `${base}/import-center`
-                      ) ||
-                      startsWithPath(
-                          currentPath,
-                          `${base}/import`
-                      ),
-              },
-              {
-                  href: `${base}/sync-jobs`,
-                  label: "Sync Jobs",
-                  feature: "sync_jobs",
-                  active: startsWithPath(
-                      currentPath,
-                      `${base}/sync-jobs`
-                  ),
-              },
-              {
-                  href: `${base}/adapter-registry`,
-                  label: "Adapter Registry",
-                  feature: "adapter_registry",
-                  active: startsWithPath(
-                      currentPath,
-                      `${base}/adapter-registry`
-                  ),
-              },
-          ]
-          : [];
-
+  const acquisitionLinks =
+    resolvedWorkspaceId && canSeeImport
+        ? [
+            {
+                href: `${base}/evidence-acquisition`,
+                label: "Overview",
+                feature: "evidence_acquisition",
+                active: startsWithPath(
+                    currentPath,
+                    `${base}/evidence-acquisition`
+                ),
+            },
+            {
+                href: `${base}/institutional-evidence-connectivity`,
+                label: "Institutional Connectivity",
+                feature: "evidence_acquisition",
+                active: startsWithPath(
+                    currentPath,
+                    `${base}/institutional-evidence-connectivity`,
+                ),
+            },
+            {
+                href: `${base}/sources`,
+                label: "Sources",
+                feature: "sources",
+                active: startsWithPath(
+                    currentPath,
+                    `${base}/sources`
+                ),
+            },
+            {
+                href: `${base}/provider-connections`,
+                label: "Provider Connections",
+                feature: "provider_connections",
+                active: startsWithPath(
+                    currentPath,
+                    `${base}/provider-connections`,
+                ),
+            },
+            {
+                href: `${base}/adapter-registry`,
+                label: "Adapter Registry",
+                feature: "adapter_registry",
+                active: startsWithPath(
+                    currentPath,
+                    `${base}/adapter-registry`
+                ),
+            },
+            {
+                href: `${base}/diagnostics`,
+                label: "Diagnostics",
+                feature: "diagnostics",
+                active: startsWithPath(
+                    currentPath,
+                    `${base}/diagnostics`
+                ),
+            },
+        ]
+        : [];
   const registryLinks = resolvedWorkspaceId
     ? [
         {
-          href: `${base}/ledger`,
-          label: "Trade Ledger",
-          active: startsWithPath(currentPath, `${base}/ledger`),
-          feature: "ledger"
+          href: `${base}/evidence-explorer`,
+          label: "Evidence Explorer",
+          active: startsWithPath(
+            currentPath,
+            `${base}/evidence-explorer`
+          ),
+          feature: "evidence_explorer",
         },
         {
-          href: `${base}/evidence-records`,
-          label: "Evidence Records",
-          active: startsWithPath(currentPath, `${base}/evidence-records`),
-          feature: "evidence_records"
+          href: `${base}/trading-records`,
+          label: "Trading Records",
+          active: startsWithPath(
+            currentPath,
+            `${base}/trading-records`
+          ),
+          feature: "trading_records",
         },
         {
-          href: `${base}/import-batches`,
-          label: "Import Batches",
-          active: startsWithPath(currentPath, `${base}/import-batches`),
-          feature: "import_batches"
+          href: `${base}/account-records`,
+          label: "Account Records",
+          active: startsWithPath(
+            currentPath,
+            `${base}/account-records`
+          ),
+          feature: "account_records",
         },
         {
-          href: `${base}/audit-timeline`,
-          label: "Audit Timeline",
-          active: startsWithPath(currentPath, `${base}/audit-timeline`),
-          feature: "audit_timeline"
+          href: `${base}/document-records`,
+          label: "Document Records",
+          active: startsWithPath(
+            currentPath,
+            `${base}/document-records`
+          ),
+          feature: "document_records",
         },
         {
-          href: `${base}/integrity-registry`,
-          label: "Integrity Registry",
-          active: startsWithPath(currentPath, `${base}/integrity-registry`),
-          feature: "integrity_registry"
+          href: `${base}/system-records`,
+          label: "System Records",
+          active: startsWithPath(
+            currentPath,
+            `${base}/system-records`
+          ),
+          feature: "system_records",
+        },
+        {
+          href: `${base}/evidence-packages`,
+          label: "Evidence Packages",
+          active: startsWithPath(
+            currentPath,
+            `${base}/evidence-packages`
+          ),
+          feature: "evidence_packages",
+        },
+        {
+          href: `${base}/audit-integrity`,
+          label: "Audit & Integrity",
+          active: startsWithPath(
+            currentPath,
+            `${base}/audit-integrity`
+          ),
+          feature: "audit_integrity",
+        },
+        {
+          href: `${base}/artifact-integrity-assurance`,
+          label: "Institutional Assurance",
+          active: startsWithPath(
+            currentPath,
+            `${base}/artifact-integrity-assurance`
+          ),
+          feature: "audit_integrity",
         },
       ]
     : [];
-
   const claimLinks = resolvedWorkspaceId
     ? [
         {
-          href: "/schema",
+          href: claimOperationsHref,
+          label: "Overview",
+          active: currentPath === claimOperationsHref,
+        },
+        {
+          href: claimBuilderHref,
           label: "Claim Builder",
-          active: currentPath === "/schema",
+          active: startsWithPath(
+            currentPath,
+            claimBuilderHref
+          ),
           feature: "claim_builder",
         },
-
         {
-          href: `${base}/claims`,
+          href: claimLibraryHref,
           label: "Claim Library",
-          active: startsWithPath(currentPath, `${base}/claims`),
+          active: startsWithPath(
+            currentPath,
+            claimLibraryHref
+          ),
           feature: "claims",
         },
-
         {
-          href: `${base}/evidence`,
+          href: claimEvidenceReviewHref,
           label: "Evidence Review",
-          active: startsWithPath(currentPath, `${base}/evidence`),
+          active: startsWithPath(
+            currentPath,
+            claimEvidenceReviewHref
+          ),
           feature: "claim_review",
         },
-
         {
-          href: `${base}/schema`,
+          href: claimSchemaRegistryHref,
           label: "Schema Registry",
-          active: startsWithPath(currentPath, `${base}/schema`),
+          active: startsWithPath(
+            currentPath,
+            claimSchemaRegistryHref
+          ),
           feature: "schema_registry",
         },
-
         {
-          href: `${base}/claim-templates`,
+          href: claimTemplatesHref,
           label: "Templates",
-          active: startsWithPath(currentPath, `${base}/claim-templates`),
+          active: startsWithPath(
+            currentPath,
+            claimTemplatesHref
+          ),
           feature: "templates",
         },
       ]
     : [];
-
-  const trustLinks = resolvedWorkspaceId
-    ? [
-        {
-          href: `${base}/trust-scores`,
-          label: "Trust Scores",
-          active: startsWithPath(currentPath, `${base}/trust-scores`),
-          feature: "trust_scores",
-        },
-        {
-          href: `${base}/leaderboard`,
-          label: "Leaderboards",
-          active: startsWithPath(currentPath, `${base}/leaderboard`),
-          feature: "leaderboard",
-        },
-        {
-          href: `${base}/verification-analytics`,
-          label: "Verification Analytics",
-          active: startsWithPath(currentPath, `${base}/verification-analytics`),
-          feature: "verification_analytics",
-        },
-        {
-          href: `${base}/integrity-analytics`,
-          label: "Integrity Analytics",
-          active: startsWithPath(currentPath, `${base}/integrity-analytics`),
-          feature: "integrity_analytics",
-        },
-        {
-          href: `${base}/evidence-analytics`,
-          label: "Evidence Analytics",
-          active: startsWithPath(
-            currentPath,
-            `${base}/evidence-analytics`
-          ),
-          feature: "evidence_analytics",
-        },
-        {
-          href: `${base}/risk-analytics`,
-          label: "Risk Analytics",
-          active: startsWithPath(currentPath, `${base}/risk-analytics`),
-          feature: "risk_analytics",
-        },
-        {
-          href: `${base}/due-diligence`,
-          label: "Due Diligence Reports",
-          active: startsWithPath(currentPath, `${base}/due-diligence`),
-          feature: "allocator_reports",
-        },
-        {
-          href: `${base}/report-center`,
-          label: "Report Center",
-          active:
-            startsWithPath(
-              currentPath,
-              `${base}/report-center`
-            ),
-          feature: "report_center",
-        },
-      ]
+  const trustLinks: NavItem[] = resolvedWorkspaceId
+    ? TRUST_INTELLIGENCE_ROUTES.map((route) => {
+        const href =
+          route.slug === "overview"
+            ? trustIntelligenceCurrentHref
+            : `${trustIntelligenceCurrentHref}/${route.path}`;
+        const active =
+          route.slug === "overview"
+            ? currentPath === trustIntelligenceCurrentHref
+            : startsWithPath(currentPath, href);
+        return {
+          href,
+          label: route.label,
+          active,
+          feature: "trust_intelligence_v2",
+        };
+      })
     : [];
-
-    const visibleTrustLinks = trustLinks;
-
+  const visibleTrustLinks = trustLinks;
   const investigationLinks = resolvedWorkspaceId
     ? [
-
         {
-            href: `${base}/investigation-overview`,
-            label: "Overview",
-            active: startsWithPath(
-                currentPath,
-                `${base}/investigation-overview`
-            ),
-            feature: "investigations",
+          href: `${base}/institutional-investigation-v2`,
+          label: "Case portfolio",
+          active: currentPath === `${base}/institutional-investigation-v2`,
+          feature: "investigations",
         },
-
         {
-            href: `${base}/investigation-timeline`,
-            label: "Timeline",
-            active: startsWithPath(
-                currentPath,
-                `${base}/investigation-timeline`
-            ),
-            feature: "investigations",
-        },
-
-        {
-            href: `${base}/investigation-evidence`,
-            label: "Evidence",
-            active: startsWithPath(
-                currentPath,
-                `${base}/investigation-evidence`
-            ),
-            feature: "investigations",
-        },
-
-        {
-            href: `${base}/investigation-domains`,
-            label: "Domains",
-            active: startsWithPath(
-                currentPath,
-                `${base}/investigation-domains`
-            ),
-            feature: "investigations",
-        },
-
-        {
-            href: `${base}/investigation-findings`,
-            label: "Findings",
-            active: startsWithPath(
-                currentPath,
-                `${base}/investigation-findings`
-            ),
-            feature: "investigations",
-        },
-
-        {
-            href: `${base}/investigation-reports`,
-            label: "Reports",
-            active: startsWithPath(
-                currentPath,
-                `${base}/investigation-reports`
-            ),
-            feature: "investigations",
-        },
-
-    ]
-    : [];
-
-  const publicLinks = resolvedWorkspaceId
-    ? [
-        {
-          href: `${base}/public-records`,
-          label: "Public Records",
-          active: startsWithPath(currentPath, `${base}/public-records`),
-          feature: "public_records",
-        },
-
-        {
-          href: `${base}/verification-routes`,
-          label: "Verification Routes",
-          active:
-            startsWithPath(
-              currentPath,
-              `${base}/verification-routes`
-            ) ||
-            startsWithPath(
-              currentPath,
-              "/verify"
-            ),
-          feature: "verification_routes",
-        },
-
-        {
-          href: `${base}/trust-directory`,
-          label: "Trust Directory",
-          active: startsWithPath(currentPath, `${base}/trust-directory`),
-          feature: "trust_directory",
-        },
-
-        {
-          href: `${base}/verification-network`,
-          label: "Verification Network",
-          active: startsWithPath(
-            currentPath,
-            `${base}/verification-network`
-          ),
-          feature: "verification_network",
-        },
-
-        {
-          href: `${base}/external-reviews`,
-          label: "External Reviews",
-          active: startsWithPath(
-            currentPath,
-            `${base}/external-reviews`
-          ),
-          feature: "external_reviews",
-        },
-
-        {
-          href: `${base}/evidence-graph`,
-          label: "Evidence Graph",
-          active: startsWithPath(
-            currentPath,
-            `${base}/evidence-graph`
-          ),
-          feature: "evidence_graph",
-        },
-
-        {
-          href: `/profile/${resolvedWorkspaceId}`,
-          label: "Public Profiles",
-          active:
-            startsWithPath(
-              currentPath,
-              "/profile"
-            ) ||
-            startsWithPath(
-              currentPath,
-              `${base}/public-profiles`
-            ),
-          feature: "public_profiles",
+          href: `${base}/institutional-investigation-v2/intake`,
+          label: "Intake & Triage",
+          active: startsWithPath(currentPath, `${base}/institutional-investigation-v2/intake`),
+          feature: "investigations",
         },
       ]
     : [];
-
+  const caseWorkspaceLinks: NavItem[] = caseWorkspaceBaseHref
+    ? IIS_CASE_WORKSPACE_ROUTES.map((route) => {
+        const href = route.slug === "overview"
+          ? caseWorkspaceBaseHref
+          : `${caseWorkspaceBaseHref}/${route.slug}`;
+        return {
+          href,
+          label: route.label,
+          active: currentPath === href || (route.slug !== "overview" && startsWithPath(currentPath, href)),
+          feature: "investigations",
+        };
+      })
+    : [];
+  const publicLinks: NavItem[] = resolvedWorkspaceId
+    ? PUBLIC_TRUST_V2_ROUTES.map((route) => {
+        const href = route.path
+          ? `${publicClaimsHref}/${route.path}`
+          : publicClaimsHref;
+        return {
+          href,
+          label: route.label,
+          active: route.path ? currentPath === href : currentPath === publicClaimsHref,
+        };
+      })
+    : [];
   const adminLinks = resolvedWorkspaceId
     ? [
         {
-          href: `${base}/members`,
+          href: administrationHref,
+          label: "IEAN",
+          active: ieanActive,
+        },
+        {
+          href: membersHref,
           label: "Members",
-          active: startsWithPath(currentPath, `${base}/members`),
+          active: membersActive,
           feature: "members",
         },
         {
           href: `${base}/roles`,
-          label: "Roles",
+          label: "Roles & Permissions",
           active: startsWithPath(currentPath, `${base}/roles`),
           feature: "roles",
         },
         {
           href: `${base}/billing`,
-          label: "Billing",
+          label: "Billings",
           active: startsWithPath(currentPath, `${base}/billing`),
           feature: "billing",
         },
         {
-          href: `${base}/settings`,
+          href: settingsHref,
           label: "Settings",
-          active: startsWithPath(currentPath, `${base}/settings`),
+          active: settingsActive,
           feature: "settings",
         },
       ]
     : [];
-
-  const contextualLinks =
-    activeDomain === "dashboard"
+  const marketEnvironmentLinks: NavItem[] = resolvedWorkspaceId
+    ? [
+        { href: `${base}/market-environment`, label: "Overview", active: currentPath === `${base}/market-environment` },
+        { href: `${base}/market-environment/sources`, label: "Sources", active: startsWithPath(currentPath, `${base}/market-environment/sources`) },
+        { href: `${base}/market-environment/connectors`, label: "Connectors", active: startsWithPath(currentPath, `${base}/market-environment/connectors`) },
+        { href: `${base}/market-environment/datasets`, label: "Datasets", active: startsWithPath(currentPath, `${base}/market-environment/datasets`) },
+        { href: `${base}/market-environment/series`, label: "Series", active: startsWithPath(currentPath, `${base}/market-environment/series`) },
+        { href: `${base}/market-environment/observations`, label: "Observations", active: startsWithPath(currentPath, `${base}/market-environment/observations`) },
+        { href: `${base}/market-environment/releases`, label: "Releases", active: startsWithPath(currentPath, `${base}/market-environment/releases`) },
+        { href: `${base}/market-environment/analytics`, label: "Analytics", active: startsWithPath(currentPath, `${base}/market-environment/analytics`) },
+        { href: `${base}/market-environment/states`, label: "Dimension States", active: startsWithPath(currentPath, `${base}/market-environment/states`) },
+        { href: `${base}/market-environment/acquisition`, label: "Acquisition", active: startsWithPath(currentPath, `${base}/market-environment/acquisition`) },
+        { href: `${base}/market-environment/claim-context`, label: "Claim Context", active: startsWithPath(currentPath, `${base}/market-environment/claim-context`) },
+        { href: `${base}/market-environment/audit`, label: "Audit Events", active: startsWithPath(currentPath, `${base}/market-environment/audit`) },
+      ]
+    : [];
+  const contextualLinks: NavItem[] =
+    activeDomain === "market"
+        ? marketEnvironmentLinks
+        : activeDomain === "dashboard"
         ? dashboardLinks
         : activeDomain === "intake"
-            ? intakeLinks
+            ? acquisitionLinks
             : activeDomain === "registry"
                 ? registryLinks
                 : activeDomain === "claims"
@@ -810,447 +884,579 @@ export default function Navbar({ workspaceId }: Props) {
                             : activeDomain === "public"
                                 ? publicLinks
                                 : adminLinks;
-
+  // One shared visual standard governs module tabs across every institutional domain.
+  const moduleItemBaseClass =
+    "flex items-center justify-center rounded-lg px-3 py-1.5 text-center text-[11px] leading-tight transition";
+  const moduleItemClass =
+    `${moduleItemBaseClass} min-h-9 min-w-[108px] max-w-[220px] flex-[1_1_108px] whitespace-normal break-words`;
+  // Market Environment: single row, equal-width tabs, with the same tall framed
+  // selected tab that Trust Intelligence gets from its 3-line label.
+  const marketModuleItemClass =
+    `${moduleItemBaseClass} min-h-[56px] min-w-0 flex-1 basis-0 whitespace-normal break-words`;
+  const currentModuleItemClass =
+    activeDomain === "market" ? marketModuleItemClass : moduleItemClass;
+  const activeModuleItemClass =
+    activeDomain === "market"
+      ? "bg-white font-semibold text-slate-950 shadow-sm ring-1 ring-slate-300"
+      : "bg-white font-semibold text-slate-950 shadow-sm ring-1 ring-slate-200";
+  const currentModuleNavClass =
+    activeDomain === "market"
+      ? "flex min-w-0 flex-1 flex-nowrap items-stretch gap-1 overflow-x-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      : "flex min-w-0 flex-1 flex-wrap items-stretch gap-1";
   function renderTopButton(
-
-      pages: string[],
-
-      href: string,
-
-      label: string,
-
-      active: boolean,
-
+    pages: string[],
+    href: string,
+    label: string,
+    active: boolean,
+    alwaysVisible = false,
   ) {
-
-      const enabled =
-          domainEnabled(
-              ...pages,
-          );
-
-      const activeClass =
-          active
-              ? "rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
-              : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium";
-
-      if (enabled) {
-
-          return (
-
-              <Link
-                  href={href}
-                  className={activeClass}
-              >
-                  {label}
-              </Link>
-
-          );
-
-      }
-
+    const enabled = alwaysVisible || domainEnabled(...pages);
+    const code = domainCode(label);
+    const descriptor = domainDescriptor(label);
+    const labelSizingClass = label === "Administration" ? "whitespace-nowrap" : "";
+    const renderedLabel =
+      label === "Evidence Acquisition" ? <>Evidence<br />Acquisition</> :
+      label === "Evidence Registry" ? <>Evidence<br />Registry</> :
+      label === "Claim Operations" ? <>Claim<br />Operations</> :
+      label === "Market Environment" ? <>Market<br /><span className="whitespace-nowrap">Environment</span></> :
+      label === "Trust Intelligence" ? <>Trust<br />Intelligence</> :
+      label === "Investigation Centre" ? <>Investigation<br />Center</> :
+      label === "Public Trust Layer" ? <>Public Trust<br />Layer</> :
+      label === "Administration" ? (
+        <span
+          className="inline-block w-[114%] origin-left whitespace-nowrap"
+          style={{ transform: "scaleX(0.88)" }}
+        >
+          {label}
+        </span>
+      ) : label;
+    if (enabled) {
       return (
-
-          <button
-              type="button"
-              onClick={() =>
-                  setUpgradeFeature(
-                      label,
-                  )
+        <Link
+          key={`system-${label}`}
+          href={href}
+          className={navClass(active)}
+          aria-current={active ? "page" : undefined}
+          title={descriptor}
+          aria-label={`${label}. ${descriptor}`}
+        >
+          <div className="flex min-w-0 w-full items-center gap-1.5">
+            <span
+              className={
+                active
+                  ? "grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-white/15 bg-white/10 text-[9px] font-bold tracking-[0.08em] text-white"
+                  : "grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-slate-200 bg-slate-50 text-[9px] font-bold tracking-[0.08em] text-slate-600"
               }
-              className={disabledNavClass()}
-          >
-
-              <span className="flex items-center gap-2">
-
-                  <Lock className="h-4 w-4" />
-
-                  {label}
-
+            >
+              {code}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className={`block max-w-full font-sans text-[10px] font-bold uppercase leading-[1.1] tracking-[0.015em] ${labelSizingClass} ${active ? "text-white" : "text-slate-900"}`}>
+                {renderedLabel}
               </span>
-
-          </button>
-
-      );
-
-  }
-
-  return (
-    <header className="border-b border-slate-200 bg-white">
-      <div className="mx-auto max-w-7xl px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-col gap-3">
-
-              {/* ROW 1 */}
-
-              <div className="flex flex-wrap items-center gap-4">
-
-                  <Link
-                      href={homeHref}
-                      className="text-lg font-bold text-slate-900"
-                  >
-                      Trading Truth Layer
-                  </Link>
-
-                  <div className="flex flex-wrap items-center gap-2">
-
-                      <Link
-                          href={homeHref}
-                          className={utilityNavClass(
-                              homeActive,
-                          )}
-                      >
-                          Home
-                      </Link>
-
-                      <Link
-                          href={howItWorksHref}
-                          className={utilityNavClass(
-                              howItWorksActive,
-                          )}
-                      >
-                          How It Works
-                      </Link>
-
-                      <Link
-                          href={guidebooksHref}
-                          className={utilityNavClass(
-                              guidebooksActive,
-                          )}
-                      >
-                          Guidebooks
-                      </Link>
-
-                  </div>
-
-              </div>
-
-
-              {/* ROW 2 */}
-
-              <div className="flex flex-wrap items-center gap-4">
-
-                  <WorkspaceSwitcher />
-
-                  <div
-                      className="
-                      hidden
-                      rounded-lg
-                      border
-                      border-slate-200
-                      bg-slate-50
-                      px-3
-                      py-1
-                      text-xs
-                      text-slate-600
-                      md:block
-                      "
-                  >
-                      {publicTrustActive
-                          ? "Public Trust Layer"
-                          : resolvedWorkspaceId
-                          ? `Workspace #${resolvedWorkspaceId}`
-                          : "Workspace"}
-                  </div>
-
-              </div>
-
+            </span>
+            {active ? (
+              <span className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-blue-400" aria-hidden="true" />
+            ) : null}
           </div>
-
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-sm">
-              <div className="flex items-center gap-2">
-                <div className="font-medium text-slate-900">{user?.name || "User"}</div>
-
-                {!loading && workspaceRole ? (
-                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                    {workspaceRole}
-                  </span>
-                ) : null}
-
-                {resolvedWorkspaceId ? (
-                  <span className="text-[10px] text-slate-400">
-                    workspace:{resolvedWorkspaceId}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-
-                <span>
-                  {user?.email || "—"}
+        </Link>
+      );
+    }
+    return (
+      <button
+        key={`system-locked-${label}`}
+        type="button"
+        onClick={() => setUpgradeFeature(label)}
+        className={disabledNavClass()}
+        aria-label={`${label} requires access`}
+        title={`${descriptor} â€” access required`}
+      >
+        <div className="flex min-w-0 w-full items-center gap-1.5">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-[9px] font-bold tracking-[0.08em] text-slate-400">
+            {code}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className={`block max-w-full font-sans text-[10px] font-bold uppercase leading-[1.1] tracking-[0.015em] ${labelSizingClass} text-slate-500`}>
+              {renderedLabel}
+            </span>
+          </span>
+          <Lock className="absolute right-2.5 top-2.5 h-3 w-3 text-slate-400" />
+        </div>
+      </button>
+    );
+  }
+  return (
+    <>
+      <header data-ttl-iis-navbar="true" data-iis-case-shell-aware="true" className="border-b border-slate-200 bg-white">
+        <div className="mx-auto w-full max-w-[1500px] px-4 py-4 sm:px-6 lg:px-8">
+          <div className="grid gap-4 xl:grid-cols-[minmax(320px,1.15fr)_minmax(360px,auto)_minmax(340px,auto)] xl:items-center">
+            {/* Brand and utility navigation */}
+            <div className="flex min-w-0 items-center gap-3">
+              <Link
+                href={homeHref}
+                className="flex min-w-0 items-center gap-3"
+                aria-label="Trading Truth Layer home"
+              >
+                <span className="grid h-11 w-[74px] shrink-0 place-items-center">
+                  <Image
+                    src="/ttl-brand-mark.png"
+                    alt="TTL"
+                    width={74}
+                    height={42}
+                    className="h-auto w-[74px] object-contain"
+                    priority
+                  />
                 </span>
-
-                {user?.email_verified ? (
-                  <span
-                    className="
-                    rounded-full
-                    bg-green-100
-                    px-2
-                    py-0.5
-                    text-[10px]
-                    font-semibold
-                    text-green-700
-                    "
-                  >
-                    VERIFIED
+                <span className="min-w-0">
+                  <span className="block truncate text-[15px] font-bold tracking-tight text-slate-950">
+                    Trading Truth Layer
                   </span>
-                ) : (
-                  <span
-                    className="
-                    rounded-full
-                    bg-amber-100
-                    px-2
-                    py-0.5
-                    text-[10px]
-                    font-semibold
-                    text-amber-700
-                    "
-                  >
-                    UNVERIFIED
+                  <span className="mt-0.5 block truncate text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+                    Institutional Trading Trust Infrastructure
                   </span>
-                )}
-
+                </span>
+              </Link>
+            </div>
+            {/* Workspace context — role is displayed independently in the operator block */}
+            <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-center">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                Workspace
+              </div>
+              <label className="relative min-w-0">
+                <span className="sr-only">Select active workspace context</span>
+                <select
+                  aria-label="Select active workspace context"
+                  value={resolvedWorkspaceId ?? ""}
+                  onChange={(event) => void handleWorkspaceChange(Number(event.target.value))}
+                  disabled={!workspaceOptions.length || workspaceSwitchingTo !== null}
+                  className="min-w-[190px] max-w-[250px] appearance-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-9 text-[13px] font-semibold text-slate-800 shadow-sm outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {workspaceOptions.length ? (
+                    <>
+                      {resolvedWorkspaceId === null ? <option value="" disabled>Select workspace</option> : null}
+                      {workspaceOptions.map((workspace) => (
+                        <option key={workspace.workspace_id} value={workspace.workspace_id}>
+                          {workspace.workspace_name || `Workspace #${workspace.workspace_id}`} | {formatWorkspaceRelationship(workspace.workspace_role)}
+                        </option>
+                      ))}
+                    </>
+                  ) : (
+                    <option value="">Workspace unavailable</option>
+                  )}
+                </select>
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[10px] text-slate-500">
+                  ▾
+                </span>
+              </label>
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+                  Context
+                </span>
+                <span className="text-[12px] font-semibold text-slate-800">
+                  {resolvedWorkspaceId ? `Workspace #${resolvedWorkspaceId}` : "Workspace"}
+                </span>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => logout()}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 transition hover:bg-slate-50"
+            {/* Operator identity */}
+            <div className="flex flex-wrap items-center justify-start gap-3 xl:justify-end">
+              {resolvedWorkspaceId ? (
+                <Link
+                  href={`${base}/notifications`}
+                  aria-current={startsWithPath(currentPath, `${base}/notifications`) ? "page" : undefined}
+                  className={[
+                    "inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-[11px] font-semibold transition",
+                    startsWithPath(currentPath, `${base}/notifications`)
+                      ? "border-slate-900 bg-slate-950 text-white"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50",
+                  ].join(" ")}
+                  aria-label={unreadCount > 0 ? `Open personal Notification Center, ${unreadCount} unread` : "Open personal Notification Center"}
+                >
+                  <span className="relative inline-flex">
+                    <Bell size={15} aria-hidden="true" />
+                    {unreadCount > 0 ? (
+                      <span
+                        aria-live="polite"
+                        aria-atomic="true"
+                        className="absolute -right-3 -top-2 inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 text-[9px] font-bold leading-none text-white shadow-sm"
+                      >
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span>Notifications</span>
+                </Link>
+              ) : null}
+              <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
+                <div className="flex items-center gap-2">
+                  <div className="truncate text-[13px] font-semibold text-slate-950">
+                    {user?.name || "User"}
+                  </div>
+                  {!loading && workspaceRole ? (
+                    <span
+                      title="Workspace relationship only. Workspace permissions are checked separately; IIS independently enforces case-specific assignments."
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500"
+                    >
+                      {formatWorkspaceRelationship(workspaceRole)}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+                  <span className="max-w-[180px] truncate">{user?.email || "—"}</span>
+                  <span
+                    className={
+                      user?.email_verified
+                        ? "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.1em] text-emerald-700"
+                        : "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.1em] text-amber-700"
+                    }
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        user?.email_verified ? "bg-emerald-500" : "bg-amber-500"
+                      }`}
+                    />
+                    {user?.email_verified ? "Verified" : "Unverified"}
+                  </span>
+                </div>
+              </div>
+              <LogoutButton
+                label="Logout"
+                className="shrink-0 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[13px] font-semibold text-slate-900 transition hover:border-slate-400 hover:bg-slate-50"
+              />
+            </div>
+          </div>
+          {workspaceSwitchError ? (
+            <div role="alert" aria-live="assertive" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-950 shadow-sm">
+              <div className="font-semibold">Workspace switch not completed</div>
+              <p className="mt-1">{workspaceSwitchError}</p>
+            </div>
+          ) : workspaceSwitchingTo !== null ? (
+            <div role="status" aria-live="polite" aria-atomic="true" className="mt-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs leading-5 text-blue-950 shadow-sm">
+              <div className="font-semibold">Checking workspace access</div>
+              <p className="mt-1">We are confirming that your account can open the selected workspace before switching. This check does not change your workspace relationship or grant new permissions.</p>
+            </div>
+          ) : null}
+          {/* Personal account controls are user-scoped, not workspace-scoped. */}
+          {user ? (
+            <div className="mt-3">
+              <div className="mb-2 px-1 text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                Account Security
+              </div>
+              <nav
+                aria-label="Account security"
+                className="grid grid-cols-2 gap-2"
+              >
+                <Link
+                  href="/security/sessions"
+                  aria-current={startsWithPath(currentPath, "/security/sessions") ? "page" : undefined}
+                  className={[
+                    "flex min-h-[54px] min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-[11px] font-semibold leading-tight transition",
+                    startsWithPath(currentPath, "/security/sessions")
+                      ? "border-slate-900 bg-slate-950 text-white shadow-sm"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950",
+                  ].join(" ")}
+                >
+                  <MonitorSmartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0">Sessions &amp; Devices</span>
+                </Link>
+                <Link
+                  href="/security/passkeys"
+                  aria-current={startsWithPath(currentPath, "/security/passkeys") ? "page" : undefined}
+                  className={[
+                    "flex min-h-[54px] min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-[11px] font-semibold leading-tight transition",
+                    startsWithPath(currentPath, "/security/passkeys")
+                      ? "border-slate-900 bg-slate-950 text-white shadow-sm"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950",
+                  ].join(" ")}
+                >
+                  <Fingerprint className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0">Passkeys</span>
+                </Link>
+              </nav>
+            </div>
+          ) : null}
+          {!isIISCaseWorkspaceRoute ? (
+            <>
+          {/* Current system context — intentionally non-sticky */}
+          <div className="mt-4 border-t border-slate-200 pt-4">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-[10px] font-bold tracking-[0.12em] text-slate-500">
+                  {domainCode(
+                    activeDomain === "market"
+                      ? "Market Environment"
+                      : activeDomain === "dashboard"
+                      ? "Dashboard"
+                      : activeDomain === "intake"
+                        ? "Evidence Acquisition"
+                        : activeDomain === "registry"
+                          ? "Evidence Registry"
+                          : activeDomain === "claims"
+                            ? "Claim Operations"
+                            : activeDomain === "trust"
+                              ? "Trust Intelligence"
+                              : activeDomain === "investigation"
+                                ? "Investigation Centre"
+                                : activeDomain === "public"
+                                  ? "Public Trust Layer"
+                                  : "Administration",
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-[9px] font-semibold uppercase tracking-[0.2em] text-slate-400">
+                    {publicTrustActive ? "Public Trust Surface" : "Internal Control Plane"}
+                  </div>
+                  <div className="truncate text-[14px] font-semibold text-slate-950">
+                    {activeDomain === "market"
+                      ? "Macroeconomic, monetary, rates and market-condition evidence"
+                      : activeDomain === "dashboard"
+                      ? "Workspace overview and operating state"
+                      : activeDomain === "intake"
+                        ? "Evidence Acquisition"
+                        : activeDomain === "registry"
+                          ? "Canonical evidence inventory and integrity"
+                          : activeDomain === "claims"
+                            ? "Define, materialize, verify and govern claims"
+                            : activeDomain === "trust"
+                              ? "Canonical institutional trust state, change and reliance context"
+                              : activeDomain === "investigation"
+                                ? "Institutional investigation and findings"
+                                : activeDomain === "public"
+                                  ? "External verification and public trust"
+                                  : "Workspace governance and administration"}
+                  </div>
+                </div>
+              </div>
+              <nav
+                aria-label="TTL public and reference navigation"
+                className="hidden min-w-0 items-center gap-1.5 lg:flex"
+              >
+                <Link href={homeHref} className={utilityNavClass(homeActive)}>
+                  Home
+                </Link>
+                <Link href={howItWorksHref} className={utilityNavClass(howItWorksActive)}>
+                  How It Works
+                </Link>
+                <Link href={guidebooksHref} className={utilityNavClass(guidebooksActive)}>
+                  Guidebooks
+                </Link>
+              </nav>
+              <div className="hidden items-center gap-2 sm:flex">
+                <span className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  {publicTrustActive ? "Public Surface" : "Internal Control Plane"}
+                </span>
+                <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                  {resolvedWorkspaceId ? `WS #${resolvedWorkspaceId}` : "Workspace"}
+                </span>
+              </div>
+            </div>
+          </div>
+            </>
+          ) : null}
+          {/* Primary institutional domain navigation */}
+          <div className="mt-3 border-y border-slate-200 py-3">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                Institutional domains
+              </span>
+              <span className="hidden text-[9px] font-medium tracking-[0.08em] text-slate-400 sm:block">
+                Workspace navigation
+              </span>
+            </div>
+            <nav
+              aria-label="Primary institutional domains"
+              className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9"
             >
-              Logout
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-3 text-[10px] text-slate-400">
-          {publicTrustActive
-            ? "Mode: Public Trust Surface"
-            : "Mode: Internal Governance Surface"}
-        </div>
-
-        <div className="mt-2 flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            <span>Public Trust Layer</span>
-            <div className="h-px w-6 bg-slate-200" />
-            <span>Workspace Operations</span>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-
-            {
-            renderTopButton(
+              {[
+                [["dashboard"], dashboardHref, "Dashboard", activeDomain === "dashboard"],
                 [
-                    "dashboard",
-                ],
-                dashboardHref,
-                "Dashboard",
-                activeDomain==="dashboard",
-            )
-            }
-
-            {
-            renderTopButton(
-                [
+                  [
+                    "evidence_acquisition",
                     "broker_connections",
-                    "import_center",
-                    "sync_jobs",
+                    "provider_connections",
                     "adapter_registry",
+                  ],
+                  importHref,
+                  "Evidence Acquisition",
+                  activeDomain === "intake",
                 ],
-                importHref,
-                "Evidence Intake",
-                activeDomain==="intake",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "ledger",
-                    "evidence_records",
-                    "import_batches",
-                    "audit_timeline",
-                    "integrity_registry",
+                  [
+                    "evidence_explorer",
+                    "trading_records",
+                    "account_records",
+                    "document_records",
+                    "system_records",
+                    "evidence_packages",
+                    "audit_integrity",
+                  ],
+                  evidenceExplorerHref,
+                  "Evidence Registry",
+                  activeDomain === "registry",
                 ],
-                ledgerHref,
-                "Evidence Registry",
-                activeDomain==="registry",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "claims",
-                    "claim_builder",
-                    "claim_review",
-                    "schema_registry",
-                    "templates",
+                  ["claims", "claim_builder", "claim_review", "schema_registry", "templates"],
+                  claimOperationsHref,
+                  "Claim Operations",
+                  activeDomain === "claims",
+                ],                [
+                  ["market_environment_v2"],
+                  `${base}/market-environment`,
+                  "Market Environment",
+                  activeDomain === "market",
+                  true,
                 ],
-                claimsHref,
-                "Claim Operations",
-                activeDomain==="claims",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "trust_scores",
-                    "leaderboard",
-                    "verification_analytics",
-                    "integrity_analytics",
-                    "evidence_analytics",
-                    "risk_analytics",
-                    "allocator_reports",
-                    "report_center",
+                  ["trust_intelligence_v2"],
+                  trustIntelligenceCurrentHref,
+                  "Trust Intelligence",
+                  activeDomain === "trust",
                 ],
-                leaderboardHref,
-                "Trust Intelligence",
-                activeDomain==="trust",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "investigations",
+                  ["investigations"],
+                  `${base}/institutional-investigation-v2`,
+                  "Investigation Centre",
+                  activeDomain === "investigation",
                 ],
-                `${base}/investigation-overview`,
-                "Investigation Center",
-                activeDomain === "investigation",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
-                    "public_records",
-                    "verification_routes",
-                    "trust_directory",
-                    "verification_network",
-                    "external_reviews",
-                    "evidence_graph",
-                    "public_profiles",
+                  ["public_trust_layer"],
+                  publicClaimsHref,
+                  "Public Trust Layer",
+                  activeDomain === "public",
                 ],
-                publicClaimsHref,
-                "Public Trust Layer",
-                activeDomain==="public",
-            )
-            }
-
-            {
-            renderTopButton(
                 [
+                  [
                     "members",
                     "roles",
                     "billing",
                     "settings",
+                    "iean",
+                    "iean_participants",
+                    "iean_evidence_requests",
+                  ],
+                  administrationHref,
+                  "Administration",
+                  activeDomain === "admin",
                 ],
-                membersHref,
-                "Administration",
-                activeDomain==="admin",
-            )
-            }
-
-          </div>
-
-          <div className="mt-3 border-t border-slate-200 pt-3"></div>
-
-          <nav className="flex flex-wrap gap-2">
-
-              {contextualLinks.map(
-                  (
-                      item: any,
-                      index: number,
-                  ) => {
-
-                      const enabled =
-                          !item.feature ||
-                          pageEnabled(
-                              item.feature
-                          );
-
-                      if (enabled) {
-
-                          return (
-
-                              <Link
-                                  key={index}
-                                  href={item.href}
-                                  className={navClass(
-                                      item.active
-                                  )}
-                              >
-                                  {item.label}
-                              </Link>
-
-                          );
-
-                      }
-
-                      return (
-
-                          <button
-                              key={index}
-                              type="button"
-                              onClick={() =>
-                                  setUpgradeFeature(
-                                      item.label
-                                  )
-                              }
-                              className={disabledNavClass()}
-                          >
-
-                              <span className="flex items-center gap-2">
-
-                                  <Lock
-                                      className="h-4 w-4"
-                                  />
-
-                                  {item.label}
-
-                              </span>
-
-                          </button>
-
-                      );
-
-                  }
+              ].map(([pages, href, label, active, alwaysVisible]) =>
+                renderTopButton(
+                  pages as string[],
+                  href as string,
+                  label as string,
+                  Boolean(active),
+                  Boolean(alwaysVisible),
+                ),
               )}
 
-          </nav>
-        </div>
-
-        {publicTrustActive ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-            <span>
-              Public trust-layer surface for verification, distribution, and external review.
-            </span>
-
-            <div className="flex items-center gap-2">
-              <Link
-                href={howItWorksHref}
-                className="rounded-md border border-blue-300 px-2 py-1 hover:bg-blue-100"
+            </nav>
+          </div>
+          {/* Secondary module navigation: one authoritative subdomain navigation row. */}
+          <div className="border-b border-slate-200 bg-slate-50/60 px-1 py-2">
+            <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center">
+              <div className="flex shrink-0 items-center gap-2 pl-1">
+                <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                  Current Module
+                </span>
+                <span className="hidden h-4 w-px bg-slate-200 lg:block" />
+              </div>
+              <nav
+                aria-label="Current system modules"
+                className={currentModuleNavClass}
               >
-                How It Works
-              </Link>
-              <Link
-                href={leaderboardHref}
-                className="rounded-md border border-blue-300 px-2 py-1 hover:bg-blue-100"
-              >
-                Leaderboard
-              </Link>
-              <Link
-                href={publicClaimsHref}
-                className="rounded-md border border-blue-300 px-2 py-1 hover:bg-blue-100"
-              >
-                Public Records
-              </Link>
+                {contextualLinks.map((item, index) => {
+                  const enabled = !item.feature || pageEnabled(item.feature);
+                  if (enabled) {
+                    return (
+                      <Link
+                        key={`${item.href}-${index}`}
+                        href={item.href}
+                        aria-current={item.active ? "page" : undefined}
+                        title={item.label}
+                        className={
+                          item.active
+                            ? `${currentModuleItemClass} ${activeModuleItemClass}`
+                            : `${currentModuleItemClass} font-medium text-slate-500 hover:bg-white hover:text-slate-950`
+                        }
+                      >
+                        {item.label}
+                      </Link>
+                    );
+                  }
+                  return (
+                    <button
+                      key={`${item.label}-${index}`}
+                      type="button"
+                      onClick={() => setUpgradeFeature(item.label)}
+                      title={`${item.label} requires access`}
+                      className={`${currentModuleItemClass} border border-slate-200 bg-white font-medium text-slate-400`}
+                    >
+                      <span className="inline-flex min-w-0 items-center justify-center gap-1.5 text-center">
+                        <Lock className="h-3 w-3 shrink-0" />
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
           </div>
-        ) : null}
-      </div>
-    </header>
+          {caseWorkspaceLinks.length > 0 && (
+            <div data-iis-case-navigation="compact" className="border-b border-slate-200 bg-white px-2 py-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 pl-1">
+                  <span className="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                    Case Workspace
+                  </span>
+                  <span className="hidden h-4 w-px bg-slate-200 lg:block" />
+                </div>
+                <nav
+                  aria-label="IIS case workspace views"
+                  className="flex min-w-0 flex-1 flex-nowrap items-stretch gap-1 overflow-x-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {caseWorkspaceLinks.map((item, index) => {
+                    const enabled = !item.feature || pageEnabled(item.feature);
+                    const itemClass = "inline-flex min-h-9 min-w-max shrink-0 items-center justify-center rounded-lg border px-3 py-1.5 text-center text-[11px] leading-tight whitespace-nowrap transition";
+                    if (enabled) {
+                      return (
+                        <Link
+                          key={`${item.href}-${index}`}
+                          href={item.href}
+                          aria-current={item.active ? "page" : undefined}
+                          title={item.label}
+                          className={item.active
+                            ? `${itemClass} border-slate-900 bg-slate-950 font-semibold text-white shadow-sm`
+                            : `${itemClass} border-slate-200 bg-white font-medium text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950`}
+                        >
+                          {item.label}
+                        </Link>
+                      );
+                    }
+                    return (
+                      <button
+                        key={`${item.label}-${index}`}
+                        type="button"
+                        onClick={() => setUpgradeFeature(item.label)}
+                        title={`${item.label} requires access`}
+                        className={`${itemClass} border-slate-200 bg-slate-50 font-medium text-slate-400`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Lock className="h-3 w-3 shrink-0" />
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+      <UpgradeRequired
+        open={Boolean(upgradeFeature)}
+        feature={upgradeFeature || "Feature"}
+        onClose={() => setUpgradeFeature(null)}
+      />
+    </>
   );
 }

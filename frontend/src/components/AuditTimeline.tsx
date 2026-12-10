@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useWorkspaceTime } from "./WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../lib/workspace-time";
 import type { AuditEvent } from "../lib/api";
 
 type Props = {
@@ -9,10 +11,10 @@ type Props = {
 
 type TimelineTone = "green" | "blue" | "amber" | "violet" | "slate" | "red";
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -239,6 +241,7 @@ function StatCard({
 }
 
 export default function AuditTimeline({ events }: Props) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const [expandedIds, setExpandedIds] = useState<number[]>([]);
 
   const sortedEvents = useMemo(() => {
@@ -337,7 +340,7 @@ export default function AuditTimeline({ events }: Props) {
                         </div>
                       </div>
 
-                      <div className="text-sm text-slate-500">{formatDateTime(event.created_at)}</div>
+                      <div className="text-sm text-slate-500">{formatDateTime(event.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                     </div>
 
                     <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -366,7 +369,7 @@ export default function AuditTimeline({ events }: Props) {
                       <div className="rounded-xl bg-slate-50 px-4 py-3">
                         <div className="text-xs uppercase tracking-wide text-slate-500">Recorded at</div>
                         <div className="mt-1 text-sm font-medium text-slate-900">
-                          {formatDateTime(event.created_at)}
+                          {formatDateTime(event.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                         </div>
                       </div>
                     </div>

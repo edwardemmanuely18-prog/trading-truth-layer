@@ -4,7 +4,9 @@ from sqlalchemy import (
     String,
     Float,
     DateTime,
+    JSON,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from app.core.db import Base
 
 
@@ -105,5 +107,12 @@ class Trade(Base):
 
     ingestion_timestamp = Column(
         DateTime,
+        nullable=True,
+    )
+
+    # Additive, nullable provenance. Historical rows remain unmodified and are
+    # reported as LEGACY_UNVERIFIED by temporal-aware API serializers.
+    temporal_provenance = Column(
+        JSON().with_variant(JSONB(), "postgresql"),
         nullable=True,
     )
