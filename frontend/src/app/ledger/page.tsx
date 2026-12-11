@@ -38,7 +38,7 @@ export default async function LedgerPage() {
     await Promise.all([
       api.getTrades(1),
       api.getWorkspaceUsage(1),
-      api.getLatestAuditEvents(20),
+      api.getLatestAuditEvents(1, 20),
       api.getAuditEventsForWorkspace(1, 50),
     ]);
 

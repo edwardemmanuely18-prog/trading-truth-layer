@@ -18,6 +18,7 @@ export default function IEANControlShell({ workspaceId, title, subtitle, childre
     { href: root, label: "Control Center", exact: true },
     { href: `${root}/participants`, label: "Participants", exact: false },
     { href: `${root}/evidence-requests`, label: "Evidence Requests", exact: false },
+    { href: `/workspace/${workspaceId}/roles`, label: "Roles & Permissions", exact: true },
   ];
 
   return (
@@ -27,7 +28,7 @@ export default function IEANControlShell({ workspaceId, title, subtitle, childre
           <div className="relative px-5 py-6 sm:px-7 lg:px-9 lg:py-8">
             <div className="absolute inset-y-0 right-0 w-1/3 bg-gradient-to-l from-slate-100/80 to-transparent" aria-hidden="true" />
             <div className="relative">
-              <div className="text-[10px] font-bold uppercase tracking-[0.24em] text-slate-400">Administration V2 · IEAN</div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.24em] text-slate-400">Administration · IEAN</div>
               <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
                 <div className="max-w-4xl">
                   <h1 className="text-2xl font-semibold tracking-[-0.03em] text-slate-950 sm:text-3xl">{title}</h1>

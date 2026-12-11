@@ -1,0 +1,199 @@
+from io import BytesIO
+from types import SimpleNamespace
+
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+
+from app.services.reporting_v2.renderers import PDFRenderer
+
+
+def _valid_test_pdf() -> bytes:
+    buffer = BytesIO()
+    page = canvas.Canvas(buffer, pagesize=A4)
+    page.drawString(48, 780, "Synthetic report page")
+    page.showPage()
+    page.save()
+    return buffer.getvalue()
+
+
+class FakePage:
+    def __init__(self):
+        self.html = None
+        self.pdf_options = None
+        self.media = None
+
+    def set_content(self, html, wait_until):
+        self.html = html
+        self.wait_until = wait_until
+
+    def emulate_media(self, media):
+        self.media = media
+
+    def pdf(self, **kwargs):
+        from io import BytesIO
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+
+        self.pdf_options = kwargs
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=A4)
+        pdf.drawString(48, 800, "Synthetic renderer test PDF")
+        pdf.save()
+        return buffer.getvalue()
+
+
+class FakeBrowser:
+    def __init__(self, events=None):
+        self.page = FakePage()
+        self.closed = False
+        self.events = events if events is not None else []
+
+    def new_page(self, **kwargs):
+        self.page_options = kwargs
+        return self.page
+
+    version = "Chromium Fixture 1.0"
+
+    def close(self):
+        self.closed = True
+        self.events.append("browser.close")
+
+
+class FakePlaywrightContext:
+    def __init__(self):
+        self.events = []
+        self.browser = FakeBrowser(self.events)
+        self.chromium = SimpleNamespace(launch=self.launch)
+        self.launch_options = None
+
+    def launch(self, **kwargs):
+        self.launch_options = kwargs
+        return self.browser
+
+
+class FakePlaywrightManager:
+    def __init__(self, context):
+        self.context = context
+
+    def __enter__(self):
+        return self.context
+
+    def __exit__(self, exc_type, exc, tb):
+        self.context.events.append("playwright.exit")
+        return False
+
+
+def test_pdf_renderer_uses_chromium_adapter_and_closes_browser(sample_document):
+    context = FakePlaywrightContext()
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+    document = sample_document.model_copy(update={"include_contents": False})
+    artifact = renderer.render(document)
+    assert artifact.content.startswith(b"%PDF-")
+    assert artifact.media_type == "application/pdf"
+    assert artifact.sha256
+    assert artifact.layout_version == "1.0.0"
+    assert artifact.renderer_id == "playwright-html-pdf"
+    assert "chromium=Chromium Fixture" in artifact.engine_version
+    assert artifact.rendered_at.tzinfo is not None
+    assert context.browser.closed is True
+    assert context.events == ["browser.close", "playwright.exit"]
+    assert context.browser.page.media == "print"
+    assert context.launch_options["headless"] is True
+    assert context.launch_options["args"] == []
+    assert "pageNumber" in context.browser.page.pdf_options["footer_template"]
+    assert context.browser.page.pdf_options["outline"] is True
+    assert context.browser.page.pdf_options["tagged"] is True
+
+
+class FailingChromiumContext(FakePlaywrightContext):
+    def __init__(self):
+        self.events = []
+        self.chromium = SimpleNamespace(launch=self.launch_failure)
+
+    def launch_failure(self, **kwargs):
+        raise RuntimeError("browser executable not installed")
+
+
+def test_pdf_renderer_reports_missing_chromium_runtime(sample_document):
+    import pytest
+    from app.services.reporting_v2.renderers import PDFRendererRuntimeError
+
+    context = FailingChromiumContext()
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+    with pytest.raises(PDFRendererRuntimeError, match="playwright install chromium"):
+        renderer.render(sample_document)
+
+
+def test_pdf_renderer_verification_mode_embeds_qr_and_retains_artifact_metadata(sample_document):
+    context = FakePlaywrightContext()
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+    document = sample_document.model_copy(update={"include_contents": False})
+    artifact = renderer.render_with_verification(
+        document,
+        verification_uri="https://ttl.example/workspace/1/reporting-closure?verifyReport=RPT-1&verifyVersion=1&verifyArtifact=ART-1",
+        verification_ref="ART-1",
+    )
+    assert artifact.content.startswith(b"%PDF-")
+    assert 'class="cover-verification"' in context.browser.page.html
+    assert "VERIFY REPORT AUTHENTICITY" in context.browser.page.html
+    assert "Artifact reference: ART-1" in context.browser.page.html
+    assert "report-artifact-verification" in context.browser.page.html
+    assert "canonical TVS verification" not in context.browser.page.html
+
+
+def test_pdf_renderer_tvs_claim_mode_keeps_claim_verification_scope(sample_document):
+    context = FakePlaywrightContext()
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+    document = sample_document.model_copy(update={"include_contents": False})
+    artifact = renderer.render_with_verification(
+        document,
+        verification_uri="https://ttl.example/verify/claim/TVS2-61",
+        verification_ref="TVS2-61",
+        verification_kind="TVS_CLAIM",
+    )
+    assert artifact.content.startswith(b"%PDF-")
+    assert "Canonical TVS verification" in context.browser.page.html
+    assert "TVS certificate reference: TVS2-61" in context.browser.page.html
+    assert "canonical-tvs-verification" in context.browser.page.html
+    assert "VERIFY REPORT AUTHENTICITY" not in context.browser.page.html
+
+
+def test_header_and_footer_rules_are_inset_from_frame_edges(sample_document):
+    header = PDFRenderer._header_template(sample_document)
+    footer = PDFRenderer._footer_template(sample_document)
+
+    # The perimeter frame is inset 6 mm. Separator rules begin 16 mm from
+    # each side, so they cannot intersect the frame's vertical edges.
+    for template in (header, footer):
+        assert "width:calc(100% - 32mm)" in template
+        assert "margin:0 16mm" in template
+        assert "box-sizing:border-box" in template
+    assert "border-bottom:0.6px solid" in header
+    assert "border-top:0.6px solid" in footer
+    assert "padding:0 0 3.5mm" in header
+    assert "padding:3.5mm 0 0" in footer
+
+
+
+def test_pdf_keywords_follow_report_domain_and_type_not_a_hardcoded_domain(sample_document):
+    from pypdf import PdfReader
+
+    context = FakePlaywrightContext()
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+    metadata = sample_document.metadata.model_copy(update={
+        "domain": "PUBLIC_TRUST_LAYER",
+        "report_type": "INSTITUTIONAL_CLAIM_REPORT",
+        "tags": ("PTL", "INTERNAL_PREVIEW"),
+    })
+    document = sample_document.model_copy(update={
+        "metadata": metadata,
+        "include_contents": False,
+    })
+
+    artifact = renderer.render(document)
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    keywords = reader.metadata.get("/Keywords", "")
+
+    assert "Public Trust Layer" in keywords
+    assert "Institutional Claim Report" in keywords
+    assert "Institutional Investigation Centre" not in keywords

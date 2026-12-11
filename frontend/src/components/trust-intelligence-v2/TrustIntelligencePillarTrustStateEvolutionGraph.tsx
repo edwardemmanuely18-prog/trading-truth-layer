@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { asRecord, recordArray, stringValue, titleCase } from "./TrustIntelligenceUtils";
 type UnknownRecord = Record<string, unknown>;
 type Point = {
@@ -76,24 +77,7 @@ function parseTimestamp(value: unknown): number | null {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed.getTime();
 }
-function formatDate(value: number): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(value));
-}
-function formatDateTime(value: number): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
+
 function humanState(value: string): string {
   return titleCase(value, "Not established");
 }
@@ -136,6 +120,7 @@ export default function TrustIntelligencePillarTrustStateEvolutionGraph({
 }: {
   graph: unknown;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const normalized = asRecord(graph);
   const series = useMemo(() => normalizeSeries(normalized), [normalized]);
   const [hovered, setHovered] = useState<{ point: Point; x: number; y: number } | null>(null);
@@ -203,7 +188,7 @@ export default function TrustIntelligencePillarTrustStateEvolutionGraph({
             {[
               { label: "Pillars", value: String(PILLAR_LANES.length) },
               { label: "Observations", value: String(allPoints.length) },
-              { label: "Window", value: maxTime === minTime ? "Single day" : `${formatDate(minTime)} → ${formatDate(maxTime)}` },
+              { label: "Window", value: maxTime === minTime ? "Single day" : `${presentation.formatDate(minTime)} → ${presentation.formatDate(maxTime)}` },
             ].map((item) => (
               <div key={item.label} className="min-w-[92px] rounded-xl border border-slate-800 bg-white/[0.03] px-3 py-2.5">
                 <div className="text-[8px] font-semibold uppercase tracking-[0.14em] text-slate-500">{item.label}</div>
@@ -312,7 +297,7 @@ export default function TrustIntelligencePillarTrustStateEvolutionGraph({
                 <g key={tick}>
                   <line x1={x} x2={x} y1={top - 10} y2={height - bottom + 2} stroke="#172033" strokeWidth="1" />
                   <text x={x} y={height - 16} textAnchor="middle" fill="#64748b" fontSize="9">
-                    {formatDate(tick)}
+                    {presentation.formatDate(tick)}
                   </text>
                 </g>
               );
@@ -362,7 +347,7 @@ export default function TrustIntelligencePillarTrustStateEvolutionGraph({
                         key={`${pillarSeries.pillar}-${String(point.claim_id)}-${String(point.version_number)}-${index}`}
                         tabIndex={0}
                         role="img"
-                        aria-label={`${pillarSeries.label} ${humanState(point.state)} ${formatDate(time)}`}
+                        aria-label={`${pillarSeries.label} ${humanState(point.state)} ${presentation.formatDate(time)}`}
                         onMouseEnter={() => setHovered({ point, x, y: barY })}
                         onMouseLeave={() => setHovered(null)}
                         onFocus={() => setHovered({ point, x, y: barY })}
@@ -427,7 +412,7 @@ export default function TrustIntelligencePillarTrustStateEvolutionGraph({
                       <div style={{ marginTop: 5, fontSize: 14, fontWeight: 700, color: "#fff" }}>{hovered.point.pillar_label}</div>
                       <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "92px 1fr", rowGap: 4, fontSize: 10 }}>
                         <span style={{ color: "#64748b" }}>State</span><span style={{ color: stateColor(hovered.point.state), fontWeight: 700 }}>{humanState(hovered.point.state)}</span>
-                        <span style={{ color: "#64748b" }}>Recorded</span><span>{formatDateTime(timestamp)} EAT</span>
+                        <span style={{ color: "#64748b" }}>Recorded</span><span>{presentation.formatTimestamp(timestamp)}</span>
                         <span style={{ color: "#64748b" }}>Claim</span><span>#{String(hovered.point.claim_id ?? "—")} · v{String(hovered.point.version_number ?? "—")}</span>
                         <span style={{ color: "#64748b" }}>Series</span><span>{String(hovered.point.series_id ?? "Independent series")}</span>
                         <span style={{ color: "#64748b" }}>Lineage</span><span>{hovered.point.lineage_class === "INDEPENDENT_CLAIM_SERIES" ? "Independent claim series" : "Version-linked"}</span>

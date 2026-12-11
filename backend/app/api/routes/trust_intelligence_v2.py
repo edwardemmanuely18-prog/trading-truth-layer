@@ -8,6 +8,12 @@ from typing import Any, Mapping
 from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+
+from app.core.config import settings
+from app.services.entitlements_v2.contracts import EntitlementError, EntitlementNotGranted
+from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
@@ -23,6 +29,9 @@ from app.api.routes.claim_operations_v2 import (
 from app.api.authorization_v2_deps import (
 
     require_v2_intelligence_access,
+    require_v2_operating_domain_access,
+    require_v2_optional_entitlement,
+    require_v2_optional_mapped_entitlement,
 
 )
 
@@ -30,11 +39,10 @@ from app.services.claim_operations_v2 import ClaimOperationsService, ClaimType
 from app.services.claim_operations_v2.analytical_change_observations import build_analytical_change_observations
 from app.services.temporal_trust_v2 import TemporalTrustService
 from app.services.trust_intelligence_v2.graph_projection import TIEliteGraphProjector
-from app.models.ucs_claim_snapshot import UCSClaimSnapshot
+from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotCurrent
 
 logger = logging.getLogger(__name__)
 
-from app.services.trust_intelligence_v2.cross_pillar_state import build_continuity_projection
 
 from app.services.trust_intelligence_v2.analytical_projection import (
     build_analytical_profile,
@@ -52,7 +60,10 @@ from app.services.trust_intelligence_v2.domain_contract import (
 
 )
 
+from app.services.trust_intelligence_v2.commercial_projection import build_core_ti_overview_projection
+
 from app.services.trust_intelligence_v2.domain_resolver import (
+    resolve_trust_intelligence_workspace_claim_page,
 
     DomainResolutionNotFound,
 
@@ -615,6 +626,7 @@ def _load_materialized_ti_claim(
 
     ucs: ClaimOperationsService,
 
+    overview_read_model: bool = False,
 ) -> dict[str, Any]:
 
     """
@@ -661,15 +673,21 @@ def _load_materialized_ti_claim(
 
     )
 
-    compact = ucs.load_materialized_trust_intelligence_projection(
-
-        workspace_id=workspace_id,
-
-        claim_id=claim_id,
-
-        version_number=resolved_version,
-
-    )
+    if overview_read_model:
+        compact = ucs.load_materialized_trust_intelligence_overview(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=resolved_version,
+        )
+    else:
+        # Detailed claim compatibility reads retain the original complete
+        # projection contract. Only the institutional Overview uses the
+        # bounded overview projection introduced in Batch 1.
+        compact = ucs.load_materialized_trust_intelligence_projection(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=resolved_version,
+        )
 
     if compact is not None:
 
@@ -741,6 +759,7 @@ def _load_materialized_ti_claim(
 
     return payload
 
+# TTL_TI_BATCH3_CORRECTIVE_HOTFIX_V1_0_4
 def _load_materialized_ti_subdomain_domain(
 
     *,
@@ -945,22 +964,19 @@ def _load_materialized_ti_subdomain_domain(
 
         )
 
+    nested_elite_graphs = _record(elite_analytics.get("graphs"))
     nested_subdomain_graphs = _record(public_subdomain_source.get("graphs"))
 
     bounded_graphs: dict[str, Any] = {}
 
     for key in graph_keys:
-
         if key in elite_analytics:
-
             bounded_graphs[key] = elite_analytics[key]
-
+        elif key in nested_elite_graphs:
+            bounded_graphs[key] = nested_elite_graphs[key]
         elif key in nested_subdomain_graphs:
-
             bounded_graphs[key] = nested_subdomain_graphs[key]
-
         elif key in public_subdomain_source:
-
             bounded_graphs[key] = public_subdomain_source[key]
 
     if str(definition.get("key")) == "coverage-confidence-readiness":
@@ -1137,87 +1153,28 @@ def _load_materialized_ti_subdomain_domain(
         if stability_fallback is not None:
             bounded_graphs["trust_stability_timeline"] = stability_fallback
 
-    # TI-01 continuity is a workspace-level bounded read model. The compact TI
-
-    # claim projection intentionally does not persist the entire workspace claim
-
-    # population, so enrich this subdomain response from the existing compact
-
-    # workspace projections rather than inferring history in React.
+    # TI-01 continuity belongs to the workspace-wide canonical claim population.
+    # Do not scan workspace claims from this claim-scoped subdomain request; the
+    # authenticated workspace-claims endpoint supplies complete series through
+    # keyset pagination.
 
     continuity = None
-
-    continuity_started = perf_counter()
-
-    try:
-
-        workspace_claims = tuple(ucs.list_claims(workspace_id=workspace_id))
-
-        workspace_projections = ucs.load_workspace_trust_intelligence_claim_projections(
-
-            workspace_id=workspace_id
-
-        )
-
-        pillar_profiles, workspace_monitoring = build_workspace_pillar_claim_history(
-
-            claims=workspace_claims,
-
-            projections=workspace_projections,
-
-        )
-
-        continuity = build_continuity_projection(
-
-            pillar_profiles,
-
-            workspace_monitoring,
-
-        )
-
-        print(
-
-            "[UCS DEBUG][TI01_CONTINUITY]",
-
-            {
-
-                "workspace_id": workspace_id,
-
-                "claim_version_count": continuity.get("claim_version_count"),
-
-                "materialized_claim_versions": continuity.get("materialized_claim_versions"),
-
-                "claim_series_count": continuity.get("claim_series_count"),
-
-                "observation_count": continuity.get("observation_count"),
-
-                "elapsed_seconds": round(perf_counter() - continuity_started, 6),
-
-            },
-
-            flush=True,
-
-        )
-
-    except Exception as exc:
-
-        print(
-
-            "[UCS DEBUG][TI01_CONTINUITY][UNAVAILABLE]",
-
-            {
-
-                "workspace_id": workspace_id,
-
-                "error_type": type(exc).__name__,
-
-                "error": str(exc),
-
-            },
-
-            flush=True,
-
-        )
+    if str(definition.get("key")) == "cross-pillar-state":
+        continuity = {
+            "status": "NOT_LOADED",
+            "read_mode": "KEYSET_PAGINATED_CANONICAL_CLAIM_SERIES",
+            "population_scope": "WORKSPACE_CANONICAL_CLAIM_POPULATION",
+            "source": "CANONICAL_UCS_WORKSPACE_CLAIM_PROJECTION",
+            "owner": "CLAIM_OPERATIONS",
+            "continuity_complete": False,
+            "page_endpoint": f"/workspaces/{workspace_id}/trust-intelligence/workspace-claims",
+            "page_limit": 5,
+            "limitations": (
+                "Workspace continuity is not hydrated by this claim-scoped subdomain request.",
+                "Workspace-wide counts and lineage conclusions must only be published after all canonical series pages have been retrieved.",
+                "Each page preserves complete canonical claim series and exact version identity.",
+            ),
+        }
 
     public_subdomain = dict(projection["subdomain"])
 
@@ -1331,22 +1288,286 @@ def _load_materialized_ti_subdomain_domain(
 
     )
 
-def _resolve_domain(
+def _profile_projection_state_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return value.get("state") or value.get("current") or value.get("status")
+    return value
 
+
+def _build_institutional_profile_ti_response(
     *,
-
     workspace_id: int,
+    claim_id: int,
+    version_number: int,
+    projection: Mapping[str, Any],
+    advanced: bool,
+) -> dict[str, Any]:
+    """Build the deliberately bounded TI response consumed by the PTL profile.
 
-    claim_id: int | None,
+    The profile receives canonical state, 11 pillar summaries and small scalar
+    subdomain summaries. Relationship graphs, full assessment traces, complete
+    analytical observation values and duplicate nested relationship arrays stay
+    on the detailed Trust Intelligence surfaces.
+    """
+    canonical_state = _record(projection.get("canonical_state"))
+    state_id = canonical_state.get("state_id")
+    if not state_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Canonical Trust Intelligence state is not materialized for this exact claim version.",
+        )
 
-    version_number: int | None,
+    def safe_int(value: Any) -> int | None:
+        try:
+            result = int(value)
+        except (TypeError, ValueError):
+            return None
+        return result if result >= 0 else None
 
+    pillar_intelligence: dict[str, dict[str, Any]] = {}
+    raw_pillars = projection.get("pillar_summaries")
+    if isinstance(raw_pillars, (list, tuple)):
+        for item in raw_pillars:
+            if not isinstance(item, Mapping):
+                continue
+            pillar_name = str(item.get("pillar") or "").strip().upper()
+            if not pillar_name:
+                continue
+            summary = _record(item.get("analytical_summary"))
+            observation_count = safe_int(summary.get("observation_count"))
+            computed_count = safe_int(summary.get("computed_observation_count"))
+            coverage_ratio = summary.get("analytical_coverage_ratio")
+            if not isinstance(coverage_ratio, (int, float)) or isinstance(coverage_ratio, bool):
+                coverage_ratio = None
+            analytics_available = (
+                str(item.get("analytics_state") or "").upper() == "AVAILABLE"
+                and bool(item.get("analytics_materialized"))
+            )
+            pillar_intelligence[pillar_name] = {
+                "pillar": pillar_name,
+                "state": {"current": item.get("pillar_posture")},
+                "claim_id": safe_int(item.get("claim_id")),
+                "version_number": safe_int(item.get("version_number")),
+                "lifecycle": item.get("lifecycle"),
+                "snapshot_id": item.get("snapshot_id"),
+                "snapshot_generated_at": item.get("snapshot_generated_at"),
+                "verified_at": item.get("verified_at"),
+                "certificate_id": item.get("certificate_id"),
+                "coverage_state": item.get("coverage_state"),
+                "freshness_state": item.get("freshness_state"),
+                "verification_state": item.get("verification_state"),
+                "verification_band": item.get("verification_band"),
+                "claim_verdict": item.get("verification_state"),
+                "analytics": {
+                    "available": analytics_available,
+                    "observation_count": observation_count,
+                    "computed_observation_count": computed_count,
+                    "coverage_ratio": coverage_ratio,
+                    # The institutional profile is a summary surface. Detailed
+                    # analytics remain available in the canonical TI domain.
+                    "signals": [],
+                },
+                "limitations": list(item.get("limitations") or []),
+                "source": "CANONICAL_UCS_CROSS_PILLAR_PROJECTION",
+            }
+
+    source_subdomains = _record(projection.get("subdomains"))
+    compact_subdomains: dict[str, Any] = {}
+    if advanced:
+        for key, value in source_subdomains.items():
+            if isinstance(value, Mapping):
+                compact_subdomains[str(key)] = dict(value)
+
+    readiness = _profile_projection_state_value(canonical_state.get("readiness"))
+    current_state = canonical_state.get("current_state")
+    generated_at = projection.get("generated_at")
+    methodology_version = (
+        projection.get("methodology_version")
+        or canonical_state.get("methodology_version")
+    )
+    snapshot_id = projection.get("composite_snapshot_id")
+    projection_version = projection.get("projection_version")
+    limitations = [str(value) for value in (projection.get("limitations") or canonical_state.get("limitations") or []) if str(value).strip()]
+
+    return {
+        "domain": "trust-intelligence",
+        "contract_version": "2.0.0",
+        "workspace_id": int(workspace_id),
+        "claim_id": int(claim_id),
+        "version_number": int(version_number),
+        "availability": {
+            "status": "AVAILABLE",
+            "materialized": True,
+            "reason": "CANONICAL_TI_READ_MODEL",
+            "message": "Trust Intelligence canonical state is materialized and available.",
+        },
+        "state": {
+            "current": current_state,
+            "historical": canonical_state.get("historical_state"),
+            "confidence": canonical_state.get("confidence"),
+            "readiness": readiness,
+            "stability": canonical_state.get("stability"),
+            "trend": canonical_state.get("trend"),
+            "state_id": state_id,
+        },
+        "canonical_state": canonical_state,
+        "pillar_intelligence": pillar_intelligence,
+        "subdomains": compact_subdomains,
+        "limitations": limitations,
+        "provenance": {
+            "source_system": "CANONICAL_UCS_V2_CLAIM_READ_MODEL",
+            "owner": "TRUST_INTELLIGENCE",
+            "verification_owner": "TVS",
+            "analytics_owner": "DAS",
+            "performance_owner": "TPS",
+            "temporal_owner": "TEMPORAL_TRUST",
+            "methodology_version": methodology_version,
+            "snapshot_contract_version": canonical_state.get("snapshot_contract_version"),
+            "snapshot_id": snapshot_id,
+            "workspace_id": int(workspace_id),
+            "claim_id": int(claim_id),
+            "version_number": int(version_number),
+            "generated_at": generated_at,
+            "basis": projection.get("basis") or canonical_state.get("basis") or "CANONICAL_UCS_CROSS_PILLAR_PROJECTION",
+        },
+        "metadata": {
+            "source": "CANONICAL_UCS_V2_CLAIM_READ_MODEL",
+            "owner": "TRUST_INTELLIGENCE",
+            "verification_owner": "TVS",
+            "analytics_owner": "DAS",
+            "performance_owner": "TPS",
+            "temporal_owner": "TEMPORAL_TRUST",
+            "methodology_version": methodology_version,
+            "snapshot_contract_version": canonical_state.get("snapshot_contract_version"),
+            "snapshot_id": snapshot_id,
+            "generated_at": generated_at,
+            "projection_version": projection_version,
+            "materialization_status": "MATERIALIZED",
+            "profile_projection": "BOUNDED_V1",
+        },
+    }
+
+
+def _get_institutional_profile_ti_projection(
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
     access: Any,
-
     db: Session,
-
     ucs: ClaimOperationsService,
+) -> JSONResponse:
+    """Read one exact P12 version through the bounded database profile projection."""
+    if getattr(access, "workspace_id", None) != workspace_id:
+        raise HTTPException(status_code=403, detail="The Trust Intelligence workspace scope is not authorized.")
 
+    request_started = perf_counter()
+    identity_started = perf_counter()
+    claim_result = ucs.load_claim_state(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+        claim_type=ClaimType.TRUST_INTELLIGENCE,
+        load_snapshot=False,
+    )
+    identity_ms = (perf_counter() - identity_started) * 1000.0
+    if not claim_result.found or claim_result.claim is None:
+        raise HTTPException(status_code=404, detail="Canonical Trust Intelligence claim/version not found.")
+
+    identity = claim_result.claim.specification.identity
+    if (
+        int(identity.workspace_id) != int(workspace_id)
+        or int(identity.claim_id) != int(claim_id)
+        or int(identity.version_number) != int(version_number)
+    ):
+        raise HTTPException(status_code=404, detail="Canonical Trust Intelligence claim/version not found.")
+
+    projection_started = perf_counter()
+    compact = ucs.load_materialized_trust_intelligence_profile(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+    projection_ms = (perf_counter() - projection_started) * 1000.0
+    if compact is None:
+        # Compatibility only for legacy snapshots which do not yet have a
+        # structured TI projection. Newer materializations use the bounded SQL.
+        legacy = _load_materialized_ti_claim(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            access=access,
+            db=db,
+            ucs=ucs,
+            overview_read_model=True,
+        )
+        compact = {
+            "canonical_state": _record(legacy.get("canonical_state")),
+            "pillar_summaries": (
+                _record(legacy.get("subdomains")).get("cross-pillar-state", {}).get("pillars", [])
+                if isinstance(_record(legacy.get("subdomains")).get("cross-pillar-state"), Mapping)
+                else []
+            ),
+            "subdomains": _record(legacy.get("subdomains")),
+            "generated_at": legacy.get("generated_at"),
+            "composite_snapshot_id": legacy.get("composite_snapshot_id"),
+            "projection_version": legacy.get("projection_version"),
+            "methodology_version": _record(legacy.get("elite_analytics")).get("methodology_version"),
+            "basis": _record(legacy.get("elite_analytics")).get("basis"),
+            "limitations": _record(legacy.get("elite_analytics")).get("limitations", []),
+        }
+        projection_mode = "LEGACY_COMPATIBILITY_FALLBACK"
+    else:
+        projection_mode = "BOUNDED_DATABASE_PROFILE_V1"
+
+    advanced = _has_advanced_ti_entitlement(workspace_id=workspace_id, db=db)
+    map_started = perf_counter()
+    body = _build_institutional_profile_ti_response(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+        projection=compact,
+        advanced=advanced,
+    )
+    map_ms = (perf_counter() - map_started) * 1000.0
+    body["metadata"]["profile_projection"] = projection_mode
+
+    serialization_started = perf_counter()
+    response = JSONResponse(
+        content=jsonable_encoder(body),
+        headers={
+            "Cache-Control": "no-store",
+            "X-TTL-TI-Profile-Projection": projection_mode,
+        },
+    )
+    serialization_ms = (perf_counter() - serialization_started) * 1000.0
+    total_ms = (perf_counter() - request_started) * 1000.0
+    response.headers["Server-Timing"] = (
+        f"ti_identity;dur={identity_ms:.2f}, "
+        f"ti_projection;dur={projection_ms:.2f}, "
+        f"ti_profile_map;dur={map_ms:.2f}, "
+        f"ti_json;dur={serialization_ms:.2f}, "
+        f"ti_total;dur={total_ms:.2f}"
+    )
+    logger.info(
+        "ttl.ti_profile_projection workspace_id=%s claim_id=%s version_number=%s mode=%s "
+        "identity_ms=%.2f projection_ms=%.2f map_ms=%.2f json_ms=%.2f total_ms=%.2f response_bytes=%s",
+        workspace_id, claim_id, version_number, projection_mode,
+        identity_ms, projection_ms, map_ms, serialization_ms, total_ms, len(response.body),
+    )
+    return response
+
+
+def _resolve_domain(
+    *,
+    workspace_id: int,
+    claim_id: int | None,
+    version_number: int | None,
+    access: Any,
+    db: Session,
+    ucs: ClaimOperationsService,
+    include_workspace_claim_monitoring: bool = True,
+    include_workspace_temporal_monitoring: bool = True,
 ) -> dict[str, Any]:
 
     def materialized_loader(
@@ -1357,57 +1578,48 @@ def _resolve_domain(
 
         claim_id: int,
 
-        version_number: int,
+        version_number: int | None,
 
     ) -> dict[str, Any]:
 
         return _load_materialized_ti_claim(
-
             workspace_id=workspace_id,
-
             claim_id=claim_id,
-
             version_number=version_number,
-
             access=access,
-
             db=db,
-
             ucs=ucs,
-
+            overview_read_model=True,
         )
 
     try:
 
         resolved = resolve_trust_intelligence_domain(
-
             workspace_id=workspace_id,
-
             ucs=ucs,
-
             claim_id=claim_id,
-
             version_number=version_number,
-
             materialized_loader=materialized_loader,
-
+            include_workspace_claim_monitoring=include_workspace_claim_monitoring,
         )
-        # Overview and Revalidation consume one workspace-scoped Temporal Trust
-        # projection. Claim-level temporal context remains separately available.
-        try:
-            resolved["workspace_temporal_monitoring"] = _build_revalidation_workspace_operations(
-                workspace_id=workspace_id,
-                db=db,
-            )
-        except Exception as temporal_error:
-            resolved["workspace_temporal_monitoring"] = {
-                "workspace_id": int(workspace_id),
-                "source": "TTL_TEMPORAL_TRUST_CANONICAL_LEDGER",
-                "owner": "TEMPORAL_TRUST",
-                "status": "UNAVAILABLE",
-                "determination_state": "UNAVAILABLE",
-                "unavailable_reason": "Workspace Temporal Trust projection could not be loaded. Inspect the backend log for diagnostic detail.",
-            }
+        # Workspace Temporal Trust is useful on the full Overview/Revalidation
+        # surfaces, but it is not required for an exact institutional P12 claim
+        # presentation. Avoid loading that workspace-wide register in that mode.
+        if include_workspace_temporal_monitoring:
+            try:
+                resolved["workspace_temporal_monitoring"] = _build_revalidation_workspace_operations(
+                    workspace_id=workspace_id,
+                    db=db,
+                )
+            except Exception as temporal_error:
+                resolved["workspace_temporal_monitoring"] = {
+                    "workspace_id": int(workspace_id),
+                    "source": "TTL_TEMPORAL_TRUST_CANONICAL_LEDGER",
+                    "owner": "TEMPORAL_TRUST",
+                    "status": "UNAVAILABLE",
+                    "determination_state": "UNAVAILABLE",
+                    "unavailable_reason": "Workspace Temporal Trust projection could not be loaded. Inspect the backend log for diagnostic detail.",
+                }
         return resolved
 
     except DomainResolutionNotFound as exc:
@@ -1420,6 +1632,82 @@ def _resolve_domain(
 
         ) from exc
 
+
+TI_CORE_ENTITLEMENT_KEY = "feature.trust_intelligence.core"
+TI_ADVANCED_ENTITLEMENT_KEY = "feature.trust_intelligence.advanced"
+
+_TI_CORE_MAPPED_ACCESS = require_v2_optional_mapped_entitlement(
+    TI_CORE_ENTITLEMENT_KEY, "subdomain", "trust_intelligence:overview"
+)
+_TI_ADVANCED_MAPPED_ACCESS = require_v2_optional_mapped_entitlement(
+    TI_ADVANCED_ENTITLEMENT_KEY, "operation", TI_ADVANCED_ENTITLEMENT_KEY
+)
+_TI_TRUST_EVENTS_MAPPED_ACCESS = require_v2_optional_mapped_entitlement(
+    "feature.trust_intelligence.page.trust_events.access",
+    "subdomain",
+    "trust_intelligence:material_change",
+)
+
+
+def _has_advanced_ti_entitlement(*, workspace_id: int, db: Session) -> bool:
+    """Return the advanced-tier decision without changing canonical TI state.
+
+    An absent/denied advanced grant selects the Professional Overview projection.
+    Integrity or evaluator failures remain fail-closed rather than being treated
+    as a valid Professional grant.
+    """
+    if not bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)):
+        return True
+    try:
+        decision = evaluate_feature_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            entitlement_key=TI_ADVANCED_ENTITLEMENT_KEY,
+        )
+    except EntitlementNotGranted:
+        return False
+    except EntitlementError as exc:
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    return bool(decision.allowed)
+
+
+def get_trust_intelligence_dashboard_overview(
+    *,
+    workspace_id: int,
+    access: Any,
+    db: Session,
+    ucs: ClaimOperationsService,
+) -> dict[str, Any]:
+    """Return the bounded canonical TI fields consumed by Dashboard Overview.
+
+    The detailed TI API retains complete workspace claim-history and analytics
+    expansion. Dashboard does not display that population, so this private helper
+    omits only that expansion while preserving the selected canonical TI state,
+    source-owned pillar labels, Temporal Trust workspace status, and the existing
+    commercial-tier projection.
+    """
+    if getattr(access, "workspace_id", None) != workspace_id:
+        raise HTTPException(
+            status_code=403,
+            detail="The Dashboard Trust Intelligence workspace scope is not authorized.",
+        )
+    resolved = _resolve_domain(
+        workspace_id=workspace_id,
+        claim_id=None,
+        version_number=None,
+        access=access,
+        db=db,
+        ucs=ucs,
+        include_workspace_claim_monitoring=False,
+    )
+    if not _has_advanced_ti_entitlement(workspace_id=workspace_id, db=db):
+        return build_core_ti_overview_projection(resolved)
+    return resolved
+
+
 @router.get("")
 
 def get_trust_intelligence_domain(
@@ -1430,7 +1718,10 @@ def get_trust_intelligence_domain(
 
     version_number: int | None = Query(default=None, ge=1),
 
+    profile_projection: bool = Query(default=False),
+
     access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_CORE_MAPPED_ACCESS),
 
     db: Session = Depends(get_db),
 
@@ -1440,21 +1731,66 @@ def get_trust_intelligence_domain(
 
     """Read the canonical institutional Trust Intelligence domain."""
 
-    return _resolve_domain(
+    if profile_projection and (claim_id is None or version_number is None):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "EXACT_CLAIM_VERSION_REQUIRED",
+                "message": "Institutional profile Trust Intelligence requires an exact canonical claim ID and version.",
+            },
+        )
 
+    if profile_projection:
+        return _get_institutional_profile_ti_projection(
+            workspace_id=workspace_id,
+            claim_id=int(claim_id),
+            version_number=int(version_number),
+            access=access,
+            db=db,
+            ucs=ucs,
+        )
+
+    resolved = _resolve_domain(
         workspace_id=workspace_id,
-
         claim_id=claim_id,
-
         version_number=version_number,
-
         access=access,
-
         db=db,
-
         ucs=ucs,
-
+        include_workspace_claim_monitoring=True,
+        include_workspace_temporal_monitoring=True,
     )
+    if not _has_advanced_ti_entitlement(workspace_id=workspace_id, db=db):
+        return build_core_ti_overview_projection(resolved)
+    return resolved
+
+@router.get("/workspace-claims")
+def get_trust_intelligence_workspace_claim_page(
+    workspace_id: int,
+    limit: int = Query(default=5, ge=1, le=10),
+    cursor_pillar: str | None = Query(default=None),
+    cursor_series_id: int | None = Query(default=None, ge=1),
+    access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_CORE_MAPPED_ACCESS),
+    db: Session = Depends(get_db),
+    ucs: ClaimOperationsService = Depends(get_ucs_service),
+):
+    """Read one bounded page of complete canonical workspace claim series."""
+    if (cursor_pillar is None) != (cursor_series_id is None):
+        raise HTTPException(
+            status_code=422,
+            detail="cursor_pillar and cursor_series_id must be supplied together.",
+        )
+    try:
+        return resolve_trust_intelligence_workspace_claim_page(
+            workspace_id=workspace_id,
+            ucs=ucs,
+            limit=limit,
+            cursor_pillar=cursor_pillar,
+            cursor_series_id=cursor_series_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @router.get("/claims/{claim_id}")
 
@@ -1467,6 +1803,7 @@ def get_trust_intelligence_claim(
     version_number: int | None = Query(default=None, ge=1),
 
     access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
 
     db: Session = Depends(get_db),
 
@@ -2024,6 +2361,7 @@ def get_trust_intelligence_subdomain(
 
 
     access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
 
     db: Session = Depends(get_db),
 
@@ -2164,6 +2502,7 @@ def get_trust_intelligence_subdomain_analytics(
     limit: int = Query(default=240, ge=1, le=1000),
 
     access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
 
     db: Session = Depends(get_db),
 
@@ -2566,6 +2905,7 @@ def get_trust_intelligence_subdomain_analytics(
                 "methodology_version": source_item.get("methodology_version"),
                 "value_kind": "SCALAR" if value_disclosed and isinstance(source_item.get("source_reported_value"), (int, float)) else "STRUCTURED_OR_WITHHELD",
                 "temporal_eligibility": source_item.get("diagnostic_visualization_time_basis") or "SOURCE_TIMESTAMP_ONLY",
+                "diagnostic_visualization_graphable": source_item.get("diagnostic_visualization_graphable") is True,
                 "source": "IEC_SOURCE_METRIC_INVENTORY",
                 "evidence_id": source_item.get("evidence_id"),
                 "source_system_id": source_item.get("source_system_id"),
@@ -2753,6 +3093,7 @@ def get_trust_intelligence_subdomain_compatibility(
     version_number: int | None = Query(default=None, ge=1),
 
     access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
 
     db: Session = Depends(get_db),
 
@@ -2845,6 +3186,8 @@ def get_trust_intelligence_subdomain_events(
     limit: int = Query(default=200, ge=1, le=500),
     scope: str = Query(default="claim"),
     access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
+    trust_events_access: Any = Depends(_TI_TRUST_EVENTS_MAPPED_ACCESS),
     db: Session = Depends(get_db),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
 ):
@@ -2933,7 +3276,8 @@ def reconcile_trust_intelligence_analytical_events(
     cursor_claim_id: int | None = Query(default=None, ge=1),
     cursor_version_number: int | None = Query(default=None, ge=1),
     batch_size: int = Query(default=5, ge=1, le=10),
-    access: Any = Depends(require_v2_intelligence_access),
+    access: Any = Depends(require_v2_operating_domain_access("trust_intelligence")),
+    commercial_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
     db: Session = Depends(get_db),
 ):
     """Reconcile one bounded page of durable source-observed changes.
@@ -3024,42 +3368,43 @@ def reconcile_trust_intelligence_analytical_events(
 
     # Read at most `batch_size + 1` rows to know whether another page exists.
     try:
-        # Select only required identity fields plus the compact TI projection.
-        # Querying the mapped ORM entity hydrates bundle_json as well, which can
-        # dominate request latency for a small page of large canonical bundles.
+        # Select only required identity fields plus the compact TI projection
+        # from the latest hash-matched immutable revision. The mapped selectable
+        # intentionally excludes stale revisions and legacy snapshot rows.
+        # Selecting explicit JSON paths avoids hydrating the full bundle.
         snapshot_query = db.query(
-            UCSClaimSnapshot.claim_id.label("claim_id"),
-            UCSClaimSnapshot.version_number.label("version_number"),
-            UCSClaimSnapshot.composite_snapshot_id.label("composite_snapshot_id"),
-            UCSClaimSnapshot.generated_at.label("generated_at"),
-            UCSClaimSnapshot.trust_projection_json["projection_version"].label("projection_version"),
-            UCSClaimSnapshot.trust_projection_json["generated_at"].label("projection_generated_at"),
-            UCSClaimSnapshot.trust_projection_json["analytics"]["domain_outputs"].label("projection_domain_outputs"),
-            UCSClaimSnapshot.trust_projection_json["analytics"]["domain_output_metadata"].label("projection_domain_output_metadata"),
-            UCSClaimSnapshot.trust_projection_json["analytics"]["performance"]["derived_outputs"].label("projection_performance_outputs"),
-            UCSClaimSnapshot.trust_projection_json["analytics"]["performance"]["derived_output_metadata"].label("projection_performance_metadata"),
+            UCSClaimSnapshotCurrent.claim_id.label("claim_id"),
+            UCSClaimSnapshotCurrent.version_number.label("version_number"),
+            UCSClaimSnapshotCurrent.composite_snapshot_id.label("composite_snapshot_id"),
+            UCSClaimSnapshotCurrent.generated_at.label("generated_at"),
+            UCSClaimSnapshotCurrent.trust_projection_json["projection_version"].label("projection_version"),
+            UCSClaimSnapshotCurrent.trust_projection_json["generated_at"].label("projection_generated_at"),
+            UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["domain_outputs"].label("projection_domain_outputs"),
+            UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["domain_output_metadata"].label("projection_domain_output_metadata"),
+            UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["performance"]["derived_outputs"].label("projection_performance_outputs"),
+            UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["performance"]["derived_output_metadata"].label("projection_performance_metadata"),
             # The compact TI projection deliberately omits claim_type. Extract
             # only the three small canonical identity paths instead of loading
             # the full bundle_json into Python.
-            UCSClaimSnapshot.bundle_json["claim_intelligence"]["claim_type"].label("claim_type_intelligence"),
-            UCSClaimSnapshot.bundle_json["claim_type"].label("claim_type_root"),
-            UCSClaimSnapshot.bundle_json["specification"]["identity"]["claim_type"].label("claim_type_identity"),
+            UCSClaimSnapshotCurrent.bundle_json["claim_intelligence"]["claim_type"].label("claim_type_intelligence"),
+            UCSClaimSnapshotCurrent.bundle_json["claim_type"].label("claim_type_root"),
+            UCSClaimSnapshotCurrent.bundle_json["specification"]["identity"]["claim_type"].label("claim_type_identity"),
         ).filter(
-            UCSClaimSnapshot.workspace_id == workspace_id
+            UCSClaimSnapshotCurrent.workspace_id == workspace_id
         )
         if cursor_claim_id is not None and cursor_version_number is not None:
             snapshot_query = snapshot_query.filter(
                 or_(
-                    UCSClaimSnapshot.claim_id > cursor_claim_id,
+                    UCSClaimSnapshotCurrent.claim_id > cursor_claim_id,
                     and_(
-                        UCSClaimSnapshot.claim_id == cursor_claim_id,
-                        UCSClaimSnapshot.version_number > cursor_version_number,
+                        UCSClaimSnapshotCurrent.claim_id == cursor_claim_id,
+                        UCSClaimSnapshotCurrent.version_number > cursor_version_number,
                     ),
                 )
             )
         fetched = (
             snapshot_query
-            .order_by(UCSClaimSnapshot.claim_id.asc(), UCSClaimSnapshot.version_number.asc())
+            .order_by(UCSClaimSnapshotCurrent.claim_id.asc(), UCSClaimSnapshotCurrent.version_number.asc())
             .limit(batch_size + 1)
             .all()
         )
@@ -3102,29 +3447,29 @@ def reconcile_trust_intelligence_analytical_events(
 
             # A page boundary (or a missing earlier version in this batch) must
             # not sever a valid adjacent-version comparison. Fetch only the exact
-            # predecessor version for this claim; independent claim roots remain
-            # separate and are never joined by this fallback.
+            # predecessor claim version through the same latest hash-matched
+            # revision projection. Legacy or stale rows are never substituted.
             if previous is None and version_number > 1:
                 prior_snapshot = (
                     db.query(
-                        UCSClaimSnapshot.claim_id.label("claim_id"),
-                        UCSClaimSnapshot.version_number.label("version_number"),
-                        UCSClaimSnapshot.composite_snapshot_id.label("composite_snapshot_id"),
-                        UCSClaimSnapshot.generated_at.label("generated_at"),
-                        UCSClaimSnapshot.trust_projection_json["projection_version"].label("projection_version"),
-                        UCSClaimSnapshot.trust_projection_json["generated_at"].label("projection_generated_at"),
-                        UCSClaimSnapshot.trust_projection_json["analytics"]["domain_outputs"].label("projection_domain_outputs"),
-                        UCSClaimSnapshot.trust_projection_json["analytics"]["domain_output_metadata"].label("projection_domain_output_metadata"),
-                        UCSClaimSnapshot.trust_projection_json["analytics"]["performance"]["derived_outputs"].label("projection_performance_outputs"),
-                        UCSClaimSnapshot.trust_projection_json["analytics"]["performance"]["derived_output_metadata"].label("projection_performance_metadata"),
-                        UCSClaimSnapshot.bundle_json["claim_intelligence"]["claim_type"].label("claim_type_intelligence"),
-                        UCSClaimSnapshot.bundle_json["claim_type"].label("claim_type_root"),
-                        UCSClaimSnapshot.bundle_json["specification"]["identity"]["claim_type"].label("claim_type_identity"),
+                        UCSClaimSnapshotCurrent.claim_id.label("claim_id"),
+                        UCSClaimSnapshotCurrent.version_number.label("version_number"),
+                        UCSClaimSnapshotCurrent.composite_snapshot_id.label("composite_snapshot_id"),
+                        UCSClaimSnapshotCurrent.generated_at.label("generated_at"),
+                        UCSClaimSnapshotCurrent.trust_projection_json["projection_version"].label("projection_version"),
+                        UCSClaimSnapshotCurrent.trust_projection_json["generated_at"].label("projection_generated_at"),
+                        UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["domain_outputs"].label("projection_domain_outputs"),
+                        UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["domain_output_metadata"].label("projection_domain_output_metadata"),
+                        UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["performance"]["derived_outputs"].label("projection_performance_outputs"),
+                        UCSClaimSnapshotCurrent.trust_projection_json["analytics"]["performance"]["derived_output_metadata"].label("projection_performance_metadata"),
+                        UCSClaimSnapshotCurrent.bundle_json["claim_intelligence"]["claim_type"].label("claim_type_intelligence"),
+                        UCSClaimSnapshotCurrent.bundle_json["claim_type"].label("claim_type_root"),
+                        UCSClaimSnapshotCurrent.bundle_json["specification"]["identity"]["claim_type"].label("claim_type_identity"),
                     )
                     .filter(
-                        UCSClaimSnapshot.workspace_id == workspace_id,
-                        UCSClaimSnapshot.claim_id == claim_id,
-                        UCSClaimSnapshot.version_number == version_number - 1,
+                        UCSClaimSnapshotCurrent.workspace_id == workspace_id,
+                        UCSClaimSnapshotCurrent.claim_id == claim_id,
+                        UCSClaimSnapshotCurrent.version_number == version_number - 1,
                     )
                     .first()
                 )
@@ -3203,9 +3548,9 @@ def reconcile_trust_intelligence_analytical_events(
         "event_mode": "OBSERVATION_ONLY",
         "materiality_assessment": "NOT_ASSESSED",
         "revalidation_triggered": False,
-        "source": "CANONICAL_UCS_CLAIM_SNAPSHOTS",
+        "source": "CANONICAL_UCS_CLAIM_SNAPSHOT_REVISIONS",
         "limitations": [
-            "Each request scans at most the requested bounded page of durable snapshots.",
+            "Each request scans at most the requested bounded page of current hash-matched durable revisions.",
             "Reconciliation reads the compact TI projection rather than the full bundle_json document.",
             "Snapshots without a trust projection are counted and skipped; no full-bundle fallback is performed in this bounded path.",
             "Only source-observed changes with explicit numeric values and timestamps are eligible.",

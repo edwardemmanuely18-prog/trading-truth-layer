@@ -5,11 +5,6 @@
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:  # pragma: no cover
-    ZoneInfo = None  # type: ignore[assignment]
-
 from .claim_intelligence_contract import (
     AnalyticalInterpretation,
     ClaimFinding,
@@ -52,25 +47,32 @@ class ClaimIntelligenceRules:
 
     @staticmethod
     def _format_text_timestamp(value: Any) -> str:
-        """Render machine timestamps into concise EAT presentation text."""
+        """Render materialized narrative timestamps deterministically.
+
+        Claim-intelligence narrative strings are snapshot content, not live UI
+        formatting. They use canonical UTC for offset-aware instants and epoch
+        values so they do not embed a workspace display preference that may
+        change later. Date-only values remain dates. Naive timestamps are not
+        assigned an invented timezone and are explicitly marked as unknown.
+        Structured timestamp fields remain available for current workspace UI
+        formatting through the shared WorkspaceTimeProvider.
+        """
         if value is None:
             return "not supplied"
         raw = str(value).strip()
         if not raw:
             return "not supplied"
 
-        # Epoch seconds / milliseconds.
+        # Epoch seconds / milliseconds are absolute instants; render in UTC.
         if raw.isdigit() and len(raw) in {10, 13}:
             try:
                 seconds = int(raw) if len(raw) == 10 else int(raw) / 1000.0
                 dt = datetime.fromtimestamp(seconds, tz=timezone.utc)
-                if ZoneInfo is not None:
-                    dt = dt.astimezone(ZoneInfo("Africa/Nairobi"))
-                    return dt.strftime("%d %b %Y, %H:%M:%S EAT")
                 return dt.strftime("%d %b %Y, %H:%M:%S UTC")
             except (ValueError, OSError, OverflowError):
                 return raw
 
+        # A date-only value is a calendar date, not a timestamp to convert.
         if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
             try:
                 return datetime.strptime(raw, "%Y-%m-%d").strftime("%d %b %Y")
@@ -78,12 +80,11 @@ class ClaimIntelligenceRules:
                 return raw
 
         try:
-            normalized = raw.replace("Z", "+00:00")
+            normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
             dt = datetime.fromisoformat(normalized)
-            if dt.tzinfo is not None and ZoneInfo is not None:
-                dt = dt.astimezone(ZoneInfo("Africa/Nairobi"))
-                return dt.strftime("%d %b %Y, %H:%M:%S EAT")
-            return dt.strftime("%d %b %Y, %H:%M:%S")
+            if dt.tzinfo is None:
+                return dt.strftime("%d %b %Y, %H:%M:%S") + " (timezone not provided)"
+            return dt.astimezone(timezone.utc).strftime("%d %b %Y, %H:%M:%S UTC")
         except ValueError:
             return raw
 

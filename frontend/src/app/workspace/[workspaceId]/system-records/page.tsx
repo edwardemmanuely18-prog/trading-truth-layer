@@ -17,6 +17,13 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
+import {
+    resolveEvidenceRegistryPageFailure,
+    type EvidenceRegistryPageFailure,
+} from "../../../../components/evidence-registry/evidenceRegistryPageState";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 
 import {
     api,
@@ -115,7 +122,10 @@ function displayValue(
 }
 
 function formatDate(
-    value: string | null
+    value: string | null,
+    timezone: string,
+    locale: string,
+    dateFormat: string,
 ) {
     if (!value) {
         return "—";
@@ -127,7 +137,7 @@ function formatDate(
         return value;
     }
 
-    return date.toLocaleString();
+    return formatWorkspaceDateTime(date, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
 }
 
 function getRecordMetadataValue(
@@ -365,7 +375,117 @@ function matchesSystemTab(
     }
 }
 
+type SystemRecordsScope = {
+    workspaceId: number;
+    page: number;
+};
+
+type SystemSummaryScope = {
+    workspaceId: number;
+};
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isValidSystemRecordsPageResponse(
+    value: unknown,
+    requestedWorkspaceId: number,
+    requestedPage: number,
+): value is {
+    workspace_id: number;
+    records: V2EvidenceRegistryRecord[];
+    pagination: {
+        page: number;
+        page_size: number;
+        total_records: number;
+        total_pages: number;
+        has_previous: boolean;
+        has_next: boolean;
+    };
+} {
+    if (!isObjectRecord(value) || value.workspace_id !== requestedWorkspaceId) return false;
+    if (!Array.isArray(value.records) || !isObjectRecord(value.pagination)) return false;
+    const pagination = value.pagination;
+    return pagination.page === requestedPage &&
+        pagination.page_size === 50 &&
+        isNonNegativeInteger(pagination.total_records) &&
+        isNonNegativeInteger(pagination.total_pages) &&
+        typeof pagination.has_previous === "boolean" &&
+        typeof pagination.has_next === "boolean";
+}
+
+function isValidSystemSummaryResponse(
+    value: unknown,
+    requestedWorkspaceId: number,
+): value is V2EvidenceRegistrySummary {
+    if (!isObjectRecord(value) || value.workspace_id !== requestedWorkspaceId) return false;
+    if (!isNonNegativeInteger(value.total_records)) return false;
+    if (!isObjectRecord(value.evidence_type_counts)) return false;
+    return Object.values(value.evidence_type_counts).every(isNonNegativeInteger);
+}
+
+function SystemRecordsFailureNotice({
+    failure,
+    area,
+    onRetry,
+}: {
+    failure: EvidenceRegistryPageFailure;
+    area: "records" | "summary";
+    onRetry: () => void;
+}) {
+    if (failure.kind === "authorization") {
+        return (
+            <WorkspacePageStateBanner
+                state={{ state: "authorization_restricted" }}
+                context={failure.context}
+            />
+        );
+    }
+
+    if (failure.kind === "plan") {
+        return (
+            <WorkspacePageStateBanner
+                state={{ state: "plan_unavailable" }}
+                context={failure.context}
+            />
+        );
+    }
+
+    if (failure.kind === "service") {
+        return (
+            <WorkspacePageStateBanner
+                state={{
+                    state: "service_unavailable",
+                    onRetry,
+                    nextStep: area === "records"
+                        ? "Retry loading this system-record page."
+                        : "Retry retrieving the system-record summary.",
+                }}
+                context={failure.context}
+            />
+        );
+    }
+
+    return (
+        <section
+            role="status"
+            aria-live="polite"
+            data-evidence-registry-neutral={area}
+            className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 text-slate-800"
+        >
+            <h2 className="text-sm font-semibold">Registry response not verified</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">{failure.context}</p>
+        </section>
+    );
+}
+
 export default function SystemRecordsPage() {
+    const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
     const params = useParams<{
         workspaceId: string;
     }>();
@@ -377,15 +497,13 @@ export default function SystemRecordsPage() {
     const router = useRouter();
 
     const [records, setRecords] = useState<V2EvidenceRegistryRecord[]>([]);
+    const [recordsScope, setRecordsScope] = useState<SystemRecordsScope | null>(null);
 
-    const [summary, setSummary] =
-        useState<V2EvidenceRegistrySummary | null>(null);
+    const [summary, setSummary] = useState<V2EvidenceRegistrySummary | null>(null);
+    const [summaryScope, setSummaryScope] = useState<SystemSummaryScope | null>(null);
 
-    const [activeTab, setActiveTab] =
-        useState<SystemTab>("TERMINAL");
-
+    const [activeTab, setActiveTab] = useState<SystemTab>("TERMINAL");
     const [page, setPage] = useState(1);
-
     const pageSize = 50;
 
     const [pagination, setPagination] = useState<{
@@ -398,139 +516,208 @@ export default function SystemRecordsPage() {
     } | null>(null);
 
     const [loading, setLoading] = useState(true);
-
-    const [error, setError] =
-        useState<string | null>(null);
+    const [summaryLoading, setSummaryLoading] = useState(false);
+    const [pageFailure, setPageFailure] = useState<EvidenceRegistryPageFailure | null>(null);
+    const [pageFailureScope, setPageFailureScope] = useState<SystemRecordsScope | null>(null);
+    const [summaryFailure, setSummaryFailure] = useState<EvidenceRegistryPageFailure | null>(null);
+    const [summaryFailureScope, setSummaryFailureScope] = useState<SystemSummaryScope | null>(null);
+    const [workspaceProblem, setWorkspaceProblem] = useState<string | null>(null);
 
     const requestSequenceRef = useRef(0);
+    const summaryRequestSequenceRef = useRef(0);
 
-    async function loadSystemRecords(
-        requestedPage: number = page,
-    ) {
+    async function loadSystemRecords(requestedPage: number = page) {
         const requestId = ++requestSequenceRef.current;
+        const requestedScope: SystemRecordsScope = { workspaceId, page: requestedPage };
+        const sameSnapshotScope =
+            recordsScope?.workspaceId === workspaceId &&
+            recordsScope?.page === requestedPage &&
+            pagination !== null;
 
-        try {
-            setLoading(true);
-            setError(null);
+        setLoading(true);
+        if (!sameSnapshotScope) {
+            // The page request always covers the same five system evidence types;
+            // client-side tab changes do not alter the server query scope.
             setRecords([]);
             setPagination(null);
+            setRecordsScope(null);
+            setPageFailure(null);
+            setPageFailureScope(null);
+        }
 
-            const pageResponse =
-                await api.getV2EvidenceRegistryPage(
-                    workspaceId,
-                    requestedPage,
-                    pageSize,
-                    undefined,
-                    SYSTEM_EVIDENCE_TYPES,
-                );
+        try {
+            const pageResponse = await api.getV2EvidenceRegistryPage(
+                workspaceId,
+                requestedPage,
+                pageSize,
+                undefined,
+                SYSTEM_EVIDENCE_TYPES,
+            );
+            if (requestId !== requestSequenceRef.current) return;
 
-            if (requestId !== requestSequenceRef.current) {
+            if (!isValidSystemRecordsPageResponse(pageResponse, workspaceId, requestedPage)) {
+                setPageFailure({
+                    kind: "neutral",
+                    context: "The Evidence Registry returned a page response that did not match the requested workspace, page, or expected response structure. System records remain hidden until the response can be verified.",
+                });
+                setPageFailureScope(requestedScope);
+                setRecords([]);
+                setPagination(null);
+                setRecordsScope(null);
                 return;
             }
 
             setRecords(pageResponse.records);
             setPagination(pageResponse.pagination);
+            setRecordsScope(requestedScope);
+            setPageFailure(null);
+            setPageFailureScope(null);
         } catch (err) {
-            if (requestId !== requestSequenceRef.current) {
-                return;
-            }
-
+            if (requestId !== requestSequenceRef.current) return;
             console.error(err);
+            const failure = resolveEvidenceRegistryPageFailure(err);
+            setPageFailure(failure);
+            setPageFailureScope(requestedScope);
 
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : "Unable to load system records.",
-            );
-        } finally {
-            if (requestId === requestSequenceRef.current) {
-                setLoading(false);
+            // Retain records only for a recognized transient failure of the
+            // exact same workspace/page query. Any other decision invalidates it.
+            if (failure.kind !== "service" || !sameSnapshotScope) {
+                setRecords([]);
+                setPagination(null);
+                setRecordsScope(null);
             }
+        } finally {
+            if (requestId === requestSequenceRef.current) setLoading(false);
         }
     }
 
-    async function loadSystemSummary() {
+    async function loadSystemSummary(requestedWorkspaceId: number = workspaceId) {
+        const requestId = ++summaryRequestSequenceRef.current;
+        const sameWorkspaceSnapshot =
+            summaryScope?.workspaceId === requestedWorkspaceId && summary !== null;
+
+        setSummaryLoading(true);
+        if (!sameWorkspaceSnapshot) {
+            setSummary(null);
+            setSummaryScope(null);
+            setSummaryFailure(null);
+            setSummaryFailureScope(null);
+        }
+
         try {
-            const summaryResponse =
-                await api.getV2EvidenceRegistrySummary(
-                    workspaceId,
-                );
+            const summaryResponse = await api.getV2EvidenceRegistrySummary(requestedWorkspaceId);
+            if (requestId !== summaryRequestSequenceRef.current) return;
+
+            if (!isValidSystemSummaryResponse(summaryResponse, requestedWorkspaceId)) {
+                setSummaryFailure({
+                    kind: "neutral",
+                    context: "The Evidence Registry summary did not match the requested workspace or its expected canonical totals structure. Summary counts remain unavailable until the response can be verified.",
+                });
+                setSummaryFailureScope({ workspaceId: requestedWorkspaceId });
+                setSummary(null);
+                setSummaryScope(null);
+                return;
+            }
 
             setSummary(summaryResponse);
+            setSummaryScope({ workspaceId: requestedWorkspaceId });
+            setSummaryFailure(null);
+            setSummaryFailureScope(null);
         } catch (err) {
+            if (requestId !== summaryRequestSequenceRef.current) return;
             console.error(err);
+            const failure = resolveEvidenceRegistryPageFailure(err);
+            setSummaryFailure(failure);
+            setSummaryFailureScope({ workspaceId: requestedWorkspaceId });
+
+            // The summary survives only a transient refresh failure for the
+            // same workspace. Other decisions invalidate the previous totals.
+            if (failure.kind !== "service" || !sameWorkspaceSnapshot) {
+                setSummary(null);
+                setSummaryScope(null);
+            }
+        } finally {
+            if (requestId === summaryRequestSequenceRef.current) setSummaryLoading(false);
         }
     }
 
     useEffect(() => {
-        if (!Number.isFinite(workspaceId)) {
-            setError(
-                "Invalid workspace ID.",
-            );
-
+        if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
+            setWorkspaceProblem("Invalid workspace ID.");
+            setRecords([]);
+            setPagination(null);
+            setRecordsScope(null);
+            setSummary(null);
+            setSummaryScope(null);
             setLoading(false);
-            return;
+            setSummaryLoading(false);
+            return () => {
+                requestSequenceRef.current += 1;
+                summaryRequestSequenceRef.current += 1;
+            };
         }
 
+        setWorkspaceProblem(null);
+        setPage(1);
         void Promise.all([
             loadSystemRecords(1),
-            loadSystemSummary(),
+            loadSystemSummary(workspaceId),
         ]);
+
+        return () => {
+            requestSequenceRef.current += 1;
+            summaryRequestSequenceRef.current += 1;
+        };
     }, [workspaceId]);
 
+    const hasCurrentRecordsSnapshot =
+        recordsScope?.workspaceId === workspaceId &&
+        recordsScope?.page === page &&
+        pagination !== null;
+    const visibleRecords = hasCurrentRecordsSnapshot ? records : [];
+    const visiblePagination = hasCurrentRecordsSnapshot ? pagination : null;
+    const visiblePageFailure =
+        pageFailureScope?.workspaceId === workspaceId &&
+        pageFailureScope?.page === page
+            ? pageFailure
+            : null;
+
+    const hasCurrentSummarySnapshot =
+        summaryScope?.workspaceId === workspaceId && summary !== null;
+    const visibleSummary = hasCurrentSummarySnapshot ? summary : null;
+    const visibleSummaryFailure =
+        summaryFailureScope?.workspaceId === workspaceId
+            ? summaryFailure
+            : null;
+
     const filteredRecords = useMemo(
-        () =>
-            records.filter(
-                (record) =>
-                    matchesSystemTab(
-                        record,
-                        activeTab,
-                    )
-            ),
-        [records, activeTab],
+        () => visibleRecords.filter((record) => matchesSystemTab(record, activeTab)),
+        [visibleRecords, activeTab],
     );
 
     const activeTabLabel =
-        TABS.find(
-            (tab) => tab.key === activeTab
-        )?.label ?? "System Records";
+        TABS.find((tab) => tab.key === activeTab)?.label ?? "System Records";
+    const systemTypeCounts = visibleSummary?.evidence_type_counts ?? null;
 
-    const systemTypeCounts =
-        summary?.evidence_type_counts ?? {};
-
-    function getSystemTabCount(tab: SystemTab) {
-        if (
-            tab === "GATEWAYS" ||
-            tab === "SESSIONS" ||
-            tab === "AUTHENTICATIONS" ||
-            tab === "ENDPOINTS" ||
-            tab === "CONNECTIONS"
-        ) {
-            const typeMap: Record<SystemTab, string | null> = {
-                TERMINAL: null,
-                EXPERT_ADVISORS: null,
-                INDICATORS: null,
-                SCRIPTS: null,
-                LOGS: null,
-                CONFIGURATION: null,
-                CHARTS: null,
-                GATEWAYS: "GATEWAY",
-                SESSIONS: "SESSION",
-                AUTHENTICATIONS: "AUTHENTICATION",
-                ENDPOINTS: "ENDPOINT",
-                CONNECTIONS: "CONNECTION",
-            };
-
-            const evidenceType = typeMap[tab];
-            return evidenceType
-                ? systemTypeCounts[evidenceType] ?? 0
+    function getSystemTabCount(tab: SystemTab): number | null {
+        const typeMap: Partial<Record<SystemTab, string>> = {
+            GATEWAYS: "GATEWAY",
+            SESSIONS: "SESSION",
+            AUTHENTICATIONS: "AUTHENTICATION",
+            ENDPOINTS: "ENDPOINT",
+            CONNECTIONS: "CONNECTION",
+        };
+        const evidenceType = typeMap[tab];
+        if (evidenceType) {
+            if (!systemTypeCounts) return null;
+            const count = systemTypeCounts[evidenceType];
+            return typeof count === "number" && Number.isFinite(count) && count >= 0
+                ? count
                 : 0;
         }
 
-        return records.filter(
-            (record) =>
-                matchesSystemTab(record, tab),
-        ).length;
+        if (!hasCurrentRecordsSnapshot) return null;
+        return visibleRecords.filter((record) => matchesSystemTab(record, tab)).length;
     }
 
     return (
@@ -570,15 +757,15 @@ export default function SystemRecordsPage() {
                             onClick={() =>
                                 void Promise.all([
                                     loadSystemRecords(page),
-                                    loadSystemSummary(),
+                                    loadSystemSummary(workspaceId),
                                 ])
                             }
-                            disabled={loading}
+                            disabled={loading || summaryLoading}
                             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <RefreshCw
                                 className={
-                                    loading
+                                    loading || summaryLoading
                                         ? "h-4 w-4 animate-spin"
                                         : "h-4 w-4"
                                 }
@@ -589,16 +776,37 @@ export default function SystemRecordsPage() {
                     </div>
                 </div>
 
-                {error && (
-                    <section className="mb-6 rounded-2xl border border-red-200 bg-red-50 px-5 py-4">
-                        <div className="text-sm font-semibold text-red-800">
-                            System Registry unavailable
-                        </div>
-
-                        <div className="mt-1 text-sm text-red-700">
-                            {error}
-                        </div>
+                {workspaceProblem && (
+                    <section role="status" aria-live="polite" className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4">
+                        <div className="text-sm font-semibold text-slate-800">Workspace context not verified</div>
+                        <p className="mt-1 text-sm text-slate-600">{workspaceProblem}</p>
                     </section>
+                )}
+
+                {visiblePageFailure && (
+                    <div className="mb-4">
+                        <SystemRecordsFailureNotice
+                            failure={visiblePageFailure}
+                            area="records"
+                            onRetry={() => void loadSystemRecords(page)}
+                        />
+                        {visiblePageFailure.kind === "service" && hasCurrentRecordsSnapshot && (
+                            <p className="mt-2 text-xs text-slate-500">Showing the last successfully retrieved system-record page for this workspace and page.</p>
+                        )}
+                    </div>
+                )}
+
+                {visibleSummaryFailure && (
+                    <div className="mb-4">
+                        <SystemRecordsFailureNotice
+                            failure={visibleSummaryFailure}
+                            area="summary"
+                            onRetry={() => void loadSystemSummary(workspaceId)}
+                        />
+                        {visibleSummaryFailure.kind === "service" && hasCurrentSummarySnapshot && (
+                            <p className="mt-2 text-xs text-slate-500">Showing the last successfully retrieved system summary for this workspace.</p>
+                        )}
+                    </div>
                 )}
 
                 <section className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
@@ -613,8 +821,7 @@ export default function SystemRecordsPage() {
                                         activeTab ===
                                         tab.key;
 
-                                    const count =
-                                        getSystemTabCount(tab.key);
+                                    const count = getSystemTabCount(tab.key);
 
                                     return (
                                         <button
@@ -650,9 +857,7 @@ export default function SystemRecordsPage() {
                                                     " "
                                                 )}
                                             >
-                                                {
-                                                    count
-                                                }
+                                                {count === null ? "—" : count.toLocaleString()}
                                             </span>
                                         </button>
                                     );
@@ -663,6 +868,10 @@ export default function SystemRecordsPage() {
 
                     <div className="px-6 py-8">
 
+                        {loading && hasCurrentRecordsSnapshot && (
+                            <p className="mb-3 text-xs text-slate-500">Refreshing this page; the last verified records remain visible until the refresh completes.</p>
+                        )}
+
                         <div className="mb-5">
                             <div className="text-sm font-semibold text-slate-950">
                                 {
@@ -671,20 +880,20 @@ export default function SystemRecordsPage() {
                             </div>
 
                             <div className="mt-1 text-xs text-slate-500">
-                                {
-                                    filteredRecords.length
-                                }{" "}
+                                {hasCurrentRecordsSnapshot ? filteredRecords.length.toLocaleString() : "—"}{" "}
                                 records
                             </div>
                         </div>
 
-                        {loading ? (
+                        {loading && !hasCurrentRecordsSnapshot ? (
                             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
                                 <RefreshCw className="mx-auto h-5 w-5 animate-spin text-slate-400" />
-
-                                <div className="mt-3 text-sm font-medium text-slate-600">
-                                    Loading system evidence...
-                                </div>
+                                <div className="mt-3 text-sm font-medium text-slate-600">Loading system evidence...</div>
+                            </div>
+                        ) : !hasCurrentRecordsSnapshot ? (
+                            <div role="status" aria-live="polite" className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
+                                <div className="text-sm font-semibold text-slate-900">System records not verified</div>
+                                <p className="mx-auto mt-3 max-w-2xl text-sm leading-6 text-slate-500">The system-record page is not displayed until a response for this workspace and page has been verified.</p>
                             </div>
                         ) : filteredRecords.length === 0 ? (
                             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
@@ -814,7 +1023,8 @@ export default function SystemRecordsPage() {
                                                     <td className="px-4 py-4 text-sm text-slate-600">
                                                         {
                                                             formatDate(
-                                                                record.registered_at
+                                                                record.registered_at,
+                                                                workspaceTimezone, workspaceLocale, workspaceDateFormat,
                                                             )
                                                         }
                                                     </td>
@@ -851,69 +1061,41 @@ export default function SystemRecordsPage() {
                             </div>
 
                             <div className="mt-1 text-2xl font-bold text-slate-950">
-                                {
-                                    summary?.total_records ??
-                                    "—"
-                                }
+                                {visibleSummary?.total_records.toLocaleString() ?? "—"}
                             </div>
                         </div>
                     </div>
 
                     <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                        {Object.entries(
-                            systemTypeCounts
-                        )
-                            .sort(
-                                (
-                                    [, a],
-                                    [, b]
-                                ) =>
-                                    b - a
-                            )
-                            .map(
-                                (
-                                    [
-                                        type,
-                                        count,
-                                    ]
-                                ) => (
-                                    <div
-                                        key={
-                                            type
-                                        }
-                                        className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"
-                                    >
-                                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                                            {
-                                                type
-                                            }
-                                        </div>
-
-                                        <div className="mt-1 text-lg font-bold text-slate-900">
-                                            {
-                                                count
-                                            }
-                                        </div>
-                                    </div>
-                                )
+                        {systemTypeCounts ? Object.entries(systemTypeCounts)
+                            .sort(([, a], [, b]) => b - a)
+                            .map(([type, count]) => (
+                                <div key={type} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{type}</div>
+                                    <div className="mt-1 text-lg font-bold text-slate-900">{count.toLocaleString()}</div>
+                                </div>
+                            )) : (
+                                <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-sm text-slate-500">
+                                    {summaryLoading ? "Retrieving verified registry totals..." : "Canonical summary totals are unavailable until the workspace response is verified."}
+                                </div>
                             )}
                     </div>
                 </section>
 
-                {pagination && pagination.total_pages > 0 && (
+                {visiblePagination && visiblePagination.total_pages > 0 && (
                     <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4">
                         <div className="text-xs text-slate-500">
-                            Page <span className="font-semibold text-slate-700">{pagination.page.toLocaleString()}</span> of <span className="font-semibold text-slate-700">{pagination.total_pages.toLocaleString()}</span>
+                            Page <span className="font-semibold text-slate-700">{visiblePagination.page.toLocaleString()}</span> of <span className="font-semibold text-slate-700">{visiblePagination.total_pages.toLocaleString()}</span>
                             {" · "}
-                            {pagination.total_records.toLocaleString()} system records
+                            {visiblePagination.total_records.toLocaleString()} system records
                         </div>
 
                         <div className="flex gap-2">
                             <button
                                 type="button"
-                                disabled={!pagination.has_previous || loading}
+                                disabled={!visiblePagination.has_previous || loading}
                                 onClick={() => {
-                                    const previousPage = pagination.page - 1;
+                                    const previousPage = visiblePagination.page - 1;
                                     setPage(previousPage);
                                     void loadSystemRecords(previousPage);
                                 }}
@@ -924,9 +1106,9 @@ export default function SystemRecordsPage() {
 
                             <button
                                 type="button"
-                                disabled={!pagination.has_next || loading}
+                                disabled={!visiblePagination.has_next || loading}
                                 onClick={() => {
-                                    const nextPage = pagination.page + 1;
+                                    const nextPage = visiblePagination.page + 1;
                                     setPage(nextPage);
                                     void loadSystemRecords(nextPage);
                                 }}

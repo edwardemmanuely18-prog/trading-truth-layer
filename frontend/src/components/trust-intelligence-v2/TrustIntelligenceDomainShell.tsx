@@ -3,7 +3,8 @@
 import { useParams } from "next/navigation";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
-import { formatTimestamp, titleCase } from "./TrustIntelligenceUtils";
+import { titleCase } from "./TrustIntelligenceUtils";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 const DomainReadModelGeneratedAtContext = createContext<((value: unknown | null) => void) | null>(null);
 
@@ -11,22 +12,16 @@ export function useDomainReadModelGeneratedAtPublisher() {
   return useContext(DomainReadModelGeneratedAtContext);
 }
 
-function formatDomainGeneratedAt(value: unknown): string {
-  const raw = value === null || value === undefined ? "" : String(value);
-  if (!raw) return "Not available";
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return raw;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
+function formatDomainGeneratedAt(value: unknown, formatDateTime: (value: unknown, options?: Intl.DateTimeFormatOptions, fallback?: string) => string): string {
+  return formatDateTime(value, {
     day: "2-digit",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")} GMT+3`;
+    timeZoneName: "short",
+  }, "Not available");
 }
 
 export default function TrustIntelligenceDomainShell({
@@ -48,6 +43,7 @@ export default function TrustIntelligenceDomainShell({
   const resolved = suppliedWorkspaceId ?? Number(params.workspaceId);
   const workspaceId = Number.isInteger(resolved) && resolved > 0 ? String(resolved) : String(params.workspaceId ?? "");
   const stateText = state ? titleCase(state) : "Governed institutional synthesis";
+  const presentation = useTIWorkspacePresentation();
   const [childGeneratedAt, setChildGeneratedAt] = useState<unknown>(null);
 
   return <div className="mx-auto w-full max-w-[1680px] px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
@@ -64,11 +60,11 @@ export default function TrustIntelligenceDomainShell({
               <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">Domain context</div>
               <div className="mt-1 text-sm font-semibold text-slate-950">Institutional Trust</div>
               <div className="mt-1 text-xs text-slate-500">Workspace {workspaceId || "—"}</div>
-              {childGeneratedAt ? <div className="mt-1 text-[10px] text-slate-500">Generated at {formatDomainGeneratedAt(childGeneratedAt)}</div> : null}
+              {childGeneratedAt ? <div className="mt-1 text-[10px] text-slate-500">Generated at {formatDomainGeneratedAt(childGeneratedAt, presentation.formatDateTime)}</div> : null}
               {state ? <div className="mt-2"><span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.08em] text-blue-900">{stateText}</span></div> : null}
             </div>
           </div>
-          {generatedAt ? <div className="mt-4 text-right text-[10px] text-slate-500">Latest governed observation · {formatTimestamp(generatedAt)}</div> : null}
+          {generatedAt ? <div className="mt-4 text-right text-[10px] text-slate-500">Latest governed observation · {presentation.formatTimestamp(generatedAt)}</div> : null}
         </div>
       </header>
       <DomainReadModelGeneratedAtContext.Provider value={setChildGeneratedAt}>

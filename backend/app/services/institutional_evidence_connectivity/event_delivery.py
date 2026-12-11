@@ -12,6 +12,7 @@ from typing import Any, Callable
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
+from app.core.rls_context import clear_rls_context, set_rls_context
 from app.models.audit_event import AuditEvent
 from app.models.institutional_evidence_connectivity import (
     IECConnectionEventModel,
@@ -77,6 +78,7 @@ class IECEventDeliveryDispatcher:
             db = self.session_factory()
             delivery = None
             try:
+                set_rls_context(db, workspace_id=int(workspace_id))
                 delivery = (
                     db.query(IECEventDeliveryOutboxModel)
                     .filter(
@@ -115,6 +117,7 @@ class IECEventDeliveryDispatcher:
                             entity_id=event.event_id,
                             actor_id=event.actor_ref,
                             workspace_id=str(event.workspace_id),
+                            provenance_scope="WORKSPACE",
                             old_state=self._safe_json(event.before_state_json),
                             new_state=self._safe_json(event.after_state_json),
                             metadata_json=self._safe_json({
@@ -141,6 +144,7 @@ class IECEventDeliveryDispatcher:
                     # Separate session: TemporalTrustService commits internally.
                     temporal_db = self.session_factory()
                     try:
+                        set_rls_context(temporal_db, workspace_id=int(workspace_id))
                         service = self.temporal_service_factory(temporal_db)
                         service.record_event(
                             workspace_id=event.workspace_id,
@@ -157,7 +161,10 @@ class IECEventDeliveryDispatcher:
                             idempotency_key=event.event_id,
                         )
                     finally:
-                        temporal_db.close()
+                        try:
+                            temporal_db.close()
+                        finally:
+                            clear_rls_context(temporal_db)
                     delivery.status = "DELIVERED"
                     delivery.last_error = None
                     delivery.delivered_at = self.clock()
@@ -189,7 +196,10 @@ class IECEventDeliveryDispatcher:
                 # Return after one failure to avoid an immediate tight retry loop.
                 break
             finally:
-                db.close()
+                try:
+                    db.close()
+                finally:
+                    clear_rls_context(db)
 
         return {
             "workspace_id": int(workspace_id),

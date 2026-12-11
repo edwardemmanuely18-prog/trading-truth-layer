@@ -12,7 +12,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterator
 
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
     EvidenceRegistryRecord,
@@ -103,8 +103,25 @@ class BaseEvidenceRegistryPersistence(ABC):
         limit: int,
         evidence_type: str | None = None,
         evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
     ) -> list[EvidenceRegistryRecord]:
-        """Return one paginated workspace slice."""
+        """Return one paginated, workspace-filtered registry slice."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def workspace_search_candidates(
+        self,
+        workspace_id: int,
+        query: str,
+        *,
+        evidence_type: str | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
+    ) -> Iterator[EvidenceRegistryRecord]:
+        """Stream workspace-scoped text-search candidates without payload columns."""
         raise NotImplementedError
 
     @abstractmethod
@@ -114,8 +131,11 @@ class BaseEvidenceRegistryPersistence(ABC):
         *,
         evidence_type: str | None = None,
         evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
     ) -> int:
-        """Return total durable records for a workspace."""
+        """Return the count for a workspace and the supplied registry filters."""
         raise NotImplementedError
 
     @abstractmethod

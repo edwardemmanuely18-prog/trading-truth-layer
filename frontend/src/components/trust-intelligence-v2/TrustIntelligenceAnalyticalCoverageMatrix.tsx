@@ -1,7 +1,8 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { useMemo } from "react";
-import { asRecord, formatTimestamp, isRecord, titleCase } from "./TrustIntelligenceUtils";
+import { asRecord, isRecord, titleCase } from "./TrustIntelligenceUtils";
 import type { DomainPayload } from "./TrustIntelligenceDataBoundary";
 
 const PILLARS = [
@@ -87,7 +88,7 @@ function distributionCell(distribution: Record<string, unknown>, dimension: stri
   };
 }
 
-function rowsFromData(data: DomainPayload): Row[] {
+function rowsFromData(data: DomainPayload, formatTimestamp: (value: unknown, fallback?: string) => string): Row[] {
   const profiles = profileMap(data);
   const temporalEnvelope = asRecord(data.workspace_temporal_monitoring);
   const temporalDistribution = asRecord(temporalEnvelope.temporal_state_distribution);
@@ -274,7 +275,8 @@ export default function TrustIntelligenceAnalyticalCoverageMatrix({
 }: {
   data: DomainPayload;
 }) {
-  const rows = useMemo(() => rowsFromData(data), [data]);
+  const presentation = useTIWorkspacePresentation();
+  const rows = useMemo(() => rowsFromData(data, presentation.formatTimestamp), [data, presentation.formatTimestamp]);
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_14px_34px_-28px_rgba(15,23,42,0.45)] sm:p-6">

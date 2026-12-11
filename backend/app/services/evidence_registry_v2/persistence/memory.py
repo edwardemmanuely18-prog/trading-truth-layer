@@ -246,6 +246,40 @@ class MemoryEvidenceRegistryPersistence(
         # _item_record(). Keep the argument for parity with durable persistence.
         return records
 
+    @staticmethod
+    def _matches_workspace_registry_filters(
+        record: EvidenceRegistryRecord,
+        *,
+        evidence_type: str | None = None,
+        evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
+    ) -> bool:
+        stored_type = (
+            record.evidence_type.value
+            if hasattr(record.evidence_type, "value")
+            else str(record.evidence_type)
+        ).strip().upper()
+        normalized_types = {str(value).strip().upper() for value in (evidence_types or ()) if str(value).strip()}
+        if normalized_types and stored_type not in normalized_types:
+            return False
+        if not normalized_types and evidence_type and stored_type != str(evidence_type).strip().upper():
+            return False
+        if provider_name and (record.provider.provider_name or "").strip().lower() != str(provider_name).strip().lower():
+            return False
+        stored_lifecycle = (
+            record.lifecycle.value if hasattr(record.lifecycle, "value") else str(record.lifecycle)
+        ).strip().upper()
+        if lifecycle and stored_lifecycle != str(lifecycle).strip().upper():
+            return False
+        if evidence_class:
+            metadata_class = (record.metadata or {}).get("evidence_class")
+            normalized_class = (str(metadata_class or "").strip().upper() or "UNCLASSIFIED")
+            if normalized_class != str(evidence_class).strip().upper():
+                return False
+        return True
+
     def workspace_records_page(
         self,
         workspace_id: int,
@@ -254,43 +288,78 @@ class MemoryEvidenceRegistryPersistence(
         limit: int,
         evidence_type: str | None = None,
         evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
     ) -> list[EvidenceRegistryRecord]:
-
-        records = self.workspace_records(
-            workspace_id
-        )
-
-        if evidence_types:
-            records = [
-                record
-                for record in records
-                if (
-                    record.evidence_type.value
-                    if hasattr(
-                        record.evidence_type,
-                        "value",
-                    )
-                    else str(record.evidence_type)
-                ) in evidence_types
-            ]
-
-        elif evidence_type:
-            records = [
-                record
-                for record in records
-                if (
-                    record.evidence_type.value
-                    if hasattr(
-                        record.evidence_type,
-                        "value",
-                    )
-                    else str(record.evidence_type)
-                ) == evidence_type
-            ]
-
-        return records[
-            offset: offset + limit
+        records = self.workspace_records(workspace_id)
+        records = [
+            record for record in records
+            if self._matches_workspace_registry_filters(
+                record, evidence_type=evidence_type, evidence_types=evidence_types,
+                provider_name=provider_name, lifecycle=lifecycle, evidence_class=evidence_class,
+            )
         ]
+        records.sort(
+            key=lambda record: (
+                _as_utc_registry_timestamp(record.registered_at)
+                or datetime.min.replace(tzinfo=timezone.utc),
+                record.canonical_evidence_id,
+            ),
+            reverse=True,
+        )
+        return records[offset: offset + limit]
+
+    def workspace_search_candidates(
+        self,
+        workspace_id: int,
+        query: str,
+        *,
+        evidence_type: str | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
+    ):
+        """Yield bounded-by-caller workspace search candidates in Registry order."""
+        normalized = str(query or "").strip().lower()
+        if not normalized:
+            return
+        matches = []
+        for item in self._records.values():
+            if item.record.workspace_id != workspace_id:
+                continue
+            record = self._item_record(item)
+            if not self._matches_workspace_registry_filters(
+                record, evidence_type=evidence_type, provider_name=provider_name,
+                lifecycle=lifecycle, evidence_class=evidence_class,
+            ):
+                continue
+            metadata = dict(record.metadata or {})
+            metadata.pop("__ttl_canonical_payload", None)
+            metadata.pop("__ttl_provenance_payload", None)
+            values = [
+                record.canonical_evidence_id,
+                record.evidence_type.value if hasattr(record.evidence_type, "value") else str(record.evidence_type),
+                record.evidence_hash, record.provider_id, record.synchronization_batch,
+                record.synchronization_session, record.provider.provider_name,
+                record.provider.provider_platform, record.provider.broker_server,
+                record.provider.broker_account_id, record.provider.broker_account_name,
+                record.provider.account_state, record.provider.account_currency,
+                record.provider.original_ticket_id, record.provider.original_deal_id,
+                record.provider.original_order_id, record.provider.original_position_id,
+                record.provider.original_execution_id,
+            ]
+            values.extend(str(value) for value in metadata.values() if value is not None)
+            if any(normalized in str(value).lower() for value in values if value is not None):
+                matches.append(record)
+        matches.sort(
+            key=lambda record: (
+                _as_utc_registry_timestamp(record.registered_at) or datetime.min.replace(tzinfo=timezone.utc),
+                record.canonical_evidence_id,
+            ),
+            reverse=True,
+        )
+        yield from matches
 
     def workspace_count(
         self,
@@ -298,42 +367,19 @@ class MemoryEvidenceRegistryPersistence(
         *,
         evidence_type: str | None = None,
         evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
     ) -> int:
-
-        records = [
-            self._item_record(item)
+        return sum(
+            1
             for item in self._records.values()
             if item.record.workspace_id == workspace_id
-        ]
-        if evidence_types:
-            return sum(
-                1
-                for record in records
-                if (
-                    record.evidence_type.value
-                    if hasattr(
-                        record.evidence_type,
-                        "value",
-                    )
-                    else str(record.evidence_type)
-                ) in evidence_types
+            and self._matches_workspace_registry_filters(
+                self._item_record(item), evidence_type=evidence_type, evidence_types=evidence_types,
+                provider_name=provider_name, lifecycle=lifecycle, evidence_class=evidence_class,
             )
-
-        if evidence_type:
-            return sum(
-                1
-                for record in records
-                if (
-                    record.evidence_type.value
-                    if hasattr(
-                        record.evidence_type,
-                        "value",
-                    )
-                    else str(record.evidence_type)
-                ) == evidence_type
-            )
-
-        return len(records)
+        )
 
     def workspace_package_count(
         self,

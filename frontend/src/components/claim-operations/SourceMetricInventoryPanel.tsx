@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { formatClaimOperationsDateTime, useClaimOperationsRegionalTime, type ClaimOperationsRegionalTime } from "./claimOperationsRegionalTime";
 
 type MetricItem = Record<string, unknown>;
 type MetricInventory = {
@@ -60,42 +61,8 @@ function humanizeReasons(value: unknown): string {
     .join("; ") || "No explicit exclusion or mapping reason supplied.";
 }
 
-function formatMetricTimestamp(value: unknown, timeZone = "Africa/Dar_es_Salaam"): string {
-  if (value === null || value === undefined || value === "") return "Not supplied";
-  const raw = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-    const [year, month, day] = raw.split("-").map(Number);
-    return new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit", month: "short", year: "numeric", timeZone: "UTC",
-    }).format(new Date(Date.UTC(year, month - 1, day))) + " (date only)";
-  }
-
-  // Normalize only an explicitly declared source timezone. Never guess for an
-  // unqualified wall-clock timestamp.
-  const normalized = raw
-    .replace(/\s+EAT(?:\s*\(UTC\+03:00\))?$/i, "+03:00")
-    .replace(/\s+GMT([+-])(\d{1,2})(?::?(\d{2}))?(?:\s*\(UTC\))?$/i,
-      (_match, sign: string, hours: string, minutes?: string) => `${sign}${hours.padStart(2, "0")}:${(minutes ?? "00").padStart(2, "0")}`)
-    .replace(/\s+UTC$/i, "Z");
-  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
-  if (!hasExplicitZone) return `${raw} · Timezone not provided by source`;
-
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return `${raw} · Source timezone could not be normalized`;
-  try {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
-      hourCycle: "h23", timeZone, timeZoneName: "short",
-    }).formatToParts(parsed);
-    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-    const zoneParts = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(parsed);
-    const rawOffset = zoneParts.find((item) => item.type === "timeZoneName")?.value ?? "";
-    const offset = rawOffset.startsWith("GMT") ? rawOffset.replace(/^GMT/i, "UTC") : rawOffset;
-    const zoneName = part("timeZoneName");
-    return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")}:${part("second")}${zoneName ? ` ${zoneName}` : ""}${offset && !zoneName.includes(offset) ? ` (${offset})` : offset && zoneName.startsWith("GMT") ? ` (${offset})` : ""}`;
-  } catch {
-    return `${raw} · Workspace timezone unavailable`;
-  }
+function formatMetricTimestamp(value: unknown, presentation: ClaimOperationsRegionalTime): string {
+  return formatClaimOperationsDateTime(value, presentation);
 }
 
 function sameTimestamp(left: unknown, right: unknown): boolean {
@@ -108,12 +75,12 @@ function sameTimestamp(left: unknown, right: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && a === b;
 }
 
-function formatMetricPeriod(item: MetricItem, timeZone: string): string {
+function formatMetricPeriod(item: MetricItem, presentation: ClaimOperationsRegionalTime): string {
   const start = item.period_start ?? null;
   const end = item.period_end ?? null;
-  if (start != null && end != null && sameTimestamp(start, end)) return formatMetricTimestamp(start, timeZone);
-  if (start == null && end == null) return formatMetricTimestamp(item.reported_at, timeZone);
-  return `${start == null ? "Start not supplied" : formatMetricTimestamp(start, timeZone)} → ${end == null ? "End not supplied" : formatMetricTimestamp(end, timeZone)}`;
+  if (start != null && end != null && sameTimestamp(start, end)) return formatMetricTimestamp(start, presentation);
+  if (start == null && end == null) return formatMetricTimestamp(item.reported_at, presentation);
+  return `${start == null ? "Start not supplied" : formatMetricTimestamp(start, presentation)} → ${end == null ? "End not supplied" : formatMetricTimestamp(end, presentation)}`;
 }
 
 function metricValue(item: MetricItem): string {
@@ -146,12 +113,14 @@ function dispositionTone(disposition: string): string {
 export default function SourceMetricInventoryPanel({
   inventory,
   claimType,
-  workspaceTimezone = "Africa/Dar_es_Salaam",
+  workspaceTimezone,
 }: {
   inventory?: Record<string, unknown> | null;
   claimType?: string | null;
   workspaceTimezone?: string;
 }) {
+  const sharedPresentation = useClaimOperationsRegionalTime();
+  const presentation: ClaimOperationsRegionalTime = { ...sharedPresentation, timezone: sharedPresentation.timezone || workspaceTimezone?.trim() || "UTC" };
   const [search, setSearch] = useState("");
   const [dispositionFilter, setDispositionFilter] = useState("ALL");
   const data = record(inventory) as MetricInventory | null;
@@ -278,7 +247,7 @@ export default function SourceMetricInventoryPanel({
             {visibleItems.map((item, index) => {
               const disposition = String(item.claim_disposition ?? "UNKNOWN");
               const mappingStatus = String(item.mapping_status ?? "UNKNOWN");
-              const period = formatMetricPeriod(item, workspaceTimezone);
+              const period = formatMetricPeriod(item, presentation);
               const rawReason = Array.isArray(item.exclusion_reasons) && item.exclusion_reasons.length
                 ? item.exclusion_reasons
                 : item.mapping_reason;
@@ -313,7 +282,7 @@ export default function SourceMetricInventoryPanel({
                         <div><span className="font-semibold">Method version: </span>{humanizeToken(item.methodology_version, "Not supplied")}</div>
                         <div><span className="font-semibold">Quantity dimension: </span>{humanizeToken(item.quantity_dimension, "Not supplied")}</div>
                         <div><span className="font-semibold">Period semantics: </span>{humanizeToken(item.period_semantics, "Not supplied")}</div>
-                        <div><span className="font-semibold">Reported at: </span>{formatMetricTimestamp(item.reported_at, workspaceTimezone)}</div>
+                        <div><span className="font-semibold">Reported at: </span>{formatMetricTimestamp(item.reported_at, presentation)}</div>
                       </div>
                     </details></td>
                   <td className="px-4 py-4">

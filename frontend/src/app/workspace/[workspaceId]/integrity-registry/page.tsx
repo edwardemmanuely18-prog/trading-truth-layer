@@ -4,6 +4,7 @@ import { use } from "react";
 import { useEffect, useState } from "react";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
 
 import {
   IntegrityRecord,
@@ -34,6 +35,8 @@ export default function Page(
   const [loading, setLoading] =
     useState(true);
 
+  const [requestFailure, setRequestFailure] = useState<unknown>(null);
+
   useEffect(() => {
 
     async function load() {
@@ -49,7 +52,7 @@ export default function Page(
 
       } catch (err) {
 
-        console.error(err);
+        setRequestFailure(err);
 
       } finally {
 
@@ -86,6 +89,17 @@ export default function Page(
             records.length
           ) * 100
         );
+
+  if (requestFailure) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-7xl px-6 py-10">
+          <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Integrity Registry" />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">

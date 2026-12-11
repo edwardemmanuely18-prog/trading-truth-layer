@@ -1905,30 +1905,71 @@ class ClaimContextBuilder:
         )
 
     @staticmethod
+    @staticmethod
     def from_existing_claim(
         claim: CanonicalClaim,
     ) -> ClaimContext:
+        """Build the canonical materialization context from a saved claim.
+
+        Persisted canonical claims carry the complete authoring specification.
+        Older/compatibility claim representations may omit optional authoring
+        fields such as ``authority_model``, ``evidence_requirements``,
+        ``sufficiency_rules``, ``consumers`` or ``reliability_policy``. Those
+        omissions are handled by the same canonical builder defaults used for
+        new claims; no authority evidence or verification outcome is inferred.
+
+        An explicitly persisted authority model is still normalized first so
+        custom user-authored authority requirements and legacy applicability
+        semantics remain intact.
+        """
         specification = claim.specification
-        normalized_existing_authority = ClaimContextBuilder.normalize_existing_authority(
-            specification.claim_type,
-            specification.authority_model,
-            specification.evidence_requirements,
-            specification.sufficiency_rules,
+        claim_type = getattr(specification, "claim_type", None)
+        if claim_type is None:
+            raise ValueError("Existing claim specification requires a claim_type.")
+
+        evidence_requirements = getattr(
+            specification,
+            "evidence_requirements",
+            None,
+        )
+        sufficiency_rules = getattr(
+            specification,
+            "sufficiency_rules",
+            None,
+        )
+        authority_model = getattr(
+            specification,
+            "authority_model",
+            None,
+        )
+
+        # ``None`` means the legacy representation did not persist an explicit
+        # authority model. Passing None deliberately invokes ClaimContextBuilder's
+        # existing canonical claim-type default; it does not assert that authority
+        # has been evidenced or established.
+        normalized_existing_authority = (
+            ClaimContextBuilder.normalize_existing_authority(
+                claim_type,
+                authority_model,
+                evidence_requirements,
+                sufficiency_rules,
+            )
+            if authority_model is not None
+            else None
         )
 
         context = ClaimContextBuilder().build(
-            claim_type=specification.claim_type,
-            scope=specification.scope,
+            claim_type=claim_type,
+            scope=getattr(specification, "scope", None),
             authority=normalized_existing_authority,
-            consumers=specification.consumers,
-            reliability=specification.reliability_policy,
+            consumers=getattr(specification, "consumers", None),
+            reliability=getattr(specification, "reliability_policy", None),
         )
 
-        # Use the normalized values produced by the canonical builder rather
-        # than re-inserting the raw persisted vectors below. In particular, a
-        # legacy Transparency claim may persist ``UNESTABLISHED`` authority even
-        # though its current Plane-A contract has no required authority. The
-        # normalized context must carry ``NOT_REQUIRED`` forward.
+        # Use normalized values produced by the canonical builder rather than
+        # re-inserting raw persisted vectors. In particular, legacy Transparency
+        # claims may persist UNESTABLISHED authority even though their current
+        # Plane-A contract has no required authority.
         normalized_authority = context.requested_authority
         normalized_scope = context.requested_scope
         normalized_consumers = context.requested_consumers
@@ -1937,6 +1978,7 @@ class ClaimContextBuilder:
         normalized_materiality = context.materiality_context
         normalized_freshness = context.freshness_revalidation
         normalized_verification = context.verification_method
+        identity = getattr(specification, "identity", None)
 
         return ClaimContext(
             claim_type=context.claim_type,
@@ -1945,8 +1987,7 @@ class ClaimContextBuilder:
             claim_type_profile=ClaimTypeProfile(
                 definition=context.claim_type_profile.definition,
                 evidence_requirements=normalize_lifecycle_requirement_profile(
-                    specification.evidence_requirements
-                    or context.evidence_requirements
+                    evidence_requirements or context.evidence_requirements
                 ),
             ),
             requested_scope=normalized_scope,
@@ -1957,12 +1998,10 @@ class ClaimContextBuilder:
             materiality_context=normalized_materiality,
             freshness_revalidation=normalized_freshness,
             verification_method=normalized_verification,
-            output_profile=build_claim_output_profile(
-                specification.claim_type
-            ),
+            output_profile=build_claim_output_profile(claim_type),
             metadata={
-                "claim_id": specification.identity.claim_id,
-                "version_number": specification.identity.version_number,
+                "claim_id": getattr(identity, "claim_id", None),
+                "version_number": getattr(identity, "version_number", None),
                 "authority_normalized": (
                     normalized_authority.status.value
                     if hasattr(normalized_authority.status, "value")
@@ -2201,9 +2240,21 @@ def resolve_authority_status(
     if required is None:
         mode = getattr(authority, "applicability", None)
         mode = getattr(mode, "value", mode)
-        if str(mode or "").upper() == AuthorityApplicability.UNRESOLVED.value:
+        normalized_mode = str(mode or "").upper()
+        if normalized_mode == AuthorityApplicability.UNRESOLVED.value:
             return AuthorityStatus.UNESTABLISHED
-        required = str(mode or "").upper() == AuthorityApplicability.REQUIRED.value
+        if normalized_mode == AuthorityApplicability.REQUIRED.value:
+            required = True
+        elif normalized_mode in {
+            AuthorityApplicability.CONDITIONAL.value,
+            AuthorityApplicability.NOT_REQUIRED.value,
+        }:
+            required = False
+        else:
+            # Backward compatibility: before applicability was introduced,
+            # AuthorityStatus.REQUIRED represented an explicit obligation.
+            # Do not infer a requirement merely from template vocabulary.
+            required = authority.status is AuthorityStatus.REQUIRED
 
     if not required:
         return AuthorityStatus.NOT_REQUIRED

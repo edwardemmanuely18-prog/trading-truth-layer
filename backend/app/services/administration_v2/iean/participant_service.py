@@ -137,6 +137,8 @@ class ExternalParticipantService:
                 ExternalParticipant.workspace_id == workspace_id,
                 ExternalParticipant.participant_id == participant_id,
             )
+            .populate_existing()
+            .with_for_update()
             .first()
         )
         if row is None:
@@ -184,6 +186,9 @@ class ExternalParticipantService:
                     ]
                 ),
             )
+            .order_by(IEANInvitation.invitation_id.asc())
+            .populate_existing()
+            .with_for_update()
             .all()
         )
         for invitation in invitations:
@@ -195,6 +200,9 @@ class ExternalParticipantService:
                     IEANSubmissionSession.invitation_id == invitation.invitation_id,
                     IEANSubmissionSession.status == "ACTIVE",
                 )
+                .order_by(IEANSubmissionSession.session_id.asc())
+                .populate_existing()
+                .with_for_update()
                 .all()
             )
             for session in sessions:

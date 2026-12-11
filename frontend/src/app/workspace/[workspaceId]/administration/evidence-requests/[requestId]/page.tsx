@@ -1,9 +1,13 @@
 "use client";
 
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "@/lib/workspace-time";
 import {
   api,
   type IEANEvidenceRequest,
@@ -35,10 +39,14 @@ const TERMINAL = new Set([
   "DECLINED",
 ]);
 
-function dateTime(value?: string | null) {
+function dateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
+}
+
+function dateOnly(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
+  if (!value) return "—";
+  return formatWorkspaceDateOnly(value, timezone, locale, dateFormat);
 }
 
 function label(value: string) {
@@ -105,7 +113,8 @@ function evidenceTone(value: string) {
   }
 }
 
-export default function IEANRequestDetailPage() {
+function IEANRequestDetailPageContent() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{ workspaceId: string; requestId: string }>();
   const workspaceId = Number(params.workspaceId);
   const requestId = decodeURIComponent(String(params.requestId ?? ""));
@@ -444,11 +453,11 @@ export default function IEANRequestDetailPage() {
                 />
                 <Info
                   label="Created"
-                  value={dateTime(request.created_at)}
+                  value={dateTime(request.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 />
                 <Info
                   label="Expires"
-                  value={dateTime(request.expires_at)}
+                  value={dateTime(request.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 />
               </div>
 
@@ -552,11 +561,11 @@ export default function IEANRequestDetailPage() {
                   />
                   <Info
                     label="Period start"
-                    value={dateTime(request.scope.period_start)}
+                    value={dateOnly(request.scope.period_start, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                   />
                   <Info
                     label="Period end"
-                    value={dateTime(request.scope.period_end)}
+                    value={dateOnly(request.scope.period_end, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                   />
                 </div>
 
@@ -668,7 +677,7 @@ export default function IEANRequestDetailPage() {
                                     </div>
 
                                     <div className="mt-1 text-xs font-medium text-slate-700">
-                                      Submitted {dateTime(submission.submitted_at)} · Participant {submission.participant_id}
+                                      Submitted {dateTime(submission.submitted_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} · Participant {submission.participant_id}
                                     </div>
                                   </div>
 
@@ -888,5 +897,17 @@ function Notice({
     >
       {children}
     </div>
+  );
+}
+
+
+export default function IEANRequestDetailPage() {
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.administration.iean.access"
+      featureLabel="IEAN evidence request detail"
+    >
+      <IEANRequestDetailPageContent />
+    </EntitlementPageGate>
   );
 }

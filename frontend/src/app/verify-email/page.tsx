@@ -2,128 +2,43 @@
 
 export const dynamic = "force-dynamic";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 
 export default function VerifyEmailPage() {
   const [token, setToken] = useState("");
-
-  const [initialized, setInitialized] =
-  useState(false);
-
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const params = new URLSearchParams(
-      window.location.search
-    );
-
-    setToken(
-      params.get("token") || ""
-    );
-
-    setInitialized(true);
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const params = new URLSearchParams(window.location.search);
+    const supplied = fragment.get("token") || params.get("token") || "";
+    setToken(supplied);
+    // Remove the secret from browser history before any application telemetry runs.
+    if (window.location.hash || params.has("token")) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
   }, []);
 
-  useEffect(() => {
-    if (!initialized || token === "") {
-      return;
-    }
-
-    async function verify() {
-      try {
-        const result = await api.verifyEmail(
-          token
-        );
-
-        setStatus(
-          result.status
-        );
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Verification failed"
-        );
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    verify();
-  }, [token]);
-
-  useEffect(() => {
-    if (
-      initialized &&
-      token === ""
-    ) {
-      setError(
-        "Missing verification token"
-      );
-
-      setLoading(false);
-    }
-  }, [initialized, token]);
+  async function confirmVerification() {
+    if (!token) { setError("Verification token is missing or invalid."); return; }
+    try {
+      setLoading(true); setError("");
+      const result = await api.verifyEmail(token);
+      setStatus(result.status);
+      setToken("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Verification failed");
+    } finally { setLoading(false); }
+  }
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-slate-50 px-6">
       <div className="w-full max-w-md rounded-2xl border bg-white p-8 shadow-sm">
-
-        {loading && (
-          <div>
-            Verifying email...
-          </div>
-        )}
-
-        {!loading && status === "verified" && (
-          <>
-            <h1 className="text-2xl font-bold">
-              Email Verified
-            </h1>
-
-            <p className="mt-4">
-              Your account has been verified successfully.
-            </p>
-
-            <a
-              href="/login"
-              className="mt-6 inline-block rounded-xl bg-slate-900 px-5 py-3 text-white"
-            >
-              Continue to Login
-            </a>
-          </>
-        )}
-
-        {!loading && status === "already_verified" && (
-          <>
-            <h1 className="text-2xl font-bold">
-              Already Verified
-            </h1>
-
-            <a
-              href="/login"
-              className="mt-6 inline-block rounded-xl bg-slate-900 px-5 py-3 text-white"
-            >
-              Continue to Login
-            </a>
-          </>
-        )}
-
-        {!loading && error && (
-          <>
-            <h1 className="text-2xl font-bold text-red-600">
-              Verification Failed
-            </h1>
-
-            <p className="mt-4">
-              {error}
-            </p>
-          </>
-        )}
-
+        {status === "verified" || status === "already_verified" ? <><h1 className="text-2xl font-bold">{status === "verified" ? "Email Verified" : "Already Verified"}</h1><p className="mt-4 text-slate-600">Your email verification state is confirmed. Continue to sign in.</p><Link href="/login" className="mt-6 inline-block rounded-xl bg-slate-900 px-5 py-3 text-white">Continue to Login</Link></> : <><h1 className="text-2xl font-bold">Confirm Email Verification</h1><p className="mt-3 text-sm text-slate-600">Opening this page does not consume the verification link. Select the button below to verify the address.</p>{error ? <p className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p> : null}<button type="button" onClick={() => void confirmVerification()} disabled={!token || loading} className="mt-6 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white disabled:opacity-50">{loading ? "Verifying..." : "Verify Email Address"}</button><div className="mt-4 text-sm"><Link href="/login" className="underline">Return to login</Link></div></>}
       </div>
     </main>
   );

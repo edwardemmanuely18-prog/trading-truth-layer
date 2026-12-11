@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Column, DateTime, Integer, String, Text, UniqueConstraint
 
 from app.core.db import Base
 
@@ -19,11 +19,11 @@ class AuthorizationV2Grant(Base):
         ),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(BigInteger, primary_key=True, index=True)
 
     grant_id = Column(String(128), nullable=False, index=True)
 
-    workspace_id = Column(Integer, nullable=False, index=True)
+    workspace_id = Column(BigInteger, nullable=False, index=True)
 
     principal_kind = Column(String(64), nullable=False, index=True)
     principal_id = Column(String(128), nullable=False, index=True)
@@ -35,11 +35,13 @@ class AuthorizationV2Grant(Base):
 
     scope_kind = Column(String(64), nullable=False, index=True)
 
-    claim_id = Column(Integer, nullable=True, index=True)
+    claim_id = Column(BigInteger, nullable=True, index=True)
     claim_version = Column(Integer, nullable=True)
     evidence_class = Column(String(128), nullable=True, index=True)
     request_id = Column(String(128), nullable=True, index=True)
     submission_id = Column(String(128), nullable=True, index=True)
+    scope_resource_kind = Column(String(48), nullable=True, index=True)
+    scope_resource_id = Column(String(128), nullable=True, index=True)
 
     issued_at = Column(DateTime(timezone=True), nullable=False)
     effective_at = Column(DateTime(timezone=True), nullable=True)

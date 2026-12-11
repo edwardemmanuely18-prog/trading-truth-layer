@@ -34,4 +34,4 @@ class ClaimContextSnapshotService:
             market_scope_code=scope_code,context_status=resolved["status"],relevance_basis=relevance,
             dimension_codes=relevance["dimension_codes"],observation_references=resolved["observations"],
             environment_state_references=resolved["states"],context_payload=payload,snapshot_hash=digest)
-        self.db.add(row); self.db.commit(); self.db.refresh(row); return row
+        self.db.add(row); self.db.flush(); return row

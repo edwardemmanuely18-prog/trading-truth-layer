@@ -8,6 +8,10 @@ import {
   api,
   type UCSClaimLibraryResponse,
 } from "@/lib/api";
+import {
+  resolveClaimOperationsReadFailure,
+  type ClaimOperationsReadFailure,
+} from "@/components/claim-operations/claimOperationsPageState";
 import ClaimOperationsPageShell, {
   Badge,
   Metric,
@@ -162,6 +166,7 @@ export default function ClaimLibraryPage() {
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [readFailure, setReadFailure] = useState<ClaimOperationsReadFailure | null>(null);
   const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
   const [lifecycle, setLifecycle] = useState("ALL");
@@ -212,6 +217,8 @@ export default function ClaimLibraryPage() {
         cursor,
       });
 
+      // Keep an existing service/access banner visible until the read succeeds.
+      setReadFailure(null);
       setClaims(
         payload.claims.map((row) => normalizeClaim(row as Record<string, unknown>)),
       );
@@ -235,9 +242,17 @@ export default function ClaimLibraryPage() {
       setClaims([]);
       setHasNext(false);
       setNextCursor(null);
-      setError(
-        cause instanceof Error ? cause.message : "Unable to load the claim library.",
-      );
+
+      const pageFailure = resolveClaimOperationsReadFailure(cause, "Claim Library");
+      if (pageFailure) {
+        setReadFailure(pageFailure);
+        setError("");
+      } else {
+        setReadFailure(null);
+        setError(
+          cause instanceof Error ? cause.message : "Unable to load the claim library.",
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -289,6 +304,16 @@ export default function ClaimLibraryPage() {
     setCursor(previous || null);
   }, [cursorHistory]);
 
+  const pageState = readFailure
+    ? readFailure.state === "service_unavailable"
+      ? { state: "service_unavailable" as const }
+      : { state: "authorization_restricted" as const }
+    : null;
+  const retryPageState = useCallback(() => {
+    // This refreshes the read-only claim registry; it never replays a mutation.
+    void load();
+  }, [load]);
+
   const lifecycleFilterCounts = useMemo(() => [
     ["ALL", workspaceTotal],
     ["DRAFT", lifecycleCounts.DRAFT],
@@ -301,10 +326,15 @@ export default function ClaimLibraryPage() {
     <ClaimOperationsPageShell
       workspaceId={workspaceId}
       current="library"
+      pageState={pageState}
+      pageStateContext={readFailure?.context}
+      onPageStateRetry={readFailure?.state === "service_unavailable" ? retryPageState : undefined}
       eyebrow="Institutional Claim Governance"
       title="Claim Library"
       description="Institutional claim registry with bounded server-side pagination. Each record shows its governed TPS/DAS analytical capabilities without exposing metric values; locked claims surface their TVS verification certificate when issued."
     >
+      {readFailure ? null : (
+        <>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Metric label="Workspace Claims" value={formatNumber(workspaceTotal)} detail="All canonical UCS claim records" />
         <Metric label="Draft" value={formatNumber(lifecycleCounts.DRAFT)} detail="Current workspace lifecycle aggregate" />
@@ -527,6 +557,8 @@ export default function ClaimLibraryPage() {
           )}
         </Panel>
       </div>
+        </>
+      )}
     </ClaimOperationsPageShell>
   );
 }

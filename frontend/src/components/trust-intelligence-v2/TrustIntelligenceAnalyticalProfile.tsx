@@ -1,9 +1,10 @@
 "use client";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { useEffect, useMemo, useState } from "react";
 import { api, type TrustIntelligenceAnalyticalHistoryResponse } from "@/lib/api";
 import { SectionCard } from "./TrustIntelligencePrimitives";
 import TrustIntelligenceAnalyticalTimeline from "./TrustIntelligenceAnalyticalTimeline";
-import { formatTimestamp, humanizeKey } from "./TrustIntelligenceUtils";
+import { humanizeKey } from "./TrustIntelligenceUtils";
 export type TIAnalyticsRecord = Record<string, unknown>;
 type Props = {
   workspaceId: number;
@@ -122,6 +123,7 @@ function historyPoints(history: TIAnalyticsRecord | null): TIAnalyticsRecord[] {
   return rows(history?.series).flatMap((item) => rows(item.points));
 }
 function HistoryObservationRegister({ history }: { history: TIAnalyticsRecord | null }) {
+  const presentation = useTIWorkspacePresentation();
   const points = historyPoints(history);
   const [filter, setFilter] = useState("");
   const [visibleCount, setVisibleCount] = useState(30);
@@ -169,10 +171,10 @@ function HistoryObservationRegister({ history }: { history: TIAnalyticsRecord | 
               : owner === "DAS"
                 ? "border-amber-300 bg-amber-50 text-amber-900"
                 : "border-slate-300 bg-slate-100 text-slate-800";
-          const observationTime = point.timestamp ? formatTimestamp(point.timestamp, "Timestamp not supplied") : "Timestamp not supplied";
-          const recordTime = point.record_timestamp ? formatTimestamp(point.record_timestamp, "Not supplied") : "Not supplied";
-          const producerTime = point.producer_generated_at ? formatTimestamp(point.producer_generated_at, "Not supplied") : "Not supplied";
-          const snapshotTime = point.snapshot_generated_at ? formatTimestamp(point.snapshot_generated_at, "Not supplied") : "Not supplied";
+          const observationTime = point.timestamp ? presentation.formatTimestamp(point.timestamp, "Timestamp not supplied") : "Timestamp not supplied";
+          const recordTime = point.record_timestamp ? presentation.formatTimestamp(point.record_timestamp, "Not supplied") : "Not supplied";
+          const producerTime = point.producer_generated_at ? presentation.formatTimestamp(point.producer_generated_at, "Not supplied") : "Not supplied";
+          const snapshotTime = point.snapshot_generated_at ? presentation.formatTimestamp(point.snapshot_generated_at, "Not supplied") : "Not supplied";
           return (
             <article key={`${text(point.series_id, "series")}-${text(point.claim_id, "claim")}-${text(point.version_number, "version")}-${text(point.evidence_id, "evidence")}-${index}`} className="min-w-0 overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
               <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
@@ -253,7 +255,7 @@ function HistoryObservationRegister({ history }: { history: TIAnalyticsRecord | 
     </details>
   );
 }
-function provenanceCards(profile: TIAnalyticsRecord, selected: TIAnalyticsRecord | null): Array<{ label: string; value: string }> {
+function provenanceCards(profile: TIAnalyticsRecord, selected: TIAnalyticsRecord | null, formatTimestamp: (value: unknown, fallback?: string) => string): Array<{ label: string; value: string }> {
   const cards: Array<{ label: string; value: string }> = [];
   const fields: Array<[string, unknown, (value: unknown) => string]> = [
     ["Source owner", profile.source_owner, displayToken],
@@ -295,6 +297,7 @@ export default function TrustIntelligenceAnalyticalProfile({
   pillar,
   profile,
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
   const observations = useMemo(() => rows(profile.observations), [profile.observations]);
   const iecMetrics = useMemo(() => rows(profile.source_reported_metrics), [profile.source_reported_metrics]);
   const owners = record(profile.owners);
@@ -509,9 +512,9 @@ export default function TrustIntelligenceAnalyticalProfile({
       </div>
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
           <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Methodology & provenance</div>
-          <div className={`mt-3 grid gap-3 ${provenanceCards(profile, selectedMetricRecord).length > 1 ? "sm:grid-cols-2 lg:grid-cols-3" : "sm:grid-cols-1"}`}>
-            {provenanceCards(profile, selectedMetricRecord).map((item) => <InfoCard key={item.label} label={item.label} value={item.value} />)}
-            {!provenanceCards(profile, selectedMetricRecord).length ? <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-xs text-slate-500">No canonical provenance metadata is currently supplied.</div> : null}
+          <div className={`mt-3 grid gap-3 ${provenanceCards(profile, selectedMetricRecord, presentation.formatTimestamp).length > 1 ? "sm:grid-cols-2 lg:grid-cols-3" : "sm:grid-cols-1"}`}>
+            {provenanceCards(profile, selectedMetricRecord, presentation.formatTimestamp).map((item) => <InfoCard key={item.label} label={item.label} value={item.value} />)}
+            {!provenanceCards(profile, selectedMetricRecord, presentation.formatTimestamp).length ? <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-xs text-slate-500">No canonical provenance metadata is currently supplied.</div> : null}
           </div>
       </div>
       <div className="mt-5 border-t border-slate-200 pt-5">

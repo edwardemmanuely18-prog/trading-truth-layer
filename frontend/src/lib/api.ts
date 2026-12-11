@@ -1,12 +1,10 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "https://trading-truth-layer.onrender.com";
-
-export const API_BASE_URL = API_BASE;
+// Browser requests are intentionally same-origin and proxied by Next.js.
+// No browser access token is stored or attached to API requests.
+export const API_BASE_URL = "";
 const DEV_USER_ID: number | null = null;
-const TOKEN_STORAGE_KEY = "ttl_access_token";
 const ACTIVE_WORKSPACE_STORAGE_KEY = "ttl_active_workspace_id";
 
+import { shouldCoalesceApiGet } from "./iis-actor-session-request-policy";
 import type {
     WorkspaceEntitlements,
 } from "./entitlements";
@@ -15,21 +13,6 @@ const inflightRequests = new Map<
   string,
   Promise<any>
 >();
-
-export function getStoredAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-}
-
-export function setStoredAccessToken(token: string) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-}
-
-export function clearStoredAccessToken() {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-}
 
 export function getStoredActiveWorkspaceId(): number | null {
   if (typeof window === "undefined") return null;
@@ -71,10 +54,17 @@ export type AuthWorkspace = {
 };
 
 export type AuthResponse = {
-  access_token: string;
-  token_type: string;
-  user: AuthUser;
-  workspaces: AuthWorkspace[];
+  status?: string;
+  message?: string;
+  mfa_required?: boolean;
+  mfa_setup_required?: boolean;
+  passkey_available?: boolean;
+  totp_available?: boolean;
+  challenge_token?: string;
+  user?: AuthUser;
+  workspaces?: AuthWorkspace[];
+  recovery_codes?: string[];
+  recovery_codes_notice?: string;
 };
 
 export type MeResponse = {
@@ -82,11 +72,39 @@ export type MeResponse = {
   workspaces: AuthWorkspace[];
 };
 
+export type RegistrationTermsRequirement = {
+  document_key: "terms_of_service";
+  title: string;
+  version: string;
+  content_sha256: string;
+  locale: string;
+  lifecycle_status: string;
+  effective_at: string | null;
+  acceptance_type: "AGREEMENT";
+  acceptance_context: "registration";
+};
+
+export type RegistrationRequirementsResponse = {
+  registration_enabled: boolean;
+  required_acceptances: RegistrationTermsRequirement[];
+  blocked_reason_code: string | null;
+  message: string | null;
+};
+
+export type RegisterTermsAcceptancePayload = {
+  document_key: "terms_of_service";
+  version: string;
+  content_sha256: string;
+  accepted: true;
+};
+
 export type RegisterPayload = {
   email: string;
   name: string;
   password: string;
   workspace_name?: string;
+  age_confirmed: true;
+  terms_acceptance: RegisterTermsAcceptancePayload;
 };
 
 export type LoginPayload = {
@@ -105,6 +123,18 @@ export type ResendVerificationPayload = {
 export type ResetPasswordPayload = {
   token: string;
   password: string;
+  password_confirmation: string;
+};
+
+export type TemporalEventProvenance = {
+  status: "CAPTURED" | "LEGACY_UNVERIFIED" | "NOT_PRESENT";
+  canonical_utc: string | null;
+  source_value: string | null;
+  source_timezone: string | null;
+  source_offset_seconds: number | null;
+  precision: string | null;
+  precision_digits?: number | null;
+  time_basis: string;
 };
 
 export type Trade = {
@@ -115,6 +145,10 @@ export type Trade = {
   side: string;
   opened_at: string;
   closed_at?: string | null;
+  opened_at_temporal?: TemporalEventProvenance;
+  closed_at_temporal?: TemporalEventProvenance;
+  temporal_provenance_status?: "CAPTURED" | "LEGACY_UNVERIFIED";
+  ingested_at_utc?: string | null;
   entry_price: number;
   exit_price?: number | null;
   quantity: number;
@@ -281,6 +315,13 @@ export interface VerifyBrokerConnectionPayload {
 }
 
 
+export type ImportBatchTemporalBasis = {
+  status: "TIME_BASIS_NOT_CAPTURED";
+  canonical_utc: null;
+  source_timezone: null;
+  time_basis: "NOT_RECORDED";
+};
+
 export interface ImportJob {
   id: number;
 
@@ -414,6 +455,7 @@ export type ImportBatch = {
   rows_rejected: number;
   rows_skipped_duplicates: number;
   created_at?: string | null;
+  created_at_temporal?: ImportBatchTemporalBasis;
 };
 
 export type ImportSourceType =
@@ -871,6 +913,43 @@ export type BillingInvoiceResponse = {
 
 };
 
+export type LegacyPublicPlanCatalogItemInput = {
+  code?: unknown;
+  name?: unknown;
+  description?: unknown;
+  recommended_for?: unknown;
+  pricing?: unknown;
+  monthly_price_usd?: unknown;
+  annual_price_usd?: unknown;
+  claims?: unknown;
+  trades?: unknown;
+  members?: unknown;
+  storage_mb?: unknown;
+  infrastructure?: unknown;
+  commercial_services?: unknown;
+  capacity_summary?: unknown;
+  is_public?: unknown;
+};
+
+export type LegacyPublicPlanCatalogItem = {
+  code: string;
+  name: string;
+  description: string;
+  recommended_for: string[];
+  pricing: {
+    monthly: number;
+    annual: number;
+  };
+  claims: number;
+  trades: number;
+  members: number;
+  storage_mb: number;
+  infrastructure: string[];
+  commercial_services: string[];
+  capacity_summary: unknown;
+  is_public: boolean;
+};
+
 export type WorkspaceBillingFoundation = {
   workspace_id: number;
   plan_code: string;
@@ -922,7 +1001,7 @@ export type WorkspaceBillingFoundation = {
     payment_method?: string | null;
   };
   manual_payment_details?: ManualPaymentDetails;
-  public_plans?: Record<string, any>;
+  public_plans?: Record<string, LegacyPublicPlanCatalogItemInput> | LegacyPublicPlanCatalogItemInput[];
   checkout_state: {
     can_start_checkout: boolean;
     mode: string;
@@ -1014,12 +1093,294 @@ export interface WorkspaceGovernanceSnapshot {
   snapshot_type?: string;
 }
 
+export type AdministrationV2DomainKey =
+  | "dashboard"
+  | "evidence_acquisition"
+  | "evidence_registry"
+  | "claim_operations"
+  | "market_environment"
+  | "trust_intelligence"
+  | "iis"
+  | "public_trust_layer"
+  | "administration";
+
+export type AdministrationV2AccessLevel = "no_access" | "read_only" | "operating";
+export type AdministrationV2MembershipStatus = "active" | "suspended" | "revoked";
+export type AdministrationV2ScopeKind =
+  | "workspace" | "institution" | "fund" | "strategy" | "account"
+  | "claim" | "investigation" | "record";
+export type AdministrationV2ElevatedAction = "approve" | "publish" | "lock" | "export" | "administer";
+
+export type AdministrationV2EffectiveAuthorization = {
+  workspace_id: number;
+  membership_id: number;
+  membership_status: AdministrationV2MembershipStatus;
+  assignment_id: number;
+  assignment_version: number;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  elevated_actions: Array<[AdministrationV2DomainKey, AdministrationV2ElevatedAction]>;
+  resource_domain_access: Array<{ domain: AdministrationV2DomainKey; scope_kind: string; resource_kind: string; resource_id: string; access_level: AdministrationV2AccessLevel }>;
+  resource_scoped_actions: Array<[AdministrationV2DomainKey, AdministrationV2ElevatedAction, string, string, string]>;
+  capabilities: string[];
+};
+
+export type AdministrationV2FounderBootstrapStatus = {
+  workspace_id: number; eligible: boolean; completed: boolean; bootstrap_id: number | null;
+  bootstrap_created_at: string | null; assignment_id: number | null; assignment_version: number | null; baseline_code: string | null;
+};
+
+export type AdministrationV2ScopeInput = {
+  scope_kind: AdministrationV2ScopeKind;
+  resource_kind?: string | null;
+  resource_id?: string | null;
+  domain?: AdministrationV2DomainKey | null;
+  effective_at?: string | null;
+  expires_at?: string | null;
+};
+
+export type AdministrationV2ElevatedRequest = {
+  domain: AdministrationV2DomainKey;
+  action: AdministrationV2ElevatedAction;
+  scope?: AdministrationV2ScopeInput;
+  reason: string;
+  expires_at?: string | null;
+};
+
+export type SelfWorkspacePtlApprovalStatusV2 = {
+  eligible: boolean;
+  can_request: boolean;
+  workspace_id: number;
+  membership_id: number;
+  requester_user_id: number;
+  assignment_id: number;
+  assignment_version: number;
+  domain: "public_trust_layer";
+  action: "approve";
+  grant_id: number | null;
+  requested_by_user_id: number | null;
+  status: "pending_approval" | "active" | "rejected" | "revoked" | "expired" | "suspended" | null;
+  expires_at: string | null;
+};
+export type AdministrationV2MemberAccess = {
+  assignment_id: number | null;
+  assignment_version: number | null;
+  assignment_status: string | null;
+  assignment_source?: string | null;
+  baseline_code?: string | null;
+  created_by_user_id?: number | null;
+  created_at?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  reason?: string | null;
+  configured_domain_access?: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grants: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel; status: string; scope?: any }>;
+  scopes: Array<any>;
+  elevated_permissions: Array<{
+    id: number;
+    domain: AdministrationV2DomainKey;
+    action: AdministrationV2ElevatedAction;
+    status: string;
+    reason: string;
+    requested_by_user_id?: number | null;
+    approved_by_user_id?: number | null;
+    granted_by_user_id?: number | null;
+    decided_by_user_id?: number | null;
+    decided_at?: string | null;
+    decision_reason?: string | null;
+    revoked_at?: string | null;
+    revocation_reason?: string | null;
+    scope?: any;
+    requested_at?: string | null;
+    expires_at?: string | null;
+  }>;
+  profile_version_id?: number | null;
+  profile?: { profile_id: number; profile_name: string; profile_code: string; profile_type: string; profile_version_id: number; version_number: number; version_status: string } | null;
+};
+
+export type WorkspaceMemberV2 = {
+  workspace_id: number;
+  membership_id: number;
+  user_id: number;
+  email: string;
+  name: string;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_description?: string | null;
+  membership_status: AdministrationV2MembershipStatus;
+  status_reason?: string | null;
+  membership_version: number;
+  activated_at?: string | null;
+  suspended_at?: string | null;
+  revoked_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  access: AdministrationV2MemberAccess;
+};
+
+export type WorkspaceInviteV2 = {
+  id: number;
+  workspace_id: number;
+  email: string;
+  role: string;
+  status: string;
+  invitation_status: string;
+  full_name?: string | null;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_description?: string | null;
+  configuration_version: number;
+  invited_by_user_id?: number | null;
+  accepted_by_user_id?: number | null;
+  created_at?: string | null;
+  sent_at?: string | null;
+  expires_at?: string | null;
+  accepted_at?: string | null;
+  revoked_at?: string | null;
+  token?: string;
+  invite_link_path?: string;
+  proposed_access?: AdministrationV2MemberAccess;
+};
+
+export type WorkspaceMemberInviteV2Input = {
+  email: string;
+  role?: "member";
+  full_name?: string | null;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_description?: string | null;
+  expires_in_days?: number;
+  // Select either a published profile version with optional explicit overrides,
+  // or a manual nine-domain matrix. The server rejects ambiguous combinations.
+  profile_version_id?: number | null;
+  profile_overrides?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+  domain_access?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+  scopes?: AdministrationV2ScopeInput[];
+  elevated_permissions?: AdministrationV2ElevatedRequest[];
+};
+
+export type WorkspaceMemberAccessReplaceV2Input = {
+  domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+  scopes?: AdministrationV2ScopeInput[];
+  elevated_permissions?: AdministrationV2ElevatedRequest[];
+  reason: string;
+};
+
+export type AdministrationV2ProfileVersion = {
+  id: number;
+  version_key: string;
+  version_number: number;
+  status: "draft" | "published" | "retired" | string;
+  change_reason?: string | null;
+  content_hash?: string | null;
+  created_by_user_id?: number | null;
+  published_by_user_id?: number | null;
+  retired_by_user_id?: number | null;
+  retired_reason?: string | null;
+  created_at?: string | null;
+  published_at?: string | null;
+  retired_at?: string | null;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grant_count: number;
+};
+
+export type AdministrationV2AccessProfile = {
+  id: number;
+  profile_key: string;
+  workspace_id?: number | null;
+  profile_type: "system" | "custom";
+  profile_code: string;
+  name: string;
+  description?: string | null;
+  status: "active" | "archived";
+  created_by_user_id?: number | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  archived_at?: string | null;
+  archived_by_user_id?: number | null;
+  archive_reason?: string | null;
+  latest_version?: AdministrationV2ProfileVersion | null;
+  versions: AdministrationV2ProfileVersion[];
+};
+
+export type AdministrationV2PermissionArchitecture = {
+  workspace_id: number;
+  commercial_role_model?: "owner_only" | "standard_profiles" | "governed_roles" | "institutional_governance" | null;
+  domains: Array<{
+    key: AdministrationV2DomainKey;
+    label: string;
+    description: string;
+    base_levels: Array<{ key: AdministrationV2AccessLevel; label: string; meaning: string }>;
+    operating_actions: string[];
+    boundary: string;
+  }>;
+  actions: Array<{ key: string; label: string; class: string; description: string }>;
+  elevated_permissions: Array<{ key: AdministrationV2ElevatedAction; label: string; description: string }>;
+  principles: string[];
+};
+
+export type AdministrationV2MemberAssignmentHistory = {
+  assignment_id: number;
+  assignment_version: number;
+  assignment_status: string;
+  assignment_source: string;
+  profile_version_id?: number | null;
+  profile?: { profile_id: number; profile_name: string; profile_code: string; profile_type: string; profile_version_id: number; version_number: number; version_status: string } | null;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grants: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel; grant_source: string; status: string; scope?: AdministrationV2ScopeInput | null }>;
+  elevated_permissions: Array<{ domain: AdministrationV2DomainKey; action: AdministrationV2ElevatedAction; status: string; reason: string; scope?: AdministrationV2ScopeInput | null; expires_at?: string | null }>;
+  reason?: string | null;
+  created_by_user_id?: number | null;
+  approved_by_user_id?: number | null;
+  created_at?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+};
+
+export type AdministrationV2MemberAccessAssignment = {
+  workspace_id: number;
+  membership_id: number;
+  user_id: number;
+  name: string;
+  email: string;
+  organizational_designation?: string | null;
+  department?: string | null;
+  membership_status: AdministrationV2MembershipStatus;
+  assignment_id?: number | null;
+  assignment_version?: number | null;
+  assignment_status?: string | null;
+  assignment_source?: string | null;
+  profile_version_id?: number | null;
+  profile?: { profile_id: number; profile_name: string; profile_code: string; profile_type: string; profile_version_id: number; version_number: number } | null;
+  domain_access: Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
+  domain_grants: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel; grant_source: string; status: string; scope?: AdministrationV2ScopeInput | null }>;
+  elevated_permissions: Array<{
+    id: number;
+    domain: AdministrationV2DomainKey;
+    action: AdministrationV2ElevatedAction;
+    status: string;
+    reason: string;
+    requested_by_user_id?: number | null;
+    approved_by_user_id?: number | null;
+    granted_by_user_id?: number | null;
+    decided_by_user_id?: number | null;
+    decided_at?: string | null;
+    decision_reason?: string | null;
+    revoked_at?: string | null;
+    revocation_reason?: string | null;
+    scope?: AdministrationV2ScopeInput | null;
+    expires_at?: string | null;
+  }>;
+  reason?: string | null;
+  assignment_history: AdministrationV2MemberAssignmentHistory[];
+};
+
 export type WorkspaceInvite = {
   id: number;
   workspace_id: number;
   email: string;
   role: string;
-  token: string;
+  token?: string; // Present only in the one-time create/renew response.
   status: string;
   invited_by_user_id?: number | null;
   accepted_by_user_id?: number | null;
@@ -1257,9 +1618,36 @@ export type IEANExternalInvitationContext = {
 };
 
 export type IEANExternalAcceptResponse = {
-  session_token: string;
+  session_id: string;
+  request_id: string;
+  participant_id: string;
   session_expires_at: string;
   context: IEANExternalInvitationContext;
+};
+
+export type IEANExternalSessionContext = {
+  session_id: string;
+  participant: {
+    participant_id: string;
+    display_name: string;
+    organization_name?: string | null;
+    participant_type: IEANParticipantType;
+    identity_assurance_level?: IEANIdentityAssuranceState | null;
+  };
+  request: {
+    request_id: string;
+    workspace_id: number;
+    claim_id: number;
+    claim_version: number;
+    evidence_class: IEANEvidenceClass;
+    purpose?: string | null;
+    instructions?: string | null;
+    period_start?: string | null;
+    period_end?: string | null;
+    scope?: Record<string, unknown>;
+    expires_at: string;
+    status: IEANRequestStatus | string;
+  };
 };
 
 export type IEANExternalSubmissionStartResponse = {
@@ -3429,6 +3817,7 @@ export type AuditEvent = {
   entity_id: string;
   actor_id?: string | null;
   workspace_id?: string | null;
+  provenance_scope?: "WORKSPACE" | "PLATFORM" | "LEGACY_UNCLASSIFIED";
   old_state?: string | null;
   new_state?: string | null;
   metadata_json?: string | null;
@@ -3608,6 +3997,7 @@ export type ImportPreviewResponse = {
   preview: {
     workspace_id: number;
     source_type: string;
+    source_timezone?: string | null;
 
     rows_received: number;
     rows_accepted: number;
@@ -3964,7 +4354,87 @@ export type ApiErrorPayload = {
   recommended_action?: string;
   upgrade_hint?: string;
   upgrade_required?: boolean;
+  reason_code?: string;
+  action?: string | null;
+  required_actor?: string;
+  next_step?: string;
+  changes_applied?: boolean;
+  audit_recorded?: boolean;
+  capability?: string;
+  investigation_id?: string;
+  domain?: string;
+  required_level?: string;
+  actual_level?: string;
 };
+
+export type IISOperationFeedback = {
+  outcome: "success" | "error";
+  title: string;
+  message: string;
+  method: string;
+  path: string;
+  workspace_id?: number;
+  status?: number;
+  code?: string;
+  reason_code?: string;
+  action?: string | null;
+  required_actor?: string;
+  next_step?: string;
+  changes_applied?: boolean;
+  audit_recorded?: boolean;
+};
+
+export const IIS_OPERATION_FEEDBACK_EVENT = "ttl:iis-operation-feedback";
+
+function isIISMutationRequest(path: string, method: string): boolean {
+  return /\/investigations\/v2(?:\/|$)/i.test(path) &&
+    ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
+}
+
+function getIISWorkspaceId(path: string): number | undefined {
+  const match = path.match(/\/workspaces\/(\d+)\/investigations\/v2(?:\/|$)/i);
+  if (!match) return undefined;
+  const workspaceId = Number(match[1]);
+  return Number.isSafeInteger(workspaceId) && workspaceId > 0 ? workspaceId : undefined;
+}
+
+function publishIISOperationFeedback(detail: IISOperationFeedback | null): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<IISOperationFeedback | null>(IIS_OPERATION_FEEDBACK_EVENT, { detail }));
+}
+
+function getIISApiFailureMessage(payload: ApiErrorPayload | null, fallback: string): string {
+  if (typeof payload?.message === "string" && payload.message.trim()) return payload.message;
+
+  const code = String(payload?.code || "").toLowerCase();
+  if (code === "workspace_domain_access_denied" || code === "workspace_resource_domain_access_denied") {
+    return `This operation requires ${payload?.required_level || "a higher"} level of ${payload?.domain || "workspace"} access. Your current access level is ${payload?.actual_level || "not granted"}.`;
+  }
+  if (code === "missing_workspace_capability") {
+    return "Your current workspace Authorization grants do not include the capability required for this operation.";
+  }
+  if (code === "missing_investigation_capability") {
+    return "Your current Authorization grants do not include the capability required for this investigation operation.";
+  }
+  return fallback;
+}
+
+function getIISOperationLabel(path: string, method: string): string {
+  const normalized = path.split("?")[0].toLowerCase();
+  if (/\/evidence\/preservation\/[^/]+\/verify$/.test(normalized)) return "Independent preservation verification";
+  if (/\/evidence\/preservation\/[^/]+\/status$/.test(normalized)) return "Preservation status update";
+  if (/\/evidence\/links\/[^/]+\/preservation$/.test(normalized)) return "Preservation record creation";
+  if (/\/evidence\/derived-artifacts/.test(normalized)) return "Derived-artifact operation";
+  if (/\/evidence\/acquisition/.test(normalized)) return "Evidence acquisition coordination";
+  if (/\/evidence\/links/.test(normalized)) return "Canonical evidence-link operation";
+  if (/\/scope|\/authority/.test(normalized)) return "Authority and scope operation";
+  if (/\/findings/.test(normalized)) return "Finding and conclusion operation";
+  if (/\/recommendations|\/actions/.test(normalized)) return "Recommendation and action operation";
+  if (/\/reports/.test(normalized)) return "Investigation reporting operation";
+  if (/\/intake/.test(normalized)) return "Investigation intake operation";
+  const verb = method.toUpperCase() === "POST" ? "Submission" : method.toUpperCase() === "DELETE" ? "Removal" : "Update";
+  return `IIS ${verb.toLowerCase()} operation`;
+}
 
 export type VerificationAnalytics = {
 
@@ -4652,6 +5122,7 @@ export interface V2EvidenceRegistryDetail
   extends V2EvidenceRegistryRecord {
   registered_at_utc: string | null;
   registered_at_timezone: string;
+  advanced_lineage_available?: boolean;
 
   canonical_payload: Record<string, unknown> | null;
   provenance_payload: Record<string, unknown> | null;
@@ -4673,6 +5144,12 @@ export interface V2EvidenceRegistryPage {
   workspace_id: number;
   evidence_type: string | null;
   evidence_types: string[] | null;
+  filters?: {
+    evidence_type: string | null;
+    provider_name: string | null;
+    lifecycle: string | null;
+    evidence_class: string | null;
+  };
   records: V2EvidenceRegistryRecord[];
   pagination: V2EvidenceRegistryPagination;
 }
@@ -4717,7 +5194,14 @@ export interface V2EvidenceRegistrySummary {
 export interface V2EvidenceRegistrySearchResponse {
   workspace_id: number;
   query: string;
+  filters?: {
+    evidence_type: string | null;
+    provider_name: string | null;
+    lifecycle: string | null;
+    evidence_class: string | null;
+  };
   results: V2EvidenceRegistryRecord[];
+  pagination: V2EvidenceRegistryPagination;
 }
 
 export interface V2EvidencePackage {
@@ -5828,6 +6312,26 @@ export async function getProviderConnection(
 // Provider Connections
 // ============================================================================
 
+export interface ProviderConnectionDeleteResult {
+    connection_id: string;
+    deleted: boolean;
+    capacity_released: boolean;
+    runtime_cleanup_complete: boolean;
+    provider_source_context_cleanup_complete: boolean;
+    provider_source_context_bindings_deactivated: number;
+    cleanup_status: "complete" | "pending_retry";
+}
+
+export async function deleteProviderConnection(
+    workspaceId: number,
+    connectionId: string,
+): Promise<ProviderConnectionDeleteResult> {
+    return apiFetch<ProviderConnectionDeleteResult>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}`,
+        { method: "DELETE" },
+    );
+}
+
 export async function synchronizeProviderConnection(
     workspaceId: number,
     connectionId: string,
@@ -5888,7 +6392,68 @@ function iecProfilePath(
     );
 }
 
+/** IEC general institutional acquisition request; source policy and route are server-owned. */
+export interface IECGeneralSourceAcquisitionRequest {
+    idempotency_key: string;
+    correlation_id: string;
+}
+
+/** IEC-owned synchronous result. This contract intentionally has no result_id. */
+export interface IECGeneralSourceAcquisitionResponse {
+    contract: "TTL_IEC_GENERAL_SOURCE_ACQUISITION_RESPONSE";
+    contract_version: "1.1";
+    status: "COMPLETED" | "PARTIAL" | "FAILED";
+    workspace_id: number;
+    institutional_profile_id: string;
+    system_connection_id: string;
+    source_node_id: string;
+    psc_id: string;
+    source_environment: string;
+    source_contract_id: string;
+    source_contract_version: string;
+    request_id: string;
+    correlation_id: string;
+    idempotency_key: string;
+    transport_outcome: string;
+    registration_outcome: string;
+    canonical_availability_state: string;
+    source_contract_requirement_count: number;
+    registered_evidence_refs: string[];
+    registered_source_metric_refs: string[];
+    temporal_revalidation_status: "NOT_REQUIRED" | "NO_CHANGE" | "RECORDED" | "UNCONFIRMED" | "FAILED";
+    temporal_revalidation_event_id: string | null;
+    temporal_revalidation_request_count: number;
+    limitations: string[];
+    errors: Array<{ stage: string; reason: string }>;
+}
+
 export const institutionalEvidenceConnectivityApi = {
+    /**
+     * Executes the IEC-owned general institutional acquisition path. IEC independently
+     * authorizes the source grant, capability, route and runtime before dispatch.
+     */
+    async acquireGeneralInstitutionalSourceEvidence(
+        workspaceId: number,
+        profileId: string,
+        systemConnectionId: string,
+        payload: IECGeneralSourceAcquisitionRequest,
+    ): Promise<IECGeneralSourceAcquisitionResponse> {
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            throw new Error("A valid workspace is required.");
+        }
+        if (!profileId.trim() || !systemConnectionId.trim()) {
+            throw new Error("A valid institutional profile and source connection are required.");
+        }
+        const tokenPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
+        if (!tokenPattern.test(payload.idempotency_key) || !tokenPattern.test(payload.correlation_id)) {
+            throw new Error("IEC idempotency and correlation tokens must be 8–128 safe characters.");
+        }
+        return apiFetch<IECGeneralSourceAcquisitionResponse>(
+            `${institutionalSystemItemPath(workspaceId, profileId, systemConnectionId)}/general-acquisitions`,
+            { method: "POST", body: JSON.stringify(payload), cache: "no-store" },
+        );
+    },
+
     async listProfiles(
         workspaceId: number,
     ): Promise<IECProfileListResponse> {
@@ -6889,15 +7454,112 @@ export function getApiErrorCode(error: unknown): string | null {
 }
 
 function getAuthHeaders(headers?: HeadersInit) {
-  const merged = new Headers(headers || {});
-  const token = getStoredAccessToken();
+  return new Headers(headers || {});
+}
 
-  // ✅ FORCE TOKEN PRESENCE CHECK
-  if (token) {
-    merged.set("Authorization", `Bearer ${token}`);
+let csrfTokenCache: string | null = null;
+let csrfTokenPromise: Promise<string | null> | null = null;
+
+async function getBrowserCsrfToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (csrfTokenCache) return csrfTokenCache;
+  if (csrfTokenPromise) return csrfTokenPromise;
+  csrfTokenPromise = (async () => {
+    try {
+      const response = await fetch("/auth/csrf", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      const payload = await response.json();
+      const token = typeof payload?.csrf_token === "string" ? payload.csrf_token : null;
+      csrfTokenCache = token;
+      return token;
+    } catch {
+      return null;
+    } finally {
+      csrfTokenPromise = null;
+    }
+  })();
+  return csrfTokenPromise;
+}
+
+export function clearBrowserCsrfTokenCache() {
+  csrfTokenCache = null;
+  csrfTokenPromise = null;
+}
+
+// Warm the session-bound CSRF token after authenticated bootstrap so a user
+// does not pay for the extra GET /auth/csrf round-trip when clicking Logout.
+export function primeBrowserCsrfToken(): Promise<string | null> {
+  return getBrowserCsrfToken();
+}
+
+function isReplayableBrowserFetchBody(body: BodyInit | null | undefined): boolean {
+  if (body == null || typeof body === "string") return true;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return true;
+  if (typeof FormData !== "undefined" && body instanceof FormData) return true;
+  if (typeof Blob !== "undefined" && body instanceof Blob) return true;
+  if (body instanceof ArrayBuffer) return true;
+  return ArrayBuffer.isView(body);
+}
+
+async function isCsrfValidationFailure(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false;
+  try {
+    const payload = await response.clone().json() as { detail?: unknown };
+    return payload?.detail === "CSRF validation failed.";
+  } catch {
+    return false;
+  }
+}
+
+export async function browserFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const method = String(
+    init?.method || (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")
+  ).toUpperCase();
+  const requiresCsrf = typeof window !== "undefined" && !["GET", "HEAD", "OPTIONS", "TRACE"].includes(method);
+  const credentials = init?.credentials ?? "same-origin";
+  const canReplayInput = typeof input === "string" || (typeof URL !== "undefined" && input instanceof URL);
+  const canReplayBody = isReplayableBrowserFetchBody(init?.body);
+
+  const headers = new Headers(init?.headers || {});
+  if (requiresCsrf) {
+    // Never reuse a caller-supplied token: the token must be derived from the
+    // browser session currently accompanying this request.
+    headers.delete("X-CSRF-Token");
+    const csrfToken = await getBrowserCsrfToken();
+    if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
   }
 
-  return merged;
+  const response = await fetch(input, {
+    ...init,
+    headers,
+    credentials,
+  });
+
+  // A session may be rotated in another tab or by an authentication/MFA
+  // response. The old cached token then no longer matches the HttpOnly session
+  // cookie. Retry only the middleware's exact pre-handler CSRF rejection,
+  // once, and only when the request body can be safely replayed.
+  if (!requiresCsrf || !canReplayInput || !canReplayBody || !(await isCsrfValidationFailure(response))) {
+    return response;
+  }
+
+  clearBrowserCsrfTokenCache();
+  const refreshedToken = await getBrowserCsrfToken();
+  if (!refreshedToken) return response;
+
+  const retryHeaders = new Headers(init?.headers || {});
+  retryHeaders.delete("X-CSRF-Token");
+  retryHeaders.set("X-CSRF-Token", refreshedToken);
+
+  return fetch(input, {
+    ...init,
+    headers: retryHeaders,
+    credentials,
+  });
 }
 
 function parseApiErrorPayload(rawText: string): ApiErrorPayload | null {
@@ -6953,10 +7615,7 @@ function parseApiErrorPayload(rawText: string): ApiErrorPayload | null {
 }
 
 function getApiBaseUrl() {
-  return (
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    "https://trading-truth-layer.onrender.com"
-  );
+  return "";
 }
 
 export async function getBrokerConnections(
@@ -7037,23 +7696,9 @@ export async function uploadImportJob(
     file
   );
 
-  const token =
-    getStoredAccessToken();
-
-  const res = await fetch(
-    `${getApiBaseUrl()}/api/workspaces/${workspaceId}/import-jobs`,
-    {
-      method: "POST",
-
-      headers: token
-        ? {
-            Authorization:
-              `Bearer ${token}`,
-          }
-        : undefined,
-
-      body: formData,
-    }
+  const res = await browserFetch(
+    `/api/workspaces/${workspaceId}/import-jobs`,
+    { method: "POST", body: formData, cache: "no-store" }
   );
 
   if (!res.ok) {
@@ -7110,7 +7755,8 @@ export async function executeSyncJob(
 export async function createImportPreview(
   workspaceId: number,
   sourceType: string,
-  file: File
+  file: File,
+  sourceTimezone?: string
 ) {
   const formData = new FormData();
 
@@ -7123,6 +7769,9 @@ export async function createImportPreview(
     "file",
     file
   );
+  if (sourceTimezone?.trim()) {
+    formData.append("source_timezone", sourceTimezone.trim());
+  }
 
   return apiFetch(
     `/workspaces/${workspaceId}/imports/preview`,
@@ -8191,30 +8840,13 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
   const baseUrl = getApiBaseUrl();
   const finalPath = withApiPrefix(path);
+  const requestMethod = String(options?.method || "GET").toUpperCase();
+  const shouldCoalesceGet = shouldCoalesceApiGet(requestMethod, finalPath);
+  const requestKey = `${requestMethod}:${finalPath}`;
 
-  const requestKey =
-    `${options?.method || "GET"}:${finalPath}`;
-
-  if (
-    !options?.method ||
-    options.method === "GET"
-  ) {
-    const existing =
-      inflightRequests.get(requestKey);
-
-    if (existing) {
-      return existing as Promise<T>;
-    }
-  }
-
-  if (
-    process.env.NODE_ENV ===
-    "development"
-  ) {
-    console.log(
-      "API CALL:",
-      `${baseUrl}${finalPath}`
-    );
+  if (shouldCoalesceGet) {
+    const existing = inflightRequests.get(requestKey);
+    if (existing) return existing as Promise<T>;
   }
 
   if (!(options?.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -8223,33 +8855,37 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
 
   const requestPromise = (async () => {
-    const requestMethod = options?.method ?? "GET";
+    const isIISMutation = isIISMutationRequest(finalPath, requestMethod);
+    if (isIISMutation) publishIISOperationFeedback(null);
 
-    if (process.env.NODE_ENV === "development") {
-      console.log(
-        "API REQUEST:",
-        {
+    let res: Response;
+    try {
+      res = await browserFetch(`${baseUrl}${finalPath}`, {
+        ...options,
+        method: requestMethod,
+        headers,
+      });
+    } catch (transportError) {
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        publishIISOperationFeedback({
+          outcome: "error",
+          title: `${label} response unavailable`,
+          message: "The browser could not confirm the server response. Refresh the affected IIS register before retrying; the operation's persistence outcome is unknown.",
           method: requestMethod,
-          url: `${baseUrl}${finalPath}`,
-          path,
-          finalPath,
-        },
-      );
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+        });
+      }
+      throw transportError;
     }
-
-    const res = await fetch(`${baseUrl}${finalPath}`, {
-      ...options,
-      method: requestMethod,
-      headers,
-    });
 
     if (!res.ok) {
 
       if (res.status === 401) {
 
-          clearStoredAccessToken();
-
           clearStoredActiveWorkspaceId();
+          clearBrowserCsrfTokenCache();
 
       }
 
@@ -8284,48 +8920,98 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
       }
 
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        publishIISOperationFeedback({
+          outcome: "error",
+          title: res.status === 403 ? `${label} blocked` : `${label} could not be completed`,
+          message: getIISApiFailureMessage(payload, message),
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+          status: res.status,
+          code: payload?.code,
+          reason_code: payload?.reason_code,
+          action: payload?.action,
+          required_actor: payload?.required_actor || (
+            ["workspace_domain_access_denied", "workspace_resource_domain_access_denied"].includes(String(payload?.code || "").toLowerCase())
+              ? "A workspace Authorization administrator"
+              : undefined
+          ),
+          next_step: payload?.next_step || (
+            ["workspace_domain_access_denied", "workspace_resource_domain_access_denied"].includes(String(payload?.code || "").toLowerCase())
+              ? `Ask the workspace Authorization administrator to review the ${payload?.domain || "applicable"} domain grant. This operation requires ${payload?.required_level || "a higher"} access; the current level is ${payload?.actual_level || "not granted"}.`
+              : undefined
+          ),
+          changes_applied: payload?.changes_applied,
+          audit_recorded: payload?.audit_recorded,
+        });
+      }
+
       throw new ApiError(
-
-          message,
-
-          res.status,
-
-          payload,
-
-          rawText,
-
+        message,
+        res.status,
+        payload,
+        rawText,
       );
     }
 
-    const text = await res.text();
+    const responseText = await res.text();
 
-      try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new ApiError(
-      "Invalid JSON response from server",
-      res.status,
-      null,
-      text
-    );
-  }
+    try {
+      const parsed = (
+        responseText.trim()
+          ? JSON.parse(responseText)
+          : isIISMutation
+            ? null
+            : JSON.parse(responseText)
+      ) as T;
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        const responseMessage = parsed && typeof parsed === "object" &&
+          "message" in parsed && typeof (parsed as { message?: unknown }).message === "string"
+          ? String((parsed as { message: string }).message)
+          : `${label} completed successfully.`;
+        publishIISOperationFeedback({
+          outcome: "success",
+          title: `${label} completed`,
+          message: responseMessage,
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+        });
+      }
+      return parsed;
+    } catch (parseError) {
+      if (parseError instanceof ApiError) throw parseError;
+      if (isIISMutation) {
+        const label = getIISOperationLabel(finalPath, requestMethod);
+        publishIISOperationFeedback({
+          outcome: "error",
+          title: `${label} response could not be read`,
+          message: "The server returned a successful HTTP status, but the response could not be read as JSON. Refresh the affected register before retrying.",
+          method: requestMethod,
+          path: finalPath,
+          workspace_id: getIISWorkspaceId(finalPath),
+          status: res.status,
+        });
+      }
+      throw new ApiError(
+        "Invalid JSON response from server",
+        res.status,
+        null,
+        responseText
+      );
+    }
 
 })();
 
-if (
-  !options?.method ||
-  options.method === "GET"
-) {
-  inflightRequests.set(
-    requestKey,
-    requestPromise
-  );
+if (shouldCoalesceGet) {
+  inflightRequests.set(requestKey, requestPromise);
 
   void requestPromise
     .finally(() => {
-      inflightRequests.delete(
-        requestKey
-      );
+      inflightRequests.delete(requestKey);
     })
     .catch(() => {
       /*
@@ -8345,18 +9031,18 @@ export async function apiDownload(path: string, filename: string): Promise<void>
 
   const finalPath = path.startsWith("/api") ? path : `/api${path}`;
 
-  const res = await fetch(`${baseUrl}${finalPath}`, {
+  const res = await browserFetch(`${baseUrl}${finalPath}`, {
     method: "GET",
     headers,
+    cache: "no-store",
   });
 
   if (!res.ok) {
 
       if (res.status === 401) {
 
-          clearStoredAccessToken();
-
           clearStoredActiveWorkspaceId();
+          clearBrowserCsrfTokenCache();
 
       }
 
@@ -8412,9 +9098,6 @@ export async function apiDownload(path: string, filename: string): Promise<void>
 }
 
 function withDevUser(path: string) {
-  const token = typeof window !== "undefined" ? getStoredAccessToken() : null;
-  if (token) return path;
-
   if (DEV_USER_ID === null) return path;
 
   const separator = path.includes("?") ? "&" : "?";
@@ -8746,62 +9429,73 @@ function ensureWorkspacePlanDetail(
   };
 }
 
-function ensurePlanCatalogItem(row: any): any {
+function ensurePlanCatalogItem(row: unknown): LegacyPublicPlanCatalogItem {
+  const source = row !== null && typeof row === "object" && !Array.isArray(row)
+    ? row as Record<string, unknown>
+    : {};
+  const rawPricing = source.pricing;
+  const pricing = rawPricing !== null && typeof rawPricing === "object" && !Array.isArray(rawPricing)
+    ? rawPricing as Record<string, unknown>
+    : {};
 
-    return {
+  return {
+    code: String(source.code ?? ""),
+    name: String(source.name ?? ""),
+    description: String(source.description ?? ""),
+    recommended_for: Array.isArray(source.recommended_for)
+      ? source.recommended_for.map(String)
+      : [],
+    pricing: {
+      monthly: Number(pricing.monthly ?? source.monthly_price_usd ?? 0),
+      annual: Number(pricing.annual ?? source.annual_price_usd ?? 0),
+    },
+    claims: Number(source.claims ?? 0),
+    trades: Number(source.trades ?? 0),
+    members: Number(source.members ?? 0),
+    storage_mb: Number(source.storage_mb ?? 0),
+    infrastructure: Array.isArray(source.infrastructure)
+      ? source.infrastructure.map(String)
+      : [],
+    commercial_services: Array.isArray(source.commercial_services)
+      ? source.commercial_services.map(String)
+      : [],
+    capacity_summary: source.capacity_summary ?? {},
+    is_public: Boolean(source.is_public),
+  };
+}
 
-        code: String(row.code ?? ""),
+function ensureWorkspaceUsagePlanCatalogItem(row: unknown): PlanCatalogItem {
+  const source = row !== null && typeof row === "object" && !Array.isArray(row)
+    ? row as Record<string, unknown>
+    : {};
+  const rawLimits = source.limits;
+  const limits = rawLimits !== null && typeof rawLimits === "object" && !Array.isArray(rawLimits)
+    ? rawLimits as Record<string, unknown>
+    : {};
+  const rawBilling = source.billing;
+  const billing = rawBilling !== null && typeof rawBilling === "object" && !Array.isArray(rawBilling)
+    ? rawBilling as Partial<PlanBilling>
+    : undefined;
+  const code = String(source.code ?? "");
 
-        name: String(row.name ?? ""),
-
-        description: String(row.description ?? ""),
-
-        recommended_for: Array.isArray(row.recommended_for)
-            ? row.recommended_for.map(String)
-            : [],
-
-        pricing: {
-
-            monthly:
-                Number(
-                    row.pricing?.monthly ??
-                    row.monthly_price_usd ??
-                    0
-                ),
-
-            annual:
-                Number(
-                    row.pricing?.annual ??
-                    row.annual_price_usd ??
-                    0
-                ),
-
-        },
-
-        claims: Number(row.claims ?? 0),
-
-        trades: Number(row.trades ?? 0),
-
-        members: Number(row.members ?? 0),
-
-        storage_mb: Number(row.storage_mb ?? 0),
-
-        infrastructure: Array.isArray(row.infrastructure)
-            ? row.infrastructure.map(String)
-            : [],
-
-        commercial_services: Array.isArray(row.commercial_services)
-            ? row.commercial_services.map(String)
-            : [],
-
-        capacity_summary:
-            row.capacity_summary ?? {},
-
-        is_public:
-            Boolean(row.is_public),
-
-    };
-
+  return {
+    code,
+    name: String(source.name ?? ""),
+    description: String(source.description ?? ""),
+    limits: {
+      claim_limit: Number(limits.claim_limit ?? limits.claims ?? source.claim_limit ?? source.claims ?? 0),
+      trade_limit: Number(limits.trade_limit ?? limits.trades ?? source.trade_limit ?? source.trades ?? 0),
+      member_limit: Number(limits.member_limit ?? limits.members ?? source.member_limit ?? source.members ?? 0),
+      storage_limit_mb: Number(limits.storage_limit_mb ?? limits.storage_mb ?? source.storage_limit_mb ?? source.storage_mb ?? 0),
+    },
+    recommended_for: Array.isArray(source.recommended_for)
+      ? source.recommended_for.map(String)
+      : [],
+    public_price_hint: typeof source.public_price_hint === "string"
+      ? source.public_price_hint
+      : undefined,
+    billing: billing ? ensurePlanBilling(billing, code) : undefined,
+  };
 }
 
 function ensureWorkspaceSettings(row: WorkspaceSettings): WorkspaceSettings {
@@ -9028,7 +9722,7 @@ function ensureWorkspaceUsageSummary(row: WorkspaceUsageSummary): WorkspaceUsage
         }
       : undefined,
     plan_catalog: Array.isArray(row?.plan_catalog)
-      ? row.plan_catalog.map((item) => ensurePlanCatalogItem(item))
+      ? row.plan_catalog.map((item) => ensureWorkspaceUsagePlanCatalogItem(item))
       : [],
     configured_plan_detail: ensureWorkspacePlanDetail(row?.configured_plan_detail),
     effective_plan_detail: ensureWorkspacePlanDetail(row?.effective_plan_detail),
@@ -9112,56 +9806,30 @@ function ensureWorkspaceBillingFoundation(
         : undefined,
 
     public_plans: (() => {
+      const rawPlans = row.public_plans;
+      if (!rawPlans) return {};
 
-      const rawPlans = (row as any)?.public_plans;
-
-      if (!rawPlans) {
-        return {};
-      }
-
-      // Backend returned an object (current implementation)
-      if (
-        typeof rawPlans === "object" &&
-        !Array.isArray(rawPlans)
-      ) {
-
+      // The current backend returns a code-keyed object.
+      if (!Array.isArray(rawPlans) && typeof rawPlans === "object") {
         return Object.fromEntries(
-
-          Object.entries(rawPlans).map(
-
-            ([code, plan]: [string, any]) => [
-
-              code,
-
-              ensurePlanCatalogItem(plan),
-
-            ]
-
-          )
-
-        );
-
-      }
-
-      // Backward compatibility if an array is ever returned
-      if (Array.isArray(rawPlans)) {
-
-        return Object.fromEntries(
-
-          rawPlans.map((plan: any) => [
-
-            plan.code,
-
+          Object.entries(rawPlans).map(([code, plan]) => [
+            code,
             ensurePlanCatalogItem(plan),
-
-          ])
-
+          ]),
         );
+      }
 
+      // Retain compatibility with older array-shaped plan responses.
+      if (Array.isArray(rawPlans)) {
+        return Object.fromEntries(
+          rawPlans.map((plan) => {
+            const normalizedPlan = ensurePlanCatalogItem(plan);
+            return [normalizedPlan.code, normalizedPlan];
+          }),
+        );
       }
 
       return {};
-
     })(),
 
     checkout_state: {
@@ -9189,7 +9857,7 @@ function ensureWorkspaceInvite(row: WorkspaceInvite): WorkspaceInvite {
     workspace_id: Number(row.workspace_id ?? 0),
     email: String(row.email ?? ""),
     role: String(row.role ?? "member"),
-    token: String(row.token ?? ""),
+    token: typeof row.token === "string" ? row.token : undefined,
     status: String(row.status ?? "pending"),
     invited_by_user_id:
       typeof row.invited_by_user_id === "number"
@@ -9554,57 +10222,39 @@ export interface InstitutionalAccountReconciliationResponse
 
 
 export const api = {
-    register: async (payload: RegisterPayload): Promise<AuthResponse> => {
-    clearStoredAccessToken();
-    clearStoredActiveWorkspaceId();
+    getRegistrationRequirements: async (): Promise<RegistrationRequirementsResponse> => {
+      return apiFetch<RegistrationRequirementsResponse>("/auth/registration-requirements", { cache: "no-store" });
+    },
 
-    const result = await apiFetch<AuthResponse>(`/auth/register`, {
+    register: async (payload: RegisterPayload): Promise<AuthResponse> => {
+    clearStoredActiveWorkspaceId();
+    clearBrowserCsrfTokenCache();
+    return apiFetch<AuthResponse>(`/auth/register`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
-
-    if (result.access_token) {
-      setStoredAccessToken(result.access_token);
-    }
-
-    const firstWorkspace = Array.isArray(result.workspaces) ? result.workspaces[0] : null;
-    if (firstWorkspace?.workspace_id) {
-      setStoredActiveWorkspaceId(firstWorkspace.workspace_id);
-    }
-
-    return result;
   },
 
     login: async (payload: LoginPayload): Promise<AuthResponse> => {
-    clearStoredAccessToken();
     clearStoredActiveWorkspaceId();
-
-    const result = await apiFetch<AuthResponse>(`/auth/login`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-
-    if (result.access_token) {
-      setStoredAccessToken(result.access_token);
+    clearBrowserCsrfTokenCache();
+    try {
+      return await apiFetch<AuthResponse>(`/auth/login`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    } finally {
+      // Successful login replaces the session cookie; discard any CSRF token
+      // that was derived from the session present before authentication.
+      clearBrowserCsrfTokenCache();
     }
-
-    const firstWorkspace = Array.isArray(result.workspaces) ? result.workspaces[0] : null;
-    if (firstWorkspace?.workspace_id) {
-      setStoredActiveWorkspaceId(firstWorkspace.workspace_id);
-    }
-
-    return result;
   },
 
   verifyEmail: async (token: string) => {
-    return apiFetch<{
-      status: string;
-    }>(
-      `/auth/verify-email?token=${encodeURIComponent(token)}`,
-      {
-        method: "GET",
-      }
-    );
+    return apiFetch<{ status: string }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
   },
 
   forgotPassword: async (
@@ -9619,6 +10269,80 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
+  },
+
+  mfaSetup: async (challengeToken: string) => {
+    return apiFetch<{ status: string; qr_data_url: string; manual_key_available: boolean; totp_digits: number; totp_period_seconds: number }>(
+      "/auth/mfa/setup",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaSetupRotate: async (challengeToken: string) => {
+    return apiFetch<{ status: string; qr_data_url: string; manual_key_available: boolean; totp_digits: number; totp_period_seconds: number }>(
+      "/auth/mfa/setup/rotate",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaManualKey: async (challengeToken: string) => {
+    return apiFetch<{ manual_key: string; warning: string }>(
+      "/auth/mfa/setup/manual-key",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaPasskeyOptions: async (challengeToken: string) => {
+    return apiFetch<{ challenge_token: string; public_key: Record<string, any> }>(
+      "/auth/mfa/passkey/options",
+      { method: "POST", body: JSON.stringify({ challenge_token: challengeToken }) }
+    );
+  },
+
+  mfaPasskeyVerify: async (challengeToken: string, parentChallengeToken: string, credential: Record<string, any>) => {
+    try {
+      return await apiFetch<AuthResponse>("/auth/mfa/passkey/verify", {
+        method: "POST",
+        body: JSON.stringify({ challenge_token: challengeToken, parent_challenge_token: parentChallengeToken, credential }),
+      });
+    } finally {
+      // Passkey MFA completion issues a new browser session.
+      clearBrowserCsrfTokenCache();
+    }
+  },
+
+  passkeyRegistrationOptions: async (display_name: string) => {
+    return apiFetch<{ challenge_token: string; public_key: Record<string, any> }>(
+      "/auth/passkeys/registration/options",
+      { method: "POST", body: JSON.stringify({ display_name }) }
+    );
+  },
+
+  passkeyRegistrationVerify: async (challenge_token: string, credential: Record<string, any>, display_name: string) => {
+    return apiFetch<{ status: string; passkey: { id: number; display_name: string } }>(
+      "/auth/passkeys/registration/verify",
+      { method: "POST", body: JSON.stringify({ challenge_token, credential, display_name }) }
+    );
+  },
+
+  passkeyList: async () => {
+    return apiFetch<{ passkeys: Array<{ id: number; display_name: string; device_type?: string | null; backed_up: boolean; transports: string[]; created_at?: string | null; last_used_at?: string | null }> }>("/auth/passkeys");
+  },
+
+  passkeyRevoke: async (id: number) => {
+    return apiFetch<{ status: string }>(`/auth/passkeys/${id}`, { method: "DELETE" });
+  },
+
+  mfaVerify: async (challengeToken: string, code: string) => {
+    try {
+      return await apiFetch<AuthResponse>("/auth/mfa/verify", {
+        method: "POST",
+        body: JSON.stringify({ challenge_token: challengeToken, code }),
+      });
+    } finally {
+      // TOTP/recovery-code MFA completion issues a new browser session.
+      clearBrowserCsrfTokenCache();
+    }
   },
 
   resetPassword: async (
@@ -9649,9 +10373,15 @@ export const api = {
     );
   },
 
-  logout: () => {
-    clearStoredAccessToken();
+  logout: async () => {
+    const result = await apiFetch<{ status: string }>("/auth/logout", { method: "POST" });
+    if (result?.status !== "logged_out") {
+      throw new Error("The server did not confirm session revocation.");
+    }
+    // Do not discard retry context when the server rejects or the request fails.
     clearStoredActiveWorkspaceId();
+    clearBrowserCsrfTokenCache();
+    return result;
   },
 
   getInstitutionalDashboard: async (
@@ -9720,6 +10450,7 @@ export const api = {
     pageSize = 50,
     evidenceType?: string,
     evidenceTypes?: string[],
+    filters?: { providerName?: string; lifecycle?: string; evidenceClass?: string },
   ): Promise<V2EvidenceRegistryPage> => {
     const params = new URLSearchParams();
 
@@ -9744,6 +10475,9 @@ export const api = {
         evidenceTypes.join(","),
       );
     }
+    if (filters?.providerName) params.set("provider_name", filters.providerName);
+    if (filters?.lifecycle) params.set("lifecycle", filters.lifecycle);
+    if (filters?.evidenceClass) params.set("evidence_class", filters.evidenceClass);
 
     return apiFetch<V2EvidenceRegistryPage>(
       `/workspaces/${workspaceId}/evidence-registry/v2?${params.toString()}`,
@@ -9791,15 +10525,27 @@ export const api = {
 
   searchV2EvidenceRegistry: async (
     workspaceId: number,
-    query: string
+    query: string,
+    page = 1,
+    pageSize = 50,
+    filters?: {
+      evidenceType?: string;
+      providerName?: string;
+      lifecycle?: string;
+      evidenceClass?: string;
+    },
   ): Promise<V2EvidenceRegistrySearchResponse> => {
+    const params = new URLSearchParams();
+    params.set("query", query);
+    params.set("page", String(page));
+    params.set("page_size", String(Math.min(Math.max(pageSize, 1), 50)));
+    if (filters?.evidenceType) params.set("evidence_type", filters.evidenceType);
+    if (filters?.providerName) params.set("provider_name", filters.providerName);
+    if (filters?.lifecycle) params.set("lifecycle", filters.lifecycle);
+    if (filters?.evidenceClass) params.set("evidence_class", filters.evidenceClass);
     return apiFetch<V2EvidenceRegistrySearchResponse>(
-      `/workspaces/${workspaceId}/evidence-registry/v2/search?query=${encodeURIComponent(
-        query
-      )}`,
-      {
-        cache: "no-store",
-      }
+      `/workspaces/${workspaceId}/evidence-registry/v2/search?${params.toString()}`,
+      { cache: "no-store" },
     );
   },
 
@@ -9945,16 +10691,48 @@ export const api = {
 
   getTrustIntelligence: async (
     workspaceId: number,
+    params: {
+      claimId?: number;
+      versionNumber?: number;
+      profileProjection?: boolean;
+    } = {},
   ): Promise<TrustIntelligenceDomainResponse> => {
+    const query = new URLSearchParams();
+    if (params.claimId !== undefined && Number.isSafeInteger(params.claimId) && params.claimId > 0) {
+      query.set("claim_id", String(params.claimId));
+    }
+    if (params.versionNumber !== undefined && Number.isSafeInteger(params.versionNumber) && params.versionNumber > 0) {
+      query.set("version_number", String(params.versionNumber));
+    }
+    if (params.profileProjection) {
+      query.set("profile_projection", "true");
+    }
+    const suffix = query.toString();
     return apiFetch<TrustIntelligenceDomainResponse>(
-      `/workspaces/${workspaceId}/trust-intelligence`,
+      `/workspaces/${workspaceId}/trust-intelligence${suffix ? `?${suffix}` : ""}`,
       {
         method: "GET",
         cache: "no-store",
       },
     );
   },
-
+  getTrustIntelligenceWorkspaceClaimPage: async (
+    workspaceId: number,
+    params: { limit?: number; cursorPillar?: string; cursorSeriesId?: number } = {},
+  ): Promise<Record<string, unknown>> => {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.cursorPillar) query.set("cursor_pillar", params.cursorPillar);
+    if (params.cursorSeriesId !== undefined) query.set("cursor_series_id", String(params.cursorSeriesId));
+    const suffix = query.toString();
+    return apiFetch<Record<string, unknown>>(
+      `/workspaces/${workspaceId}/trust-intelligence/workspace-claims${suffix ? `?${suffix}` : ""}`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
   getTrustIntelligenceSubdomain: async (
     workspaceId: number,
     subdomain: TrustIntelligenceSubdomainSlug,
@@ -10199,8 +10977,10 @@ export const api = {
     claimId: number,
     claimType: UCSClaimType,
     versionNumber?: number,
-    asynchronous = false
+    asynchronous = false,
+    idempotencyKey?: string,
   ): Promise<UCSClaimMaterializationResponse> => {
+    const durableIdempotencyKey = idempotencyKey?.trim() || globalThis.crypto.randomUUID();
     const params = new URLSearchParams({
       claim_type: claimType,
     });
@@ -10223,6 +11003,7 @@ export const api = {
       `/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize?${params.toString()}`,
       {
         method: "POST",
+        headers: { "Idempotency-Key": durableIdempotencyKey },
         cache: "no-store",
       }
     );
@@ -10263,7 +11044,9 @@ export const api = {
     claimType?: UCSClaimType,
     versionNumber?: number,
     reason?: string,
+    idempotencyKey?: string,
   ): Promise<UCSClaimLifecycleProgressResponse> => {
+    const durableIdempotencyKey = idempotencyKey?.trim() || globalThis.crypto.randomUUID();
     const params = new URLSearchParams();
     if (claimType) params.set("claim_type", claimType);
     if (versionNumber !== undefined) params.set("version_number", String(versionNumber));
@@ -10271,7 +11054,7 @@ export const api = {
     const query = params.toString();
     return apiFetch<UCSClaimLifecycleProgressResponse>(
       `/workspaces/${workspaceId}/claims/${claimId}/ucs/lifecycle/start/${action}${query ? `?${query}` : ""}`,
-      { method: "POST", cache: "no-store" },
+      { method: "POST", headers: { "Idempotency-Key": durableIdempotencyKey }, cache: "no-store" },
     );
   },
 
@@ -10581,8 +11364,8 @@ export const api = {
       });
     } catch (error) {
       if (isApiError(error) && error.status === 401) {
-        clearStoredAccessToken();
         clearStoredActiveWorkspaceId();
+        clearBrowserCsrfTokenCache();
       }
       throw error;
     }
@@ -10646,39 +11429,17 @@ export const api = {
     return ensureWorkspaceUsageSummary(row);
   },
 
-  getWorkspaceBillingFoundation: async (workspaceId: number) => {
-    const token =
-      typeof window !== "undefined"
-        ? localStorage.getItem("ttl_access_token")
-        : null;
-
-    const response = await fetch(
-      `${API_BASE_URL}/api/billing/workspaces/${workspaceId}/billing-foundation`,
-      {
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token
-            ? {
-                Authorization: `Bearer ${token}`,
-              }
-            : {}),
-        },
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error("Failed to load billing foundation");
-    }
-
-    return response.json();
+  getWorkspaceBillingFoundation: async (workspaceId: number): Promise<WorkspaceBillingFoundation> => {
+    return apiFetch<WorkspaceBillingFoundation>(`/billing/workspaces/${workspaceId}/billing-foundation`, {
+      cache: "no-store",
+    });
   },
 
   createBillingCheckoutSession: async (
     workspaceId: number,
     payload: { plan_code: string; billing_cycle: string }
   ): Promise<BillingCheckoutResponse> => {
-    const row = await apiFetch<any>(withDevUser(`/billing/workspaces/${workspaceId}/checkout`), {
+    const row = await apiFetch<BillingCheckoutResponse>(withDevUser(`/billing/workspaces/${workspaceId}/checkout`), {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -10693,7 +11454,7 @@ export const api = {
   },
 
   createBillingPortalSession: async (workspaceId: number): Promise<BillingPortalResponse> => {
-    const row = await apiFetch<any>(withDevUser(`/billing/workspaces/${workspaceId}/portal`), {
+    const row = await apiFetch<BillingPortalResponse>(withDevUser(`/billing/workspaces/${workspaceId}/portal`), {
       method: "POST",
       body: JSON.stringify({}),
     });
@@ -10715,13 +11476,17 @@ export const api = {
   async previewImportFile(
     workspaceId: number,
     file: File,
-    sourceType: ImportSourceType
+    sourceType: ImportSourceType,
+    sourceTimezone?: string
   ): Promise<ImportPreviewResponse> {
 
     const formData = new FormData();
 
     formData.append("file", file);
     formData.append("source_type", sourceType);
+    if (sourceTimezone?.trim()) {
+      formData.append("source_timezone", sourceTimezone.trim());
+    }
 
     return apiFetch<ImportPreviewResponse>(
       withDevUser(
@@ -10787,9 +11552,10 @@ export const api = {
   },
 
   getWorkspaceMembers: async (workspaceId: number): Promise<WorkspaceMember[]> => {
-    const rows = await apiFetch<WorkspaceMember[]>(withDevUser(`/workspaces/${workspaceId}/members`), {
+    const result = await apiFetch<WorkspaceMember[] | { members?: WorkspaceMember[] }>(withDevUser(`/workspaces/${workspaceId}/members`), {
       cache: "no-store",
     });
+    const rows = Array.isArray(result) ? result : result?.members;
     return Array.isArray(rows) ? rows.map(ensureWorkspaceMember) : [];
   },
 
@@ -10843,6 +11609,211 @@ export const api = {
       }
     );
     return ensureWorkspaceInvite(row);
+  },
+
+  // =========================================================
+  // Administration V2 — Members and membership lifecycle
+  // =========================================================
+
+  getWorkspaceAuthorizationV2: async (workspaceId: number): Promise<AdministrationV2EffectiveAuthorization> => {
+    return apiFetch<AdministrationV2EffectiveAuthorization>(
+      withDevUser(`/workspaces/${workspaceId}/authorization/me`),
+      { cache: "no-store" }
+    );
+  },
+
+  getFounderBootstrapStatusV2: async (workspaceId: number): Promise<AdministrationV2FounderBootstrapStatus> => {
+    return apiFetch<AdministrationV2FounderBootstrapStatus>(
+      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap/status`),
+      { cache: "no-store" }
+    );
+  },
+
+  bootstrapFounderAuthorityV2: async (workspaceId: number, reason: string) => {
+    return apiFetch<{ workspace_id: number; bootstrap_id: number; assignment_id: number; assignment_version: number; permission_count: number; permission_manifest_sha256: string; assignment_preserved: boolean; independent_approval_policy_unchanged: boolean }>(
+      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  listWorkspaceMembersV2: async (workspaceId: number): Promise<WorkspaceMemberV2[]> => {
+    const result = await apiFetch<{ members?: WorkspaceMemberV2[] }>(
+      withDevUser(`/workspaces/${workspaceId}/members`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(result?.members) ? result.members : [];
+  },
+
+  listWorkspaceInvitesV2: async (workspaceId: number): Promise<WorkspaceInviteV2[]> => {
+    const rows = await apiFetch<WorkspaceInviteV2[]>(
+      withDevUser(`/workspaces/${workspaceId}/invites`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(rows) ? rows : [];
+  },
+
+  createWorkspaceInviteV2: async (
+    workspaceId: number,
+    payload: WorkspaceMemberInviteV2Input
+  ): Promise<WorkspaceInviteV2> => {
+    return apiFetch<WorkspaceInviteV2>(
+      withDevUser(`/workspaces/${workspaceId}/invites`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  updateWorkspaceMemberIdentityV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: { organizational_designation?: string | null; department?: string | null; membership_description?: string | null }
+  ): Promise<WorkspaceMemberV2> => {
+    return apiFetch<WorkspaceMemberV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}`),
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  updateWorkspaceMemberLifecycleV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: { membership_status: AdministrationV2MembershipStatus; reason?: string | null }
+  ): Promise<WorkspaceMemberV2> => {
+    return apiFetch<WorkspaceMemberV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/lifecycle`),
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  replaceWorkspaceMemberAccessV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: WorkspaceMemberAccessReplaceV2Input
+  ): Promise<WorkspaceMemberV2> => {
+    return apiFetch<WorkspaceMemberV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/access`),
+      { method: "PUT", body: JSON.stringify(payload) }
+    );
+  },
+
+  getSelfWorkspacePtlApprovalStatusV2: async (workspaceId: number): Promise<SelfWorkspacePtlApprovalStatusV2> => {
+    return apiFetch<SelfWorkspacePtlApprovalStatusV2>(
+      withDevUser(`/workspaces/${workspaceId}/members/me/elevated-permissions`),
+      { method: "GET" }
+    );
+  },
+  requestSelfWorkspacePtlApprovalV2: async (workspaceId: number, payload: { reason: string }) => {
+    return apiFetch<{ grant_id: number; status: string; assignment_id: number; assignment_version: number; assignment_preserved: boolean; existing_grants_mutated: boolean }>(
+      withDevUser(`/workspaces/${workspaceId}/members/me/elevated-permissions`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+  getWorkspaceMemberHistoryV2: async (workspaceId: number, userId: number) => {
+    return apiFetch<any>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/history`),
+      { cache: "no-store" }
+    );
+  },
+
+
+  // =========================================================
+  // Administration V2 — Roles & Permissions
+  // =========================================================
+
+  getWorkspaceRolesPermissionArchitectureV2: async (workspaceId: number): Promise<AdministrationV2PermissionArchitecture> => {
+    return apiFetch<AdministrationV2PermissionArchitecture>(
+      withDevUser(`/workspaces/${workspaceId}/roles/permission-architecture`),
+      { cache: "no-store" }
+    );
+  },
+
+  listWorkspaceAccessProfilesV2: async (workspaceId: number): Promise<AdministrationV2AccessProfile[]> => {
+    const result = await apiFetch<{ profiles?: AdministrationV2AccessProfile[] }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(result?.profiles) ? result.profiles : [];
+  },
+
+  createWorkspaceAccessProfileV2: async (workspaceId: number, payload: {
+    profile_code: string; name: string; description?: string | null;
+    domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+    change_reason: string;
+  }): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  createWorkspaceAccessProfileVersionV2: async (workspaceId: number, profileId: number, payload: {
+    domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+    change_reason: string;
+  }): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/versions`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  publishWorkspaceAccessProfileVersionV2: async (workspaceId: number, profileId: number, versionId: number): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/versions/${versionId}/publish`),
+      { method: "POST" }
+    );
+  },
+
+  retireWorkspaceAccessProfileVersionV2: async (workspaceId: number, profileId: number, versionId: number, reason: string): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/versions/${versionId}/retire`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  archiveWorkspaceAccessProfileV2: async (workspaceId: number, profileId: number, reason: string): Promise<AdministrationV2AccessProfile> => {
+    return apiFetch<AdministrationV2AccessProfile>(
+      withDevUser(`/workspaces/${workspaceId}/roles/profiles/${profileId}/archive`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  listWorkspaceMemberAccessAssignmentsV2: async (workspaceId: number): Promise<AdministrationV2MemberAccessAssignment[]> => {
+    const result = await apiFetch<{ assignments?: AdministrationV2MemberAccessAssignment[] }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/member-assignments`),
+      { cache: "no-store" }
+    );
+    return Array.isArray(result?.assignments) ? result.assignments : [];
+  },
+
+  assignWorkspaceAccessProfileV2: async (workspaceId: number, userId: number, payload: {
+    profile_version_id: number; reason: string;
+    overrides?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
+    scopes?: AdministrationV2ScopeInput[];
+  }): Promise<{ workspace_id: number; user_id: number; assignment_id: number; assignment_version: number; profile_version_id: number; assignment_source: string; assignment_status: string; elevated_permissions_inherited: false; note: string }> => {
+    return apiFetch(
+      withDevUser(`/workspaces/${workspaceId}/roles/members/${userId}/profile-assignments`),
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  approveWorkspaceElevatedPermissionV2: async (workspaceId: number, grantId: number, reason: string) => {
+    return apiFetch<{ grant_id: number; status: string; decided_by_user_id: number; decided_at: string; decision_reason: string }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/elevated-permissions/${grantId}/approve`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  rejectWorkspaceElevatedPermissionV2: async (workspaceId: number, grantId: number, reason: string) => {
+    return apiFetch<{ grant_id: number; status: string; decided_by_user_id: number; decided_at: string; decision_reason: string }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/elevated-permissions/${grantId}/reject`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  revokeWorkspaceElevatedPermissionV2: async (workspaceId: number, grantId: number, reason: string) => {
+    return apiFetch<{ grant_id: number; status: string; decided_by_user_id: number; decided_at: string; decision_reason: string }>(
+      withDevUser(`/workspaces/${workspaceId}/roles/elevated-permissions/${grantId}/revoke`),
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
   },
 
   // =========================================================
@@ -11205,7 +12176,6 @@ export const api = {
     token: string
   ): Promise<IEANExternalInvitationContext> => {
     const normalizedToken = String(token).trim();
-
     if (!normalizedToken) {
       throw new Error("IEAN invitation token is required.");
     }
@@ -11215,22 +12185,16 @@ export const api = {
         scope?: Record<string, unknown>;
         request_status?: IEANRequestStatus | string;
       }
-    >(
-      `/external/iean/${encodeURIComponent(normalizedToken)}`,
-      {
-        cache: "no-store",
-      }
-    );
+    >("/external/iean/invitation/context", {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({ invitation_token: normalizedToken }),
+    });
 
     return {
       ...row,
-      scope_metadata:
-        row.scope_metadata ??
-        row.scope ??
-        {},
-      request_status:
-        row.request_status ??
-        undefined,
+      scope_metadata: row.scope_metadata ?? row.scope ?? {},
+      request_status: row.request_status ?? undefined,
     };
   },
 
@@ -11238,98 +12202,81 @@ export const api = {
     token: string
   ): Promise<IEANExternalAcceptResponse> => {
     const normalizedToken = String(token).trim();
-
     if (!normalizedToken) {
       throw new Error("IEAN invitation token is required.");
     }
 
     return apiFetch<IEANExternalAcceptResponse>(
-      `/external/iean/${encodeURIComponent(normalizedToken)}/accept`,
+      "/external/iean/invitation/accept",
       {
         method: "POST",
+        body: JSON.stringify({ invitation_token: normalizedToken }),
       }
     );
   },
 
+  getExternalIEANSessionContext: async (): Promise<IEANExternalSessionContext> => {
+    return apiFetch<IEANExternalSessionContext>(
+      "/external/iean/session/context",
+      { method: "POST", cache: "no-store" }
+    );
+  },
+
   startExternalIEANSubmission: async (
-    requestId: string,
-    sessionToken: string
+    requestId: string
   ): Promise<IEANExternalSubmissionStartResponse> => {
     if (!requestId.trim()) {
       throw new Error("IEAN request ID is required.");
     }
 
-    if (!sessionToken.trim()) {
-      throw new Error("IEAN session token is required.");
-    }
-
     return apiFetch<IEANExternalSubmissionStartResponse>(
-      `/external/iean/sessions/${encodeURIComponent(
-        requestId
-      )}/submissions`,
-      {
-        method: "POST",
-        headers: {
-          "X-IEAN-Session-Token": sessionToken,
-        },
-      }
+      `/external/iean/sessions/${encodeURIComponent(requestId)}/submissions`,
+      { method: "POST" }
     );
   },
 
   finalizeExternalIEANSubmission: async (
     requestId: string,
     submissionId: string,
-    sessionToken: string,
     payload: Record<string, unknown>
   ): Promise<IEANExternalSubmissionFinalizeResponse> => {
     if (!requestId.trim()) {
       throw new Error("IEAN request ID is required.");
     }
-
     if (!submissionId.trim()) {
       throw new Error("IEAN submission ID is required.");
     }
 
-    if (!sessionToken.trim()) {
-      throw new Error("IEAN session token is required.");
-    }
-
     return apiFetch<IEANExternalSubmissionFinalizeResponse>(
-      `/external/iean/sessions/${encodeURIComponent(
-        requestId
-      )}/submissions/${encodeURIComponent(submissionId)}/finalize`,
+      `/external/iean/sessions/${encodeURIComponent(requestId)}/submissions/${encodeURIComponent(submissionId)}/finalize`,
       {
         method: "POST",
-        headers: {
-          "X-IEAN-Session-Token": sessionToken,
-        },
         body: JSON.stringify(payload),
       }
     );
   },
 
-  acceptWorkspaceInvite: async (
-    token: string
-  ): Promise<{
+  acceptWorkspaceInvite: async (token: string): Promise<{
     message: string;
-    workspace_id: number;
-    role: string;
+    invite: WorkspaceInvite;
+    user: AuthUser;
+    membership: {
+      workspace_id: number;
+      user_id: number;
+      role: string;
+      membership_id?: number;
+      membership_status?: string;
+      membership_version?: number;
+      access_assignment_id?: number;
+      access_assignment_version?: number;
+    };
+    access?: AdministrationV2MemberAccess;
+    v2_access_activation?: "active" | string;
   }> => {
-    const normalizedToken = String(token)
-      .trim()
-      .replace(/\s+/g, "_");
-
-    console.log(
-      "NORMALIZED INVITE TOKEN:",
-      normalizedToken
-    );
-
-    return apiFetch(
-      `/invites/${encodeURIComponent(normalizedToken)}/accept`,
-      {
-        method: "POST",
-      }
-    );
+    return apiFetch("/invites/accept", {
+      method: "POST",
+      body: JSON.stringify({ token: String(token).trim() }),
+    });
   },
 
   getLatestClaimSchema: async (): Promise<ClaimSchema> => {
@@ -11401,21 +12348,20 @@ export const api = {
     );
   },
 
-  importTradesCsv: async (workspaceId: number, file: File): Promise<ImportCsvResult> => {
+  importTradesCsv: async (
+    workspaceId: number,
+    file: File,
+    sourceTimezone?: string
+  ): Promise<ImportCsvResult> => {
     const formData = new FormData();
     formData.append("file", file);
+    if (sourceTimezone?.trim()) {
+      formData.append("source_timezone", sourceTimezone.trim());
+    }
 
-    const headers = getAuthHeaders();
-
-    const baseUrl = getApiBaseUrl();
-
-    const res = await fetch(
-      `${getApiBaseUrl()}/api${withDevUser(`/workspaces/${workspaceId}/trades/import-csv`)}`,
-      {
-        method: "POST",
-        headers,
-        body: formData,
-      }
+    const res = await browserFetch(
+      `/api${withDevUser(`/workspaces/${workspaceId}/trades/import-csv`)}`,
+      { method: "POST", body: formData, cache: "no-store" }
     );
 
   if (!res.ok) {
@@ -11428,8 +12374,8 @@ export const api = {
       `API request failed with status ${res.status}`;
 
     if (res.status === 401) {
-      clearStoredAccessToken();
       clearStoredActiveWorkspaceId();
+      clearBrowserCsrfTokenCache();
     }
 
     throw new ApiError(message, res.status, payload, rawText);
@@ -11455,15 +12401,9 @@ export const api = {
     );
     formData.append("mode", "manual");
 
-    const headers = getAuthHeaders();
-
-    const res = await fetch(
-      `${getApiBaseUrl()}/api${withDevUser(`/workspaces/${workspaceId}/imports/upload`)}`,
-      {
-        method: "POST",
-        headers,
-        body: formData,
-      }
+    const res = await browserFetch(
+      `/api${withDevUser(`/workspaces/${workspaceId}/imports/upload`)}`,
+      { method: "POST", body: formData, cache: "no-store" }
     );
 
     if (!res.ok) {
@@ -11909,18 +12849,20 @@ export const api = {
     );
   },
 
-  getLatestAuditEvents: async (limit = 20): Promise<AuditEvent[]> => {
-    return apiFetch<AuditEvent[]>(withDevUser(`/audit-events/latest?limit=${limit}`), {
-      cache: "no-store",
-    });
+  getLatestAuditEvents: async (workspaceId: number, limit = 20): Promise<AuditEvent[]> => {
+    return apiFetch<AuditEvent[]>(
+      withDevUser(`/workspaces/${workspaceId}/audit-events/latest?limit=${limit}`),
+      { cache: "no-store" }
+    );
   },
 
   getAuditEventsForEntity: async (
+    workspaceId: number,
     entityType: string,
     entityId: string | number
   ): Promise<AuditEvent[]> => {
     return apiFetch<AuditEvent[]>(
-      withDevUser(`/audit-events/entity/${entityType}/${entityId}`),
+      withDevUser(`/workspaces/${workspaceId}/audit-events/entity/${encodeURIComponent(entityType)}/${encodeURIComponent(String(entityId))}`),
       { cache: "no-store" }
     );
   },

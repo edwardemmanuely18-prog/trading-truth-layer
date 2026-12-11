@@ -14,8 +14,11 @@ class UCSClaimSnapshot(Base):
 
     ``bundle_json`` remains the canonical Plane-B snapshot.  The dedicated
     ``trust_projection_json`` column is a small read-optimized projection for
-    Trust Intelligence cross-pillar synthesis so TI never has to decompress and
-    parse the full canonical snapshot bundle for the 11 lower pillars.
+    Trust Intelligence cross-pillar synthesis. The separate
+    ``public_claim_directory_projection_json`` column is a bounded PTL directory
+    read model. ``data_governance_context_json`` is a separate, nullable,
+    write-time metadata sidecar; it is not part of the canonical bundle or either
+    consumer projection.
     """
 
     __tablename__ = "ucs_claim_snapshots"
@@ -72,6 +75,16 @@ class UCSClaimSnapshot(Base):
     )
 
     trust_projection_json = Column(
+        JSONB,
+        nullable=True,
+    )
+
+    public_claim_directory_projection_json = Column(
+        JSONB,
+        nullable=True,
+    )
+
+    data_governance_context_json = Column(
         JSONB,
         nullable=True,
     )

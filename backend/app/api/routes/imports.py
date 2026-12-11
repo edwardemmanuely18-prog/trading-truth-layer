@@ -1,13 +1,24 @@
 from datetime import datetime
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_workspace_member
+from app.api.deps import get_current_user
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    get_v2_workspace_authorization,
+    require_v2_optional_mapped_entitlement,
+)
+from app.api.route_policy_dependencies import require_route_policy
 from app.models.user import User
+from app.services.authorization_v2.member_access_resolver import (
+    MemberDomainAccessError,
+    require_domain_level,
+)
 
 from app.core.db import get_db
+from app.core.temporal_values import utc_now_naive
 from app.models.import_batch import ImportBatch
 from app.models.workspace import Workspace
 from app.services.trade_import import (
@@ -31,6 +42,46 @@ from app.services.ingestion_service import (
 )
 
 router = APIRouter()
+
+_FILE_IMPORT_ENTITLEMENT = require_v2_optional_mapped_entitlement(
+    "feature.evidence.acquisition.file_import",
+    "operation",
+    "imports.upload",
+)
+
+
+def _resolve_import_workspace_access(
+    *,
+    workspace_id: int,
+    request: Request,
+    db: Session,
+    current_user: User,
+    minimum_level: str,
+) -> V2WorkspaceAuthorization:
+    """Resolve an import workspace through the canonical V2 member boundary."""
+    access = get_v2_workspace_authorization(
+        workspace_id=workspace_id,
+        request=request,
+        db=db,
+        current_user=current_user,
+    )
+    try:
+        require_domain_level(
+            access.effective_access,
+            "evidence_acquisition",
+            minimum_level,
+        )
+    except MemberDomainAccessError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": exc.code,
+                "domain": exc.domain,
+                "required_level": exc.required_level,
+                "actual_level": exc.actual_level,
+            },
+        ) from exc
+    return access
 
 WEBHOOK_ALLOWED_SOURCES = {"csv", "mt5", "ibkr", "custom", "webhook"}
 
@@ -56,6 +107,7 @@ def _adapt_webhook_trade(raw_trade: dict, source_type: str) -> dict:
         "currency": raw_trade.get("currency"),
         "strategy_tag": raw_trade.get("strategy_tag"),
         "source_system": raw_trade.get("source_system") or source_type.upper(),
+        "source_timezone": raw_trade.get("source_timezone") or raw_trade.get("timezone"),
         "external_id": raw_trade.get("external_id") or raw_trade.get("id") or raw_trade.get("trade_id"),
     }
 
@@ -204,6 +256,9 @@ def normalize_broker_row(row: dict, source_type: str) -> dict:
 
     return {
         "symbol": symbol,
+        "opened_at_source_value": opened_at,
+        "closed_at_source_value": closed_at,
+        "source_timezone": get("source_timezone", "time_zone", "timezone"),
         "side": side,
         "quantity": quantity,
         "entry_price": get(
@@ -270,6 +325,14 @@ def serialize_import_batch(row: ImportBatch) -> Dict[str, Any]:
         "rows_rejected": row.rows_rejected,
         "rows_skipped_duplicates": row.rows_skipped_duplicates,
         "created_at": row.created_at.isoformat() if row.created_at else None,
+        # Kept separate from the compatibility timestamp: historical import
+        # batch rows have no persisted timezone-basis metadata.
+        "created_at_temporal": {
+            "status": "TIME_BASIS_NOT_CAPTURED",
+            "canonical_utc": None,
+            "source_timezone": None,
+            "time_basis": "NOT_RECORDED",
+        },
     }
 
 
@@ -293,7 +356,7 @@ def create_batch_record(
         rows_imported=rows_imported,
         rows_rejected=rows_rejected,
         rows_skipped_duplicates=rows_skipped_duplicates,
-        created_at=datetime.utcnow(),
+        created_at=utc_now_naive(),
     )
 
     if hasattr(batch, "status"):
@@ -312,9 +375,8 @@ def create_batch_record(
 def list_import_batches(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.list')),
 ):
-    require_workspace_member(workspace_id, current_user, db)
     rows = (
         db.query(ImportBatch)
         .filter(ImportBatch.workspace_id == workspace_id)
@@ -333,9 +395,8 @@ def create_import_batch(
     workspace_id: int,
     payload: dict,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.create')),
 ):
-    require_workspace_member(workspace_id, current_user, db)
     """
     Canonical ingestion entry point.
     All source types should eventually route through this import control layer.
@@ -369,13 +430,23 @@ def create_import_batch(
 @router.post("/webhooks/trades")
 def ingest_webhook_trades(
     payload: dict,
+    request: Request,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     workspace_id_raw = payload.get("workspace_id")
     try:
         workspace_id = int(workspace_id_raw)
     except Exception:
         raise HTTPException(status_code=400, detail="Missing or invalid workspace_id")
+
+    access = _resolve_import_workspace_access(
+        workspace_id=workspace_id,
+        request=request,
+        db=db,
+        current_user=current_user,
+        minimum_level="operating",
+    )
 
     source_type = _normalize_webhook_source(payload.get("source_type"))
 
@@ -422,8 +493,9 @@ def ingest_webhook_trades(
         filename=filename,
         source_type=source_type,
         normalized_rows=adapted_rows,
-        actor_user_id=None,
+        actor_user_id=access.user_id,
         audit_source="imports.ingest_webhook_trades",
+        source_timezone=payload.get("source_timezone"),
     )
 
     # IMMUTABLE GOVERNANCE CONSUMPTION
@@ -454,7 +526,10 @@ async def upload_import_file(
     file: UploadFile = File(...),
     source_type: str = Form("csv"),
     mode: str = Form("manual"),
+    source_timezone: str | None = Form(None),
     db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.upload')),
+    _file_import_entitlement: V2WorkspaceAuthorization = Depends(_FILE_IMPORT_ENTITLEMENT),
 ):
     if not file.filename:
         raise HTTPException(status_code=400, detail="Missing filename")
@@ -480,8 +555,6 @@ async def upload_import_file(
 
     rows = parse_rows_by_source(normalized_source, file_bytes)
 
-    print("DEBUG RAW ROW:", rows[0])
-
     # ✅ Normalize BEFORE ingestion
     normalized_rows = [
         normalize_broker_row(r, normalized_source)
@@ -494,8 +567,6 @@ async def upload_import_file(
             status_code=400,
             detail="No valid trade rows detected in uploaded file",
         )
-
-    print("DEBUG NORMALIZED ROW:", normalized_rows[0])
 
     # 🔒 TRADE LIMIT ENFORCEMENT (FILE IMPORT)
     from app.models.workspace import Workspace
@@ -524,8 +595,9 @@ async def upload_import_file(
             filename=file.filename,
             source_type=normalized_source,
             normalized_rows=normalized_rows,
-            actor_user_id=None,
+            actor_user_id=access.user_id,
             audit_source="imports.upload_import_file",
+            source_timezone=source_timezone,
         )
 
         # IMMUTABLE GOVERNANCE CONSUMPTION
@@ -543,8 +615,6 @@ async def upload_import_file(
         db.refresh(workspace)
 
     except Exception as e:
-        print("IMPORT FAILURE:", str(e))
-
         raise HTTPException(
             status_code=500,
             detail=f"Import processing failed: {str(e)}"
@@ -573,7 +643,10 @@ async def preview_import_file(
     workspace_id: int,
     file: UploadFile = File(...),
     source_type: str = Form("csv"),
+    source_timezone: str | None = Form(None),
     db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.preview')),
+    _file_import_entitlement: V2WorkspaceAuthorization = Depends(_FILE_IMPORT_ENTITLEMENT),
 ):
 
     if not file.filename:
@@ -609,6 +682,7 @@ async def preview_import_file(
         workspace_id=workspace_id,
         source_type=normalized_source,
         file_bytes=file_bytes,
+        source_timezone=source_timezone,
     )
 
     preview["filename"] = file.filename
@@ -640,14 +714,9 @@ def confirm_import_preview(
     workspace_id: int,
     preview_session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.preview.confirm')),
+    _file_import_entitlement: V2WorkspaceAuthorization = Depends(_FILE_IMPORT_ENTITLEMENT),
 ):
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
 
     preview_session = (
         get_import_preview_session(
@@ -694,12 +763,6 @@ def confirm_import_preview(
             detail="No normalized trades available for persistence",
         )
 
-    print("========== CONFIRM IMPORT DEBUG ==========")
-    print("TOTAL NORMALIZED ROWS:", len(normalized_rows))
-
-    for idx, row in enumerate(normalized_rows[:10]):
-        print(f"ROW {idx}:", row)
-
     try:
 
         result = persist_runtime_trade_rows(
@@ -708,8 +771,9 @@ def confirm_import_preview(
             filename=preview_session.filename,
             source_type=preview_session.source_type,
             normalized_rows=normalized_rows,
-            actor_user_id=current_user.id,
+            actor_user_id=access.user_id,
             audit_source="imports.confirm_preview",
+            source_timezone=payload.get("source_timezone"),
         )
 
         db.commit()
@@ -718,27 +782,12 @@ def confirm_import_preview(
 
         db.rollback()
 
-        print("CONFIRM IMPORT FAILURE:", str(e))
-
         raise HTTPException(
             status_code=500,
             detail=f"Persistence failed: {str(e)}"
         )
 
-    print("PERSIST RESULT:", result)
-    print("=========================================")
-
     from app.models.trade import Trade
-
-    persisted_count = (
-        db.query(Trade)
-        .filter(
-            Trade.workspace_id == workspace_id
-        )
-        .count()
-    )
-
-    print("TOTAL PERSISTED TRADES:", persisted_count)
 
     # IMMUTABLE GOVERNANCE CONSUMPTION
     from app.models.workspace import Workspace
@@ -799,7 +848,10 @@ def confirm_import_preview(
 async def upload_csv_import(
     workspace_id: int,
     file: UploadFile = File(...),
+    source_timezone: str | None = Form(None),
     db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.csv_upload')),
+    _file_import_entitlement: V2WorkspaceAuthorization = Depends(_FILE_IMPORT_ENTITLEMENT),
 ):
     if not file.filename:
         raise HTTPException(status_code=400, detail="Missing filename")
@@ -809,7 +861,7 @@ async def upload_csv_import(
 
     file_bytes = await file.read()
     rows = parse_rows_by_source("csv", file_bytes)
-    result = process_import_rows(rows, source_type="csv")
+    result = process_import_rows(rows, source_type="csv", source_timezone=source_timezone)
 
     batch = create_batch_record(
         db=db,
@@ -845,6 +897,7 @@ async def upload_csv_import(
 def enable_auto_import(
     workspace_id: int,
     payload: dict | None = None,
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.auto_enable')),
 ):
     cadence = "daily"
 
@@ -864,6 +917,7 @@ def enable_auto_import(
 def configure_auto_import(
     workspace_id: int,
     payload: dict,
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.auto_configure')),
 ):
     source_type = str(payload.get("source_type", "csv")).strip().lower()
     enabled = bool(payload.get("enabled", True))
@@ -894,6 +948,7 @@ def configure_auto_import(
 def enable_stream_import(
     workspace_id: int,
     payload: dict | None = None,
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.stream_enable')),
 ):
     return {
         "workspace_id": workspace_id,
@@ -908,6 +963,7 @@ def ingest_stream_event(
     workspace_id: int,
     payload: dict,
     db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.stream_event')),
 ):
     source_type = _normalize_webhook_source(payload.get("source_type", "ibkr"))
     trade = payload.get("trade")
@@ -919,12 +975,6 @@ def ingest_stream_event(
         raise HTTPException(status_code=400, detail="Missing trade payload")
 
     adapted_trade = _adapt_webhook_trade(trade, source_type)
-
-    print(
-        "STREAM EVENT ADAPTED TRADE:",
-        adapted_trade,
-        flush=True,
-    )
 
     event_payload = build_stream_event_payload(
         workspace_id=workspace_id,
@@ -940,6 +990,7 @@ def ingest_stream_event(
                 or adapted_trade.get("date")
             ),
         },
+        source_timezone=payload.get("source_timezone"),
     )
 
     from app.services.usage_service import get_workspace_usage
@@ -964,8 +1015,9 @@ def ingest_stream_event(
         filename=f"{source_type}_stream_event",
         source_type=source_type,
         normalized_rows=[adapted_trade],
-        actor_user_id=None,
+        actor_user_id=access.user_id,
         audit_source="imports.ingest_stream_event",
+        source_timezone=payload.get("source_timezone"),
     )
 
     # IMMUTABLE GOVERNANCE CONSUMPTION
@@ -995,12 +1047,24 @@ def ingest_stream_event(
 # GET SINGLE IMPORT BATCH
 # -----------------------------
 @router.get("/imports/{import_id}")
-def get_import_batch(import_id: int, db: Session = Depends(get_db)):
+def get_import_batch(
+    import_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     batch = db.query(ImportBatch).filter(ImportBatch.id == import_id).first()
 
     if not batch:
         raise HTTPException(status_code=404, detail="Import batch not found")
 
+    _resolve_import_workspace_access(
+        workspace_id=batch.workspace_id,
+        request=request,
+        db=db,
+        current_user=current_user,
+        minimum_level="read_only",
+    )
     return serialize_import_batch(batch)
 
 
@@ -1011,6 +1075,7 @@ def confirm_import_preview_legacy(
     workspace_id: int,
     preview_session_id: int,
     db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.legacy_confirm')),
 ):
 
     import json
@@ -1026,6 +1091,12 @@ def confirm_import_preview_legacy(
         raise HTTPException(
             status_code=404,
             detail="Preview session not found",
+        )
+
+    if preview_session.workspace_id != workspace_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Preview session does not belong to workspace",
         )
 
     if (
@@ -1054,24 +1125,16 @@ def confirm_import_preview_legacy(
             detail="No normalized trades available for persistence",
         )
         
-    print("========== LEGACY IMPORT DEBUG ==========")
-    print("TOTAL NORMALIZED ROWS:", len(normalized_rows))
-
-    for idx, row in enumerate(normalized_rows[:10]):
-        print(f"ROW {idx}:", row)
-
     result = persist_runtime_trade_rows(
         db=db,
         workspace_id=workspace_id,
         filename=preview_session.filename,
         source_type=preview_session.source_type,
         normalized_rows=normalized_rows,
-        actor_user_id=None,
+        actor_user_id=access.user_id,
         audit_source="preview_confirmation",
+        source_timezone=payload.get("source_timezone"),
     )
-
-    print("PERSIST RESULT:", result)
-    print("========================================")
 
     mark_preview_session_confirmed(
         db=db,
@@ -1096,6 +1159,7 @@ def reject_import_preview(
     workspace_id: int,
     preview_session_id: int,
     db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy('imports.legacy_reject')),
 ):
 
     preview_session = (
@@ -1109,6 +1173,12 @@ def reject_import_preview(
         raise HTTPException(
             status_code=404,
             detail="Preview session not found",
+        )
+
+    if preview_session.workspace_id != workspace_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Preview session does not belong to workspace",
         )
 
     mark_preview_session_rejected(

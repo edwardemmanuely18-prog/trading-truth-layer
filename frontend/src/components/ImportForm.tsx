@@ -36,6 +36,16 @@ type NormalizedTradePreviewRow = {
   source_type?: string;
   source_system?: string;
   currency?: string;
+  temporal_provenance?: {
+    events?: {
+      opened_at?: {
+        source_value?: string | null;
+        source_timezone?: string | null;
+        source_offset_seconds?: number | null;
+        time_basis?: string | null;
+      };
+    };
+  };
 };
 
 type RejectedPreviewRow = {
@@ -159,6 +169,7 @@ export default function ImportForm({ workspaceId = 1 }: Props) {
 
   const [sourceType, setSourceType] = useState<ImportSourceType>("csv");
   const [file, setFile] = useState<File | null>(null);
+  const [sourceTimezone, setSourceTimezone] = useState("");
 
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -285,7 +296,12 @@ export default function ImportForm({ workspaceId = 1 }: Props) {
 
     try {
       const result =
-        await api.previewImportFile(workspaceId, file, sourceType);
+        await api.previewImportFile(
+          workspaceId,
+          file,
+          sourceType,
+          sourceTimezone.trim() || undefined
+        );
 
       setStats({
         received: Number(
@@ -636,6 +652,24 @@ export default function ImportForm({ workspaceId = 1 }: Props) {
             <div className="text-sm text-slate-500">Selected file: {selectedFileSummary}</div>
           ) : null}
 
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <label htmlFor="trade-source-timezone" className="block text-sm font-medium text-slate-800">
+              Source timezone (only for timestamps without an offset)
+            </label>
+            <input
+              id="trade-source-timezone"
+              type="text"
+              value={sourceTimezone}
+              onChange={(event) => setSourceTimezone(event.target.value)}
+              placeholder="e.g. Africa/Dar_es_Salaam"
+              autoComplete="off"
+              className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+            <p className="mt-2 text-xs text-slate-600">
+              Leave blank when each timestamp includes its own UTC offset. For naive wall-clock timestamps, enter the provider/file timezone as an IANA name. The workspace timezone is not assumed to be the source timezone. Ambiguous or nonexistent daylight-saving times are rejected for review.
+            </p>
+          </div>
+
           <div className="grid gap-4 lg:grid-cols-[1fr_220px_220px]">
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -745,7 +779,9 @@ export default function ImportForm({ workspaceId = 1 }: Props) {
                       <th className="px-3 py-2 text-left">Qty</th>
                       <th className="px-3 py-2 text-left">Entry</th>
                       <th className="px-3 py-2 text-left">PnL</th>
-                      <th className="px-3 py-2 text-left">Opened At</th>
+                      <th className="px-3 py-2 text-left">Opened At (UTC)</th>
+                      <th className="px-3 py-2 text-left">Original Source Time</th>
+                      <th className="px-3 py-2 text-left">Time Basis</th>
                       <th className="px-3 py-2 text-left">Source</th>
                     </tr>
                   </thead>
@@ -757,7 +793,9 @@ export default function ImportForm({ workspaceId = 1 }: Props) {
                         <td className="px-3 py-2">{row.quantity ?? "—"}</td>
                         <td className="px-3 py-2">{row.entry_price ?? "—"}</td>
                         <td className="px-3 py-2">{row.net_pnl ?? "—"}</td>
-                        <td className="px-3 py-2">{row.opened_at ?? "—"}</td>
+                        <td className="px-3 py-2 font-mono">{row.opened_at ?? "—"}</td>
+                        <td className="px-3 py-2 font-mono">{row.temporal_provenance?.events?.opened_at?.source_value ?? "—"}</td>
+                        <td className="px-3 py-2">{row.temporal_provenance?.events?.opened_at?.source_timezone ?? row.temporal_provenance?.events?.opened_at?.time_basis ?? "NOT_ESTABLISHED"}</td>
                         <td className="px-3 py-2">{row.source_type ?? row.source_system ?? sourceType}</td>
                       </tr>
                     ))}

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useOptionalWorkspaceTime } from "./WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../lib/workspace-time";
 
 type EquityCurvePoint = {
   index: number;
@@ -26,35 +28,28 @@ function formatNumber(value?: number | null, digits = 2) {
   return Number(value).toFixed(digits);
 }
 
-function formatDateShort(value?: string | null) {
+function formatDateShort(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleDateString(undefined, {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
+    return formatWorkspaceDateTime(value, timezone, { day: "2-digit", month: "2-digit", year: "numeric" }, locale, dateFormat);
   } catch {
     return value;
   }
 }
 
-function formatDateTick(value?: string | null) {
+function formatDateTick(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleDateString(undefined, {
-      day: "2-digit",
-      month: "2-digit",
-    });
+    return formatWorkspaceDateTime(value, timezone, { day: "2-digit", month: "2-digit" }, locale, dateFormat);
   } catch {
     return value;
   }
 }
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -237,6 +232,10 @@ export default function EquityCurveChart({
   title = "Equity Curve",
   points,
 }: Props) {
+  const workspaceTime = useOptionalWorkspaceTime();
+  const workspaceTimezone = workspaceTime?.timezone ?? "UTC";
+  const workspaceLocale = workspaceTime?.locale ?? "en-US";
+  const workspaceDateFormat = workspaceTime?.dateFormat ?? "YYYY-MM-DD";
   const width = 1200;
   const height = 460;
   const padding = { top: 28, right: 28, bottom: 70, left: 72 };
@@ -514,7 +513,7 @@ export default function EquityCurveChart({
               <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
                 <span>Window start</span>
                 <span>
-                  {zoomStartIndex + 1} · {formatDateShort(orderedPoints[zoomStartIndex]?.opened_at)}
+                  {zoomStartIndex + 1} · {formatDateShort(orderedPoints[zoomStartIndex]?.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </span>
               </div>
               <input
@@ -531,7 +530,7 @@ export default function EquityCurveChart({
               <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
                 <span>Window end</span>
                 <span>
-                  {zoomEndIndex + 1} · {formatDateShort(orderedPoints[zoomEndIndex]?.opened_at)}
+                  {zoomEndIndex + 1} · {formatDateShort(orderedPoints[zoomEndIndex]?.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </span>
               </div>
               <input
@@ -611,7 +610,7 @@ export default function EquityCurveChart({
                     textAnchor="middle"
                     className="fill-slate-500 text-[10px]"
                   >
-                    {formatDateTick(point.opened_at)}
+                    {formatDateTick(point.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                   </text>
                 </g>
               );
@@ -715,7 +714,10 @@ export default function EquityCurveChart({
                   >
                     <title>
                       {`Trade #${point.trade_id} | ${point.symbol} | ${formatDateTime(
-                        point.opened_at
+                        point.opened_at,
+                        workspaceTimezone,
+                        workspaceLocale,
+                        workspaceDateFormat,
                       )} | PnL ${point.net_pnl} | Cum ${point.cumulative_pnl}`}
                     </title>
                   </circle>
@@ -818,7 +820,7 @@ export default function EquityCurveChart({
                   Trade #{hoveredPoint.trade_id} · {hoveredPoint.symbol}
                 </div>
                 <div className="mt-2 text-sm text-slate-600">
-                  {formatDateTime(hoveredPoint.opened_at)}
+                  {formatDateTime(hoveredPoint.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </div>
               </div>
 
@@ -893,7 +895,7 @@ export default function EquityCurveChart({
           value={
             <>
               Trade #{firstPoint?.trade_id} · {firstPoint?.symbol} ·{" "}
-              {formatDateTime(firstPoint?.opened_at)}
+              {formatDateTime(firstPoint?.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
             </>
           }
         />
@@ -903,7 +905,7 @@ export default function EquityCurveChart({
           value={
             <>
               Trade #{lastPoint?.trade_id} · {lastPoint?.symbol} ·{" "}
-              {formatDateTime(lastPoint?.opened_at)}
+              {formatDateTime(lastPoint?.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
             </>
           }
         />
@@ -913,7 +915,7 @@ export default function EquityCurveChart({
           value={
             <>
               Trade #{peakPoint?.trade_id} · {peakPoint?.symbol} ·{" "}
-              {formatDateTime(peakPoint?.opened_at)}
+              {formatDateTime(peakPoint?.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
             </>
           }
         />
@@ -923,7 +925,7 @@ export default function EquityCurveChart({
           value={
             <>
               Trade #{troughPoint?.trade_id} · {troughPoint?.symbol} ·{" "}
-              {formatDateTime(troughPoint?.opened_at)}
+              {formatDateTime(troughPoint?.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
             </>
           }
         />

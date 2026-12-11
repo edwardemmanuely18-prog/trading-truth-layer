@@ -10,6 +10,7 @@ class AuditEventBase(BaseModel):
     entity_id: str
     actor_id: Optional[str] = None
     workspace_id: Optional[str] = None
+    provenance_scope: str = "WORKSPACE"
     old_state: Optional[str] = None
     new_state: Optional[str] = None
     metadata_json: Optional[str] = None

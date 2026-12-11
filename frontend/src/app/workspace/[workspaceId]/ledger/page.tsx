@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 import TradeTable from "../../../../components/TradeTable";
 import { useAuth } from "../../../../components/AuthProvider";
 import {
@@ -13,10 +15,10 @@ import {
   type WorkspaceUsageSummary,
 } from "../../../../lib/api";
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -68,29 +70,38 @@ const EMPTY_TRADE_FORM = {
   tags_input: "",
   strategy_tag: "",
   source_system: "MANUAL",
+  source_timezone: "",
 };
 
 type TradeFormState = typeof EMPTY_TRADE_FORM;
 
 function tradeToFormState(trade: Trade): TradeFormState {
-  const toLocalDateTime = (value?: string | null) => {
+  // The edit form deliberately uses the canonical UTC wall-clock value with
+  // source_timezone=UTC. This preserves the exact instant without converting
+  // through the browser timezone. The prior source representation remains in
+  // temporal_provenance.supersedes after an edit.
+  const toUtcDateTimeInput = (value?: string | null) => {
     if (!value) return "";
-    try {
-      const date = new Date(value);
-      const offset = date.getTimezoneOffset();
-      const local = new Date(date.getTime() - offset * 60 * 1000);
-      return local.toISOString().slice(0, 16);
-    } catch {
-      return "";
-    }
+    const normalized = String(value).trim().replace(" ", "T");
+    // datetime-local accepts a wall-clock string without an offset. Preserve
+    // seconds and fractional precision instead of truncating to minutes.
+    return normalized.replace(/Z$/i, "").replace(/\+00:00$/, "").slice(0, 26);
   };
+  const hasCapturedTemporal = trade.opened_at_temporal?.status === "CAPTURED";
+  const openedForEdit = hasCapturedTemporal
+    ? trade.opened_at_temporal?.canonical_utc
+    : trade.opened_at;
+  const closedForEdit = trade.closed_at_temporal?.status === "CAPTURED"
+    ? trade.closed_at_temporal.canonical_utc
+    : trade.closed_at;
 
   return {
     member_id: String(trade.member_id ?? ""),
     symbol: trade.symbol ?? "",
     side: trade.side ?? "BUY",
-    opened_at: toLocalDateTime(trade.opened_at),
-    closed_at: toLocalDateTime(trade.closed_at),
+    opened_at: toUtcDateTimeInput(openedForEdit),
+    closed_at: toUtcDateTimeInput(closedForEdit),
+    source_timezone: hasCapturedTemporal ? "UTC" : "",
     entry_price:
       trade.entry_price === null || trade.entry_price === undefined ? "" : String(trade.entry_price),
     exit_price:
@@ -105,6 +116,7 @@ function tradeToFormState(trade: Trade): TradeFormState {
 }
 
 export default function WorkspaceLedgerPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
   const { user, workspaces, loading: authLoading } = useAuth();
 
@@ -208,7 +220,7 @@ export default function WorkspaceLedgerPage() {
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       }),
-      api.getLatestAuditEvents(20),
+      api.getLatestAuditEvents(resolvedWorkspaceId, 20),
       api.getAuditEventsForWorkspace(resolvedWorkspaceId, 50),
       api.getWorkspaceTradeMetrics(resolvedWorkspaceId),
       api.getStrategyPerformance(
@@ -267,42 +279,29 @@ export default function WorkspaceLedgerPage() {
   }
 
   function buildTradePayload(form: TradeFormState) {
-
-    if (!form.opened_at?.trim()) {
-      throw new Error("Opened At is required.");
+    const dateTimeLocalPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/;
+    if (!form.opened_at?.trim() || !dateTimeLocalPattern.test(form.opened_at)) {
+      throw new Error("Opened At is required and must be a valid date/time.");
     }
-
-    const openedDate = new Date(form.opened_at);
-
-    if (Number.isNaN(openedDate.getTime())) {
-      throw new Error("Opened At is invalid.");
+    if (form.closed_at.trim() && !dateTimeLocalPattern.test(form.closed_at)) {
+      throw new Error("Closed At must be a valid date/time.");
     }
-
-    let closedDateIso: string | null = null;
-
-    if (form.closed_at.trim() !== "") {
-      const closedDate = new Date(form.closed_at);
-
-      if (Number.isNaN(closedDate.getTime())) {
-        throw new Error("Closed At is invalid.");
-      }
-
-      closedDateIso = closedDate.toISOString();
+    const sourceTimezone = form.source_timezone.trim();
+    if (!sourceTimezone) {
+      throw new Error("Source timezone is required. Enter the IANA timezone for the wall-clock times above (for example, Africa/Dar_es_Salaam or UTC).");
     }
 
     const payload = {
       member_id: Number.isFinite(Number(form.member_id))
         ? Number(form.member_id)
         : 0,
-
       symbol: form.symbol.trim().toUpperCase(),
-
       side: form.side.trim().toUpperCase(),
-
-      opened_at: openedDate.toISOString(),
-
-      closed_at: closedDateIso,
-      
+      // Send the wall-clock value unchanged. The backend resolves it with the
+      // explicitly supplied source_timezone and stores only its UTC instant.
+      opened_at: form.opened_at,
+      closed_at: form.closed_at.trim() === "" ? null : form.closed_at,
+      source_timezone: sourceTimezone,
       entry_price: Number(form.entry_price),
       exit_price: form.exit_price.trim() === "" ? null : Number(form.exit_price),
       quantity: Number(form.quantity),
@@ -319,30 +318,18 @@ export default function WorkspaceLedgerPage() {
       !Number.isFinite(payload.member_id) ||
       !payload.symbol ||
       !payload.side ||
-      !form.opened_at ||
       !Number.isFinite(payload.entry_price) ||
       !Number.isFinite(payload.quantity) ||
       !payload.currency
     ) {
       throw new Error("Please fill all required trade fields correctly.");
     }
-
-    if (Number.isNaN(new Date(payload.opened_at).getTime())) {
-      throw new Error("Opened At is invalid.");
-    }
-
-    if (payload.closed_at && Number.isNaN(new Date(payload.closed_at).getTime())) {
-      throw new Error("Closed At is invalid.");
-    }
-
     if (form.exit_price.trim() !== "" && !Number.isFinite(Number(form.exit_price))) {
       throw new Error("Exit Price must be a valid number.");
     }
-
     if (form.net_pnl.trim() !== "" && !Number.isFinite(Number(form.net_pnl))) {
       throw new Error("Net PnL must be a valid number.");
     }
-
     return payload;
   }
 
@@ -535,7 +522,7 @@ export default function WorkspaceLedgerPage() {
               workspaceAuditRes,
               strategyRes
             ] = await Promise.all([
-              api.getLatestAuditEvents(20),
+              api.getLatestAuditEvents(resolvedWorkspaceId, 20),
               api.getAuditEventsForWorkspace(
                 resolvedWorkspaceId,
                 50
@@ -1043,6 +1030,7 @@ export default function WorkspaceLedgerPage() {
                   <label className="mb-1 block text-sm font-medium text-slate-700">Opened At</label>
                   <input
                     type="datetime-local"
+                    step="0.000001"
                     value={manualTradeForm.opened_at}
                     onChange={(e) => updateManualTradeField("opened_at", e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
@@ -1053,10 +1041,23 @@ export default function WorkspaceLedgerPage() {
                   <label className="mb-1 block text-sm font-medium text-slate-700">Closed At</label>
                   <input
                     type="datetime-local"
+                    step="0.000001"
                     value={manualTradeForm.closed_at}
                     onChange={(e) => updateManualTradeField("closed_at", e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-slate-700">Source timezone</label>
+                  <input
+                    value={manualTradeForm.source_timezone}
+                    onChange={(e) => updateManualTradeField("source_timezone", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    placeholder="Africa/Dar_es_Salaam or UTC"
+                    autoComplete="off"
+                  />
+                  <p className="mt-1 text-xs text-slate-500">The timezone of the entered wall-clock values. Browser and workspace timezones are not assumed.</p>
                 </div>
 
                 <div>
@@ -1243,6 +1244,7 @@ export default function WorkspaceLedgerPage() {
                   <label className="mb-1 block text-sm font-medium text-slate-700">Opened At</label>
                   <input
                     type="datetime-local"
+                    step="0.000001"
                     value={editTradeForm.opened_at}
                     onChange={(e) => updateEditTradeField("opened_at", e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
@@ -1253,10 +1255,23 @@ export default function WorkspaceLedgerPage() {
                   <label className="mb-1 block text-sm font-medium text-slate-700">Closed At</label>
                   <input
                     type="datetime-local"
+                    step="0.000001"
                     value={editTradeForm.closed_at}
                     onChange={(e) => updateEditTradeField("closed_at", e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-slate-700">Source timezone</label>
+                  <input
+                    value={editTradeForm.source_timezone}
+                    onChange={(e) => updateEditTradeField("source_timezone", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    placeholder="UTC for the displayed edit values"
+                    autoComplete="off"
+                  />
+                  <p className="mt-1 text-xs text-slate-500">Captured trades open in UTC for safe editing. The previous source representation is retained in provenance history.</p>
                 </div>
 
                 <div>
@@ -1433,7 +1448,7 @@ export default function WorkspaceLedgerPage() {
                       <td className="px-3 py-2">{event.event_type}</td>
                       <td className="px-3 py-2">{event.entity_type}</td>
                       <td className="px-3 py-2 text-xs">{summarizeJson(event.metadata_json)}</td>
-                      <td className="px-3 py-2">{formatDateTime(event.created_at)}</td>
+                      <td className="px-3 py-2">{formatDateTime(event.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td>
                     </tr>
                   ))}
                 </tbody>

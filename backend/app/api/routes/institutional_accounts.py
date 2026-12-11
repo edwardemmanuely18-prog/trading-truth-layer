@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_workspace_member
 from app.core.db import get_db
+from app.core.rls_context import verified_workspace_rls_scope
 from app.models.user import User
 from app.services.institutional_source_topology.service import (
     institutional_account_topology_service,
@@ -80,8 +81,10 @@ def list_institutional_accounts(
     """
     Return the canonical institutional account inventory.
 
-    Authorization is performed first. The request DB session is then
-    released before the topology persistence layer is queried.
+    Authorization is performed first. The verified workspace RLS scope is
+    activated while the request DB session is still available. The request
+    session is then released, while the active scope propagates only the
+    verified user/workspace pair to the topology service's independent sessions.
     """
     _authorize_workspace(
         workspace_id,
@@ -89,11 +92,15 @@ def list_institutional_accounts(
         current_user,
     )
 
-    _release_request_db(db)
+    with verified_workspace_rls_scope(
+        db,
+        workspace_id=workspace_id,
+    ):
+        _release_request_db(db)
 
-    return institutional_account_topology_service.list_workspace_accounts(
-        workspace_id,
-    )
+        return institutional_account_topology_service.list_workspace_accounts(
+            workspace_id,
+        )
 
 
 @router.post(
@@ -108,10 +115,10 @@ def reconcile_institutional_accounts(
     """
     Reconcile the workspace institutional account topology.
 
-    Authorization uses the request-scoped DB session. Once authorization
-    is complete, that session is explicitly released so the topology
-    service can perform its own persistence work without retaining an
-    unrelated request transaction.
+    Authorization uses the request-scoped DB session. The verified workspace
+    RLS scope is activated before that session is released and remains active
+    throughout topology reconciliation. Independent persistence sessions
+    therefore inherit only the verified user/workspace pair.
     """
     _authorize_workspace(
         workspace_id,
@@ -119,11 +126,15 @@ def reconcile_institutional_accounts(
         current_user,
     )
 
-    _release_request_db(db)
+    with verified_workspace_rls_scope(
+        db,
+        workspace_id=workspace_id,
+    ):
+        _release_request_db(db)
 
-    return institutional_account_topology_service.reconcile_workspace(
-        workspace_id,
-    )
+        return institutional_account_topology_service.reconcile_workspace(
+            workspace_id,
+        )
 
 
 __all__ = ["router"]

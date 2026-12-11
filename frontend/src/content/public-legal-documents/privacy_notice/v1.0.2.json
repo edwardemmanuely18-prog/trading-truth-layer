@@ -1,0 +1,331 @@
+{
+  "documentKey": "privacy_notice",
+  "title": "Privacy Notice",
+  "version": "1.0.2",
+  "locale": "en",
+  "jurisdictionScope": "GLOBAL_PLATFORM_SCOPE",
+  "routePath": "/privacy",
+  "lifecycleStatus": "EFFECTIVE",
+  "publishedAt": "2026-11-18T07:36:10Z",
+  "effectiveAt": "2026-11-18T07:36:10Z",
+  "lastUpdatedAt": "2026-11-18T07:36:10Z",
+  "draftPreparedOn": "2026-11-18",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": "1.0.1",
+  "approvalReference": "TTL-OWNER-PUBLICATION-DECISION-2026-11-18-PADDLE-DISCLOSURE-UPDATE-01",
+  "sourceDisposition": "OWNER_ISSUED_PADDLE_BILLING_AND_PAYMENT_DISCLOSURE_UPDATE; BASED_ON_TTL_V2_COMMERCIAL_ENTITLEMENT_SPECIFICATION_AND_PADDLE_PUBLIC_DOCUMENTATION; NO_EXTERNAL_LEGAL_REVIEW_OR_REGULATORY_CERTIFICATION_IS_ASSERTED",
+  "summary": "How the Trading Truth Layer (TTL) team processes account, workspace, evidence, operational and Paddle billing information across its nine-domain infrastructure.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "This Privacy Notice describes how the Trading Truth Layer (TTL) team (“TTL”, “we”, “us” or “our”) collects, uses, stores, discloses and otherwise processes information when people visit the TTL website, create or use an account, participate in a workspace, connect a data source, submit evidence or interact with TTL support."
+    },
+    {
+      "type": "paragraph",
+      "text": "TTL is designed for global capital-market use. The privacy law that applies to a particular processing activity depends on the people, organisation, purpose and jurisdiction involved. This Notice describes TTL’s current operating approach and does not claim that one legal regime applies identically to every user or processing activity."
+    }
+  ],
+  "sections": [
+    {
+      "id": "who-we-are",
+      "title": "1. Who Operates TTL and Privacy Roles",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Platform is operated by the Trading Truth Layer (TTL) team. Privacy enquiries can be sent to support@tradingtruthlayer.com."
+        },
+        {
+          "type": "paragraph",
+          "text": "Under privacy laws that use the terms, TTL may act as a data controller for account administration, authentication, service security, support and platform operations where it determines the purposes and means of that processing. For personal data an organisation submits to a workspace for its own purposes, that organisation may act as the controller and TTL may act as its data processor or service provider when processing on the organisation’s instructions. The correct role depends on the particular data, purpose and arrangement; it is not determined by the label used in this Notice."
+        },
+        {
+          "type": "paragraph",
+          "text": "Workspace owners are responsible for determining whether they have the authority and lawful basis to place personal data in TTL and for providing notices required to the people concerned. Where a separate data-processing agreement or customer instruction applies, it supplements this Notice for the covered processing."
+        }
+      ]
+    },
+    {
+      "id": "information-we-process",
+      "title": "2. Information We Process",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Depending on how you use TTL, information may include:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Account and contact information, such as your name, email address and account profile details.",
+            "Workspace and access information, such as workspace names, membership, roles, permissions, invitations and administration activity.",
+            "Authentication and security information, such as password-verification data, session identifiers, multi-factor authentication state, login and recovery events, and security challenges.",
+            "Trading and evidence information, such as imported records, broker or platform exports, files, claims, source references, provenance, analytical inputs and generated reports.",
+            "Operational and audit information, such as event type, actor and workspace identifiers, timestamps, access history, changes, security events, diagnostic records and relevant metadata.",
+            "Technical and device information, such as IP address, browser or device context, session state and service-usage information.",
+            "Commercial and billing metadata, such as TTL billing-account references; Paddle customer, subscription, transaction and event identifiers; plan or price references; payment and subscription status; billing-period information; invoice, receipt, refund or dispute references; and relevant billing-contact details. The information TTL receives depends on the transaction and the provider integration.",
+            "Support and communications information, such as questions, correspondence, troubleshooting details and feedback."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Depending on the enabled domains and workflows, information may also include acquisition and connectivity metadata (such as source or connector references, authorised source-account identifiers, evidence-request details, external participant submissions, acquisition status, timestamps and processing outcomes); canonical Registry metadata (such as record identifiers, provenance, versions, relationships and integrity references); and claim or verification information (such as claim subject, scope, reporting period, methodology, evidence snapshots, verification status and supporting references)."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where the relevant features are enabled, TTL may also process market-context references and historical observations; Trust Intelligence pillar or dimension states, coverage and confidence context and assessment history; IIS investigation questions, case references, review history, findings, conclusions and actions; and Public Trust Layer profile, claim, disclosure and publication-snapshot metadata. These categories depend on what users submit, connected sources provide, and the account or workspace is authorised to use."
+        },
+        {
+          "type": "paragraph",
+          "text": "For purchases processed through Paddle, Paddle collects buyer and payment information through its checkout and payment services. TTL may receive the limited transaction and subscription metadata needed to associate a purchase with an account or workspace, reconcile the provider's state, administer the applicable plan-derived entitlements, support the customer and maintain appropriate billing records. TTL does not ask customers to send full payment-card numbers, card security codes or payment authentication credentials to TTL support. Payment information should be entered only through Paddle's checkout or other Paddle-approved payment interface."
+        }
+      ]
+    },
+    {
+      "id": "sources",
+      "title": "3. Sources of Information",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may receive information directly from you, from a workspace owner or administrator, through files or records you import, from a third-party platform or provider you authorise, through support communications, or automatically from account, browser, application and infrastructure activity."
+        },
+        {
+          "type": "paragraph",
+          "text": "If another user or organisation invites you to a workspace, TTL may process your account and invitation details to deliver that invitation and manage access. If you connect a source, TTL receives the information made available by that connection and the permissions you grant."
+        },
+        {
+          "type": "paragraph",
+          "text": "For paid plans and purchases, Paddle is TTL V2's external billing and payment provider. Paddle may provide TTL with customer, subscription, transaction, invoice, refund, dispute and event references or related account and billing metadata required to deliver the purchased service and maintain billing records."
+        }
+      ]
+    },
+    {
+      "id": "purposes",
+      "title": "4. Why We Use Information",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL uses information as appropriate to:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "create and administer user accounts, workspaces, membership and permissions;",
+            "authenticate users, secure sessions, verify email addresses, support multi-factor authentication and prevent unauthorised access;",
+            "receive, store, organise, normalise and maintain trading records, evidence, claims, source context and audit history;",
+            "perform the verification, analytics, intelligence, investigation, reporting and publication workflows enabled for the workspace;",
+            "deliver support, respond to enquiries, troubleshoot errors and maintain service availability;",
+            "administer TTL billing accounts and subscriptions, reconcile Paddle transaction and subscription events, evaluate plan-derived entitlements, and support purchase, renewal, cancellation and refund workflows;",
+            "detect misuse, investigate security events, protect the Platform and enforce these Terms;",
+            "meet legal obligations, resolve disputes, preserve records where justified and protect the rights and safety of users and TTL."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "More specifically, where the relevant capability is enabled, TTL uses information to operate Evidence Acquisition and institutional connectivity; maintain canonical evidence and provenance in the Evidence Registry; define claims and perform claim-specific TVS verification; provide Market Environment context and Trust Intelligence assessment; coordinate IIS investigation and reporting; govern external participation and authorised PTL disclosure; administer workspace identity and permissions; and present role- and scope-filtered Dashboard summaries. The particular processing depends on the source, feature, purpose, permissions and customer instructions involved."
+        }
+      ]
+    },
+    {
+      "id": "customer-evidence",
+      "title": "5. Trading Records, Evidence and Workspace Content",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Customer workspaces may contain trading activity, broker or trading-platform exports, financial or operational records, source documents, evidence files, claim descriptions, investigation materials, reports, comments, identifiers and metadata. Some records may relate to identifiable individuals or contain financial or other information that is sensitive under particular laws."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL processes this material to provide the workflows requested by the workspace, including acquisition, source mapping, normalisation, provenance and lineage, record storage, claim management, verification, analytics, trust-intelligence or investigation outputs, report generation, auditability and authorised sharing where enabled."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL does not make private workspace evidence public by default. Public disclosure occurs only where an authorised user selects an available publication or sharing workflow or gives a separate valid instruction. The content disclosed is limited by the relevant feature and publication scope."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL’s architecture contains nine institutional domains: Evidence Acquisition, Evidence Registry, Claim Operations, Market Environment, Trust Intelligence, Institutional Investigation Centre (IIS), Public Trust Layer, Administration and Dashboard. These domains may process different parts of a workspace’s information under separate responsibilities. The Trading Verification System (TVS) provides claim-specific verification; Institutional Evidence Connectivity (IEC) supports source connectivity; and the Institutional Evidence Attestation Network (IEAN) supports eligible external evidence requests and participant submissions. TVS, IEC and IEAN are supporting systems or mechanisms, not additional domains."
+        },
+        {
+          "type": "paragraph",
+          "text": "A Dashboard view is a permitted summary of information owned by the underlying domains. An IIS case may reference Registry records, claims, verification context, Market Environment observations or Trust Intelligence states without taking ownership of those source records. A participant’s response to an authorised IEAN request does not automatically make that participant a workspace member or grant access to internal workspace information."
+        }
+      ]
+    },
+    {
+      "id": "legal-bases",
+      "title": "6. Legal Grounds and Instructions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The legal ground for processing depends on the applicable law and the specific activity. Depending on the circumstances, processing may be necessary to provide a service or perform a contract, to comply with a legal obligation, to protect security or legitimate operational interests, or to act on a valid instruction or consent. TTL does not assume that consent is the legal ground for every activity."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where TTL processes personal data solely on behalf of a workspace customer, the customer is responsible for its instructions and legal basis, and TTL will process the covered information in accordance with the applicable service arrangement and instructions, subject to legal obligations that apply to TTL."
+        }
+      ]
+    },
+    {
+      "id": "sharing",
+      "title": "7. Service Providers and Other Disclosures",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may share the minimum information reasonably needed with service providers that support the Platform. The current operating architecture and published service descriptions identify the following categories and providers; actual use and processing regions must be checked against the deployment in force:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Vercel for frontend hosting or delivery;",
+            "Render for backend application infrastructure;",
+            "Neon for managed database infrastructure;",
+            "Resend for transactional email delivery, such as account verification or recovery messages;",
+            "optional error-monitoring or diagnostic services where enabled in a deployment;",
+            "Paddle as TTL V2's external billing and payment provider and, for transactions processed through its reseller or Merchant of Record service, seller of record; Paddle supports checkout, payment collection, subscription and renewal administration, transaction receipts and applicable invoices, transaction-tax handling, buyer billing support, refunds and payment-dispute or chargeback administration;",
+            "broker, trading-platform, financial-data or other external providers that you choose to connect or instruct TTL to receive information from."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "For Paddle transactions, Paddle collects and processes buyer and payment information under its own buyer terms and Privacy Policy. TTL may receive limited Paddle customer, subscription, transaction and event identifiers; internal billing-account and plan/price references; transaction and subscription status; billing-period information; invoice, receipt, refund or dispute references; and relevant billing-contact information. TTL uses this information for account association, transaction reconciliation, subscription administration, service delivery, plan-derived entitlement evaluation, support and appropriate recordkeeping. The exact fields shared depend on the transaction and current integration. See Paddle's Privacy Policy: https://www.paddle.com/legal/privacy."
+        },
+        {
+          "type": "paragraph",
+          "text": "Paddle's published Master Services Agreement describes Paddle and the supplier as independent Controllers for personal-data sharing necessary to provide Paddle's services. The roles and obligations applicable to TTL are governed by the executed Paddle agreement and any applicable Data Sharing Addendum, together with the privacy laws that apply to the processing. Paddle's privacy practices for information it collects directly are described in Paddle's own Privacy Policy."
+        },
+        {
+          "type": "paragraph",
+          "text": "Provider names, service roles, processing locations and sub-processors can change as infrastructure evolves. Each provider processes information under its own service terms and, where applicable, a data-processing arrangement with TTL. TTL does not sell personal data to advertisers. TTL may disclose information where required by law, to protect users or the Platform, or as part of a lawful business reorganisation, subject to applicable requirements."
+        }
+      ]
+    },
+    {
+      "id": "international",
+      "title": "8. International Processing and Transfers",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Because TTL is designed for global use and relies on internet-based infrastructure and external service providers, information may be processed or accessed in countries other than the country where you are located. The specific locations depend on provider configuration, service regions, support access and the systems involved."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where a law applicable to a transfer requires a specific safeguard, transfer mechanism or additional notice, TTL and the relevant customer or provider must apply the requirements that govern that transfer. A general statement that the Platform is global is not a claim that every transfer mechanism has been independently certified for every jurisdiction."
+        },
+        {
+          "type": "paragraph",
+          "text": "Paddle may process buyer, transaction and payment-related personal data in the locations and under the safeguards described in its own Privacy Policy and the contractual arrangements applicable to the transaction. TTL's receipt of Paddle billing metadata does not mean TTL receives every payment detail collected by Paddle."
+        }
+      ]
+    },
+    {
+      "id": "retention",
+      "title": "9. Retention and Deletion",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL retains information for as long as reasonably needed for the purpose for which it was collected or generated. Retention decisions may take account of:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "whether an account or workspace remains active and the services that continue to be provided;",
+            "the need to maintain canonical evidence, claim history, verification lineage, investigation records and auditability;",
+            "account security, fraud prevention, incident investigation and protection of the Platform;",
+            "billing, tax, accounting, contractual, legal and dispute-resolution obligations that apply to a transaction or account;",
+            "the instructions of the relevant workspace owner or customer and any applicable data-processing agreement;",
+            "the time needed to complete secure deletion or anonymisation and the operation of backup-retention cycles."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "When information is no longer needed, TTL will delete, anonymise or otherwise dispose of it where appropriate and lawful. Some copies may remain in protected backups until the relevant backup cycle expires. Some evidence or audit records may need to be retained in restricted form where deletion would undermine a legitimate record-integrity, security, legal or dispute-resolution purpose. This Notice does not state fixed retention periods that have not been established in the operational retention schedule."
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "title": "10. Security",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL uses technical and organisational controls designed to protect information, including account authentication, workspace-scoped access controls, permissions, security and audit events, service monitoring and controls intended to reduce unauthorised access or silent alteration of governed records."
+        },
+        {
+          "type": "paragraph",
+          "text": "No internet service can guarantee absolute security. You must protect your account credentials, use appropriate device security, limit workspace access to authorised people and notify TTL promptly if you suspect an account or data-security incident."
+        }
+      ]
+    },
+    {
+      "id": "cookies-storage",
+      "title": "11. Cookies and Browser Storage",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL uses session cookies and browser storage to support authentication, secure sessions, multi-factor authentication, invitations, active-workspace selection and continuity of authorised workflows. Some temporary state may be held in browser session storage or local storage. These functions are used to operate and secure the service, rather than to create a public record of your private trading evidence."
+        },
+        {
+          "type": "paragraph",
+          "text": "The backend also contains an optional diagnostic/error-monitoring integration that may be enabled in a deployment. Where enabled, diagnostic events are subject to configured controls intended to limit unnecessary personal information. Third-party services used in a purchase or payment flow may apply their own cookies or similar technologies under their own notices."
+        }
+      ]
+    },
+    {
+      "id": "your-rights",
+      "title": "12. Your Rights and Privacy Requests",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Depending on the law that applies to the processing and your relationship with TTL, you may have rights to be informed, access information, correct inaccurate information, request deletion, restrict or object to certain processing, obtain a portable copy, withdraw consent where consent is the legal ground, or complain to a competent supervisory authority. Some rights are subject to legal exceptions and may differ by jurisdiction."
+        },
+        {
+          "type": "paragraph",
+          "text": "To submit a request, email support@tradingtruthlayer.com with the account email, the relevant workspace or record, the request you are making and enough information for TTL to verify your authority. Do not send passwords, authentication codes, full payment-card details or other secrets. TTL may ask for further information to verify the request and may coordinate with a workspace owner where that organisation controls the data."
+        },
+        {
+          "type": "paragraph",
+          "text": "If you use TTL through an organisation’s workspace and the request concerns personal data that the organisation controls, contact that organisation first. TTL will assist the organisation with the request as required by the applicable service arrangement and law."
+        }
+      ]
+    },
+    {
+      "id": "children",
+      "title": "13. Children",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL is designed for professional, business and institutional use and is not directed to children. Do not create an account for a child or submit a child’s personal data unless you have the authority and legal basis required by applicable law. If you believe information about a child has been submitted improperly, contact support@tradingtruthlayer.com."
+        }
+      ]
+    },
+    {
+      "id": "changes",
+      "title": "14. Changes to This Notice",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may update this Notice when the Platform, providers, processing activities or applicable requirements change. The current version and its effective date appear on this page. Material changes may also be communicated through the Platform or the registered contact channel where appropriate."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "15. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For privacy questions or requests, contact the Trading Truth Layer (TTL) team:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

@@ -15,6 +15,7 @@ from sqlalchemy import (
     JSON,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,7 @@ from .models import (
     AccountSourceBinding,
     AccountSourceType,
     WorkspaceAccount,
+    utcnow,
 )
 
 
@@ -105,12 +107,27 @@ class WorkspaceAccountSourceBindingModel(Base):
     )
 
 
+_ACCOUNT_IDENTITY_LOCK_SQL = text(
+    "SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"
+)
+
+
 class WorkspaceAccountRepository:
     def __init__(self, session_factory=SessionLocal) -> None:
         self.session_factory = session_factory
 
     def _session(self) -> Session:
         return self.session_factory()
+
+    @staticmethod
+    def _lock_account_identity(db: Session, workspace_id: int, account_key: str) -> None:
+        """Serialize all PostgreSQL writers for one workspace account identity."""
+        bind = db.get_bind()
+        if bind is not None and getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+            db.execute(
+                _ACCOUNT_IDENTITY_LOCK_SQL,
+                {"lock_key": f"ttl.workspace_account:{int(workspace_id)}:{account_key}"},
+            )
 
     @staticmethod
     def _account_from_model(row: WorkspaceAccountModel) -> WorkspaceAccount:
@@ -208,17 +225,28 @@ class WorkspaceAccountRepository:
         account: WorkspaceAccount,
         binding: AccountSourceBinding,
     ) -> WorkspaceAccount:
+        if binding.workspace_id != account.workspace_id:
+            raise ValueError(
+                "Institutional account and source binding must belong to the same workspace."
+            )
+
         db = self._session()
         try:
+            # The advisory lock closes the missing-row race in read-before-insert.
+            # The unique constraint remains the durable final integrity guard.
+            self._lock_account_identity(db, account.workspace_id, account.account_key)
+
             # Resolve an existing canonical row using both identity dimensions.
             # This makes reconciliation idempotent even when an earlier run
             # persisted the canonical primary key before failing later.
             row_by_id = (
                 db.query(WorkspaceAccountModel)
                 .filter(
+                    WorkspaceAccountModel.workspace_id == account.workspace_id,
                     WorkspaceAccountModel.workspace_account_id
                     == account.workspace_account_id,
                 )
+                .with_for_update()
                 .first()
             )
 
@@ -228,6 +256,7 @@ class WorkspaceAccountRepository:
                     WorkspaceAccountModel.workspace_id == account.workspace_id,
                     WorkspaceAccountModel.account_key == account.account_key,
                 )
+                .with_for_update()
                 .first()
             )
 
@@ -310,14 +339,32 @@ class WorkspaceAccountRepository:
                 row.updated_at = _as_utc(account.updated_at) or _as_utc(row.updated_at)
 
                 existing_meta = dict(row.metadata_json or {})
+                provider_aliases = set(existing_meta.get("provider_id_observed_aliases") or ())
+                provider_aliases.update(account.metadata.get("provider_id_observed_aliases") or ())
+                environment_aliases = set(existing_meta.get("environment_observed_aliases") or ())
+                environment_aliases.update(account.metadata.get("environment_observed_aliases") or ())
                 existing_meta.update(account.metadata)
+                if provider_aliases:
+                    existing_meta["provider_id_observed_aliases"] = sorted(provider_aliases)
+                if environment_aliases:
+                    existing_meta["environment_observed_aliases"] = sorted(environment_aliases)
                 row.metadata_json = existing_meta
 
-                # VERIFIED is the strongest positive identity state. A later
-                # observational backfill must not downgrade it.
+                # A revocation is not undone by a routine observation. VERIFIED
+                # remains strongest positive evidence; explicit source deletion
+                # may move it to STALE, and a later verified observation may
+                # re-establish it through the normal observation path.
                 existing_state = AccountIdentityState(row.identity_state)
-                if existing_state != AccountIdentityState.VERIFIED:
-                    row.identity_state = account.identity_state.value
+                if existing_state != AccountIdentityState.REVOKED:
+                    if account.identity_state == AccountIdentityState.REVOKED:
+                        row.identity_state = AccountIdentityState.REVOKED.value
+                    elif (
+                        account.environment == "unknown"
+                        and account.identity_state == AccountIdentityState.UNKNOWN
+                    ):
+                        row.identity_state = AccountIdentityState.UNKNOWN.value
+                    elif existing_state != AccountIdentityState.VERIFIED:
+                        row.identity_state = account.identity_state.value
 
             # Bind the evidence/source relationship to the persisted canonical
             # account ID, not merely the incoming observation's ID.
@@ -326,6 +373,7 @@ class WorkspaceAccountRepository:
             binding_row = (
                 db.query(WorkspaceAccountSourceBindingModel)
                 .filter(
+                    WorkspaceAccountSourceBindingModel.workspace_id == account.workspace_id,
                     WorkspaceAccountSourceBindingModel.workspace_account_id
                     == canonical_account_id,
                     WorkspaceAccountSourceBindingModel.source_type
@@ -366,14 +414,53 @@ class WorkspaceAccountRepository:
                         observation_last_observed_at,
                     )
 
-                binding_row.state = binding.state.value
+                existing_binding_state = AccountBindingState(binding_row.state)
+                requested_binding_state = binding.state
+                # Revocation is a terminal governance decision. Ordinary source
+                # observations may reactivate INACTIVE/EXPIRED bindings, but
+                # must never silently undo an explicit REVOKED state.
+                effective_binding_state = (
+                    AccountBindingState.REVOKED
+                    if existing_binding_state == AccountBindingState.REVOKED
+                    else requested_binding_state
+                )
+                binding_row.state = effective_binding_state.value
                 binding_row.provider_connection_id = (
                     binding.provider_connection_id
                     or binding_row.provider_connection_id
                 )
                 binding_row.psc_id = binding.psc_id or binding_row.psc_id
                 existing_meta = dict(binding_row.metadata_json or {})
-                existing_meta.update(binding.metadata)
+                existing_events = list(existing_meta.get("lifecycle_events") or ())
+                incoming_meta = dict(binding.metadata)
+                existing_meta.update(incoming_meta)
+                if effective_binding_state != existing_binding_state:
+                    lifecycle_event = (
+                        "BINDING_REACTIVATED"
+                        if effective_binding_state == AccountBindingState.ACTIVE
+                        else "BINDING_REVOKED"
+                        if effective_binding_state == AccountBindingState.REVOKED
+                        else "BINDING_STATE_CHANGED"
+                    )
+                    lifecycle_at = (
+                        _as_utc(binding.last_observed_at) or utcnow()
+                    ).isoformat()
+                    existing_events.append({
+                        "event": lifecycle_event,
+                        "from_state": existing_binding_state.value,
+                        "to_state": effective_binding_state.value,
+                        "occurred_at": lifecycle_at,
+                        "reason": "Source observation updated the binding lifecycle.",
+                    })
+                    lifecycle = dict(existing_meta.get("lifecycle") or {})
+                    lifecycle.update({
+                        "state": effective_binding_state.value,
+                        "changed_at": lifecycle_at,
+                        "reason": "Source observation updated the binding lifecycle.",
+                    })
+                    existing_meta["lifecycle"] = lifecycle
+                if existing_events:
+                    existing_meta["lifecycle_events"] = existing_events
                 binding_row.metadata_json = existing_meta
 
             db.commit()
@@ -384,6 +471,138 @@ class WorkspaceAccountRepository:
             raise
         finally:
             db.close()
+
+    def deactivate_connection_bindings(
+        self,
+        *,
+        workspace_id: int,
+        provider_connection_id: str,
+        db: Session | None = None,
+        reason: str = "Provider Connection deleted.",
+    ) -> dict[str, int]:
+        """Deactivate bindings only after an explicit owning-connection deletion.
+
+        Evidence Registry backfill bindings are retained as historical provenance
+        and are not treated as active provider authority. An account becomes
+        STALE only when it has no remaining active Provider Connection or PSC
+        binding. This method is idempotent and never deletes account history.
+        """
+        owns_session = db is None
+        session = db or self._session()
+        normalized_workspace_id = int(workspace_id)
+        normalized_connection_id = str(provider_connection_id)
+        now = utcnow()
+        affected_ids: set[str] = set()
+        try:
+            # Read candidate account IDs without row locks, then acquire identity
+            # advisory locks in deterministic order before locking/updating rows.
+            candidate_rows = (
+                session.query(WorkspaceAccountSourceBindingModel)
+                .filter(
+                    WorkspaceAccountSourceBindingModel.workspace_id == normalized_workspace_id,
+                    WorkspaceAccountSourceBindingModel.provider_connection_id == normalized_connection_id,
+                    WorkspaceAccountSourceBindingModel.state == AccountBindingState.ACTIVE.value,
+                )
+                .all()
+            )
+            affected_ids = {str(row.workspace_account_id) for row in candidate_rows}
+            if not affected_ids:
+                if owns_session:
+                    session.commit()
+                return {"bindings_deactivated": 0, "accounts_staled": 0}
+
+            accounts = (
+                session.query(WorkspaceAccountModel)
+                .filter(
+                    WorkspaceAccountModel.workspace_id == normalized_workspace_id,
+                    WorkspaceAccountModel.workspace_account_id.in_(sorted(affected_ids)),
+                )
+                .all()
+            )
+            account_by_id = {str(row.workspace_account_id): row for row in accounts}
+            for account_id in sorted(affected_ids):
+                account_row = account_by_id.get(account_id)
+                if account_row is not None:
+                    self._lock_account_identity(
+                        session,
+                        normalized_workspace_id,
+                        account_row.account_key,
+                    )
+
+            binding_rows = (
+                session.query(WorkspaceAccountSourceBindingModel)
+                .filter(
+                    WorkspaceAccountSourceBindingModel.workspace_id == normalized_workspace_id,
+                    WorkspaceAccountSourceBindingModel.provider_connection_id == normalized_connection_id,
+                    WorkspaceAccountSourceBindingModel.state == AccountBindingState.ACTIVE.value,
+                )
+                .with_for_update()
+                .all()
+            )
+            deactivated_at = now.isoformat()
+            for binding_row in binding_rows:
+                previous_state = AccountBindingState(binding_row.state)
+                binding_row.state = AccountBindingState.INACTIVE.value
+                metadata = dict(binding_row.metadata_json or {})
+                lifecycle_events = list(metadata.get("lifecycle_events") or ())
+                lifecycle_events.append({
+                    "event": "BINDING_DEACTIVATED",
+                    "from_state": previous_state.value,
+                    "to_state": AccountBindingState.INACTIVE.value,
+                    "occurred_at": deactivated_at,
+                    "reason": str(reason),
+                    "provider_connection_id": normalized_connection_id,
+                })
+                lifecycle = dict(metadata.get("lifecycle") or {})
+                lifecycle.update({
+                    "state": AccountBindingState.INACTIVE.value,
+                    "reason": str(reason),
+                    "changed_at": deactivated_at,
+                    "provider_connection_id": normalized_connection_id,
+                })
+                metadata["lifecycle"] = lifecycle
+                metadata["lifecycle_events"] = lifecycle_events
+                binding_row.metadata_json = metadata
+
+            staled = 0
+            authoritative_types = (
+                AccountSourceType.PROVIDER_CONNECTION.value,
+                AccountSourceType.PROVIDER_SOURCE_CONTEXT.value,
+            )
+            for account_id in sorted(affected_ids):
+                account_row = account_by_id.get(account_id)
+                if account_row is None:
+                    continue
+                remaining = (
+                    session.query(WorkspaceAccountSourceBindingModel)
+                    .filter(
+                        WorkspaceAccountSourceBindingModel.workspace_id == normalized_workspace_id,
+                        WorkspaceAccountSourceBindingModel.workspace_account_id == account_id,
+                        WorkspaceAccountSourceBindingModel.source_type.in_(authoritative_types),
+                        WorkspaceAccountSourceBindingModel.state == AccountBindingState.ACTIVE.value,
+                    )
+                    .count()
+                )
+                current_state = AccountIdentityState(account_row.identity_state)
+                if remaining == 0 and current_state in {
+                    AccountIdentityState.VERIFIED,
+                    AccountIdentityState.DISCOVERED,
+                }:
+                    account_row.identity_state = AccountIdentityState.STALE.value
+                    account_row.updated_at = now
+                    staled += 1
+
+            session.commit()
+            return {
+                "bindings_deactivated": len(binding_rows),
+                "accounts_staled": staled,
+            }
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            if owns_session:
+                session.close()
 
 
 workspace_account_repository = WorkspaceAccountRepository()

@@ -1962,8 +1962,16 @@ class ClaimEvidenceEligibilityResolver:
             source_match = mapping_claim_approved if is_institutional_source else (
                 (not source_engines) or (bool(source_engine) and source_engine in source_engines)
             )
-            adapter_match = (not source_adapter_families) or (
-                bool(source_adapter_family) and source_adapter_family in source_adapter_families
+            # Legacy Registry rows predate the source_adapter_family field and
+            # remain matchable through their canonical evidence type, origin and
+            # source-engine contract. Enforce an adapter-family allow-list when
+            # the row actually declares a family. Institutional source records
+            # still require an explicit approved mapping and a non-empty,
+            # matching adapter family in the checks below.
+            adapter_match = (
+                not source_adapter_families
+                or not source_adapter_family
+                or source_adapter_family in source_adapter_families
             )
             resolved_metric_key = self._normalize_token(
                 source_native_mapping.get("canonical_metric_key") or source_metric_key

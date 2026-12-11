@@ -1,5 +1,7 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
+
 import { type ReactNode } from "react";
 
 type Value = Record<string, unknown>;
@@ -121,22 +123,7 @@ function readField(primary: Value, primaryKey: string, fallback: Value, fallback
   return undefined;
 }
 
-function formatTimestamp(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "Not established";
-  const date = new Date(String(value));
-  if (Number.isNaN(date.getTime())) return display(value);
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")} GMT+3`;
-}
+
 
 function percent(value: unknown): number | null {
   const numeric = numberValue(value);
@@ -336,6 +323,7 @@ function heatCell(value: unknown, dimension: "coverage" | "freshness" | "excepti
 }
 
 function PillarCoverageHeatmap({ coverage, graph }: { coverage: Value; graph: Value }) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   const projectedRows = Array.isArray(graph.rows) ? graph.rows.filter(isRecord) : [];
   const fallbackRows = Array.isArray(coverage.pillar_rows) ? coverage.pillar_rows.filter(isRecord) : [];
   const graphEvaluation = text(graph.evaluation_status, "NOT_ESTABLISHED").toUpperCase();
@@ -431,6 +419,7 @@ function PillarCoverageHeatmap({ coverage, graph }: { coverage: Value; graph: Va
 }
 
 function ConfidenceDimensionGraph({ confidence, graph }: { confidence: Value; graph: Value }) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   const measurements = Array.isArray(graph.measurements)
     ? graph.measurements.filter(isRecord)
     : Array.isArray(confidence.dimensions)
@@ -530,6 +519,7 @@ function ConfidenceDimensionGraph({ confidence, graph }: { confidence: Value; gr
 }
 
 function ReadinessStateGraph({ readiness, graph }: { readiness: Value; graph: Value }) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   const series = Array.isArray(graph.series) ? graph.series.filter(isRecord) : [];
   const historicalCount = numberValue(graph.historical_observation_count);
   const historicalAvailable = graph.historical_available === true || (historicalCount !== null && historicalCount > 0);

@@ -9,7 +9,10 @@ from .models import CurrencyNormalizationContext, CurrencyNormalizationMode, Nor
 from .normalization_engine import CurrencyNormalizationEngine
 from .rate_cache import CurrencyRateCache
 from .rate_resolver import CurrencyRateResolver
+from app.core.db import SessionLocal
+
 from .registry_adapter import CurrencyEvidenceRegistryAdapter
+from .sqlalchemy_rate_provider import SQLAlchemyHistoricalECBRateProvider
 
 
 class CurrencyNormalizationService:
@@ -53,6 +56,12 @@ class CurrencyNormalizationService:
         )
 
 
-# Provider configuration is injected by application/bootstrap code.
-# No external FX provider or credential is hard-coded here.
-currency_normalization_service: CurrencyNormalizationService | None = None
+# CNS V2 uses persisted daily ECB rates for HISTORICAL normalization only.
+# The application runtime role remains SELECT-only on currency_rates. No live
+# provider is configured: LIVE normalization fails closed until a real provider
+# with timestamped quotes is explicitly integrated.
+currency_normalization_service: CurrencyNormalizationService = CurrencyNormalizationService(
+    resolver=CurrencyRateResolver(
+        historical_provider=SQLAlchemyHistoricalECBRateProvider(SessionLocal),
+    )
+)

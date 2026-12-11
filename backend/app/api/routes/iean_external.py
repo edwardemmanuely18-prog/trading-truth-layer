@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-"""Public, token-scoped IEAN external participant API."""
+"""Public, token-scoped IEAN external participant API.
 
+Invitation bearer material is accepted only in POST bodies. Submission session
+material is held in a host-only HttpOnly cookie and never returned to JavaScript.
+"""
+
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, SecretStr
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -19,17 +24,26 @@ from app.services.administration_v2.iean.submission_service import SubmissionSer
 
 
 router = APIRouter(prefix="/external/iean", tags=["IEAN External"])
+IEAN_SESSION_COOKIE_NAME = "ttl_iean_session"
+IEAN_SESSION_COOKIE_PATH = "/api/external/iean"
+
+
+class InvitationTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    invitation_token: SecretStr
+
+
+def _validated_invitation_token(payload: InvitationTokenRequest) -> str:
+    token = payload.invitation_token.get_secret_value().strip()
+    if not 20 <= len(token) <= 256:
+        # Do not echo submitted bearer material in validation errors.
+        raise HTTPException(status_code=422, detail="Invalid IEAN invitation token.")
+    return token
 
 
 class SubmissionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    session_token: str = Field(min_length=20, max_length=256)
     payload: dict[str, Any]
-
-
-class SessionContextRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    session_token: str = Field(min_length=20, max_length=256)
 
 
 class ExternalSubmissionPayload(BaseModel):
@@ -38,13 +52,45 @@ class ExternalSubmissionPayload(BaseModel):
 
 def _external_error(exc: IEANError) -> HTTPException:
     text = str(exc).lower()
-    if "revoked" in text:
-        return HTTPException(status_code=410, detail=str(exc))
-    if "expired" in text:
+    if "revoked" in text or "expired" in text:
         return HTTPException(status_code=410, detail=str(exc))
     if "authorization" in text or "scope" in text or "not active" in text:
         return HTTPException(status_code=403, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
+
+
+def _require_session_cookie(raw_token: str | None) -> str:
+    token = str(raw_token or "").strip()
+    if len(token) < 20 or len(token) > 256:
+        raise HTTPException(
+            status_code=401,
+            detail="A valid IEAN participant session is required.",
+        )
+    return token
+
+
+def _set_session_cookie(response: JSONResponse, raw_token: str, expires_at: str) -> None:
+    try:
+        expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        max_age = int((expiry - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=500, detail="IEAN session expiry is invalid.")
+
+    if max_age <= 0:
+        raise HTTPException(status_code=410, detail="IEAN participant session has expired.")
+
+    response.set_cookie(
+        key=IEAN_SESSION_COOKIE_NAME,
+        value=raw_token,
+        max_age=max_age,
+        expires=expiry,
+        path=IEAN_SESSION_COOKIE_PATH,
+        secure=True,
+        httponly=True,
+        samesite="strict",
+    )
 
 
 def _invitation_context(db: Session, invitation_token: str) -> dict[str, Any]:
@@ -56,10 +102,7 @@ def _invitation_context(db: Session, invitation_token: str) -> dict[str, Any]:
         .first()
     )
     if request is None:
-        raise HTTPException(
-            status_code=404,
-            detail="IEAN evidence request unavailable.",
-        )
+        raise HTTPException(status_code=404, detail="IEAN evidence request unavailable.")
 
     participant = (
         db.query(ExternalParticipant)
@@ -70,18 +113,9 @@ def _invitation_context(db: Session, invitation_token: str) -> dict[str, Any]:
         .first()
     )
     if participant is None:
-        raise HTTPException(
-            status_code=404,
-            detail="IEAN participant unavailable.",
-        )
+        raise HTTPException(status_code=404, detail="IEAN participant unavailable.")
 
-    # The stored request scope is the authoritative IEAN scope envelope.
-    # Expose it under the public contract's scope_metadata key.
     scope_metadata = dict(request.scope_json or {})
-
-    # Subject reference is part of the governed request scope when present.
-    subject_reference = scope_metadata.get("subject_reference")
-
     return {
         "invitation_id": invitation.invitation_id,
         "request_id": request.request_id,
@@ -89,16 +123,12 @@ def _invitation_context(db: Session, invitation_token: str) -> dict[str, Any]:
         "claim_id": request.claim_id,
         "claim_version": request.claim_version,
         "evidence_class": request.evidence_class,
-        "subject_reference": subject_reference,
+        "subject_reference": scope_metadata.get("subject_reference"),
         "scope_metadata": scope_metadata,
         "purpose": request.purpose,
         "instructions": request.instructions,
-        "period_start": (
-            request.period_start.isoformat() if request.period_start else None
-        ),
-        "period_end": (
-            request.period_end.isoformat() if request.period_end else None
-        ),
+        "period_start": request.period_start.isoformat() if request.period_start else None,
+        "period_end": request.period_end.isoformat() if request.period_end else None,
         "status": invitation.status,
         "request_status": request.status,
         "expires_at": invitation.expires_at.isoformat(),
@@ -112,126 +142,115 @@ def _invitation_context(db: Session, invitation_token: str) -> dict[str, Any]:
     }
 
 
-@router.get("/{token}")
+def _no_store_headers() -> dict[str, str]:
+    return {
+        "Cache-Control": "no-store, max-age=0",
+        "Pragma": "no-cache",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+@router.post("/invitation/context")
 def get_external_iean_context(
-    token: str,
+    payload: InvitationTokenRequest,
     db: Session = Depends(get_db),
 ):
+    invitation_token = _validated_invitation_token(payload)
     try:
-        payload = _invitation_context(db, token)
+        result = _invitation_context(db, invitation_token)
     except IEANError as exc:
         raise _external_error(exc) from exc
-
     return JSONResponse(
-        content=payload,
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-TTL-IEAN-Role": "EXTERNAL_SCOPED_PARTICIPATION",
-        },
+        content=result,
+        headers={**_no_store_headers(), "X-TTL-IEAN-Role": "EXTERNAL_SCOPED_PARTICIPATION"},
     )
 
 
-@router.post("/{token}/accept")
+@router.post("/invitation/accept")
 def accept_external_iean_invitation(
-    token: str,
+    payload: InvitationTokenRequest,
     db: Session = Depends(get_db),
 ):
+    invitation_token = _validated_invitation_token(payload)
     try:
-        result = InvitationService(db).accept(token)
-        context = _invitation_context(db, token)
+        result = InvitationService(db).accept(invitation_token)
+        context = _invitation_context(db, invitation_token)
     except IEANError as exc:
         raise _external_error(exc) from exc
 
-    return JSONResponse(
+    raw_session_token = str(result.get("session_token") or "")
+    if not raw_session_token:
+        raise HTTPException(status_code=500, detail="IEAN session could not be established.")
+
+    response = JSONResponse(
         content={
-            **result,
+            "session_id": result["session_id"],
+            "request_id": result["request_id"],
+            "participant_id": result["participant_id"],
+            "session_expires_at": result["expires_at"],
             "context": context,
         },
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-TTL-IEAN-Role": "EXTERNAL_SCOPED_PARTICIPATION",
-        },
+        headers={**_no_store_headers(), "X-TTL-IEAN-Role": "EXTERNAL_SCOPED_PARTICIPATION"},
     )
+    _set_session_cookie(response, raw_session_token, result["expires_at"])
+    return response
 
 
 @router.post("/session/context")
 def get_external_session_context(
-    payload: SessionContextRequest,
+    ttl_iean_session: str | None = Cookie(default=None, alias=IEAN_SESSION_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
+    raw_token = _require_session_cookie(ttl_iean_session)
     try:
-        context = SubmissionService(db).get_submission_context(
-            payload.session_token
-        )
+        context = SubmissionService(db).get_submission_context(raw_token)
     except IEANError as exc:
         raise _external_error(exc) from exc
-
-    return JSONResponse(
-        content=context,
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-        },
-    )
+    return JSONResponse(content=context, headers=_no_store_headers())
 
 
 @router.post("/sessions/{request_id}/submissions")
 def start_external_submission(
     request_id: str,
-    x_iean_session_token: str = Header(
-        ...,
-        alias="X-IEAN-Session-Token",
-    ),
+    ttl_iean_session: str | None = Cookie(default=None, alias=IEAN_SESSION_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
+    raw_token = _require_session_cookie(ttl_iean_session)
     try:
         submission = SubmissionService(db).start(
-            session_token_hash=hash_token(x_iean_session_token),
+            session_token_hash=hash_token(raw_token),
             request_id=request_id,
         )
     except IEANError as exc:
         raise _external_error(exc) from exc
-
     return JSONResponse(
         content={
             "submission_id": submission.submission_id,
             "request_id": submission.request_id,
             "status": submission.status,
         },
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-        },
+        headers=_no_store_headers(),
     )
 
 
-@router.post(
-    "/sessions/{request_id}/submissions/{submission_id}/finalize"
-)
+@router.post("/sessions/{request_id}/submissions/{submission_id}/finalize")
 def finalize_external_submission(
     request_id: str,
     submission_id: str,
     payload: ExternalSubmissionPayload,
-    x_iean_session_token: str = Header(
-        ...,
-        alias="X-IEAN-Session-Token",
-    ),
+    ttl_iean_session: str | None = Cookie(default=None, alias=IEAN_SESSION_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
+    raw_token = _require_session_cookie(ttl_iean_session)
     try:
         submission = SubmissionService(db).finalize(
-            session_token_hash=hash_token(x_iean_session_token),
+            session_token_hash=hash_token(raw_token),
             submission_id=submission_id,
             payload=payload.model_dump(),
         )
-
         if submission.request_id != request_id:
-            raise HTTPException(
-                status_code=409,
-                detail="Submission/request mismatch.",
-            )
+            raise HTTPException(status_code=409, detail="Submission/request mismatch.")
     except HTTPException:
         raise
     except IEANError as exc:
@@ -247,30 +266,22 @@ def finalize_external_submission(
             "canonicalization_state": submission.canonicalization_state,
             "canonical_evidence_id": submission.canonical_evidence_id,
         },
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-        },
+        headers=_no_store_headers(),
     )
 
 
 @router.post("/submit")
 def submit_external_iean_evidence(
     payload: SubmissionCreate,
+    ttl_iean_session: str | None = Cookie(default=None, alias=IEAN_SESSION_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
+    raw_token = _require_session_cookie(ttl_iean_session)
     try:
         result = SubmissionService(db).submit(
-            raw_session_token=payload.session_token,
+            raw_session_token=raw_token,
             payload=payload.payload,
         )
     except IEANError as exc:
         raise _external_error(exc) from exc
-
-    return JSONResponse(
-        content=result,
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-        },
-    )
+    return JSONResponse(content=result, headers=_no_store_headers())

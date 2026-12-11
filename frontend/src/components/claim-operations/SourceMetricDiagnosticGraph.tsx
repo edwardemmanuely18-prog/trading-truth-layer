@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { formatClaimOperationsDateOnlyValue, formatClaimOperationsInstant, formatClaimOperationsClock, useClaimOperationsRegionalTime, type ClaimOperationsRegionalTime } from "./claimOperationsRegionalTime";
 
 type MetricItem = Record<string, unknown>;
 type Inventory = { items?: unknown[]; summary?: Record<string, unknown>; contract_version?: string };
@@ -117,62 +118,20 @@ function familyFor(item: MetricItem, index: number): { key: string; label: strin
   return { key, label, periodSemantics };
 }
 
-function formatZoneLabel(timestamp: number, timeZone: string): string {
-  try {
-    const date = new Date(timestamp);
-    const zone = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
-      .formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? "";
-    const rawOffset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
-      .formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? "";
-    const offset = rawOffset.startsWith("GMT") ? rawOffset.replace(/^GMT/i, "UTC") : rawOffset;
-    const key = timeZone.trim().toLowerCase();
-
-    // East Africa uses one stable regional abbreviation. Do not display the
-    // runtime's generic "GMT+3" beside the equivalent numeric UTC offset.
-    if (["africa/dar_es_salaam", "africa/nairobi", "africa/kampala"].includes(key)) {
-      return "EAT (UTC+03:00)";
-    }
-    if (key === "utc" || key === "etc/utc" || key === "gmt") return "UTC";
-    // For zones where Intl returns only a generic GMT offset, display the
-    // canonical numeric offset once (e.g. UTC+03:00), not GMT+3 (UTC+03:00).
-    if (/^GMT[+-]/i.test(zone)) return offset || zone.replace(/^GMT/i, "UTC");
-    if (zone && offset && zone !== offset && offset !== "UTC") return `${zone} (${offset})`;
-    return zone || offset;
-  } catch {
-    return "";
-  }
+function formatClockTime(timestamp: number, presentation: ClaimOperationsRegionalTime): string {
+  return formatClaimOperationsClock(timestamp, presentation);
 }
 
-function formatClockTime(timestamp: number, timeZone: string): string {
-  try {
-    const time = new Intl.DateTimeFormat("en-GB", {
-      timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).format(new Date(timestamp));
-    const zone = formatZoneLabel(timestamp, timeZone);
-    return `${time}${zone ? ` ${zone}` : ""}`;
-  } catch {
-    return "Workspace timezone unavailable";
-  }
+function formatDate(timestamp: number, presentation: ClaimOperationsRegionalTime, withTime: boolean): string {
+  return formatClaimOperationsInstant(timestamp, presentation, withTime);
 }
 
-function formatDate(timestamp: number, timeZone: string, withTime: boolean): string {
-  try {
-    const date = new Date(timestamp);
-    const readable = new Intl.DateTimeFormat("en-GB", {
-      year: "numeric", month: "short", day: "2-digit", timeZone,
-      ...(withTime ? { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" as const } : {}),
-    }).format(date);
-    return withTime ? `${readable} ${formatZoneLabel(timestamp, timeZone)}`.trim() : readable;
-  } catch {
-    const readable = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "short", day: "2-digit", timeZone: "UTC" }).format(new Date(timestamp));
-    return withTime ? `${readable} · Workspace timezone unavailable` : readable;
-  }
-}
-
-function formatDateValue(value: unknown, timeZone: string): string {
+function formatDateValue(value: unknown, presentation: ClaimOperationsRegionalTime): string {
   const parsed = explicitTemporal(value);
   if (!parsed) return typeof value === "string" && value.trim() ? `${value.trim()} · Timezone not provided by source` : "Date not supplied";
-  return parsed.dateOnly ? formatDate(parsed.timestamp, "UTC", false) : formatDate(parsed.timestamp, timeZone, true);
+  return parsed.dateOnly
+    ? formatClaimOperationsDateOnlyValue(parsed.original, presentation)
+    : formatClaimOperationsInstant(parsed.timestamp, presentation, true);
 }
 
 function formatValue(value: number): string {
@@ -263,12 +222,14 @@ function contextValue(value: unknown): string {
 export default function SourceMetricDiagnosticGraph({
   inventory,
   claimType,
-  workspaceTimezone = "Africa/Dar_es_Salaam",
+  workspaceTimezone,
 }: {
   inventory?: Record<string, unknown> | null;
   claimType?: string | null;
   workspaceTimezone?: string;
 }) {
+  const sharedPresentation = useClaimOperationsRegionalTime();
+  const presentation: ClaimOperationsRegionalTime = { ...sharedPresentation, timezone: sharedPresentation.timezone || workspaceTimezone?.trim() || "UTC" };
   const data = record(inventory) as Inventory | null;
   const [selectedGroupKey, setSelectedGroupKey] = useState("");
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
@@ -344,6 +305,14 @@ export default function SourceMetricDiagnosticGraph({
   const minY = minValue - valuePad, maxY = maxValue + valuePad;
   const minTime = Math.min(...times), maxTime = Math.max(...times);
   const withTime = (maxTime - minTime) <= 48 * 60 * 60 * 1000;
+  const formatAxisDate = (timestamp: number) => {
+    const exactDateOnly = points.find((point) => point.time === timestamp && point.dateOnly);
+    if (exactDateOnly) return formatClaimOperationsDateOnlyValue(exactDateOnly.label, presentation);
+    if (points.every((point) => point.dateOnly)) {
+      return formatClaimOperationsDateOnlyValue(new Date(timestamp).toISOString().slice(0, 10), presentation);
+    }
+    return formatDate(timestamp, presentation, withTime);
+  };
   const plot = { left: 82, right: 24, top: 28, bottom: 58, width: 1040, height: 380 };
   const plotWidth = plot.width - plot.left - plot.right;
   const plotHeight = plot.height - plot.top - plot.bottom;
@@ -408,7 +377,7 @@ export default function SourceMetricDiagnosticGraph({
         {coordinates.map(({ point, index, x, y, coincidentCount }) => {
           const evidenceId = text(point.item.evidence_id, "Evidence identifier not supplied");
           const mapping = mappingStateLabel(point.item.claim_disposition ?? point.item.mapping_status);
-          const title = `${formatDateValue(point.label, workspaceTimezone)} · ${formatValue(point.value)} ${unit} · ${point.contextLabel} · ${mapping} · ${evidenceId}${coincidentCount > 1 ? ` · ${coincidentCount} coincident reports; marker offset only for visibility` : ""}`;
+          const title = `${formatDateValue(point.label, presentation)} · ${formatValue(point.value)} ${unit} · ${point.contextLabel} · ${mapping} · ${evidenceId}${coincidentCount > 1 ? ` · ${coincidentCount} coincident reports; marker offset only for visibility` : ""}`;
           const color = CONTEXT_COLORS[(contextIndex.get(point.contextKey) ?? 0) % CONTEXT_COLORS.length];
           const active = hoveredPointIndex === index;
           return <circle key={`${evidenceId}-${index}`} cx={x} cy={y} r={active ? 7 : 5} fill={color} fillOpacity={active ? 1 : 0.9} stroke={active ? "#0f172a" : "#ffffff"} strokeWidth={active ? 2 : 1.5} tabIndex={0} role="img" aria-label={title} onMouseEnter={() => setHoveredPointIndex(index)} onFocus={() => setHoveredPointIndex(index)} onBlur={() => setHoveredPointIndex((current) => current === index ? null : current)} style={{ cursor: "help", outline: "none" }}><title>{title}</title></circle>;
@@ -421,14 +390,14 @@ export default function SourceMetricDiagnosticGraph({
           const aboveY = active.y - tooltipHeight - 12;
           const tooltipY = aboveY >= plot.top ? aboveY : Math.min(active.y + 12, plot.height - plot.bottom - tooltipHeight);
           const tooltipLines = [
-            compactText(`${formatDateValue(active.point.label, workspaceTimezone)} · ${formatValue(active.point.value)} ${unit}`, 58),
+            compactText(`${formatDateValue(active.point.label, presentation)} · ${formatValue(active.point.value)} ${unit}`, 58),
             compactText(active.point.contextLabel, 58),
             compactText(`Mapping · ${mappingStateLabel(active.point.item.claim_disposition ?? active.point.item.mapping_status)}`, 58),
             compactText(`Evidence ID · ${text(active.point.item.evidence_id, "Not supplied")}`, 58),
           ];
           return <g pointerEvents="none" aria-hidden="true"><rect x={tooltipX} y={tooltipY} width={tooltipWidth} height={tooltipHeight} rx={9} fill="#0f172a" fillOpacity="0.97" stroke="#475569" strokeWidth={1}/>{tooltipLines.map((line, lineIndex) => <text key={`${lineIndex}-${line}`} x={tooltipX + 12} y={tooltipY + 19 + lineIndex * 21} fill={lineIndex === 0 ? "#ffffff" : "#e2e8f0"} fontSize={lineIndex === 0 ? 11 : 10} fontWeight={lineIndex === 0 ? 600 : 400}>{line}</text>)}</g>;
         })() : null}
-        <text x={plot.left} y={plot.height - 22} fill="#64748b" fontSize="11">{formatDate(minTime, workspaceTimezone, withTime)}</text><text x={plot.width - plot.right} y={plot.height - 22} fill="#64748b" fontSize="11" textAnchor="end">{formatDate(maxTime, workspaceTimezone, withTime)}</text><text x={plot.left + plotWidth / 2} y={plot.height - 4} fill="#475569" fontSize="11" textAnchor="middle">{hasIntervalBoundaries ? "Measurement period end" : "Source-reported timestamp"} · workspace timezone: {workspaceTimezone}</text>
+        <text x={plot.left} y={plot.height - 22} fill="#64748b" fontSize="11">{formatAxisDate(minTime)}</text><text x={plot.width - plot.right} y={plot.height - 22} fill="#64748b" fontSize="11" textAnchor="end">{formatAxisDate(maxTime)}</text><text x={plot.left + plotWidth / 2} y={plot.height - 4} fill="#475569" fontSize="11" textAnchor="middle">{hasIntervalBoundaries ? "Measurement period end" : "Source-reported timestamp"} · workspace timezone: {presentation.timezone}</text>
       </svg>
     </div>
 
@@ -446,7 +415,7 @@ export default function SourceMetricDiagnosticGraph({
             const reviewReasons = reviewReasonLabels(point.item);
             const evidenceId = text(point.item.evidence_id, "Identifier not supplied");
             return <tr key={`${evidenceId}-${index}`} className="align-top transition-colors hover:bg-slate-50/80">
-              <td className="border-b border-slate-100 px-3 py-3 text-slate-700"><time dateTime={point.label} title={formatDateValue(point.label, workspaceTimezone)} className="block min-w-0 whitespace-normal break-words font-medium leading-5"><span className="block">{formatDate(point.time, point.dateOnly ? "UTC" : workspaceTimezone, false)}</span>{point.dateOnly ? <span className="mt-1 block text-[10px] font-normal text-slate-400">Date only · no instant</span> : <span className="mt-1 block break-words text-[11px] font-medium text-slate-600">{formatClockTime(point.time, workspaceTimezone)}</span>}</time></td>
+              <td className="border-b border-slate-100 px-3 py-3 text-slate-700"><time dateTime={point.label} title={formatDateValue(point.label, presentation)} className="block min-w-0 whitespace-normal break-words font-medium leading-5"><span className="block">{point.dateOnly ? formatClaimOperationsDateOnlyValue(point.label, presentation) : formatDate(point.time, presentation, false)}</span>{point.dateOnly ? <span className="mt-1 block text-[10px] font-normal text-slate-400">Date only · no instant</span> : <span className="mt-1 block break-words text-[11px] font-medium text-slate-600">{formatClockTime(point.time, presentation)}</span>}</time></td>
               <td className="border-b border-slate-100 px-3 py-3"><span className="font-semibold tabular-nums text-slate-950">{formatValue(point.value)}</span><span className="ml-1 text-[10px] text-slate-500">{unit}</span></td>
               <td className="border-b border-slate-100 px-3 py-3"><dl className="space-y-1.5">{context.map(([label, value]) => <div key={`${label}-${value}`} className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-2"><dt className="min-w-0 break-words text-[10px] font-medium text-slate-500">{label}</dt><dd className="min-w-0 break-words leading-4 text-slate-700">{value}</dd></div>)}</dl></td>
               <td className="border-b border-slate-100 px-3 py-3"><span className="inline-flex max-w-full break-words rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 leading-4 text-slate-700">{mapping}</span></td>

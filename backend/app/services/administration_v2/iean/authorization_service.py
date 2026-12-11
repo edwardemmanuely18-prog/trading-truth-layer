@@ -12,6 +12,7 @@ from app.models.iean_evidence_request import IEANEvidenceRequest
 from app.models.iean_invitation import IEANInvitation
 from app.models.iean_submission import IEANSubmission
 from app.models.workspace_membership import WorkspaceMembership
+from app.core.rls_context import set_rls_workspace_context
 from app.services.authorization_v2.authorization_context import AuthorizationContext
 from app.services.authorization_v2.authorization_service import AuthorizationService
 from app.services.authorization_v2.capabilities import (
@@ -94,10 +95,18 @@ class IEANAuthorizationService:
         )
         if membership is None:
             raise AuthorizationDenied("User is not a member of this workspace.")
+        if str(getattr(membership, "membership_status", "") or "").strip().lower() != "active":
+            raise AuthorizationDenied("Inactive workspace memberships cannot authorize IEAN operations.")
 
         role = str(membership.role or "").strip().lower()
         if not role:
             raise AuthorizationDenied("Workspace membership has no effective authorization role.")
+
+        # Promote to internal workspace scope only after the membership row has
+        # been resolved under the already-authenticated user context. This is
+        # required before Authorization V2 grant-store reads and IEAN workspace
+        # table reads are evaluated by PostgreSQL RLS.
+        set_rls_workspace_context(self.db, user_id=user_id, workspace_id=workspace_id)
 
         context = build_internal_context(
             user_id=user_id,

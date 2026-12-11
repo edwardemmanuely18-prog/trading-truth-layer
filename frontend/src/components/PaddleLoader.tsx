@@ -2,9 +2,17 @@
 
 import { useEffect } from "react";
 
+type PaddleInitializeOptions = {
+  token: string;
+};
+
+type PaddleSdk = {
+  Initialize(options: PaddleInitializeOptions): void;
+};
+
 declare global {
   interface Window {
-    Paddle?: any;
+    Paddle?: PaddleSdk;
   }
 }
 
@@ -56,11 +64,6 @@ function initializePaddle(
     );
     return;
   }
-
-  console.log(
-    "CLIENT TOKEN PREFIX:",
-    clientToken.substring(0, 20)
-  );
 
   try {
     window.Paddle.Initialize({

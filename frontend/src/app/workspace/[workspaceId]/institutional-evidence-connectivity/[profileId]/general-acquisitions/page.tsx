@@ -4,6 +4,8 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../../../lib/workspace-time";
 import { apiFetch } from "../../../../../../lib/api";
 import {
   institutionalSystemConnectivityApi,
@@ -211,6 +213,7 @@ function isExplicitMatureFundTestSource(system: InstitutionalSystemConnection): 
 }
 
 export default function GeneralInstitutionalAcquisitionPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{ workspaceId: string; profileId: string }>();
   const workspaceId = Number(params.workspaceId);
   const profileId = decodeURIComponent(params.profileId);
@@ -355,7 +358,7 @@ export default function GeneralInstitutionalAcquisitionPage() {
                   </option>
                 ))}
               </select>
-              {selectedSystem && <span className="mt-2 block font-normal leading-5 text-slate-500">Environment: {selectedSystem.environment} · Connection state: {selectedSystem.state} · Last connection test: {selectedSystem.last_test_at ? new Date(selectedSystem.last_test_at).toLocaleString() : "Not recorded"} · Capabilities discovered: {selectedSystem.last_discovery_at ? new Date(selectedSystem.last_discovery_at).toLocaleString() : "Not recorded"}</span>}
+              {selectedSystem && <span className="mt-2 block font-normal leading-5 text-slate-500">Environment: {selectedSystem.environment} · Connection state: {selectedSystem.state} · Last connection test: {selectedSystem.last_test_at ? formatWorkspaceDateTime(selectedSystem.last_test_at, workspaceTimezone, { dateStyle: "medium", timeStyle: "short" }, workspaceLocale, workspaceDateFormat) : "Not recorded"} · Capabilities discovered: {selectedSystem.last_discovery_at ? formatWorkspaceDateTime(selectedSystem.last_discovery_at, workspaceTimezone, { dateStyle: "medium", timeStyle: "short" }, workspaceLocale, workspaceDateFormat) : "Not recorded"}</span>}
               {sourceOptions.length === 0 && !loading && <span className="mt-2 block font-normal leading-5 text-amber-800">No eligible discovered institutional source is available. Register the source, test the connection, and discover its family-scoped capabilities first.</span>}
             </label>
 

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Navbar from "../../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 import {
   api,
   API_BASE_URL,
@@ -83,6 +85,7 @@ function statusClass(status: StepStatus) {
 }
 
 export default function IECStagingTestConsolePage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
   const [confirmation, setConfirmation] = useState("");
@@ -440,7 +443,7 @@ export default function IECStagingTestConsolePage() {
                 retry: Boolean(firstResult && stepStatus.acquisition === "PASS"),
                 registry: Boolean(retryResult && stepStatus.retry === "PASS"),
               };
-              return <article key={step.id} className={`${panel} p-4 sm:p-5`}><div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between"><div className="flex min-w-0 flex-1 gap-3"><div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">{step.id === "profile" ? "1" : step.id === "connection" ? "2" : step.id === "health" ? "3" : step.id === "discovery" ? "4" : step.id === "grant" ? "5" : step.id === "claim" ? "6" : step.id === "final-health" ? "7" : step.id === "acquisition" ? "8" : step.id === "retry" ? "9" : "10"}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold text-slate-950">{step.title}</h3><span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide ${statusClass(step.status)}`}>{step.status}</span></div><p className="mt-1 text-sm leading-5 text-slate-500">{step.description}</p><p className={`mt-2 break-words text-xs leading-5 ${step.status === "FAIL" ? "text-rose-800" : "text-slate-600"}`}>{step.detail}</p>{step.at && <p className="mt-1 text-[10px] text-slate-400">Checked: {new Date(step.at).toLocaleString()}</p>}</div></div><div className="shrink-0"><button type="button" className={primary} disabled={blocked || !prerequisites[step.id] || !action || halted} onClick={() => action?.()}>{busyStep === step.id ? "Working…" : buttonLabel}</button></div></div></article>;
+              return <article key={step.id} className={`${panel} p-4 sm:p-5`}><div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between"><div className="flex min-w-0 flex-1 gap-3"><div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">{step.id === "profile" ? "1" : step.id === "connection" ? "2" : step.id === "health" ? "3" : step.id === "discovery" ? "4" : step.id === "grant" ? "5" : step.id === "claim" ? "6" : step.id === "final-health" ? "7" : step.id === "acquisition" ? "8" : step.id === "retry" ? "9" : "10"}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold text-slate-950">{step.title}</h3><span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide ${statusClass(step.status)}`}>{step.status}</span></div><p className="mt-1 text-sm leading-5 text-slate-500">{step.description}</p><p className={`mt-2 break-words text-xs leading-5 ${step.status === "FAIL" ? "text-rose-800" : "text-slate-600"}`}>{step.detail}</p>{step.at && <p className="mt-1 text-[10px] text-slate-400">Checked: {formatWorkspaceDateTime(step.at, workspaceTimezone, { dateStyle: "medium", timeStyle: "short" }, workspaceLocale, workspaceDateFormat)}</p>}</div></div><div className="shrink-0"><button type="button" className={primary} disabled={blocked || !prerequisites[step.id] || !action || halted} onClick={() => action?.()}>{busyStep === step.id ? "Working…" : buttonLabel}</button></div></div></article>;
             })}
           </section>
 

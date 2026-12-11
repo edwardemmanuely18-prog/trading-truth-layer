@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
+import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
 
 import ConnectionProgressDialog
 from "../../../../../../components/provider-connections/ConnectionProgressDialog";
@@ -14,6 +15,7 @@ import { ProviderConnectionForm,
     type ProviderFormValues,
 } from "../../../../../../components/provider-connections/forms";
 import {
+    apiFetch,
     testDesktopConnection,
     testPairedDesktopConnection,
     createDesktopConnection,
@@ -320,6 +322,7 @@ export default function DesktopProviderConnectionPage() {
         providerKeyForFlow === "metatrader 4" ||
         providerKeyForFlow === "mt4";
     const isMotiveWave = providerKeyForFlow === "motivewave";
+    const isCTrader = providerKeyForFlow === "ctrader" || providerKeyForFlow === "c trader";
 
     async function handleDownloadBridge() {
         if (!createdConnectionId) {
@@ -759,6 +762,14 @@ export default function DesktopProviderConnectionPage() {
         try {
             if (!validateSelectedProvider()) return;
 
+            if (isCTrader) {
+                showActionFeedback(
+                    "error",
+                    "Complete cTrader OAuth authorization and explicitly select an account before running verification from the connection details page.",
+                );
+                return;
+            }
+
             if (isMT4) {
                 if (!createdConnectionId) {
                     showActionFeedback("error", "Create the MT4 connection first.");
@@ -839,13 +850,34 @@ export default function DesktopProviderConnectionPage() {
                 return;
             }
 
-            const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
+            setSubmitting(true);
+
+            if (isCTrader) {
+                const existingConnections = await apiFetch<Array<{
+                    provider?: string;
+                    connection_name?: string;
+                }>>(
+                    `/workspaces/${encodeURIComponent(String(workspaceId))}/provider-connections/connections`,
+                    { cache: "no-store" },
+                );
+                const duplicateName = Array.isArray(existingConnections) && existingConnections.some((row) =>
+                    ["ctrader", "c trader"].includes(String(row.provider || "").trim().toLowerCase())
+                    && String(row.connection_name || "").trim().toLowerCase() === configuration.connectionName.trim().toLowerCase()
+                );
+                if (duplicateName) {
+                    showActionFeedback("error", "A cTrader connection with this name already exists in this workspace. Use a distinct name for each cTrader identity/account.");
+                    return;
+                }
+            }
+
+            const providerValidationError = isCTrader
+                ? null
+                : validateProviderConfiguration(provider, credentials, "desktop_engine");
             if (providerValidationError) {
                 showActionFeedback("error", providerValidationError);
                 return;
             }
 
-            setSubmitting(true);
             setCreating(true);
             setProgressOpen(true);
             setWorkflowState("creating");
@@ -864,7 +896,7 @@ export default function DesktopProviderConnectionPage() {
                 environment: configuration.environment,
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
-                credentials: buildSubmittedCredentials(),
+                credentials: isCTrader ? {} : buildSubmittedCredentials(),
             });
 
             if (!response?.id) {
@@ -876,6 +908,17 @@ export default function DesktopProviderConnectionPage() {
             setCreatedConnectionId(response.id);
             setBridgePairingToken(response.bridge_pairing_token ?? null);
             setBridgeDownloadUrl(response.bridge_download_url ?? null);
+
+            if (isCTrader) {
+                setWorkflowState("created");
+                setProgressOpen(false);
+                setCreating(false);
+                showActionFeedback(
+                    "success",
+                    `cTrader connection "${response.connection_name}" created. Authorize this connection below, then explicitly select the permitted account.`,
+                );
+                return;
+            }
 
             if (response.bridge_required) {
                 setWorkflowState(response.bridge_pairing_state === "paired" ? "test_success" : "waiting_for_bridge");
@@ -963,11 +1006,13 @@ export default function DesktopProviderConnectionPage() {
 
                         <p className="mt-6 text-lg leading-8 text-slate-600">
 
-                            {isMT4
-                                ? "Create the MT4 Provider Connection first, pair the TTL MT4 Bridge with the generated token, then test the paired terminal before synchronization."
-                                : isMotiveWave
-                                    ? "Create the MotiveWave Provider Connection first, pair the existing TTL MotiveWave Bridge with the generated connection-scoped credential, then test the paired terminal before synchronization."
-                                    : "Establish an authenticated provider connection between the Trading Truth Layer Desktop Trading Engine and a supported desktop trading platform. The Desktop Trading Engine will authenticate the selected provider, validate the connection, synchronize the selected canonical evidence categories and publish standardized evidence into the institutional Evidence Acquisition Runtime."}
+                            {isCTrader
+                                ? "Create a workspace-scoped cTrader connection, authorize the cTrader identity through Spotware and explicitly select a demo or live account. TTL requests read-only account access and manages the OAuth token lifecycle server-side."
+                                : isMT4
+                                    ? "Create the MT4 Provider Connection first, pair the TTL MT4 Bridge with the generated token, then test the paired terminal before synchronization."
+                                    : isMotiveWave
+                                        ? "Create the MotiveWave Provider Connection first, pair the existing TTL MotiveWave Bridge with the generated connection-scoped credential, then test the paired terminal before synchronization."
+                                        : "Establish an authenticated provider connection between the Trading Truth Layer Desktop Trading Engine and a supported desktop trading platform. The Desktop Trading Engine will authenticate the selected provider, validate the connection, synchronize the selected canonical evidence categories and publish standardized evidence into the institutional Evidence Acquisition Runtime."}
 
                         </p>
 
@@ -1374,16 +1419,18 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-3xl font-semibold">
 
-                                Provider Credentials
+                                {isCTrader ? "cTrader OAuth Authorization" : "Provider Credentials"}
 
                             </h2>
 
                             <p className="mt-2 max-w-5xl text-slate-600 leading-7">
 
-                                {provider.trim().toLowerCase() === "metatrader 4" ||
-                                provider.trim().toLowerCase() === "mt4"
-                                    ? "MT4 broker credentials are not entered into TTL. Create the connection first, then download the personalized TTLBridge.mq4 artifact. The pairing credential is already embedded in the downloaded bridge; no token copy or manual token entry is required. The authenticated MT4 terminal supplies the broker, server, account and terminal context."
-                                    : "Enter only the credentials required to authenticate with the selected trading platform. After successful authentication the Desktop Trading Engine automatically discovers the installed trading terminal, broker identity, server, account information, platform capabilities and runtime metadata. No manual platform configuration is required."}
+                                {isCTrader
+                                    ? "TTL manages the cTrader application credentials on the backend. Authorize each cTrader identity through Spotware, then choose the exact demo or live trading account. Access tokens and refresh tokens are exchanged and encrypted server-side; they are never entered or displayed here."
+                                    : provider.trim().toLowerCase() === "metatrader 4" ||
+                                      provider.trim().toLowerCase() === "mt4"
+                                        ? "MT4 broker credentials are not entered into TTL. Create the connection first, then download the personalized TTLBridge.mq4 artifact. The pairing credential is already embedded in the downloaded bridge; no token copy or manual token entry is required. The authenticated MT4 terminal supplies the broker, server, account and terminal context."
+                                        : "Enter only the credentials required to authenticate with the selected trading platform. After successful authentication the Desktop Trading Engine automatically discovers the installed trading terminal, broker identity, server, account information, platform capabilities and runtime metadata. No manual platform configuration is required."}
 
                             </p>
 
@@ -1399,12 +1446,19 @@ export default function DesktopProviderConnectionPage() {
 
                     <div className="mt-10">
 
-                        <ProviderConnectionForm
-                            provider={provider}
-                            values={credentials}
-                            onChange={setCredentials}
-                            definition={providerFormDefinition}
-                        />
+                        {isCTrader ? (
+                            <CTraderOAuthDesktopPanel
+                                workspaceId={workspaceId}
+                                createdConnectionId={createdConnectionId}
+                            />
+                        ) : (
+                            <ProviderConnectionForm
+                                provider={provider}
+                                values={credentials}
+                                onChange={setCredentials}
+                                definition={providerFormDefinition}
+                            />
+                        )}
 
                     </div>
 
@@ -2695,14 +2749,16 @@ export default function DesktopProviderConnectionPage() {
                             Save Draft
                         </button>
 
-                        <button
-                            type="button"
-                            onClick={handleTestConnection}
-                            className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
-                            disabled={submitting || (isMT4 && !createdConnectionId)}
-                        >
-                            {isMT4 ? "Test Paired Connection" : "Test Connection"}
-                        </button>
+                        {!isCTrader ? (
+                            <button
+                                type="button"
+                                onClick={handleTestConnection}
+                                className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
+                                disabled={submitting || (isMT4 && !createdConnectionId)}
+                            >
+                                {isMT4 ? "Test Paired Connection" : "Test Connection"}
+                            </button>
+                        ) : null}
 
                         <button
 
@@ -2714,7 +2770,7 @@ export default function DesktopProviderConnectionPage() {
 
                         >
 
-                            {isMT4 ? "Generate Bridge" : "Create Provider Connection"}
+                            {isMT4 ? "Generate Bridge" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
 
                         </button>
 

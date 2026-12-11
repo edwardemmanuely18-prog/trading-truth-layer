@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 type PublicRecord = Record<string, unknown>;
 
@@ -263,8 +263,19 @@ export default function PublicRelationshipIntelligence({
   const [search, setSearch] = useState("");
   const [family, setFamily] = useState<RelationshipFamily>("ALL");
   const [state, setState] = useState("ALL");
-  const [page, setPage] = useState(1);
+  const [pageState, setPageState] = useState({ filterKey: "", page: 1 });
   const pageSize = 12;
+  const filterKey = JSON.stringify([search, family, state]);
+  const page = pageState.filterKey === filterKey ? pageState.page : 1;
+  const setPage = (nextPage: number | ((currentPage: number) => number)) => {
+    setPageState((previous) => {
+      const currentPage = previous.filterKey === filterKey ? previous.page : 1;
+      return {
+        filterKey,
+        page: typeof nextPage === "function" ? nextPage(currentPage) : nextPage,
+      };
+    });
+  };
 
   const states = useMemo(() => Array.from(new Set(edges.map(edgeState).filter((value) => value !== "Not supplied"))).sort(), [edges]);
   const counts = useMemo(() => {
@@ -279,7 +290,7 @@ export default function PublicRelationshipIntelligence({
     const matchesSearch = !search.trim() || haystack.includes(search.trim().toLowerCase());
     return matchesFamily && matchesState && matchesSearch;
   }), [edges, family, state, search]);
-  useEffect(() => setPage(1), [search, family, state]);
+
   const pageCount = Math.max(1, Math.ceil(filteredEdges.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const visibleEdges = filteredEdges.slice((currentPage - 1) * pageSize, currentPage * pageSize);

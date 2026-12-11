@@ -77,8 +77,12 @@ class TransparencyAssessmentEngine:
             if status == "PRESENT":
                 earned += 1.0
             elif status == "INVALID":
+                reason = str(
+                    artifact.get("reason")
+                    or "The artifact failed its V2 validation requirements."
+                ).strip()
                 warnings.append(
-                    f"{self.ARTIFACT_LABELS[key]} is present but fails its V2 validation requirements."
+                    f"{self.ARTIFACT_LABELS[key]} is present but fails its V2 validation requirements: {reason}"
                 )
                 recommendations.append(
                     f"Resolve the validation issue for {self.ARTIFACT_LABELS[key].lower()}."

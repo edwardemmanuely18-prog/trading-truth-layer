@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -21,6 +23,13 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../../components/Navbar";
+import WorkspacePageStateBanner from "../../../../../components/WorkspacePageStateBanner";
+import {
+  resolveEvidenceRegistryPageFailure,
+  type EvidenceRegistryPageFailure,
+} from "../../../../../components/evidence-registry/evidenceRegistryPageState";
+import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 import {
   api,
   type V2EvidenceRegistryDetail,
@@ -1635,7 +1644,7 @@ function fieldDisplayValue(value: unknown, label: string): string {
   return humanizeEnumToken(value);
 }
 
-function formatTimestamp(value: unknown): string {
+function formatTimestamp(value: unknown, timezone: string, locale: string, dateFormat: string): string {
   if (!hasValue(value)) {
     return "Not captured";
   }
@@ -1650,19 +1659,11 @@ function formatTimestamp(value: unknown): string {
     return value;
   }
 
-  return new Intl.DateTimeFormat(
-    "en-GB",
-    {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      timeZoneName: "short",
-      hour12: false,
-    },
-  ).format(date);
+  return formatWorkspaceDateTime(date, timezone, {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    timeZoneName: "short", hour12: false,
+  }, locale, dateFormat);
 }
 
 function formatDuration(
@@ -2399,7 +2400,7 @@ type DynamicDetailEntry = {
  * Render strict ISO date/time values as readable, timezone-aware timestamps in
  * the user's browser timezone. The underlying Registry/JSON value is untouched.
  */
-function formatDynamicDetailValue(value: unknown): unknown {
+function formatDynamicDetailValue(value: unknown, timezone: string, locale: string, dateFormat: string): unknown {
   if (typeof value !== "string") {
     return value;
   }
@@ -2407,23 +2408,14 @@ function formatDynamicDetailValue(value: unknown): unknown {
   const text = value.trim();
   const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
   if (isoDateTime.test(text)) {
-    return formatTimestamp(text);
+    return formatTimestamp(text, timezone, locale, dateFormat);
   }
 
   // Date-only values must not shift a day when displayed in a local timezone.
   const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/;
   const match = text.match(isoDate);
   if (match) {
-    const [, year, month, day] = match;
-    const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-    if (!Number.isNaN(date.getTime())) {
-      return new Intl.DateTimeFormat("en-GB", {
-        year: "numeric",
-        month: "short",
-        day: "2-digit",
-        timeZone: "UTC",
-      }).format(date);
-    }
+    return formatWorkspaceDateOnly(text, timezone, locale, dateFormat);
   }
 
   return value;
@@ -2452,6 +2444,7 @@ function isTechnicalCompletenessDetailPath(path: string): boolean {
 
 function flattenDetailEntries(
   value: unknown,
+  preferences: { timezone: string; locale: string; dateFormat: string },
   prefix = "",
   entries: DynamicDetailEntry[] = [],
   depth = 0,
@@ -2474,13 +2467,14 @@ function flattenDetailEntries(
     if (!containsStructuredValues) {
       entries.push({
         path: prefix || "Value",
-        value: value.map((item) => displayValue(formatDynamicDetailValue(item))).join(", "),
+        value: value.map((item) => displayValue(formatDynamicDetailValue(item, preferences.timezone, preferences.locale, preferences.dateFormat))).join(", "),
       });
       return entries;
     }
     value.forEach((item, index) => {
       flattenDetailEntries(
         item,
+        preferences,
         `${prefix || "Value"}[${index + 1}]`,
         entries,
         depth + 1,
@@ -2496,7 +2490,7 @@ function flattenDetailEntries(
     }
     for (const [key, child] of pairs) {
       const childPath = prefix ? `${prefix}.${key}` : key;
-      flattenDetailEntries(child, childPath, entries, depth + 1);
+      flattenDetailEntries(child, preferences, childPath, entries, depth + 1);
     }
     return entries;
   }
@@ -2545,8 +2539,10 @@ function DynamicDetailGroup({
   emptyMessage?: string;
   omittedKeys?: readonly string[];
 }) {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const preferences = { timezone, locale, dateFormat };
   const displayable = omitNestedDetailKeys(value, new Set(omittedKeys));
-  const entries = flattenDetailEntries(displayable).filter(
+  const entries = flattenDetailEntries(displayable, preferences).filter(
     (entry) => !isTechnicalCompletenessDetailPath(`${title}.${entry.path}`),
   );
 
@@ -2572,7 +2568,7 @@ function DynamicDetailGroup({
             <Field
               key={`${entry.path}-${index}`}
               label={readableDetailPath(entry.path)}
-              value={formatDynamicDetailValue(entry.value)}
+              value={formatDynamicDetailValue(entry.value, timezone, locale, dateFormat)}
               mono={mono}
             />
           );
@@ -4757,6 +4753,9 @@ function formatSynchronization(value: unknown): string {
 
 function formatterForField(
   field: string,
+  timezone: string,
+  locale: string,
+  dateFormat: string,
 ): ((value: unknown) => string) | undefined {
   if (
     [
@@ -4783,7 +4782,7 @@ function formatterForField(
       "quote_timestamp",
     ].includes(field)
   ) {
-    return formatTimestamp;
+    return (value) => formatTimestamp(value, timezone, locale, dateFormat);
   }
 
   if (field === "native_identifiers") {
@@ -4940,6 +4939,7 @@ function EvidenceContractSections({
   canonical: UnknownRecord | null;
   provenance: UnknownRecord | null;
 }) {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
   if (isInstitutionalSourceEvidence(record, evidenceType, canonical, provenance)) {
     return (
       <div className="space-y-6">
@@ -4986,7 +4986,7 @@ function EvidenceContractSections({
                     field === "evidence_hash" ||
                     field === "native_identifiers"
                   }
-                  formatter={formatterForField(field)}
+                  formatter={formatterForField(field, timezone, locale, dateFormat)}
                 />
               );
             })}
@@ -5029,6 +5029,8 @@ function ProvenanceDashboard({
   canonical: UnknownRecord | null;
   synchronizedAt: string | null;
 }) {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const timestampFormatter = (value: unknown) => formatTimestamp(value, timezone, locale, dateFormat);
   const scores = isRecord(provenance?.scores)
     ? provenance?.scores
     : null;
@@ -5285,7 +5287,7 @@ function ProvenanceDashboard({
           <Field
             label="Received At"
             value={receivedAt}
-            formatter={formatTimestamp}
+            formatter={timestampFormatter}
           />
         </div>
       </Section>
@@ -5309,12 +5311,12 @@ function ProvenanceDashboard({
           <Field
             label="Registered At"
             value={record.registered_at_utc}
-            formatter={formatTimestamp}
+            formatter={timestampFormatter}
           />
           <Field
             label="Synchronized At"
             value={synchronizedAt}
-            formatter={formatTimestamp}
+            formatter={timestampFormatter}
           />
           <Field
             label="Registry Timezone"
@@ -5393,7 +5395,7 @@ function ProvenanceDashboard({
           <Field
             label="Received At"
             value={receivedAt}
-            formatter={formatTimestamp}
+            formatter={timestampFormatter}
           />
           <Field
             label="Workspace ID"
@@ -5414,6 +5416,8 @@ function ForensicPayloadViewer({
   provenance: UnknownRecord | null;
   record: V2EvidenceRegistryDetail;
 }) {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const timestampFormatter = (value: unknown) => formatTimestamp(value, timezone, locale, dateFormat);
   const [activeTab, setActiveTab] = useState<
     "canonical" | "provider" | "provenance" | "hashes"
   >("canonical");
@@ -5738,7 +5742,7 @@ function ForensicPayloadViewer({
                   [provenance],
                   ["received_at", "captured_at"],
                 )}
-                formatter={formatTimestamp}
+                formatter={timestampFormatter}
               />
             </div>
 
@@ -5794,6 +5798,9 @@ function ForensicPayloadViewer({
 }
 
 export default function EvidenceDetailPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
+  const timestampFormatter = (value: unknown) =>
+    formatTimestamp(value, workspaceTimezone, workspaceLocale, workspaceDateFormat);
   const params = useParams<{
     workspaceId: string;
     canonicalEvidenceId: string;
@@ -5818,8 +5825,42 @@ export default function EvidenceDetailPage() {
   const [loading, setLoading] =
     useState(true);
 
-  const [error, setError] =
+  const [pageFailure, setPageFailure] =
+    useState<EvidenceRegistryPageFailure | null>(null);
+
+  const [pageFailureScope, setPageFailureScope] = useState<{
+    workspaceId: number;
+    canonicalEvidenceId: string;
+  } | null>(null);
+
+  const visiblePageFailure =
+    pageFailureScope?.workspaceId === workspaceId &&
+    pageFailureScope?.canonicalEvidenceId === canonicalEvidenceId
+      ? pageFailure
+      : null;
+
+  const [validationNotice, setValidationNotice] =
     useState<string | null>(null);
+
+  const [recordScope, setRecordScope] = useState<{
+    workspaceId: number;
+    canonicalEvidenceId: string;
+  } | null>(null);
+
+  const recordScopeRef = useRef<{
+    workspaceId: number;
+    canonicalEvidenceId: string;
+  } | null>(null);
+
+  const requestSequence = useRef(0);
+
+  const hasCurrentRecord = Boolean(
+    record &&
+    recordScope?.workspaceId === workspaceId &&
+    recordScope?.canonicalEvidenceId === canonicalEvidenceId
+  );
+
+  const visibleRecord = hasCurrentRecord ? record : null;
 
   const [showProvenance, setShowProvenance] =
     useState(false);
@@ -5827,53 +5868,126 @@ export default function EvidenceDetailPage() {
   const [copied, setCopied] =
     useState(false);
 
-  async function loadRecord() {
-    try {
-      setLoading(true);
-      setError(null);
+  const loadRecord = useCallback(async (
+    targetWorkspaceId: number = workspaceId,
+    targetEvidenceId: string = canonicalEvidenceId,
+  ) => {
+    const requestId = ++requestSequence.current;
+    const priorScope = recordScopeRef.current;
+    const sameRecordContext = Boolean(
+      priorScope?.workspaceId === targetWorkspaceId &&
+      priorScope?.canonicalEvidenceId === targetEvidenceId
+    );
 
-      const response =
-        await api.getV2EvidenceRecord(
-          workspaceId,
-          canonicalEvidenceId,
-        );
+    setLoading(true);
+    setValidationNotice(null);
+
+    if (!sameRecordContext) {
+      recordScopeRef.current = null;
+      setRecordScope(null);
+      setRecord(null);
+      setPageFailure(null);
+      setPageFailureScope(null);
+    }
+
+    try {
+      const response = await api.getV2EvidenceRecord(
+        targetWorkspaceId,
+        targetEvidenceId,
+      );
+
+      if (requestId !== requestSequence.current) return;
+
+      const responseMatchesRequestedScope = Boolean(
+        response &&
+        typeof response === "object" &&
+        response.workspace_id === targetWorkspaceId &&
+        response.canonical_evidence_id === targetEvidenceId
+      );
+
+      if (!responseMatchesRequestedScope) {
+        recordScopeRef.current = null;
+        setRecordScope(null);
+        setRecord(null);
+        setPageFailure({
+          kind: "neutral",
+          context: "The Evidence Registry returned a record that did not match the requested workspace and canonical evidence identifier. The record was withheld.",
+        });
+        setPageFailureScope({
+          workspaceId: targetWorkspaceId,
+          canonicalEvidenceId: targetEvidenceId,
+        });
+        return;
+      }
 
       setRecord(response);
+      const successfulScope = {
+        workspaceId: targetWorkspaceId,
+        canonicalEvidenceId: targetEvidenceId,
+      };
+      recordScopeRef.current = successfulScope;
+      setRecordScope(successfulScope);
+      setPageFailure(null);
+      setPageFailureScope(null);
     } catch (err) {
-      console.error(err);
+      if (requestId !== requestSequence.current) return;
 
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load the evidence record.",
-      );
+      console.error(err);
+      const failure = resolveEvidenceRegistryPageFailure(err);
+      setPageFailure(failure);
+      setPageFailureScope({
+        workspaceId: targetWorkspaceId,
+        canonicalEvidenceId: targetEvidenceId,
+      });
+
+      if (failure.kind !== "service" || !sameRecordContext) {
+        recordScopeRef.current = null;
+        setRecordScope(null);
+        setRecord(null);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+      }
     }
-  }
+  }, [workspaceId, canonicalEvidenceId]);
 
   useEffect(() => {
     if (
       !Number.isFinite(workspaceId) ||
+      workspaceId <= 0 ||
       !canonicalEvidenceId
     ) {
-      setError("Invalid evidence record.");
+      requestSequence.current += 1;
+      recordScopeRef.current = null;
+      setRecordScope(null);
+      setRecord(null);
+      setPageFailure(null);
+      setPageFailureScope(null);
+      setValidationNotice("Invalid evidence record.");
       setLoading(false);
-      return;
+      return () => {
+        requestSequence.current += 1;
+      };
     }
 
-    void loadRecord();
+    void loadRecord(workspaceId, canonicalEvidenceId);
+
+    return () => {
+      requestSequence.current += 1;
+    };
   }, [
     workspaceId,
     canonicalEvidenceId,
+    loadRecord,
   ]);
 
   const canonical =
-    record?.canonical_payload ?? null;
+    visibleRecord?.canonical_payload ?? null;
 
   const evidenceType =
     String(
-      record?.evidence_type ??
+      visibleRecord?.evidence_type ??
       (
         canonical &&
         typeof canonical.evidence_type === "string"
@@ -5883,7 +5997,7 @@ export default function EvidenceDetailPage() {
     ).toUpperCase();
 
   const provenance =
-    record?.provenance_payload ?? null;
+    visibleRecord?.provenance_payload ?? null;
 
   const canonicalRecord =
     canonical && typeof canonical === "object"
@@ -6003,7 +6117,49 @@ export default function EvidenceDetailPage() {
           </p>
         </div>
 
-        {loading && (
+        {visiblePageFailure?.kind === "authorization" && (
+          <WorkspacePageStateBanner
+            state={{ state: "authorization_restricted" }}
+            context={visiblePageFailure.context}
+          />
+        )}
+
+        {visiblePageFailure?.kind === "plan" && (
+          <WorkspacePageStateBanner
+            state={{ state: "plan_unavailable" }}
+            context={visiblePageFailure.context}
+          />
+        )}
+
+        {visiblePageFailure?.kind === "service" && (
+          <WorkspacePageStateBanner
+            state={{
+              state: "service_unavailable",
+              onRetry: () => void loadRecord(workspaceId, canonicalEvidenceId),
+              nextStep: "Retry retrieving this evidence record.",
+            }}
+            context={visiblePageFailure.context}
+          />
+        )}
+
+        {(visiblePageFailure?.kind === "configuration" || visiblePageFailure?.kind === "neutral") && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 text-sm text-slate-700"
+          >
+            <div className="font-semibold text-slate-900">Evidence record unavailable</div>
+            <p className="mt-2 leading-6">{visiblePageFailure.context}</p>
+          </div>
+        )}
+
+        {validationNotice && (
+          <div role="status" aria-live="polite" className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 text-sm text-slate-700">
+            {validationNotice}
+          </div>
+        )}
+
+        {loading && !visibleRecord && (
           <div className="rounded-2xl border border-slate-200 bg-white p-16 text-center shadow-sm">
             <div className="text-lg font-semibold text-slate-700">
               Loading Evidence Record...
@@ -6015,34 +6171,14 @@ export default function EvidenceDetailPage() {
           </div>
         )}
 
-        {!loading && error && (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-6">
-            <div className="text-sm font-semibold text-red-800">
-              Evidence Record Unavailable
-            </div>
-
-            <div className="mt-2 text-sm text-red-700">
-              {error}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadRecord()}
-              className="mt-4 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800"
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && record && (
+        {visibleRecord && (
           <div className="space-y-6">
             <Section title="Registry Identity">
               <div className="grid gap-5 md:grid-cols-3">
                 <Field
                   label="Evidence ID"
                   value={
-                    record.canonical_evidence_id
+                    visibleRecord.canonical_evidence_id
                   }
                   mono
                 />
@@ -6050,31 +6186,31 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Evidence Type"
                   value={
-                    record.evidence_type
+                    visibleRecord.evidence_type
                   }
                 />
 
                 <Field
                   label="Lifecycle"
-                  value={record.lifecycle}
+                  value={visibleRecord.lifecycle}
                 />
 
                 <Field
                   label="Evidence Version"
                   value={
-                    record.evidence_version
+                    visibleRecord.evidence_version
                   }
                 />
 
                 <Field
                   label="Workspace ID"
-                  value={record.workspace_id}
+                  value={visibleRecord.workspace_id}
                   mono
                 />
 
                 <Field
                   label="Provider ID"
-                  value={record.provider_id}
+                  value={visibleRecord.provider_id}
                   mono
                 />
               </div>
@@ -6085,14 +6221,14 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Provider"
                   value={
-                    record.provider.provider_name
+                    visibleRecord.provider.provider_name
                   }
                 />
 
                 <Field
                   label="Platform"
                   value={
-                    record.provider.provider_platform
+                    visibleRecord.provider.provider_platform
                   }
                 />
 
@@ -6101,7 +6237,7 @@ export default function EvidenceDetailPage() {
                   value={
                     canonicalFieldValue(
                       "server_name",
-                      record,
+                      visibleRecord,
                       canonicalRecord,
                       provenanceRecord,
                     )
@@ -6111,7 +6247,7 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Account"
                   value={
-                    record.provider.broker_account_id
+                    visibleRecord.provider.broker_account_id
                   }
                   mono
                 />
@@ -6119,23 +6255,23 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Account Name"
                   value={
-                    record.provider.broker_account_name
+                    visibleRecord.provider.broker_account_name
                   }
                 />
 
                 <Field
                   label="Environment / State"
                   value={
-                    isInstitutionalSourceEvidence(record, evidenceType, canonicalRecord, provenanceRecord)
-                      ? institutionalEnvironmentState(record, canonicalRecord, provenanceRecord)
-                      : record.provider.account_state
+                    isInstitutionalSourceEvidence(visibleRecord, evidenceType, canonicalRecord, provenanceRecord)
+                      ? institutionalEnvironmentState(visibleRecord, canonicalRecord, provenanceRecord)
+                      : visibleRecord.provider.account_state
                   }
                 />
 
                 <Field
                   label="Currency"
                   value={
-                    evidenceCurrencyValue(record, canonicalRecord, provenanceRecord)
+                    evidenceCurrencyValue(visibleRecord, canonicalRecord, provenanceRecord)
                   }
                 />
               </div>
@@ -6146,7 +6282,7 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Session"
                   value={
-                    record.synchronization_session
+                    visibleRecord.synchronization_session
                   }
                   mono
                 />
@@ -6154,7 +6290,7 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Batch"
                   value={
-                    record.synchronization_batch
+                    visibleRecord.synchronization_batch
                   }
                   mono
                 />
@@ -6162,21 +6298,21 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Registered At"
                   value={
-                    record.registered_at_utc
+                    visibleRecord.registered_at_utc
                   }
-                  formatter={formatTimestamp}
+                  formatter={timestampFormatter}
                 />
 
                 <Field
                   label="Synchronized At"
                   value={synchronizedAt}
-                  formatter={formatTimestamp}
+                  formatter={timestampFormatter}
                 />
 
                 <Field
                   label="Registry Timezone"
                   value={
-                    record.registered_at_timezone
+                    visibleRecord.registered_at_timezone
                   }
                 />
               </div>
@@ -6198,7 +6334,7 @@ export default function EvidenceDetailPage() {
 
             <EvidenceContractSections
               evidenceType={evidenceType}
-              record={record}
+              record={visibleRecord}
               canonical={canonicalRecord}
               provenance={provenanceRecord}
             />
@@ -6213,7 +6349,7 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Evidence Hash"
                   value={
-                    record.evidence_hash
+                    visibleRecord.evidence_hash
                   }
                   mono
                 />
@@ -6221,7 +6357,7 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Payload Hash"
                   value={
-                    record.payload_hash
+                    visibleRecord.payload_hash
                   }
                   mono
                 />
@@ -6229,16 +6365,16 @@ export default function EvidenceDetailPage() {
                 <Field
                   label="Evidence Version"
                   value={
-                    record.evidence_version
+                    visibleRecord.evidence_version
                   }
                 />
 
                 <Field
                   label="Payload Size"
                   value={
-                    record.evidence_payload_size !==
+                    visibleRecord.evidence_payload_size !==
                     null
-                      ? `${record.evidence_payload_size} bytes`
+                      ? `${visibleRecord.evidence_payload_size} bytes`
                       : null
                   }
                 />
@@ -6277,6 +6413,17 @@ export default function EvidenceDetailPage() {
                 </Section>
               )}
 
+            {visibleRecord.advanced_lineage_available === false ? (
+              <section className="rounded-2xl border border-slate-200 bg-slate-50 p-6">
+                <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-700">
+                  Advanced provenance and lineage
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">
+                  The registry record and its canonical evidence remain available. Detailed source lineage, provenance references and chain-of-custody context require the workspace&apos;s advanced lineage entitlement.
+                </p>
+              </section>
+            ) : (
+              <>
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <button
                 type="button"
@@ -6309,7 +6456,7 @@ export default function EvidenceDetailPage() {
               {showProvenance && (
                 <div className="border-t border-slate-200 p-6">
                   <ProvenanceDashboard
-                    record={record}
+                    record={visibleRecord}
                     provenance={provenanceRecord}
                     canonical={canonicalRecord}
                     synchronizedAt={synchronizedAt}
@@ -6321,8 +6468,10 @@ export default function EvidenceDetailPage() {
             <ForensicPayloadViewer
               canonical={canonicalRecord}
               provenance={provenanceRecord}
-              record={record}
+              record={visibleRecord}
             />
+              </>
+            )}
           </div>
         )}
       </main>

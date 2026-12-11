@@ -1,5 +1,6 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import type { ReactNode } from "react";
 
 import TrustIntelligenceGraphGallery from "./TrustIntelligenceGraphGallery";
@@ -24,7 +25,7 @@ import {
 
 } from "./TrustIntelligencePrimitives";
 
-import { asRecord, arrayStrings, formatTimestamp, humanizeKey, sanitizeInternalVocabulary, titleCase } from "./TrustIntelligenceUtils";
+import { asRecord, arrayStrings, humanizeKey, sanitizeInternalVocabulary, titleCase } from "./TrustIntelligenceUtils";
 
 type RecordValue = Record<string, unknown>;
 
@@ -1021,6 +1022,7 @@ function DiligenceDeltaTrace({
 
 }) {
 
+  const presentation = useTIWorkspacePresentation();
   const normalizedDelta = String(deltaStatus ?? "").trim().toUpperCase();
 
   const deltaDetail = changedDimensions.length
@@ -1075,7 +1077,7 @@ function DiligenceDeltaTrace({
 
           value={priorState}
 
-          detail={`Prior observation: ${formatTimestamp(priorObservedAt, "Not supplied")}`}
+          detail={`Prior observation: ${presentation.formatTimestamp(priorObservedAt, "Not supplied")}`}
 
         />
 
@@ -1089,7 +1091,7 @@ function DiligenceDeltaTrace({
 
           value={currentState}
 
-          detail={`Current observation: ${formatTimestamp(currentObservedAt, "Not supplied")}`}
+          detail={`Current observation: ${presentation.formatTimestamp(currentObservedAt, "Not supplied")}`}
 
           emphasis="cyan"
 
@@ -1166,6 +1168,7 @@ export default function TrustIntelligenceTI08DecisionContext({
   claimId,
   versionNumber,
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
   // Support flattened projections and domain/subdomain API envelopes.
   // Canonical projection values take precedence over wrapper metadata.
   const root = asRecord(data);
@@ -1437,7 +1440,7 @@ export default function TrustIntelligenceTI08DecisionContext({
 
               {versionNumber !== undefined && versionNumber !== null ? <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5">Version {String(versionNumber)}</span> : null}
 
-              {generatedAt ? <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5">As of {formatTimestamp(generatedAt, String(generatedAt))}</span> : null}
+              {generatedAt ? <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5">As of {presentation.formatTimestamp(generatedAt, String(generatedAt))}</span> : null}
 
             </div>
 
@@ -1551,9 +1554,9 @@ export default function TrustIntelligenceTI08DecisionContext({
 
             <div className="mt-2 text-xs leading-5 text-slate-500">
 
-              Prior observation: {formatTimestamp(priorObservedAt, "Not supplied by the comparison contract")}.
+              Prior observation: {presentation.formatTimestamp(priorObservedAt, "Not supplied by the comparison contract")}.
 
-              {" "}Current observation: {formatTimestamp(currentObservedAt, "Not supplied by the comparison contract")}.
+              {" "}Current observation: {presentation.formatTimestamp(currentObservedAt, "Not supplied by the comparison contract")}.
 
             </div>
 

@@ -28,13 +28,17 @@ def build_stream_event_payload(
     workspace_id: int,
     source_type: str,
     trade: dict,
+    *,
+    source_timezone: str | None = None,
 ):
-    return {
-        "workspace_id": workspace_id,
-        "source_type": source_type,
-        "event_type": "trade",
-        "trade": trade,
-    }
+    from .trade_normalizer import build_stream_event_payload as _build_stream_event_payload
+
+    return _build_stream_event_payload(
+        workspace_id,
+        source_type,
+        trade,
+        source_timezone=source_timezone,
+    )
 
 
 __all__ = [

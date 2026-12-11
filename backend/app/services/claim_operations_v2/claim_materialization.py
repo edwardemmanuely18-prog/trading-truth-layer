@@ -328,6 +328,7 @@ class ClaimMaterializationService:
         # until the real Investigation Center domain contract is integrated.
         investigation_service: Any | None = None,
         currency_normalization_service: Any | None = None,
+        reporting_currency_resolver: Callable[[int], str] | None = None,
         source_native_mapping_catalog: SourceNativeMappingCatalog | None = None,
     ) -> None:
         self.claim_service = claim_service
@@ -337,6 +338,7 @@ class ClaimMaterializationService:
         # override is supplied. This avoids freezing a mutable module-level
         # service reference during Python import.
         self.currency_normalization_service = currency_normalization_service
+        self.reporting_currency_resolver = reporting_currency_resolver
         # One server-owned catalog is injected into all default downstream
         # adapters. Custom injected services must be constructed with this same
         # catalog by their owner; source payloads are never a catalog source.
@@ -360,6 +362,44 @@ class ClaimMaterializationService:
         self.downstream_service = DownstreamMaterializationService()
         self.evidence_reasoning_service = EvidenceReasoningService()
         self.temporal_trust_service = temporal_trust_service
+
+    def _recover_failed_database_transaction(self, owner: Any | None = None) -> None:
+        """Roll back an aborted SQLAlchemy Session before a fallback continues.
+
+        Materialization deliberately treats some audit/history reads as
+        non-fatal fallbacks. A PostgreSQL statement error still aborts the
+        current transaction, so the shared Session must be recovered before
+        another query is attempted. Session.info (including verified RLS
+        context) survives rollback and is reapplied by the after_begin hook.
+        """
+        candidates = (
+            getattr(owner, "db", None),
+            getattr(self.governance_service, "db", None),
+            getattr(self.temporal_trust_service, "db", None),
+            getattr(getattr(self.claim_service, "persistence", None), "db", None),
+        )
+        seen: set[int] = set()
+        for session in candidates:
+            if session is None or id(session) in seen:
+                continue
+            seen.add(id(session))
+            # Do not roll back a healthy transaction for an ordinary domain or
+            # serialization fallback; recover only an inactive/failed Session.
+            if getattr(session, "is_active", True) is not False:
+                continue
+            rollback = getattr(session, "rollback", None)
+            if not callable(rollback):
+                continue
+            try:
+                rollback()
+            except Exception:
+                invalidate = getattr(session, "invalidate", None)
+                if callable(invalidate):
+                    try:
+                        invalidate()
+                    except Exception:
+                        pass
+            return
 
     @staticmethod
     def _start_phase_heartbeat(
@@ -1066,6 +1106,10 @@ class ClaimMaterializationService:
         trust_intelligence: Mapping[str, Any] | None = None,
         snapshot_id: str | None = None,
         generated_at: str | None = None,
+        revision_request_id: str,
+        source_claim_hash: str,
+        actor_user_id: int | None = None,
+        lease_owner: str | None = None,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
         require_temporal_trust: bool = True,
         reuse_existing_calculations: bool = False,
@@ -1085,6 +1129,10 @@ class ClaimMaterializationService:
         available.
         """
         started = perf_counter()
+        if not str(revision_request_id or "").strip():
+            raise ValueError("Materialization requires a durable snapshot revision request ID.")
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", str(source_claim_hash or "").strip()):
+            raise ValueError("Materialization requires the captured 64-character source claim hash.")
         generated = generated_at or self._now_iso()
 
         self._emit_progress(
@@ -1390,6 +1438,7 @@ class ClaimMaterializationService:
                         commit=False,
                     )
             except Exception as exc:
+                self._recover_failed_database_transaction(audit_service)
                 print(
                     "[UCS DEBUG][MATERIALIZE][AUDIT_LEDGER]",
                     {"status": "BOOTSTRAP_FAILED", "source": audit_service_source, "error": str(exc)[:300]},
@@ -1407,6 +1456,7 @@ class ClaimMaterializationService:
                     )
                     canonical_audit_events_enumerated = True
                 except Exception as exc:
+                    self._recover_failed_database_transaction(audit_service)
                     canonical_rows = []
                     print(
                         "[UCS DEBUG][MATERIALIZE][AUDIT_LEDGER]",
@@ -1946,6 +1996,7 @@ class ClaimMaterializationService:
                 if self.currency_normalization_service is not None
                 else currency_v2.currency_normalization_service
             ),
+            fail_on_incomplete=True,
             source_native_mapping_catalog=self.source_native_mapping_catalog,
             scope_metadata={
                 "consumer": "ClaimOperations",
@@ -2842,6 +2893,7 @@ class ClaimMaterializationService:
                     version_number=version_number,
                 )
             except Exception as exc:
+                self._recover_failed_database_transaction(self.temporal_trust_service)
                 print(
                     "[UCS DEBUG][MATERIALIZE][TEMPORAL_STATE_FALLBACK]",
                     {"error_type": type(exc).__name__, "error": str(exc)},
@@ -2870,6 +2922,7 @@ class ClaimMaterializationService:
                 # so the persisted TI snapshot can trace every claim/version.
                 workspace_claim_monitoring["pillar_intelligence"] = workspace_pillar_claims
             except Exception as exc:
+                self._recover_failed_database_transaction(self.claim_service)
                 print(
                     "[UCS DEBUG][TI][WORKSPACE_CLAIM_MONITORING_FALLBACK]",
                     {"workspace_id": workspace_id, "error_type": type(exc).__name__, "error": str(exc)},
@@ -2884,6 +2937,7 @@ class ClaimMaterializationService:
                         version_number=version_number,
                     )
                 except Exception as exc:
+                    self._recover_failed_database_transaction(self.temporal_trust_service)
                     print(
                         "[UCS DEBUG][TI][HISTORY_FALLBACK]",
                         {"error_type": type(exc).__name__, "error": str(exc)},
@@ -2896,6 +2950,7 @@ class ClaimMaterializationService:
                         version_number=version_number,
                     )
                 except Exception as exc:
+                    self._recover_failed_database_transaction(self.temporal_trust_service)
                     print(
                         "[UCS DEBUG][TI][EVENT_HISTORY_FALLBACK]",
                         {"error_type": type(exc).__name__, "error": str(exc)},
@@ -3276,12 +3331,19 @@ class ClaimMaterializationService:
                     flush=True,
                 )
 
-        self.claim_service.save_snapshot(
+        bundle = self.claim_service.save_snapshot(
             workspace_id=workspace_id,
             claim_id=claim_id,
             version_number=version_number,
             bundle=bundle,
+            revision_request_id=revision_request_id,
+            source_claim_hash=source_claim_hash,
+            actor_user_id=actor_user_id,
+            **({"lease_owner": lease_owner} if lease_owner else {}),
         )
+        # The revision writer owns the final composite identity. Every later
+        # Temporal Trust observation and returned result uses that exact ID.
+        composite_id = bundle.composite_snapshot_id
 
         # Write idempotent, observation-only analytical changes into the
         # Temporal Trust ledger. These records preserve actual source timestamps
@@ -3563,8 +3625,22 @@ class ClaimMaterializationService:
                 pass
         return CurrencyNormalizationMode.HISTORICAL
 
-    @staticmethod
-    def _resolve_reporting_currency(*, workspace_id: int, claim: Any, scope: ClaimScope) -> str:
+    def _resolve_reporting_currency(self, *, workspace_id: int, claim: Any, scope: ClaimScope) -> str:
+        # Active V2 routes inject a resolver backed by the already-authorized,
+        # workspace-scoped Settings V2 Session. It is authoritative over claim
+        # metadata because reporting denomination is a workspace preference.
+        if self.reporting_currency_resolver is not None:
+            candidate = self.reporting_currency_resolver(int(workspace_id))
+            currency = str(candidate or "").strip().upper()
+            if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+                raise ClaimMaterializationError(
+                    "Workspace reporting currency resolver returned an invalid currency code."
+                )
+            return currency
+
+        # Backward-compatible behavior for isolated materializer callers that
+        # do not participate in the active Settings V2 route. Never consult the
+        # legacy currency service; live route consumers always inject Settings V2.
         candidates = (
             ClaimMaterializationService._read_value(scope, "reporting_currency", default=None),
             ClaimMaterializationService._read_value(claim, "reporting_currency", default=None),
@@ -3572,9 +3648,11 @@ class ClaimMaterializationService:
         )
         for candidate in candidates:
             if candidate is not None and str(candidate).strip():
-                return str(candidate).strip().upper()
-        from app.services.currency.base_currency_service import get_workspace_currency_context
-        return str(get_workspace_currency_context(workspace_id).reporting_currency).strip().upper()
+                currency = str(candidate).strip().upper()
+                if len(currency) == 3 and currency.isascii() and currency.isalpha():
+                    return currency
+                raise ClaimMaterializationError("Claim reporting currency metadata is malformed.")
+        return "USD"
 
     @staticmethod
     def _extract_provider_source_context_ids(registry_context: Any) -> tuple[str, ...]:

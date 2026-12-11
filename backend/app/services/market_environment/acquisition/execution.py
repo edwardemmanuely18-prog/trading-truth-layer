@@ -1,11 +1,19 @@
 from __future__ import annotations
+
+import hashlib
+import json
+import os
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from uuid import uuid4
-import hashlib, json, os
-from sqlalchemy import select, func
+
+from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from app.services.market_environment.acquisition.notifications import (
+    append_terminal_source_notification,
+    capture_requester_notification_snapshot,
+)
 from app.services.market_environment.models import (MarketEnvironmentSource, MarketEnvironmentConnector, MarketEnvironmentDataset, MarketEnvironmentSeries, MarketEnvironmentObservation, MarketEnvironmentRelease, MarketEnvironmentAcquisitionRun, MarketEnvironmentAuditEvent)
 from app.services.market_environment.connectors.registry import build_connector
 from app.services.market_environment.connectors.base import ConnectorError
@@ -52,7 +60,7 @@ class AcquisitionExecutionService:
         run=MarketEnvironmentAcquisitionRun(id=str(uuid4()),requested_workspace_id=workspace_id,requested_by_user_id=user_id,source_id=source.id,dataset_id=dataset.id,
             status="PENDING",requested_start_date=start_date,requested_end_date=end_date,requested_series_codes=series_codes,request_fingerprint=fingerprint,idempotency_key=idempotency_key)
         self.db.add(run)
-        self.db.add(MarketEnvironmentAuditEvent(workspace_id=workspace_id,actor_user_id=user_id,event_type="ACQUISITION_REQUESTED",entity_type="ACQUISITION_RUN",entity_id=run.id,event_payload={"dataset_code":dataset_code,"series_codes":series_codes,"start_date":str(start_date),"end_date":str(end_date)}))
+        self.db.add(MarketEnvironmentAuditEvent(workspace_id=workspace_id,provenance_scope="WORKSPACE",actor_user_id=user_id,event_type="ACQUISITION_REQUESTED",entity_type="ACQUISITION_RUN",entity_id=run.id,event_payload={"dataset_code":dataset_code,"series_codes":series_codes,"start_date":str(start_date),"end_date":str(end_date)}))
         try:
             self.db.commit(); self.db.refresh(run)
             return run
@@ -98,7 +106,12 @@ class AcquisitionExecutionService:
             connector=build_connector(source.source_code)
             for candidate in series_rows:
                 # Lock the canonical series row so concurrent acquisition runs cannot create two current revisions.
-                series=self.db.execute(select(MarketEnvironmentSeries).where(MarketEnvironmentSeries.id==candidate.id).with_for_update()).scalar_one()
+                # Serialize writers without granting UPDATE on the shared series catalogue.
+                self.db.execute(
+                    text("SELECT pg_advisory_xact_lock(42, hashtext(:lock_key))"),
+                    {"lock_key": f"market_environment_series:{candidate.id}"},
+                )
+                series=self.db.execute(select(MarketEnvironmentSeries).where(MarketEnvironmentSeries.id==candidate.id)).scalar_one()
                 rows=connector.fetch_series(series,start_date=run.requested_start_date,end_date=run.requested_end_date)
                 provider_diagnostic = getattr(connector, "last_fetch_diagnostic", None)
                 if isinstance(provider_diagnostic, dict) and provider_diagnostic.get("message"):
@@ -121,7 +134,29 @@ class AcquisitionExecutionService:
             run.status="SUCCEEDED"; run.completed_at=datetime.now(timezone.utc); run.lease_expires_at=None; run.worker_id=None
             connector_config.last_success_at=run.completed_at; connector_config.last_error_code=None
             run.run_metadata={**(run.run_metadata or {}),"source_code":source.source_code,"connector_class":connector.__class__.__name__}
-            self.db.add(MarketEnvironmentAuditEvent(workspace_id=run.requested_workspace_id,actor_user_id=run.requested_by_user_id,event_type="ACQUISITION_SUCCEEDED",entity_type="ACQUISITION_RUN",entity_id=run.id,event_payload={"received":run.records_received,"inserted":run.records_inserted,"revised":run.records_revised,"unchanged":run.records_unchanged}))
+            requester_snapshot = capture_requester_notification_snapshot(self.db, run.id)
+            success_audit = MarketEnvironmentAuditEvent(
+                workspace_id=run.requested_workspace_id,
+                provenance_scope=("WORKSPACE" if run.requested_workspace_id is not None else "PLATFORM"),
+                actor_user_id=run.requested_by_user_id,
+                event_type="ACQUISITION_SUCCEEDED",
+                entity_type="ACQUISITION_RUN",
+                entity_id=run.id,
+                event_payload={
+                    "received": run.records_received,
+                    "inserted": run.records_inserted,
+                    "revised": run.records_revised,
+                    "unchanged": run.records_unchanged,
+                    "attempt_count": int(run.attempt_count),
+                    "notification_recipient_snapshot": requester_snapshot,
+                },
+            )
+            self.db.add(success_audit)
+            # Flush the terminal source transition and durable audit row before opening
+            # the Notification savepoint. An append failure must not reclassify a
+            # successful provider acquisition as FAILED.
+            self.db.flush()
+            append_terminal_source_notification(self.db, int(success_audit.id))
             self.db.commit(); self.db.refresh(run); return run
         except Exception as exc:
             self.db.rollback()
@@ -134,7 +169,24 @@ class AcquisitionExecutionService:
                     failed_connector.last_failure_at=run.completed_at; failed_connector.last_error_code=run.error_code
             except Exception:
                 self.db.rollback(); run=self.db.get(MarketEnvironmentAcquisitionRun,run_id); run.status="FAILED"; run.completed_at=datetime.now(timezone.utc); run.error_code=getattr(exc,"code","ACQUISITION_FAILED")[:64]; run.error_message=MarketDataConnector.safe_error_message(exc)
-            self.db.add(MarketEnvironmentAuditEvent(workspace_id=run.requested_workspace_id,actor_user_id=run.requested_by_user_id,event_type="ACQUISITION_FAILED",entity_type="ACQUISITION_RUN",entity_id=run.id,event_payload={"error_code":run.error_code,"error_message":run.error_message}))
+            requester_snapshot = capture_requester_notification_snapshot(self.db, run.id)
+            failure_audit = MarketEnvironmentAuditEvent(
+                workspace_id=run.requested_workspace_id,
+                provenance_scope=("WORKSPACE" if run.requested_workspace_id is not None else "PLATFORM"),
+                actor_user_id=run.requested_by_user_id,
+                event_type="ACQUISITION_FAILED",
+                entity_type="ACQUISITION_RUN",
+                entity_id=run.id,
+                event_payload={
+                    "error_code": run.error_code,
+                    "error_message": run.error_message,
+                    "attempt_count": int(run.attempt_count),
+                    "notification_recipient_snapshot": requester_snapshot,
+                },
+            )
+            self.db.add(failure_audit)
+            self.db.flush()
+            append_terminal_source_notification(self.db, int(failure_audit.id))
             self.db.commit(); self.db.refresh(run)
             raise
 

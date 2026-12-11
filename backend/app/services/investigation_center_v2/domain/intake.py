@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+from enum import Enum
+
+
+class ReferralStatus(str, Enum):
+    RECEIVED = "RECEIVED"
+    UNDER_TRIAGE = "UNDER_TRIAGE"
+    ACCEPTED_INTO_INTAKE = "ACCEPTED_INTO_INTAKE"
+    DECLINED = "DECLINED"
+    DEFERRED = "DEFERRED"
+
+
+class IntakeStatus(str, Enum):
+    UNDER_TRIAGE = "UNDER_TRIAGE"
+    ACCEPTED_FOR_AUTHORITY = "ACCEPTED_FOR_AUTHORITY"
+    DECLINED = "DECLINED"
+    DEFERRED = "DEFERRED"
+
+
+class TriageDisposition(str, Enum):
+    ACCEPTED_FOR_AUTHORITY = "ACCEPTED_FOR_AUTHORITY"
+    DECLINED = "DECLINED"
+    DEFERRED = "DEFERRED"
+
+
+class MaterialityAssessment(str, Enum):
+    MATERIAL = "MATERIAL"
+    NON_MATERIAL = "NON_MATERIAL"
+    UNKNOWN = "UNKNOWN"
+    NOT_ASSESSED = "NOT_ASSESSED"
+
+
+ALLOWED_INTAKE_SOURCES = frozenset({"DOMAIN_REFERRAL", "INTERNAL_USER"})

@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { isRecord, titleCase, stringValue } from "./TrustIntelligenceUtils";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 const PILLARS = [
   "IDENTITY",
@@ -158,32 +159,14 @@ function pillarLabel(value: string): string {
   return value.toLowerCase().split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 
-function formatDate(value: string | null): string {
+function formatDate(value: string | null, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   if (!value) return "Not supplied";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+  return presentation.formatDate(value, value);
 }
 
-function formatDateTime(value: string | null): string {
+function formatDateTime(value: string | null, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   if (!value) return "Not supplied";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString(undefined, {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZoneName: "short",
-  });
-}
-
-function formatTime(value: string | null): string {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return parsed.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return presentation.formatTimestamp(value, value);
 }
 
 function analyticsSummary(analytics: Record<string, unknown>): string {
@@ -348,12 +331,9 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function windowLabel(start: number, end: number): string {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-  const sameYear = startDate.getFullYear() === endDate.getFullYear();
-  const startText = startDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" });
-  const endText = endDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+function windowLabel(start: number, end: number, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  const startText = presentation.formatAxisDate(start, { month: "short", day: "numeric", year: "numeric" });
+  const endText = presentation.formatAxisDate(end, { month: "short", day: "numeric", year: "numeric" });
   return `${startText} → ${endText}`;
 }
 
@@ -432,8 +412,8 @@ function tickDates(start: number, end: number): number[] {
   return Array.from(new Set(dates));
 }
 
-function tickLabel(value: number, spanDays: number): string {
-  return new Date(value).toLocaleDateString(undefined, spanDays > 300 ? { month: "short", year: "2-digit" } : { month: "short", day: "numeric" });
+function tickLabel(value: number, spanDays: number, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  return presentation.formatAxisDate(value, spanDays > 300 ? { month: "short", year: "2-digit" } : { month: "short", day: "numeric" });
 }
 
 function verificationColor(band: unknown): string {
@@ -469,7 +449,7 @@ function markerCategory(item: Observation, channel: Channel): string {
 }
 
 
-function markerTimeRangeLabel(members: Observation[], channel: Channel): string {
+function markerTimeRangeLabel(members: Observation[], channel: Channel, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   const getTimestamp = (item: Observation) => channel === "POSTURE"
     ? item.timestamp
     : channel === "TVS"
@@ -477,11 +457,11 @@ function markerTimeRangeLabel(members: Observation[], channel: Channel): string 
       : item.temporalTimestamp;
   const times = members.map((item) => epoch(getTimestamp(item))).filter(Number.isFinite).sort((a, b) => a - b);
   if (!times.length) return "date range not supplied";
-  const first = new Date(times[0]);
-  const last = new Date(times[times.length - 1]);
-  return first.getTime() === last.getTime()
-    ? formatDate(first.toISOString())
-    : `${formatDate(first.toISOString())} – ${formatDate(last.toISOString())}`;
+  const first = times[0];
+  const last = times[times.length - 1];
+  return first === last
+    ? formatDate(new Date(first).toISOString(), presentation)
+    : `${formatDate(new Date(first).toISOString(), presentation)} – ${formatDate(new Date(last).toISOString(), presentation)}`;
 }
 
 /**
@@ -612,6 +592,7 @@ export default function TrustIntelligencePillarStateTimeline({
   workspaceClaimMonitoring: Record<string, unknown>;
   workspaceTemporalMonitoring?: Record<string, unknown>;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const [hovered, setHovered] = useState<Observation | null>(null);
   const [pinned, setPinned] = useState<Observation | null>(null);
   const [selectedCluster, setSelectedCluster] = useState<SelectedCluster | null>(null);
@@ -822,23 +803,23 @@ export default function TrustIntelligencePillarStateTimeline({
           <div><div className="text-slate-500">Claim</div><div className="mt-0.5 text-slate-200">{observation.claimId != null ? `Claim ${observation.claimId}` : "Not established"}</div></div>
           <div><div className="text-slate-500">Canonical version</div><div className="mt-0.5 text-slate-200">{observation.versionNumber != null ? `Version ${observation.versionNumber}` : "Not established"}</div></div>
           <div><div className="text-slate-500">Series</div><div className="mt-0.5 text-slate-200">{observation.seriesId != null ? `Series ${observation.seriesId}` : "Not established"}</div></div>
-          <div><div className="text-slate-500">Posture observation</div><div className="mt-0.5 text-slate-200">{formatDateTime(observation.timestamp)}</div></div>
+          <div><div className="text-slate-500">Posture observation</div><div className="mt-0.5 text-slate-200">{formatDateTime(observation.timestamp, presentation)}</div></div>
         </div>
         <div className="mt-3 grid gap-2 border-t border-white/10 pt-3 text-[10px]">
           <div className="grid grid-cols-2 gap-2">
             <div><span className="text-slate-500">Verification state</span><div className="mt-0.5 text-slate-200">{verificationState}</div></div>
             <div><span className="text-slate-500">Verification band</span><div className="mt-0.5 text-slate-200">{verificationBand}</div></div>
           </div>
-          <div><span className="text-slate-500">TVS timestamp</span><span className="text-slate-200"> · {formatDateTime(observation.verificationTimestamp)}</span><div className="text-[9px] text-slate-500">{observation.verificationTimestampBasis}</div></div>
+          <div><span className="text-slate-500">TVS timestamp</span><span className="text-slate-200"> · {formatDateTime(observation.verificationTimestamp, presentation)}</span><div className="text-[9px] text-slate-500">{observation.verificationTimestampBasis}</div></div>
           <div><span className="text-slate-500">Analytics</span><span className="text-slate-200"> · {analyticsSummary(observation.analytics)}</span></div>
           <div><span className="text-slate-500">Analytics owner</span><span className="text-slate-200"> · {analyticsOwner}</span></div>
           <div><span className="text-slate-500">Lifecycle</span><span className="text-slate-200"> · {titleCase(observation.lifecycle, "Not established")}</span></div>
           <div><span className="text-slate-500">Claim timeframe</span><span className="text-slate-200"> · {text(observation.timeframe.period_start ?? observation.timeframe.start) ?? "—"} → {text(observation.timeframe.period_end ?? observation.timeframe.end) ?? "—"}</span></div>
           <div><span className="text-slate-500">Temporal state</span><span className="text-slate-200"> · {temporalState}</span></div>
-          <div><span className="text-slate-500">Temporal event time</span><span className="text-slate-200"> · {formatDateTime(observation.temporalTimestamp)}</span></div>
+          <div><span className="text-slate-500">Temporal event time</span><span className="text-slate-200"> · {formatDateTime(observation.temporalTimestamp, presentation)}</span></div>
           <div><span className="text-slate-500">Materiality</span><span className="text-slate-200"> · {materiality}</span></div>
           <div><span className="text-slate-500">Revalidation</span><span className="text-slate-200"> · {revalidation}</span></div>
-          {observation.snapshotGeneratedAt ? <div><span className="text-slate-500">Claim projection generated</span><span className="text-slate-200"> · {formatDateTime(observation.snapshotGeneratedAt)}</span></div> : null}
+          {observation.snapshotGeneratedAt ? <div><span className="text-slate-500">Claim projection generated</span><span className="text-slate-200"> · {formatDateTime(observation.snapshotGeneratedAt, presentation)}</span></div> : null}
           {observation.methodology ? <div><span className="text-slate-500">Methodology</span><span className="text-slate-200"> · {stringValue(observation.methodology, "Not supplied")}</span></div> : null}
           {observation.source ? <div><span className="text-slate-500">Source</span><span className="text-slate-200"> · {titleCase(observation.source, "Not supplied")}</span></div> : null}
           {observation.snapshotState ? <div><span className="text-slate-500">Snapshot state</span><span className="text-slate-200"> · {titleCase(observation.snapshotState)}</span></div> : null}
@@ -874,7 +855,7 @@ export default function TrustIntelligencePillarStateTimeline({
                       {disclosed ? `${String(item.source_reported_value)}${unit ? ` ${unit}` : ""}` : "Value withheld / not disclosed"}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 text-[8px] text-slate-500">
-                      <span>Reported · {reportedAt ? formatDateTime(reportedAt) : "Timestamp not supplied"}</span>
+                      <span>Reported · {reportedAt ? formatDateTime(reportedAt, presentation) : "Timestamp not supplied"}</span>
                       <span>{eligibility} · {disposition}</span>
                     </div>
                   </div>
@@ -916,18 +897,18 @@ export default function TrustIntelligencePillarStateTimeline({
             <div className="rounded-xl border border-white/10 bg-white/[0.035] px-3 py-2"><div className="text-[9px] uppercase tracking-[0.18em] text-slate-500">Pillars</div><div className="mt-0.5 text-base font-semibold text-white">{PILLARS.length}</div></div>
             <div className="rounded-xl border border-white/10 bg-white/[0.035] px-3 py-2"><div className="text-[9px] uppercase tracking-[0.18em] text-slate-500">Posture observations</div><div className="mt-0.5 text-base font-semibold text-white">{visiblePostureObservations.length} <span className="text-[10px] font-normal text-slate-400">/ {observations.length}</span></div></div>
             <div className="rounded-xl border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2"><div className="text-[9px] uppercase tracking-[0.18em] text-emerald-300">TVS Trusted</div><div className="mt-0.5 text-base font-semibold text-emerald-200">{trustedVerificationCount}</div></div>
-            <div className="rounded-xl border border-white/10 bg-white/[0.035] px-3 py-2"><div className="text-[9px] uppercase tracking-[0.18em] text-slate-500">Window</div><div className="mt-0.5 text-[9px] font-semibold text-white">{windowLabel(visibleWindowStart, visibleWindowEnd)}</div></div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.035] px-3 py-2"><div className="text-[9px] uppercase tracking-[0.18em] text-slate-500">Window</div><div className="mt-0.5 text-[9px] font-semibold text-white">{windowLabel(visibleWindowStart, visibleWindowEnd, presentation)}</div></div>
           </div>
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <div className="rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2.5">
             <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">Latest canonical claim/version observation</div>
-            <div className="mt-1 text-xs font-semibold text-slate-100">{formatDateTime(latestCanonicalObservationAt)}</div>
+            <div className="mt-1 text-xs font-semibold text-slate-100">{formatDateTime(latestCanonicalObservationAt, presentation)}</div>
             <div className="mt-0.5 text-[9px] text-slate-500">Latest canonical claim/version timeline timestamp across the supplied population; not the projection generation time.</div>
           </div>
           <div className="rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2.5">
             <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">{explicitWorkspaceRefresh ? "Workspace projection generated / refreshed" : "Latest claim snapshot generated"}</div>
-            <div className="mt-1 text-xs font-semibold text-slate-100">{formatDateTime(latestProjectionGeneratedAt)}</div>
+            <div className="mt-1 text-xs font-semibold text-slate-100">{formatDateTime(latestProjectionGeneratedAt, presentation)}</div>
             <div className="mt-0.5 text-[9px] text-slate-500">{explicitWorkspaceRefresh ? "Explicit workspace read-model metadata supplied by the source." : "Derived from the newest supplied claim snapshot generation timestamp; this is not represented as a workspace-wide refresh."}</div>
           </div>
         </div>
@@ -996,7 +977,7 @@ export default function TrustIntelligencePillarStateTimeline({
         <div className="grid gap-2 text-[9px] uppercase tracking-[0.18em] text-slate-500" style={{ gridTemplateColumns: `${PILLAR_COLUMN}px minmax(0,1fr) ${CURRENT_COLUMN}px` }}>
           <div>Pillar</div>
           <div className="relative h-7 border-b border-white/10">
-            {ticks.map((tick) => <div key={tick} className="absolute bottom-0 -translate-x-1/2" style={{ left: `${xForTime(tick)}%` }}><div className="h-2 w-px bg-slate-700" /><div className="mt-1.5 whitespace-nowrap text-[9px] normal-case tracking-normal text-slate-500">{tickLabel(tick, spanDays)}</div></div>)}
+            {ticks.map((tick) => <div key={tick} className="absolute bottom-0 -translate-x-1/2" style={{ left: `${xForTime(tick)}%` }}><div className="h-2 w-px bg-slate-700" /><div className="mt-1.5 whitespace-nowrap text-[9px] normal-case tracking-normal text-slate-500">{tickLabel(tick, spanDays, presentation)}</div></div>)}
           </div>
           <div className="text-right">Latest overall</div>
         </div>
@@ -1051,7 +1032,7 @@ export default function TrustIntelligencePillarStateTimeline({
                   {scopeObservations.map((observation) => {
                     const geometry = scopeGeometry(observation);
                     if (!geometry || geometry.width < 0.1) return null;
-                    return <span key={`scope:${pillar}:${observation.claimId}:${observation.versionNumber}`} aria-hidden="true" title={`Claim scope: ${formatDate(text(observation.timeframe.period_start ?? observation.timeframe.start))} → ${formatDate(text(observation.timeframe.period_end ?? observation.timeframe.end))}`} className="pointer-events-none absolute border-t border-dashed border-orange-300/35" style={{ left: `${geometry.left}%`, width: `${geometry.width}%`, top: `${SCOPE_TRACK_Y}px` }} />;
+                    return <span key={`scope:${pillar}:${observation.claimId}:${observation.versionNumber}`} aria-hidden="true" title={`Claim scope: ${formatDate(text(observation.timeframe.period_start ?? observation.timeframe.start), presentation)} → ${formatDate(text(observation.timeframe.period_end ?? observation.timeframe.end), presentation)}`} className="pointer-events-none absolute border-t border-dashed border-orange-300/35" style={{ left: `${geometry.left}%`, width: `${geometry.width}%`, top: `${SCOPE_TRACK_Y}px` }} />;
                   })}
 
                   {linkedLines.map(({ from, to }) => {
@@ -1080,9 +1061,9 @@ export default function TrustIntelligencePillarStateTimeline({
                       <div key={marker.key} className="pointer-events-none absolute inset-0" style={{ zIndex: showTooltip ? 90 : marker.latest ? 60 : 30 }}>
                         {marker.jittered ? <span aria-hidden="true" className="pointer-events-none absolute border-l border-dotted border-white/35" style={{ left: `${marker.anchorX}%`, top: `${Math.min(POSTURE_CENTER_Y, POSTURE_CENTER_Y + marker.yOffset)}px`, height: `${Math.abs(marker.yOffset)}px` }} /> : null}
                         {marker.members.length > 1 ? (
-                          <button type="button" aria-label={`Open cluster of ${marker.members.length} posture observations for ${pillarLabel(pillar)}`} title={`${marker.members.length} posture observations · ${markerTimeRangeLabel(marker.members, "POSTURE")} · select to inspect`} onClick={(event) => { event.stopPropagation(); setPinned(null); setHovered(null); setSelectedCluster({ channel: "POSTURE", observations: marker.members }); }} className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan-300/70 bg-[#10233D] px-2.5 py-1 text-[10px] font-bold tabular-nums text-cyan-100 shadow-[0_0_0_2px_rgba(2,8,23,.9)] hover:bg-cyan-950 focus:outline-none focus:ring-2 focus:ring-cyan-300" style={{ left: `${marker.x}%`, top: `${POSTURE_CENTER_Y + marker.yOffset}px` }}>{marker.members.length}</button>
+                          <button type="button" aria-label={`Open cluster of ${marker.members.length} posture observations for ${pillarLabel(pillar)}`} title={`${marker.members.length} posture observations · ${markerTimeRangeLabel(marker.members, "POSTURE", presentation)} · select to inspect`} onClick={(event) => { event.stopPropagation(); setPinned(null); setHovered(null); setSelectedCluster({ channel: "POSTURE", observations: marker.members }); }} className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan-300/70 bg-[#10233D] px-2.5 py-1 text-[10px] font-bold tabular-nums text-cyan-100 shadow-[0_0_0_2px_rgba(2,8,23,.9)] hover:bg-cyan-950 focus:outline-none focus:ring-2 focus:ring-cyan-300" style={{ left: `${marker.x}%`, top: `${POSTURE_CENTER_Y + marker.yOffset}px` }}>{marker.members.length}</button>
                         ) : (
-                          <button type="button" aria-label={`${pillarLabel(pillar)} ${meta.label} posture observation, ${formatDate(observation.timestamp)}, claim ${observation.claimId ?? "not supplied"} version ${observation.versionNumber ?? "not supplied"}`} aria-pressed={pinned === observation} onMouseEnter={() => { if (!pinned) setHovered(observation); }} onFocus={() => { if (!pinned) setHovered(observation); }} onMouseLeave={(event) => { const next = event.relatedTarget; if (next instanceof Node && event.currentTarget.parentElement?.contains(next)) return; if (!pinned) setHovered(null); }} onBlur={() => { if (!pinned) setHovered(null); }} onClick={(event) => { event.stopPropagation(); selectObservation(observation); }} className={`pointer-events-auto absolute block -translate-x-1/2 rounded-[6px] border ${meta.colorClass} transition-[filter,transform] duration-150 hover:brightness-125 focus:outline-none focus:ring-2 focus:ring-cyan-300/70 ${marker.latest ? "z-10 border-white ring-2 ring-white ring-offset-2 ring-offset-[#081426] shadow-[0_0_0_3px_rgba(34,211,238,.35)]" : "border-white/55 opacity-95"}`} style={{ left: `${marker.x}%`, top: `${markerTop}px`, height: `${markerHeight}px`, width: `${markerWidth}px` }} title={`${meta.label} · ${formatDateTime(observation.timestamp)}${marker.latest ? " · Latest overall" : " · Historical"}`}>
+                          <button type="button" aria-label={`${pillarLabel(pillar)} ${meta.label} posture observation, ${formatDate(observation.timestamp, presentation)}, claim ${observation.claimId ?? "not supplied"} version ${observation.versionNumber ?? "not supplied"}`} aria-pressed={pinned === observation} onMouseEnter={() => { if (!pinned) setHovered(observation); }} onFocus={() => { if (!pinned) setHovered(observation); }} onMouseLeave={(event) => { const next = event.relatedTarget; if (next instanceof Node && event.currentTarget.parentElement?.contains(next)) return; if (!pinned) setHovered(null); }} onBlur={() => { if (!pinned) setHovered(null); }} onClick={(event) => { event.stopPropagation(); selectObservation(observation); }} className={`pointer-events-auto absolute block -translate-x-1/2 rounded-[6px] border ${meta.colorClass} transition-[filter,transform] duration-150 hover:brightness-125 focus:outline-none focus:ring-2 focus:ring-cyan-300/70 ${marker.latest ? "z-10 border-white ring-2 ring-white ring-offset-2 ring-offset-[#081426] shadow-[0_0_0_3px_rgba(34,211,238,.35)]" : "border-white/55 opacity-95"}`} style={{ left: `${marker.x}%`, top: `${markerTop}px`, height: `${markerHeight}px`, width: `${markerWidth}px` }} title={`${meta.label} · ${formatDateTime(observation.timestamp, presentation)}${marker.latest ? " · Latest overall" : " · Historical"}`}>
                             {marker.latest ? <span className="absolute inset-x-[3px] top-1/2 h-px -translate-y-1/2 bg-white" /> : <span className="absolute inset-x-[3px] top-1/2 h-px -translate-y-1/2 bg-white/75" />}
                           </button>
                         )}
@@ -1097,7 +1078,7 @@ export default function TrustIntelligencePillarStateTimeline({
                     <div className="min-w-0">
                       <div className={`text-[9px] font-semibold uppercase tracking-[0.06em] ${latestMeta?.textClass ?? "text-slate-600"}`}>{latestMeta?.label ?? "No posture"}</div>
                       {latest ? <>
-                        <div className="mt-0.5 text-[8px] text-slate-500">{formatDate(latest.timestamp)}</div>
+                        <div className="mt-0.5 text-[8px] text-slate-500">{formatDate(latest.timestamp, presentation)}</div>
                         <div className="mt-0.5 text-[8px] text-slate-400">Claim {latest.claimId ?? "—"} · V{latest.versionNumber ?? "—"}</div>
                         <div className={`mt-1 text-[7px] font-semibold ${latestInWindow ? "text-cyan-200" : "text-amber-200"}`}>{latestInWindow ? "LATEST IN VIEW" : "OUTSIDE WINDOW"}</div>
                       </> : <div className="text-[8px] text-slate-600">No posture observation</div>}
@@ -1106,7 +1087,7 @@ export default function TrustIntelligencePillarStateTimeline({
                       <div className="text-[8px] uppercase tracking-[0.08em] text-slate-500">TVS</div>
                       {latestTvs ? <>
                         <div className={`mt-0.5 break-words text-[9px] font-semibold ${normalizeState(latestTvs.verification.verification_band ?? latestTvs.verification.band) === "TRUSTED" ? "text-emerald-300" : "text-slate-200"}`}>{latestTvsBand}</div>
-                        <div className="text-[8px] text-slate-500">{formatDate(latestTvs.verificationTimestamp)}</div>
+                        <div className="text-[8px] text-slate-500">{formatDate(latestTvs.verificationTimestamp, presentation)}</div>
                         {!latestTvsInWindow ? <div className="text-[7px] text-amber-300">Outside window</div> : null}
                       </> : <div className="text-[8px] text-slate-600">Not supplied</div>}
                     </div>
@@ -1115,7 +1096,7 @@ export default function TrustIntelligencePillarStateTimeline({
                         <span className="uppercase tracking-[0.08em] text-slate-500">Temporal Trust</span>
                         {latestTemporal ? <>
                           <span className="font-semibold text-amber-200">{eventMarkers(latestTemporal.temporal).material ? "Material event" : "Revalidation required"}</span>
-                          <span className="text-slate-500">{formatDate(latestTemporal.temporalTimestamp)}</span>
+                          <span className="text-slate-500">{formatDate(latestTemporal.temporalTimestamp, presentation)}</span>
                           {!isInWindow(latestTemporal.temporalTimestamp) ? <span className="text-amber-300">Outside window</span> : null}
                         </> : <span className="text-slate-600">{hasUntimedTemporalEvent ? "Event · timestamp not supplied" : "No event supplied"}</span>}
                       </div>
@@ -1156,9 +1137,9 @@ export default function TrustIntelligencePillarStateTimeline({
                     <div key={marker.key} className="pointer-events-none absolute inset-0" style={{ zIndex: showTooltip ? 90 : marker.latest ? 60 : 30 }}>
                       {marker.jittered ? <span aria-hidden="true" className="pointer-events-none absolute border-l border-dotted border-white/35" style={{ left: `${marker.anchorX}%`, top: `${Math.min(lane.baseY, lane.baseY + marker.yOffset)}px`, height: `${Math.abs(marker.yOffset)}px` }} /> : null}
                       {marker.members.length > 1 ? (
-                        <button type="button" aria-label={`Open cluster of ${marker.members.length} ${lane.label} observations`} title={`${marker.members.length} ${lane.label} observations · ${markerTimeRangeLabel(marker.members, lane.channel)} · select to inspect`} onClick={(event) => { event.stopPropagation(); setPinned(null); setHovered(null); setSelectedCluster({ channel: lane.channel, observations: marker.members }); }} className={`pointer-events-auto absolute -translate-x-1/2 rounded-full border bg-[#10233D] px-2.5 py-1 text-[9px] font-bold tabular-nums shadow-[0_0_0_2px_rgba(2,8,23,.9)] focus:outline-none focus:ring-2 ${isTvs ? "border-emerald-300/60 text-emerald-100 focus:ring-emerald-300" : "border-amber-300/60 text-amber-100 focus:ring-amber-300"} ${marker.latest ? "ring-2 ring-white" : ""}`} style={{ left: `${marker.x}%`, top: `${lane.baseY + marker.yOffset - 10}px` }}>{marker.members.length}</button>
+                        <button type="button" aria-label={`Open cluster of ${marker.members.length} ${lane.label} observations`} title={`${marker.members.length} ${lane.label} observations · ${markerTimeRangeLabel(marker.members, lane.channel, presentation)} · select to inspect`} onClick={(event) => { event.stopPropagation(); setPinned(null); setHovered(null); setSelectedCluster({ channel: lane.channel, observations: marker.members }); }} className={`pointer-events-auto absolute -translate-x-1/2 rounded-full border bg-[#10233D] px-2.5 py-1 text-[9px] font-bold tabular-nums shadow-[0_0_0_2px_rgba(2,8,23,.9)] focus:outline-none focus:ring-2 ${isTvs ? "border-emerald-300/60 text-emerald-100 focus:ring-emerald-300" : "border-amber-300/60 text-amber-100 focus:ring-amber-300"} ${marker.latest ? "ring-2 ring-white" : ""}`} style={{ left: `${marker.x}%`, top: `${lane.baseY + marker.yOffset - 10}px` }}>{marker.members.length}</button>
                       ) : (
-                        <button type="button" aria-label={`${pillarLabel(observation.pillar)} ${lane.label} observation for claim ${observation.claimId ?? "not supplied"}, ${formatDateTime(isTvs ? observation.verificationTimestamp : observation.temporalTimestamp)}`} aria-pressed={pinned === observation} onMouseEnter={() => { if (!pinned) setHovered(observation); }} onFocus={() => { if (!pinned) setHovered(observation); }} onMouseLeave={(event) => { const next = event.relatedTarget; if (next instanceof Node && event.currentTarget.parentElement?.contains(next)) return; if (!pinned) setHovered(null); }} onBlur={() => { if (!pinned) setHovered(null); }} onClick={(event) => { event.stopPropagation(); selectObservation(observation); }} className={`pointer-events-auto absolute -translate-x-1/2 border ${marker.latest ? "h-[13px] w-[13px] border-white ring-2 ring-white ring-offset-1 ring-offset-[#081426]" : isTvs ? "h-[10px] w-[10px] border-white/60" : "h-[10px] w-[10px] border-white/60"} ${isTvs ? markerColor : `${markerColor} rotate-45 rounded-[2px]`} rounded-full focus:outline-none focus:ring-2 ${isTvs ? "focus:ring-emerald-300" : "focus:ring-amber-300"}`} style={{ left: `${marker.x}%`, top: `${markerTop}px` }} title={`${lane.label}: ${isTvs ? titleCase(rawBand) : temporalEvent.material ? "Material event" : "Revalidation required"} · ${formatDateTime(isTvs ? observation.verificationTimestamp : observation.temporalTimestamp)}`} />
+                        <button type="button" aria-label={`${pillarLabel(observation.pillar)} ${lane.label} observation for claim ${observation.claimId ?? "not supplied"}, ${formatDateTime(isTvs ? observation.verificationTimestamp : observation.temporalTimestamp, presentation)}`} aria-pressed={pinned === observation} onMouseEnter={() => { if (!pinned) setHovered(observation); }} onFocus={() => { if (!pinned) setHovered(observation); }} onMouseLeave={(event) => { const next = event.relatedTarget; if (next instanceof Node && event.currentTarget.parentElement?.contains(next)) return; if (!pinned) setHovered(null); }} onBlur={() => { if (!pinned) setHovered(null); }} onClick={(event) => { event.stopPropagation(); selectObservation(observation); }} className={`pointer-events-auto absolute -translate-x-1/2 border ${marker.latest ? "h-[13px] w-[13px] border-white ring-2 ring-white ring-offset-1 ring-offset-[#081426]" : isTvs ? "h-[10px] w-[10px] border-white/60" : "h-[10px] w-[10px] border-white/60"} ${isTvs ? markerColor : `${markerColor} rotate-45 rounded-[2px]`} rounded-full focus:outline-none focus:ring-2 ${isTvs ? "focus:ring-emerald-300" : "focus:ring-amber-300"}`} style={{ left: `${marker.x}%`, top: `${markerTop}px` }} title={`${lane.label}: ${isTvs ? titleCase(rawBand) : temporalEvent.material ? "Material event" : "Revalidation required"} · ${formatDateTime(isTvs ? observation.verificationTimestamp : observation.temporalTimestamp, presentation)}`} />
                       )}
                       {showTooltip ? <div className="pointer-events-auto absolute top-1/2 z-[95] -translate-y-1/2" style={tooltipStyle} onMouseEnter={() => { if (!pinned) setHovered(observation); }} onMouseLeave={() => { if (!pinned) setHovered(null); }} onClick={(event) => event.stopPropagation()}>{renderInspection(observation, pinned === observation)}</div> : null}
                     </div>
@@ -1173,7 +1154,7 @@ export default function TrustIntelligencePillarStateTimeline({
         <div className="grid gap-2 pt-3" style={{ gridTemplateColumns: `${PILLAR_COLUMN}px minmax(0,1fr) ${CURRENT_COLUMN}px` }}>
           <div className="pt-1 text-right text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-500">Time</div>
           <div className="relative h-7 border-t border-white/10">
-            {ticks.map((tick) => <div key={`bottom:${tick}`} className="absolute top-0 -translate-x-1/2" style={{ left: `${xForTime(tick)}%` }}><div className="h-2 w-px bg-slate-700" /><div className="mt-1 whitespace-nowrap text-[9px] font-medium text-slate-400">{tickLabel(tick, spanDays)}</div></div>)}
+            {ticks.map((tick) => <div key={`bottom:${tick}`} className="absolute top-0 -translate-x-1/2" style={{ left: `${xForTime(tick)}%` }}><div className="h-2 w-px bg-slate-700" /><div className="mt-1 whitespace-nowrap text-[9px] font-medium text-slate-400">{tickLabel(tick, spanDays, presentation)}</div></div>)}
           </div>
           <div />
         </div>
@@ -1197,7 +1178,7 @@ export default function TrustIntelligencePillarStateTimeline({
                     : stateMeta(item.state).label;
                 return <button key={`${item.claimId}:${item.versionNumber}:${item.pillar}`} type="button" onClick={() => selectObservation(item)} className="grid w-full gap-2 rounded-lg border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-left hover:border-cyan-300/30 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-center">
                   <span className="text-[10px] font-semibold text-white">Claim {item.claimId ?? "—"} · Version {item.versionNumber ?? "—"}</span>
-                  <span className="text-[10px] text-slate-300">{formatDateTime(itemTime)}</span>
+                  <span className="text-[10px] text-slate-300">{formatDateTime(itemTime, presentation)}</span>
                   <span className="text-[10px] text-slate-300">{channelDetail} · {pillarLabel(item.pillar)}</span>
                   <span className="text-[9px] font-semibold text-cyan-200">Inspect →</span>
                 </button>;
@@ -1223,7 +1204,7 @@ export default function TrustIntelligencePillarStateTimeline({
         {preset === "CUSTOM" ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
           <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">From date</span><input type="date" value={customStart} onChange={(event) => { setCustomStart(event.target.value); setPinned(null); setHovered(null); setSelectedCluster(null); }} className="w-full rounded-lg border border-white/15 bg-[#071327] px-3 py-2 text-xs text-white outline-none focus:border-cyan-300" /></label>
           <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-400">To date</span><input type="date" value={customEnd} onChange={(event) => { setCustomEnd(event.target.value); setPinned(null); setHovered(null); setSelectedCluster(null); }} className="w-full rounded-lg border border-white/15 bg-[#071327] px-3 py-2 text-xs text-white outline-none focus:border-cyan-300" /></label>
-          <div className="pb-2 text-[9px] text-slate-400">{customRangeValid ? `${windowLabel(visibleWindowStart, visibleWindowEnd)} · ${visiblePostureObservations.length} posture observations` : <span className="text-rose-300">Enter valid dates; the start date must not be after the end date.</span>}</div>
+          <div className="pb-2 text-[9px] text-slate-400">{customRangeValid ? `${windowLabel(visibleWindowStart, visibleWindowEnd, presentation)} · ${visiblePostureObservations.length} posture observations` : <span className="text-rose-300">Enter valid dates; the start date must not be after the end date.</span>}</div>
         </div> : null}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-500">
           <span>{latestOutsideWindowCount} pillar latest observation{latestOutsideWindowCount === 1 ? " is" : "s are"} outside this selected window; the latest rail remains all-history.</span>

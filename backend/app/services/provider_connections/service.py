@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from collections.abc import Mapping
@@ -41,9 +41,36 @@ from urllib.parse import quote
 
 import os
 import secrets
+import logging
+import hmac
 
 from app.services.evidence_acquisition.desktop_trading_engine.engine import (
     desktop_trading_engine,
+)
+from app.core.config import settings
+from app.services.provider_connections.ctrader_oauth_authorization import (
+    CTraderOAuthAuthorizationError,
+    build_ctrader_authorization_url,
+    create_signed_oauth_state,
+    exchange_ctrader_authorization_code,
+    normalize_authorized_accounts,
+    oauth_state_digest,
+    select_ctrader_redirect_uri,
+    verify_signed_oauth_state,
+)
+from app.services.provider_connections.ctrader_token_lifecycle import (
+    CTraderTokenLifecycleError,
+    CTraderReauthorizationRequired,
+    CTraderTokenRefreshUnavailable,
+    DEFAULT_EXPIRES_IN_SECONDS,
+    VAULT_KEY as CTRADER_OAUTH_VAULT_KEY,
+    open_token_bundle as open_ctrader_token_bundle,
+    refresh_token_bundle as refresh_ctrader_token_bundle,
+    seal_token_bundle as seal_ctrader_token_bundle,
+    seal_legacy_access_token as seal_legacy_ctrader_access_token,
+    strip_inline_ctrader_tokens,
+    token_bundle_due_for_refresh,
+    utc_now as ctrader_utc_now,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapter import (
@@ -69,10 +96,6 @@ from app.services.provider_connections.desktop_bridge_provisioning import (
 )
 from app.services.provider_connections.bridge_artifact_generator import (
     build_mql4_artifact,
-)
-
-from app.services.evidence_acquisition.desktop_trading_engine.adapters.ibkr_adapter import (
-    IBKRAdapter,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
@@ -132,6 +155,7 @@ from .registry import (
     ConnectionRegistry,
     connection_registry,
 )
+from .provider_dependencies import load_optional_provider_adapter
 
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
@@ -169,10 +193,6 @@ from app.services.evidence_acquisition.gateway_engine.raw_evidence_adapter impor
 
 from app.services.universal_evidence_adapter.synchronization.synchronizer import (
     UniversalEvidenceSynchronizer,
-)
-
-from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter import (
-    IBKRGatewayAdapter,
 )
 
 from app.services.evidence_acquisition.gateway_engine.adapters.binance_adapter import (
@@ -235,6 +255,10 @@ from app.services.evidence_acquisition.financial_engine.financial_runtime import
     AdapterBackedFinancialProvider,
     ProviderConnectionFinancialConnector,
 )
+from app.services.evidence_acquisition.financial_engine.exceptions import (
+    FinancialAuthenticationError,
+    FinancialConnectionError,
+)
 from app.services.evidence_acquisition.financial_engine.adapters.swift.swift_adapter import (
     SwiftAdapter,
     SwiftConfiguration,
@@ -242,6 +266,9 @@ from app.services.evidence_acquisition.financial_engine.adapters.swift.swift_ada
 from app.services.evidence_acquisition.financial_engine.raw_evidence_adapter import (
     FinancialPackageRawEvidenceAdapter,
 )
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -523,6 +550,9 @@ class ProviderConnectionsService:
             str,
             dict[str, Any],
         ] = {}
+        # Tracks create requests executing in this process. The durable lease
+        # stored on the canonical provider row handles cross-process recovery.
+        self._provider_create_in_progress: set[str] = set()
 
     # ============================================================
     # Provider Connection Lifecycle
@@ -547,37 +577,721 @@ class ProviderConnectionsService:
             connection.updated_at = datetime.utcnow()
         return context.psc_id
 
+    @staticmethod
+    def _same_create_identity(existing: ProviderConnection, requested: ProviderConnection) -> bool:
+        existing_config = dict(existing.configuration or {})
+        requested_config = dict(requested.configuration or {})
+        return bool(
+            str(existing.provider).strip().lower() == str(requested.provider).strip().lower()
+            and str(existing.connection_name).strip() == str(requested.connection_name).strip()
+            and str(existing.engine).strip().lower() == str(requested.engine).strip().lower()
+            and str(existing.environment.value).strip().lower() == str(requested.environment.value).strip().lower()
+            and str(existing_config.get("synchronization_profile") or "") == str(requested_config.get("synchronization_profile") or "")
+            and list(existing_config.get("evidence_categories") or []) == list(requested_config.get("evidence_categories") or [])
+        )
+
+    def _repair_provider_source_context_if_missing(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any | None = None,
+    ) -> bool:
+        """Retry the PSC association after the canonical resource transaction commits."""
+        if (connection.configuration or {}).get("provider_source_context_id"):
+            return True
+        try:
+            self._ensure_provider_source_context(connection)
+            updater = getattr(self.persistence, "update_in_session", None)
+            if db is not None and callable(updater):
+                updater(db, connection)
+                db.commit()
+            else:
+                self.persistence.update(connection)
+            return True
+        except Exception:
+            if db is not None:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+            _LOGGER.warning(
+                "Provider Source Context association remains pending for provider connection %s",
+                connection.id,
+                exc_info=True,
+            )
+            return False
+
+    def _mark_provider_create_post_commit_pending(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any,
+        runtime: RuntimeConnection | None,
+        phase: str,
+        error_code: str,
+    ) -> bool:
+        """Persist retry state after the canonical provider and capacity commit."""
+        configuration = dict(connection.configuration or {})
+        configuration["_ttl_provider_create_lifecycle"] = {
+            "state": "post_commit_recovery_pending",
+            "phase": str(phase)[:48],
+            "last_error_code": str(error_code)[:96],
+            "last_attempt_at": datetime.utcnow().isoformat(),
+            "version": "a2c1-v1",
+        }
+        connection.configuration = configuration
+        connection.updated_at = datetime.utcnow()
+        persisted = False
+        try:
+            updater = getattr(self.persistence, "update_in_session", None)
+            if not callable(updater):
+                raise RuntimeError("provider_connection_recovery_update_unavailable")
+            updater(db, connection)
+            db.commit()
+            persisted = True
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            _LOGGER.exception(
+                "Post-commit provider recovery marker could not be persisted: connection_id=%s phase=%s",
+                connection.id, phase,
+            )
+        if runtime is not None and phase == "source_context":
+            try:
+                if not self.registry.exists(str(connection.id)):
+                    self.registry.register(runtime)
+            except Exception:
+                _LOGGER.exception(
+                    "Connected provider runtime could not be retained during source-context recovery: connection_id=%s",
+                    connection.id,
+                )
+        return persisted
+
+    def _recover_provider_create_post_commit(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any | None,
+    ) -> None:
+        """Retry PSC/runtime registration without reserving capacity a second time."""
+        lifecycle = self._provider_create_lifecycle(connection)
+        if lifecycle.get("state") != "post_commit_recovery_pending":
+            return
+
+        phase = str(lifecycle.get("phase") or "")
+        if phase == "source_context":
+            if not self._repair_provider_source_context_if_missing(connection, db=db):
+                raise RuntimeError(f"provider_connection_source_context_recovery_pending:{connection.id}")
+        elif phase != "runtime_registry":
+            raise RuntimeError(f"provider_connection_recovery_phase_unknown:{connection.id}")
+
+        # A source-context failure may have coincided with runtime-registry
+        # registration failure. Retry registry hydration in both recovery phases.
+        try:
+            if not self.registry.exists(str(connection.id)):
+                runtime = self._hydrate_runtime_connection(connection, connect=False)
+                self.registry.register(runtime)
+        except Exception as exc:
+            self._mark_provider_create_post_commit_pending(
+                connection, db=db, runtime=None, phase="runtime_registry",
+                error_code="provider_runtime_registration_retry_failed",
+            )
+            raise RuntimeError(f"provider_connection_runtime_registration_pending:{connection.id}") from exc
+
+        configuration = dict(connection.configuration or {})
+        configuration.pop("_ttl_provider_create_lifecycle", None)
+        connection.configuration = configuration
+        connection.updated_at = datetime.utcnow()
+        updater = getattr(self.persistence, "update_in_session", None)
+        try:
+            if db is not None and callable(updater):
+                updater(db, connection)
+                db.commit()
+            else:
+                self.persistence.update(connection)
+        except Exception:
+            if db is not None:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+            raise RuntimeError(f"provider_connection_recovery_marker_clear_failed:{connection.id}")
+
+    def _find_existing_connection_for_create(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+        provider: str,
+        connection_name: str,
+        engine: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+        db: Any | None = None,
+    ) -> ProviderConnection | None:
+        """Return an existing natural-key resource for a safe create replay."""
+        getter = getattr(self.persistence, "get_for_workspace_in_session", None)
+        if db is not None and callable(getter):
+            existing = getter(db, workspace_id=int(workspace_id), connection_id=connection_id)
+        else:
+            existing = next(
+                (item for item in self.persistence.workspace_connections(int(workspace_id)) if item.id == connection_id),
+                None,
+            )
+        if existing is None:
+            return None
+
+        requested = ProviderConnection(
+            id=connection_id,
+            workspace_id=int(workspace_id),
+            connection_name=connection_name,
+            provider=provider,
+            engine=engine,
+            environment=ConnectionEnvironment(str(environment).lower()),
+            configuration={
+                "synchronization_profile": synchronization_profile,
+                "evidence_categories": list(evidence_categories or []),
+            },
+        )
+        if not self._same_create_identity(existing, requested):
+            raise ValueError("provider_connection_create_idempotency_conflict")
+        lifecycle = dict((existing.configuration or {}).get("_ttl_provider_create_lifecycle") or {})
+        lifecycle_state = str(lifecycle.get("state") or "")
+        if lifecycle_state == "cleanup_pending":
+            raise RuntimeError(f"provider_connection_create_cleanup_pending:{existing.id}")
+        if lifecycle_state == "cleanup_in_progress":
+            raise RuntimeError(f"provider_connection_cleanup_in_progress:{existing.id}")
+        if lifecycle_state == "in_progress" or existing.status == ConnectionStatus.CONNECTING:
+            raise RuntimeError(f"provider_connection_create_in_progress:{existing.id}")
+        self._repair_provider_source_context_if_missing(existing, db=db)
+        if lifecycle_state == "post_commit_recovery_pending":
+            self._recover_provider_create_post_commit(existing, db=db)
+        return existing
+
+    @staticmethod
+    def _existing_connection_summary(connection: ProviderConnection) -> dict[str, Any]:
+        """Return a non-secret create response for an idempotent replay."""
+        return {
+            "id": connection.id,
+            "provider": connection.provider,
+            "connection_name": connection.connection_name,
+            "engine": connection.engine,
+            "environment": connection.environment.value,
+            "status": connection.status.value,
+            "health": connection.health.value,
+            "verified": bool(connection.verified),
+            "connected": bool(connection.connected),
+            "created_at": connection.created_at,
+            "idempotent_replay": True,
+        }
+
+    def _existing_desktop_create_response(
+        self,
+        connection: ProviderConnection,
+        *,
+        workspace_id: int,
+    ) -> DesktopConnectionCreateResponse:
+        """Return an existing Desktop resource without exposing pairing secrets again."""
+        bridge = dict((connection.configuration or {}).get("bridge") or {})
+        try:
+            definition = get_bridge_definition(connection.provider)
+        except Exception:
+            definition = None
+        mode = str(bridge.get("mode") or "")
+        bridge_required = mode in {
+            DesktopConnectionMode.LOCAL_BRIDGE.value,
+            DesktopConnectionMode.PAIRING_AGENT.value,
+        }
+        return DesktopConnectionCreateResponse(
+            id=connection.id,
+            provider=connection.provider,
+            connection_name=connection.connection_name,
+            status=connection.status.value,
+            synchronization_profile=str((connection.configuration or {}).get("synchronization_profile") or ""),
+            created_at=connection.created_at,
+            bridge_required=bridge_required,
+            bridge_pairing_state=str(bridge.get("pairing_state") or BridgePairingState.NOT_APPLICABLE.value),
+            bridge_name=bridge.get("name"),
+            bridge_version=bridge.get("version"),
+            bridge_download_url=(
+                f"/api/workspaces/{workspace_id}/provider-connections/"
+                f"{quote(connection.id, safe='')}/bridge/download"
+                if definition is not None and definition.template_path and bridge.get("pairing_token")
+                else None
+            ),
+            bridge_pairing_token=None,
+        )
+
+    @staticmethod
+    def _disconnect_runtime_after_failed_create(runtime: RuntimeConnection) -> bool:
+        """Attempt provider cleanup and report whether it completed successfully."""
+        provider = getattr(runtime, "provider", None)
+        if provider is None:
+            return True
+        seen: set[int] = set()
+        for candidate in (
+            provider,
+            getattr(provider, "connector", None),
+            getattr(provider, "adapter", None),
+        ):
+            if candidate is None or id(candidate) in seen:
+                continue
+            seen.add(id(candidate))
+            disconnect = getattr(candidate, "disconnect", None)
+            if not callable(disconnect):
+                continue
+            try:
+                cleanup_result = disconnect()
+                if cleanup_result is False:
+                    return False
+                return True
+            except Exception:
+                _LOGGER.warning(
+                    "Provider cleanup failed after create lifecycle failure; durable recovery is required",
+                    exc_info=True,
+                )
+                return False
+        # No disconnect method means the cleanup contract cannot be established.
+        return False
+
+    @staticmethod
+    def _provider_create_lifecycle(connection: ProviderConnection) -> dict[str, Any]:
+        configuration = getattr(connection, "configuration", None) or {}
+        return dict(configuration.get("_ttl_provider_create_lifecycle") or {})
+
+    def _stage_provider_connection_create(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any | None,
+        actor_user_id: int | None,
+    ) -> tuple[bool, ProviderConnection | None]:
+        """Reserve capacity and persist a CONNECTING resource before provider I/O.
+
+        The reservation, provisional canonical row and capacity finalization are
+        committed in one short request transaction. No network operation occurs
+        while the advisory lock or database transaction is open.
+        """
+        from app.services.entitlements_v2.provider_connection_capacity import (
+            commit_provider_connection,
+            provider_connection_metering_enabled,
+            reserve_provider_connection,
+        )
+
+        if not provider_connection_metering_enabled():
+            return False, None
+
+        save_in_session = getattr(self.persistence, "save_in_session", None)
+        getter = getattr(self.persistence, "get_for_workspace_in_session", None)
+        if db is None or not callable(save_in_session) or not callable(getter):
+            raise RuntimeError("provider_connection_metering_requires_verified_request_session")
+
+        lifecycle = {
+            "state": "in_progress",
+            "started_at": datetime.utcnow().isoformat(),
+            "lease_expires_at": (datetime.utcnow() + timedelta(seconds=900)).isoformat(),
+            "version": "a2c1-v1",
+        }
+        configuration = dict(connection.configuration or {})
+        configuration["_ttl_provider_create_lifecycle"] = lifecycle
+        connection.configuration = configuration
+        if connection.status != ConnectionStatus.WAITING_FOR_BRIDGE:
+            connection.status = ConnectionStatus.CONNECTING
+        connection.connected = False
+        connection.verified = False
+        connection.updated_at = datetime.utcnow()
+
+        try:
+            reservation = reserve_provider_connection(
+                db,
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+                actor_user_id=actor_user_id,
+            )
+            if reservation is None:
+                raise RuntimeError("provider_connection_capacity_reservation_not_created")
+            save_in_session(db, connection)
+            commit_provider_connection(
+                db,
+                workspace_id=int(connection.workspace_id),
+                reservation=reservation,
+                actor_user_id=actor_user_id,
+            )
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            # A concurrent identical request may have committed the canonical
+            # row first. Return only a completed resource; in-progress and
+            # cleanup-pending rows remain explicit conflicts.
+            existing = None
+            try:
+                existing = getter(
+                    db,
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                )
+            except Exception:
+                existing = None
+            if existing is not None and self._same_create_identity(existing, connection):
+                existing_lifecycle = self._provider_create_lifecycle(existing)
+                if existing_lifecycle.get("state") == "cleanup_pending":
+                    raise RuntimeError(f"provider_connection_create_cleanup_pending:{existing.id}")
+                if existing_lifecycle.get("state") == "cleanup_in_progress":
+                    raise RuntimeError(f"provider_connection_cleanup_in_progress:{existing.id}")
+                if existing_lifecycle.get("state") == "in_progress" or existing.status == ConnectionStatus.CONNECTING:
+                    raise RuntimeError(f"provider_connection_create_in_progress:{existing.id}")
+                if existing_lifecycle.get("state") == "post_commit_recovery_pending":
+                    self._repair_provider_source_context_if_missing(existing, db=db)
+                    self._recover_provider_create_post_commit(existing, db=db)
+                return False, existing
+            raise
+
+        in_progress = getattr(self, "_provider_create_in_progress", None)
+        if in_progress is None:
+            in_progress = set()
+            self._provider_create_in_progress = in_progress
+        in_progress.add(str(connection.id))
+        return True, None
+
+    def _mark_provider_create_cleanup_pending(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any,
+        runtime: RuntimeConnection | None,
+        error_code: str,
+    ) -> bool:
+        """Persist a retryable canonical recovery marker without storing secrets in logs."""
+        configuration = dict(connection.configuration or {})
+        previous = dict(configuration.get("_ttl_provider_create_lifecycle") or {})
+        configuration["_ttl_provider_create_lifecycle"] = {
+            **previous,
+            "state": "cleanup_pending",
+            "lease_expires_at": None,
+            "last_error_code": str(error_code)[:96],
+            "last_attempt_at": datetime.utcnow().isoformat(),
+            "external_cleanup_state": "unconfirmed",
+            "version": "a2c1-v1",
+        }
+        connection.configuration = configuration
+        connection.status = ConnectionStatus.FAILED
+        connection.health = ConnectionHealth.ERROR
+        # Keep the last known connection flag; the lifecycle marker records
+        # that external cleanup is unconfirmed rather than asserting disconnect.
+        connection.updated_at = datetime.utcnow()
+        persisted = False
+        try:
+            updater = getattr(self.persistence, "update_in_session", None)
+            if not callable(updater):
+                raise RuntimeError("provider_connection_cleanup_recovery_update_unavailable")
+            updater(db, connection)
+            db.commit()
+            persisted = True
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            _LOGGER.exception(
+                "Provider create cleanup marker could not be refreshed; the durable CONNECTING row is retained: connection_id=%s",
+                connection.id,
+            )
+        if runtime is not None:
+            try:
+                self.registry.register(runtime)
+            except Exception:
+                _LOGGER.exception(
+                    "Provider runtime handle could not be retained for cleanup retry: connection_id=%s",
+                    connection.id,
+                )
+        in_progress = getattr(self, "_provider_create_in_progress", None)
+        if in_progress is not None:
+            in_progress.discard(str(connection.id))
+        return persisted
+
+    def _remove_staged_provider_connection(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any,
+        runtime: RuntimeConnection | None,
+        error_code: str,
+    ) -> bool:
+        """Remove a staged row only after external cleanup has completed."""
+        try:
+            deleter = getattr(self.persistence, "delete_for_workspace_in_session", None)
+            if not callable(deleter):
+                raise RuntimeError("provider_connection_staged_delete_unavailable")
+            deleted = deleter(
+                db,
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+            )
+            if not deleted:
+                raise RuntimeError("provider_connection_staged_row_not_deleted")
+            db.commit()
+            in_progress = getattr(self, "_provider_create_in_progress", None)
+            if in_progress is not None:
+                in_progress.discard(str(connection.id))
+            return True
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            self._mark_provider_create_cleanup_pending(
+                connection,
+                db=db,
+                runtime=runtime,
+                error_code=error_code,
+            )
+            return False
+
+    def _abort_staged_provider_connection_create(
+        self,
+        connection: ProviderConnection,
+        *,
+        db: Any,
+        runtime: RuntimeConnection | None = None,
+        cleanup_complete: bool | None = None,
+        error_code: str,
+    ) -> bool:
+        """Compensate a staged create; retain a durable FAILED row if cleanup is uncertain."""
+        if runtime is not None:
+            cleanup_ok = self._disconnect_runtime_after_failed_create(runtime)
+        else:
+            cleanup_ok = bool(cleanup_complete)
+        if cleanup_ok:
+            removed = self._remove_staged_provider_connection(
+                connection,
+                db=db,
+                runtime=runtime,
+                error_code=error_code,
+            )
+            if removed:
+                return True
+        self._mark_provider_create_cleanup_pending(
+            connection,
+            db=db,
+            runtime=runtime,
+            error_code=error_code,
+        )
+        return False
+
+    def _finalize_staged_provider_connection_create(
+        self,
+        runtime: RuntimeConnection,
+        *,
+        db: Any,
+        actor_user_id: int | None,
+    ) -> ProviderConnection:
+        """Finalize provider state after network I/O without holding the capacity lock."""
+        connection = runtime.connection
+        configuration = dict(connection.configuration or {})
+        configuration.pop("_ttl_provider_create_lifecycle", None)
+        connection.configuration = configuration
+        connection.updated_at = datetime.utcnow()
+        try:
+            updater = getattr(self.persistence, "update_in_session", None)
+            if not callable(updater):
+                raise RuntimeError("provider_connection_request_session_update_unavailable")
+            updater(db, connection)
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            self._abort_staged_provider_connection_create(
+                connection, db=db, runtime=runtime,
+                error_code="provider_connection_finalize_failed",
+            )
+            raise
+
+        self._provider_create_in_progress.discard(str(connection.id))
+
+        # PSC is outside the capacity transaction. A failure is made durable
+        # and is retried by the next authorized idempotent create/read path.
+        if not self._repair_provider_source_context_if_missing(connection, db=db):
+            self._mark_provider_create_post_commit_pending(
+                connection, db=db, runtime=runtime, phase="source_context",
+                error_code="provider_source_context_association_failed",
+            )
+            raise RuntimeError(f"provider_connection_source_context_recovery_pending:{connection.id}")
+
+        try:
+            self.registry.register(runtime)
+        except Exception as exc:
+            self._mark_provider_create_post_commit_pending(
+                connection, db=db, runtime=None, phase="runtime_registry",
+                error_code="provider_runtime_registration_failed",
+            )
+            raise RuntimeError(f"provider_connection_runtime_registration_pending:{connection.id}") from exc
+        return connection
+
+
+
     def _register_connection(
         self,
         runtime: RuntimeConnection,
-    ) -> None:
-        """
-        Register a RuntimeConnection with both the persistence
-        backend and the runtime registry.
-
-        Persistence is committed first so that a runtime connection
-        is never registered without a durable Provider Connection.
-        """
-
-        # Persist the canonical Provider Connection first.
-        self.persistence.save(
-            runtime.connection,
+        *,
+        db: Any | None = None,
+        actor_user_id: int | None = None,
+    ) -> ProviderConnection:
+        """Legacy/non-metered registration; metered creates must stage before external I/O."""
+        from app.services.entitlements_v2.provider_connection_capacity import (
+            provider_connection_metering_enabled,
         )
 
-        # Establish/bind the durable PSC and persist only its safe reference
-        # back to the connection. PSC itself never stores raw credentials.
-        self._ensure_provider_source_context(
-            runtime.connection,
-        )
-        self.persistence.update(
-            runtime.connection,
-        )
+        if provider_connection_metering_enabled():
+            self._disconnect_runtime_after_failed_create(runtime)
+            raise RuntimeError("provider_connection_capacity_lifecycle_requires_pre_network_stage")
 
-        # Runtime registration last.
-        self.registry.register(
-            runtime,
-        )
-        
+        save_in_session = getattr(self.persistence, "save_in_session", None)
+        getter = getattr(self.persistence, "get_for_workspace_in_session", None)
+        if db is None or not callable(save_in_session) or not callable(getter):
+            self.persistence.save(runtime.connection)
+            self._repair_provider_source_context_if_missing(runtime.connection)
+            self.registry.register(runtime)
+            return runtime.connection
+
+        try:
+            save_in_session(db, runtime.connection)
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            existing = None
+            try:
+                existing = getter(
+                    db,
+                    workspace_id=int(runtime.connection.workspace_id),
+                    connection_id=str(runtime.connection.id),
+                )
+            except Exception:
+                existing = None
+            if existing is not None and self._same_create_identity(existing, runtime.connection):
+                self._disconnect_runtime_after_failed_create(runtime)
+                self._repair_provider_source_context_if_missing(existing)
+                return existing
+            self._disconnect_runtime_after_failed_create(runtime)
+            raise
+
+        self._repair_provider_source_context_if_missing(runtime.connection, db=db)
+        self.registry.register(runtime)
+        return runtime.connection
+
+
+    def _cleanup_connection_runtime(self, *, workspace_id: int, connection_id: str) -> bool:
+        """Retry runtime cleanup only for state owned by the verified workspace."""
+        expected_workspace_id = int(workspace_id)
+        normalized_connection_id = str(connection_id)
+        failures = 0
+
+        # Bridge pairing registries are process-global. Their cleanup functions
+        # must filter by the request's verified workspace as well as connection ID.
+        for cleanup in (unregister_mt4_pairing, unregister_motivewave_pairing):
+            try:
+                cleanup(
+                    connection_id=normalized_connection_id,
+                    workspace_id=expected_workspace_id,
+                )
+            except Exception:
+                failures += 1
+                _LOGGER.warning(
+                    "Workspace-scoped provider bridge cleanup is pending for %s in workspace %s",
+                    normalized_connection_id,
+                    expected_workspace_id,
+                    exc_info=True,
+                )
+
+        runtime_workspace_matches = False
+        try:
+            if self.registry.exists(normalized_connection_id):
+                runtime = self.registry.get(normalized_connection_id)
+                runtime_connection = getattr(runtime, "connection", None)
+                runtime_workspace_id = getattr(runtime_connection, "workspace_id", None)
+                try:
+                    runtime_owner_workspace_id = int(runtime_workspace_id)
+                except (TypeError, ValueError):
+                    runtime_owner_workspace_id = None
+                    failures += 1
+                    _LOGGER.warning(
+                        "Provider runtime cleanup is pending because workspace ownership cannot be verified: %s",
+                        normalized_connection_id,
+                    )
+
+                # A globally keyed runtime is not authority to operate across
+                # tenants. Unknown ownership fails closed and remains pending;
+                # a known foreign runtime is left untouched without failing this workspace's cleanup.
+                runtime_workspace_matches = runtime_owner_workspace_id == expected_workspace_id
+                if runtime_workspace_matches:
+                    provider = getattr(runtime, "provider", None)
+                    candidates = (
+                        provider,
+                        getattr(provider, "connector", None),
+                        getattr(provider, "adapter", None),
+                    )
+                    can_unregister = True
+                    for candidate in candidates:
+                        disconnect = getattr(candidate, "disconnect", None)
+                        if callable(disconnect):
+                            try:
+                                cleanup_result = disconnect()
+                                if cleanup_result is False:
+                                    failures += 1
+                                    can_unregister = False
+                                    _LOGGER.warning(
+                                        "Provider disconnect reported incomplete cleanup for %s",
+                                        normalized_connection_id,
+                                    )
+                            except Exception:
+                                failures += 1
+                                can_unregister = False
+                                _LOGGER.warning(
+                                    "Provider disconnect is pending for %s",
+                                    normalized_connection_id,
+                                    exc_info=True,
+                                )
+                            break
+                    # Retain a same-workspace runtime handle after a failed
+                    # disconnect so a later authorized DELETE can retry it.
+                    if can_unregister:
+                        self.registry.unregister(normalized_connection_id)
+        except Exception:
+            failures += 1
+            _LOGGER.warning(
+                "Workspace-scoped provider runtime cleanup is pending for %s in workspace %s",
+                normalized_connection_id,
+                expected_workspace_id,
+                exc_info=True,
+            )
+
+        # Synchronization state is also keyed globally by connection ID. Clear
+        # it only when its recorded workspace matches this request's scope.
+        if failures == 0:
+            raw_session = self._synchronization_sessions.get(normalized_connection_id)
+            if raw_session is not None:
+                try:
+                    session_workspace_id = int(raw_session.get("workspace_id"))
+                except (TypeError, ValueError, AttributeError):
+                    failures += 1
+                    _LOGGER.warning(
+                        "Provider synchronization cleanup is pending because workspace ownership cannot be verified: %s",
+                        normalized_connection_id,
+                    )
+                else:
+                    if session_workspace_id == expected_workspace_id:
+                        self._synchronization_sessions.pop(normalized_connection_id, None)
+        return failures == 0
 
     def _register_synchronization_session(
         self,
@@ -588,96 +1302,301 @@ class ProviderConnectionsService:
         synchronization_profile: str,
         evidence_categories: list[str],
     ) -> dict[str, Any]:
-        """
-        Register the canonical synchronization session for
-        a Provider Connection.
-
-        This method creates session state only.
-        It does not execute synchronization.
-        """
-
+        """Register a process-local synchronization with its owning workspace."""
         session = {
             "connection_id": connection_id,
-            "workspace_id": workspace_id,
-            "provider": provider,
-            "synchronization_profile": synchronization_profile,
-            "evidence_categories": list(
-                evidence_categories,
-            ),
-            "status": "registered",
+            "workspace_id": int(workspace_id),
+            "provider": str(provider),
+            "synchronization_profile": str(synchronization_profile),
+            "evidence_categories": list(evidence_categories or []),
+            "status": "running",
+            "registered_at": datetime.utcnow().isoformat(),
         }
-
-        self._synchronization_sessions[
-            connection_id
-        ] = session
-
+        self._synchronization_sessions[str(connection_id)] = session
         return session
 
     def _get_synchronization_session(
         self,
         connection_id: str,
+        *,
+        workspace_id: int | None = None,
     ) -> dict[str, Any] | None:
-        """
-        Return the registered synchronization session
-        for a Provider Connection.
-        """
+        """Return a synchronization session, optionally constrained to its owner workspace."""
+        session = self._synchronization_sessions.get(str(connection_id))
+        if session is None or workspace_id is None:
+            return session
+        try:
+            session_workspace_id = int(session.get("workspace_id"))
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if session_workspace_id != int(workspace_id):
+            return None
+        return session
 
-        return self._synchronization_sessions.get(
-            connection_id,
-        )
-
-    def _unregister_connection(
-        self,
-        connection_id: str,
-    ) -> None:
-        """
-        Remove a Provider Connection from both runtime
-        and persistence.
-        """
-
-        unregister_mt4_pairing(connection_id=connection_id)
-        unregister_motivewave_pairing(connection_id=connection_id)
-
-        self.registry.unregister(connection_id)
-
-        self.persistence.delete(connection_id)
-
-    
     def delete_connection(
         self,
         *,
         workspace_id: int,
         connection_id: str,
-    ) -> None:
-        """
-        Delete one persisted Provider Connection after validating
-        that it belongs to the requested workspace.
-        """
+        db: Any | None = None,
+        actor_user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Delete a provider row while retaining capacity until pending cleanup succeeds."""
+        session_state = self._get_synchronization_session(str(connection_id), workspace_id=int(workspace_id))
+        if session_state is not None and session_state.get("status") == "running":
+            raise RuntimeError("provider_connection_synchronization_in_progress")
 
-        persisted_connections = (
-            self.persistence.workspace_connections(
-                workspace_id,
+        existing = None
+        precleaned_create = False
+        if db is not None and callable(getattr(self.persistence, "get_for_workspace_in_session", None)):
+            getter = self.persistence.get_for_workspace_in_session
+            updater = getattr(self.persistence, "update_in_session", None)
+            deleter = getattr(self.persistence, "delete_for_workspace_in_session", None)
+            try:
+                existing = getter(db, workspace_id=int(workspace_id), connection_id=str(connection_id))
+                if existing is not None and existing.status == ConnectionStatus.SYNCHRONIZING:
+                    raise RuntimeError("provider_connection_synchronization_in_progress")
+
+                lifecycle = self._provider_create_lifecycle(existing) if existing is not None else {}
+                lifecycle_state = str(lifecycle.get("state") or "")
+                recoverable_states = {
+                    "in_progress", "cleanup_pending", "cleanup_in_progress",
+                    "post_commit_recovery_pending",
+                }
+
+                if lifecycle_state in recoverable_states:
+                    if str(connection_id) in self._provider_create_in_progress:
+                        raise RuntimeError("provider_connection_create_in_progress")
+
+                    if lifecycle_state in {"in_progress", "cleanup_in_progress"}:
+                        lease_text = lifecycle.get("lease_expires_at")
+                        try:
+                            lease_expires_at = datetime.fromisoformat(str(lease_text))
+                        except (TypeError, ValueError):
+                            lease_expires_at = None
+                        if lease_expires_at is None or lease_expires_at > datetime.utcnow():
+                            raise RuntimeError("provider_connection_cleanup_in_progress")
+
+                    if not callable(updater) or not callable(deleter):
+                        raise RuntimeError("provider_connection_cleanup_request_session_methods_unavailable")
+
+                    # Claim cleanup in a short transaction, then release the row
+                    # lock before any provider/network disconnect is attempted.
+                    cleanup_token = secrets.token_hex(16)
+                    claimed_lifecycle = dict(lifecycle)
+                    claimed_lifecycle.update({
+                        "state": "cleanup_in_progress",
+                        "cleanup_owner_token": cleanup_token,
+                        "lease_expires_at": (datetime.utcnow() + timedelta(seconds=900)).isoformat(),
+                        "last_attempt_at": datetime.utcnow().isoformat(),
+                        "version": "a2c1-v1",
+                    })
+                    claimed_configuration = dict(existing.configuration or {})
+                    claimed_configuration["_ttl_provider_create_lifecycle"] = claimed_lifecycle
+                    existing.configuration = claimed_configuration
+                    existing.updated_at = datetime.utcnow()
+                    updater(db, existing)
+                    db.commit()
+
+                    # External cleanup is deliberately outside a database transaction.
+                    cleanup_complete = False
+                    try:
+                        if not self.registry.exists(str(connection_id)):
+                            runtime = self._hydrate_runtime_connection(existing, connect=False)
+                            self.registry.register(runtime)
+                        cleanup_complete = self._cleanup_connection_runtime(workspace_id=int(workspace_id), connection_id=str(connection_id))
+                    except Exception:
+                        _LOGGER.warning(
+                            "Provider create cleanup retry raised; durable capacity row is retained: connection_id=%s",
+                            connection_id,
+                            exc_info=True,
+                        )
+                        cleanup_complete = False
+
+                    # Re-lock and prove this request still owns the cleanup claim.
+                    claimed_row = getter(
+                        db, workspace_id=int(workspace_id), connection_id=str(connection_id)
+                    )
+                    if claimed_row is None:
+                        db.rollback()
+                        return {
+                            "connection_id": str(connection_id),
+                            "deleted": False,
+                            "capacity_released": False,
+                            "runtime_cleanup_complete": cleanup_complete,
+                            "provider_source_context_cleanup_complete": False,
+                            "provider_source_context_bindings_deactivated": 0,
+                            "cleanup_pending": not cleanup_complete,
+                        }
+
+                    current_lifecycle = self._provider_create_lifecycle(claimed_row)
+                    if (
+                        current_lifecycle.get("state") != "cleanup_in_progress"
+                        or current_lifecycle.get("cleanup_owner_token") != cleanup_token
+                    ):
+                        db.rollback()
+                        return {
+                            "connection_id": str(connection_id),
+                            "deleted": False,
+                            "capacity_released": False,
+                            "runtime_cleanup_complete": cleanup_complete,
+                            "provider_source_context_cleanup_complete": False,
+                            "provider_source_context_bindings_deactivated": 0,
+                            "cleanup_pending": True,
+                        }
+
+                    if not cleanup_complete:
+                        pending_configuration = dict(claimed_row.configuration or {})
+                        pending_lifecycle = dict(current_lifecycle)
+                        pending_lifecycle.update({
+                            "state": "cleanup_pending",
+                            "cleanup_owner_token": None,
+                            "lease_expires_at": None,
+                            "external_cleanup_state": "unconfirmed",
+                            "last_error_code": "provider_runtime_cleanup_unconfirmed",
+                            "last_attempt_at": datetime.utcnow().isoformat(),
+                        })
+                        pending_configuration["_ttl_provider_create_lifecycle"] = pending_lifecycle
+                        claimed_row.configuration = pending_configuration
+                        claimed_row.status = ConnectionStatus.FAILED
+                        claimed_row.health = ConnectionHealth.ERROR
+                        claimed_row.updated_at = datetime.utcnow()
+                        updater(db, claimed_row)
+                        db.commit()
+                        return {
+                            "connection_id": str(connection_id),
+                            "deleted": False,
+                            "capacity_released": False,
+                            "runtime_cleanup_complete": False,
+                            "provider_source_context_cleanup_complete": False,
+                            "provider_source_context_bindings_deactivated": 0,
+                            "cleanup_pending": True,
+                        }
+
+                    deleted = bool(
+                        deleter(
+                            db,
+                            workspace_id=int(workspace_id),
+                            connection_id=str(connection_id),
+                        )
+                    )
+                    if not deleted:
+                        raise RuntimeError("provider_connection_cleanup_claimed_row_delete_failed")
+                    db.commit()
+                    existing = claimed_row
+                    precleaned_create = True
+                else:
+                    # Preserve established normal DELETE behavior: commit the
+                    # canonical row removal before post-delete runtime cleanup.
+                    deleted = bool(
+                        deleter(
+                            db,
+                            workspace_id=int(workspace_id),
+                            connection_id=str(connection_id),
+                        )
+                    )
+                    db.commit()
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                raise
+        else:
+            existing = next(
+                (item for item in self.persistence.workspace_connections(int(workspace_id)) if item.id == connection_id),
+                None,
             )
-        )
+            if existing is not None and existing.status == ConnectionStatus.SYNCHRONIZING:
+                raise RuntimeError("provider_connection_synchronization_in_progress")
+            lifecycle = self._provider_create_lifecycle(existing) if existing is not None else {}
+            if lifecycle.get("state") in {
+                "in_progress", "cleanup_pending", "cleanup_in_progress", "post_commit_recovery_pending",
+            }:
+                raise RuntimeError("provider_connection_cleanup_requires_request_session")
+            deleted = existing is not None
+            if deleted:
+                self.persistence.delete(connection_id, workspace_id=int(workspace_id))
 
-        connection = next(
-            (
-                item
-                for item in persisted_connections
-                if item.id == connection_id
+        # Retry workspace-scoped PSC cleanup on repeated DELETE requests even
+        # when the canonical Provider Connection row is already absent. This
+        # never releases capacity a second time; capacity_released remains tied
+        # exclusively to the durable row deletion result above.
+        source_context_cleanup_complete = False
+        source_context_bindings_deactivated = 0
+        try:
+            from app.services.provider_source_context.service import provider_source_context_service
+            source_context_bindings_deactivated = provider_source_context_service.deactivate_connection_bindings(
+                workspace_id=int(workspace_id),
+                provider_connection_id=str(connection_id),
+                actor_id=str(actor_user_id) if actor_user_id is not None else None,
+                reason="Provider Connection deleted by an authorized workspace operator.",
+            )
+            source_context_cleanup_complete = True
+        except Exception:
+            source_context_cleanup_complete = False
+            _LOGGER.warning(
+                "Provider Source Context binding cleanup remains pending for %s",
+                connection_id,
+                exc_info=True,
+            )
+
+        # Release provider runtime/connector resources before changing account
+        # capacity state. An unconfirmed network cleanup keeps topology bindings
+        # active, so quota.accounts cannot release capacity prematurely.
+        runtime_cleanup_complete = True if precleaned_create else self._cleanup_connection_runtime(workspace_id=int(workspace_id), connection_id=str(connection_id))
+
+        # The canonical account topology is deactivated only after the provider
+        # row is gone (or a repeated DELETE is retrying cleanup), PSC cleanup is
+        # confirmed, and external runtime cleanup is confirmed. Any uncertain
+        # lifecycle stage retains active account bindings (fail-closed).
+        topology_binding_cleanup_complete = False
+        topology_bindings_deactivated = 0
+        topology_accounts_staled = 0
+        connection_absent_or_deleted = bool(deleted) or existing is None
+        if (
+            source_context_cleanup_complete
+            and runtime_cleanup_complete
+            and connection_absent_or_deleted
+        ):
+            try:
+                from app.services.institutional_source_topology.service import (
+                    institutional_account_topology_service,
+                )
+                topology_result = institutional_account_topology_service.deactivate_connection_bindings(
+                    workspace_id=int(workspace_id),
+                    provider_connection_id=str(connection_id),
+                    db=db,
+                    reason="Provider Connection deleted by an authorized workspace operator.",
+                )
+                topology_bindings_deactivated = int(topology_result.get("bindings_deactivated", 0))
+                topology_accounts_staled = int(topology_result.get("accounts_staled", 0))
+                topology_binding_cleanup_complete = True
+            except Exception:
+                _LOGGER.warning(
+                    "Institutional account topology binding cleanup remains pending for %s",
+                    connection_id,
+                    exc_info=True,
+                )
+
+        return {
+            "connection_id": str(connection_id),
+            "deleted": deleted,
+            "capacity_released": deleted,
+            "runtime_cleanup_complete": runtime_cleanup_complete,
+            "provider_source_context_cleanup_complete": source_context_cleanup_complete,
+            "provider_source_context_bindings_deactivated": source_context_bindings_deactivated,
+            "institutional_account_bindings_deactivated": topology_bindings_deactivated,
+            "institutional_accounts_marked_stale": topology_accounts_staled,
+            "institutional_account_topology_cleanup_complete": topology_binding_cleanup_complete,
+            "cleanup_pending": (
+                not runtime_cleanup_complete
+                or not source_context_cleanup_complete
+                or not topology_binding_cleanup_complete
             ),
-            None,
-        )
+        }
 
-        if connection is None:
-            raise KeyError(
-                f"Provider connection '{connection_id}' "
-                f"was not found in workspace {workspace_id}."
-            )
 
-        self._unregister_connection(
-            connection_id,
-        )
 
 
     def _recover_stale_synchronization(
@@ -704,8 +1623,9 @@ class ProviderConnectionsService:
         if connection.status != ConnectionStatus.SYNCHRONIZING:
             return False
 
-        session = self._synchronization_sessions.get(
+        session = self._get_synchronization_session(
             connection.id,
+            workspace_id=int(connection.workspace_id),
         )
 
         if session is not None and session.get("status") == "running":
@@ -762,6 +1682,7 @@ class ProviderConnectionsService:
             self._recover_stale_synchronization(
                 connection,
             )
+            self._repair_provider_source_context_if_missing(connection)
 
             # --------------------------------------------------------
             # Existing runtime
@@ -798,6 +1719,966 @@ class ProviderConnectionsService:
             )
 
     
+    @staticmethod
+    def _is_ctrader_provider(provider: Any) -> bool:
+        normalized = " ".join(str(provider or "").strip().lower().split())
+        return normalized in {"ctrader", "c trader"}
+
+    @staticmethod
+    def _ctrader_application_credentials() -> tuple[str | None, str | None]:
+        """Resolve TTL's shared cTrader app credentials from typed settings.
+
+        Pydantic Settings reads the configured env_file without populating
+        os.environ, so settings are authoritative. Process environment remains
+        supported for deployments that inject secrets directly.
+        """
+        configured_id = getattr(settings, "CTRADER_CLIENT_ID", None)
+        client_id = str(configured_id).strip() if configured_id not in (None, "") else None
+        configured_secret = getattr(settings, "CTRADER_CLIENT_SECRET", None)
+        getter = getattr(configured_secret, "get_secret_value", None)
+        if callable(getter):
+            client_secret = getter().strip()
+        else:
+            client_secret = str(configured_secret).strip() if configured_secret not in (None, "") else None
+        client_id = client_id or (os.getenv("CTRADER_CLIENT_ID") or "").strip() or None
+        client_secret = client_secret or (os.getenv("CTRADER_CLIENT_SECRET") or "").strip() or None
+        return client_id, client_secret
+
+    @staticmethod
+    def _ctrader_token_encryption_key() -> str | None:
+        configured = getattr(settings, "CTRADER_TOKEN_ENCRYPTION_KEY", None)
+        if configured is None:
+            return None
+        getter = getattr(configured, "get_secret_value", None)
+        return getter() if callable(getter) else str(configured)
+
+    @staticmethod
+    def _store_ctrader_safe_credential_source(
+        configuration: dict[str, Any],
+        resolved_credentials: Mapping[str, Any],
+    ) -> None:
+        """Remove plaintext tokens without discarding an env credential reference.
+
+        Provider Connections treats ``credential_reference`` and inline
+        ``credentials`` as mutually exclusive. Preserve the authoritative
+        reference when present; otherwise retain only safe non-token metadata.
+        """
+        if configuration.get("credential_reference"):
+            inline = configuration.get("credentials")
+            if isinstance(inline, Mapping) and inline:
+                raise CredentialReferenceError(
+                    "Provider Connection contains both credential_reference and inline credentials; reconcile it before cTrader token storage."
+                )
+            configuration.pop("credentials", None)
+            return
+        safe_credentials = strip_inline_ctrader_tokens(resolved_credentials)
+        safe_credentials.pop("client_id", None)
+        safe_credentials.pop("client_secret", None)
+        configuration["credentials"] = safe_credentials
+
+    def _ctrader_oauth_redirect_uri(self, browser_origin: str | None = None) -> str:
+        """Resolve the exact callback for this browser origin and effective environment."""
+        environment = str(getattr(settings, "environment_name", "production") or "production").strip().lower()
+        plural = getattr(settings, "CTRADER_OAUTH_REDIRECT_URIS", None)
+        fallback = getattr(settings, "CTRADER_OAUTH_REDIRECT_URI", None)
+        if not fallback:
+            fallback = f"{str(getattr(settings, 'FRONTEND_BASE_URL', '')).rstrip('/')}/ctrader/oauth/callback"
+        return select_ctrader_redirect_uri(
+            redirect_uris=plural,
+            fallback_redirect_uri=fallback,
+            browser_origin=browser_origin,
+            environment=environment,
+        )
+
+    @staticmethod
+    def _ctrader_oauth_signing_secret() -> str:
+        configured = getattr(settings, "CTRADER_OAUTH_STATE_SIGNING_KEY", None)
+        getter = getattr(configured, "get_secret_value", None)
+        value = getter() if callable(getter) else configured
+        if not value:
+            configured = getattr(settings, "SECRET_KEY", None)
+            getter = getattr(configured, "get_secret_value", None)
+            value = getter() if callable(getter) else configured
+        value = str(value or "").strip()
+        if len(value) < 32:
+            raise CTraderOAuthAuthorizationError(
+                "oauth_state_signing_unavailable",
+                "Configure CTRADER_OAUTH_STATE_SIGNING_KEY with at least 32 characters on the backend.",
+            )
+        return value
+
+    def _workspace_ctrader_connection(self, *, workspace_id: int, connection_id: str) -> ProviderConnection:
+        rows = self.persistence.workspace_connections(int(workspace_id))
+        connection = next((item for item in rows if str(item.id) == str(connection_id)), None)
+        if connection is None:
+            raise KeyError("cTrader Provider Connection was not found in the requested workspace.")
+        if not self._is_ctrader_provider(connection.provider):
+            raise ValueError("cTrader OAuth is supported only for cTrader Provider Connections.")
+        if str(connection.engine).strip().lower() != "desktop_trading_engine":
+            raise ValueError("cTrader OAuth requires a Desktop Trading Engine connection.")
+        return connection
+
+    def begin_ctrader_oauth_authorization(
+        self, *, workspace_id: int, connection_id: str, user_id: int, browser_origin: str | None = None
+    ) -> dict[str, Any]:
+        """Begin a one-time customer OAuth grant bound to this workspace connection and member."""
+        connection = self._workspace_ctrader_connection(workspace_id=workspace_id, connection_id=connection_id)
+        client_id, client_secret = self._ctrader_application_credentials()
+        if not client_id or not client_secret:
+            raise CTraderOAuthAuthorizationError(
+                "oauth_app_not_configured",
+                "The TTL cTrader Open API application credentials are not configured on the backend.",
+            )
+        environment = str(getattr(settings, "environment_name", "production") or "production").strip().lower()
+        redirect_uri = self._ctrader_oauth_redirect_uri(browser_origin=browser_origin)
+        signing_secret = self._ctrader_oauth_signing_secret()
+        state = create_signed_oauth_state(signing_secret=signing_secret)
+        authorization_url = build_ctrader_authorization_url(
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            state=state,
+            allow_local_http=environment in {"local", "development"},
+        )
+        state_payload = verify_signed_oauth_state(signing_secret=signing_secret, state=state)
+        now = ctrader_utc_now()
+        pending = {
+            "status": "PENDING",
+            "state_hash": oauth_state_digest(state),
+            "workspace_id": int(workspace_id),
+            "connection_id": str(connection_id),
+            "initiated_by_user_id": int(user_id),
+            "redirect_uri": redirect_uri,
+            "environment": str(getattr(connection.environment, "value", connection.environment)),
+            "created_at": now.isoformat(),
+            "expires_at": datetime.fromtimestamp(int(state_payload["exp"]), tz=now.tzinfo).isoformat(),
+        }
+
+        def transform(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            authorization = dict(updated.get("ctrader_oauth_authorization") or {})
+            owner = authorization.get("authorized_by_user_id") or authorization.get("initiated_by_user_id") or authorization.get("connection_created_by_user_id")
+            if owner not in (None, "") and int(owner) != int(user_id):
+                raise PermissionError(
+                    "This cTrader connection is owned by another workspace member. Create a separate connection for your cTrader identity."
+                )
+            existing = updated.get("ctrader_oauth_pending")
+            if isinstance(existing, Mapping) and str(existing.get("status")) in {"PENDING", "PROCESSING"}:
+                existing_user = int(existing.get("initiated_by_user_id", -1))
+                existing_status = str(existing.get("status"))
+                if existing_status == "PROCESSING":
+                    consumed = str(existing.get("consumed_at") or "")
+                    try:
+                        processing_is_stale = datetime.fromisoformat(consumed) <= now - timedelta(minutes=10)
+                    except (TypeError, ValueError):
+                        processing_is_stale = False
+                    if not processing_is_stale:
+                        raise CTraderOAuthAuthorizationError(
+                            "oauth_authorization_in_progress",
+                            "A cTrader authorization is already being completed for this connection. Retry after it finishes.",
+                            retryable=True,
+                        )
+                elif existing_user != int(user_id):
+                    raise PermissionError(
+                        "Another workspace member has already started authorization for this cTrader connection. Use a separate connection for your cTrader identity."
+                    )
+                else:
+                    # Same member may restart; replacing the stored digest
+                    # invalidates the superseded callback state immediately.
+                    try:
+                        if datetime.fromisoformat(str(existing.get("expires_at") or "")) > now:
+                            pass
+                    except (TypeError, ValueError):
+                        pass
+            updated["ctrader_oauth_pending"] = pending
+            vault = updated.get(CTRADER_OAUTH_VAULT_KEY)
+            selected_account = updated.get("ctrader_account")
+            existing_authorization_active = (
+                isinstance(vault, Mapping)
+                and str(vault.get("status") or "").upper() == "ACTIVE"
+                and isinstance(selected_account, Mapping)
+                and bool(selected_account.get("ctid_trader_account_id") or selected_account.get("account_id"))
+                and str(authorization.get("status") or "").upper() == "ACTIVE"
+            )
+            authorization.update({
+                # Do not interrupt a currently working connection simply because
+                # its owner has opened a reauthorization window. New/unbound
+                # connections remain non-operational until OAuth and selection finish.
+                "status": "ACTIVE" if existing_authorization_active else "AUTHORIZATION_PENDING",
+                "initiated_by_user_id": int(user_id),
+                "authorized_by_user_id": int(user_id),
+                "scope": "accounts",
+                "environment": pending["environment"],
+                "authorization_attempt_started_at": now.isoformat(),
+            })
+            updated["ctrader_oauth_authorization"] = authorization
+            return updated, {"status": "PENDING"}
+
+        self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=transform
+        )
+        return {
+            "authorization_url": authorization_url,
+            "status": "PENDING",
+            "expires_at": pending["expires_at"],
+            # Internal-only signal consumed by the API route; never returned to the browser.
+            "_oauth_cookie_secure": redirect_uri.lower().startswith("https://"),
+        }
+
+    def complete_ctrader_oauth_authorization(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+        user_id: int,
+        code: str,
+        state: str,
+    ) -> dict[str, Any]:
+        """Validate and consume the callback once, exchange the code server-side, then seal tokens."""
+        signing_secret = self._ctrader_oauth_signing_secret()
+        verify_signed_oauth_state(signing_secret=signing_secret, state=state)
+        connection = self._workspace_ctrader_connection(workspace_id=workspace_id, connection_id=connection_id)
+        client_id, client_secret = self._ctrader_application_credentials()
+        if not client_id or not client_secret:
+            raise CTraderOAuthAuthorizationError("oauth_app_not_configured", "The TTL cTrader application credentials are unavailable.")
+
+        digest = oauth_state_digest(state)
+        consumed_context: dict[str, Any] = {}
+        now = ctrader_utc_now()
+
+        def consume(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            pending = updated.get("ctrader_oauth_pending")
+            if not isinstance(pending, Mapping):
+                raise CTraderOAuthAuthorizationError("oauth_state_replayed", "This cTrader authorization request is no longer pending. Start again.")
+            if (
+                str(pending.get("status")) != "PENDING"
+                or not hmac.compare_digest(str(pending.get("state_hash") or ""), digest)
+                or int(pending.get("workspace_id", -1)) != int(workspace_id)
+                or str(pending.get("connection_id") or "") != str(connection_id)
+                or int(pending.get("initiated_by_user_id", -1)) != int(user_id)
+            ):
+                raise CTraderOAuthAuthorizationError("oauth_state_replayed", "The cTrader authorization state is invalid, belongs to another member or has already been used.")
+            try:
+                expired = datetime.fromisoformat(str(pending.get("expires_at") or "")) <= now
+            except (TypeError, ValueError):
+                expired = True
+            if expired:
+                updated.pop("ctrader_oauth_pending", None)
+                raise CTraderOAuthAuthorizationError("oauth_state_expired", "The cTrader authorization session expired. Start again.")
+            authorization = dict(updated.get("ctrader_oauth_authorization") or {})
+            owner = authorization.get("authorized_by_user_id") or authorization.get("initiated_by_user_id") or authorization.get("connection_created_by_user_id")
+            if owner not in (None, "") and int(owner) != int(user_id):
+                raise PermissionError("Only the member who initiated this cTrader authorization may complete it.")
+            consumed_context.update({
+                "redirect_uri": str(pending.get("redirect_uri") or ""),
+                "environment": str(pending.get("environment") or ""),
+            })
+            updated["ctrader_oauth_pending"] = {
+                "status": "PROCESSING",
+                "state_hash": digest,
+                "workspace_id": int(workspace_id),
+                "connection_id": str(connection_id),
+                "initiated_by_user_id": int(user_id),
+                "consumed_at": now.isoformat(),
+            }
+            return updated, {"consumed": True}
+
+        self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=consume
+        )
+        try:
+            token_pair = exchange_ctrader_authorization_code(
+                code=str(code), client_id=client_id, client_secret=client_secret,
+                redirect_uri=consumed_context["redirect_uri"],
+            )
+            if str(token_pair.get("scope") or "accounts").strip().lower() != "accounts":
+                raise CTraderOAuthAuthorizationError(
+                    "oauth_scope_invalid",
+                    "The cTrader authorization returned permissions outside the approved read-only accounts scope. Revoke the grant and authorize again with accounts-only access.",
+                )
+            envelope = seal_ctrader_token_bundle(
+                encryption_key=self._ctrader_token_encryption_key(),
+                workspace_id=int(workspace_id), connection_id=str(connection_id),
+                access_token=token_pair["access_token"], refresh_token=token_pair["refresh_token"],
+                expires_in=int(token_pair["expires_in"]), now=ctrader_utc_now(), status="ACTIVE",
+            )
+        except Exception as exc:
+            def fail(configuration: dict[str, Any]):
+                updated = dict(configuration or {})
+                active_pending = updated.get("ctrader_oauth_pending")
+                if not (
+                    isinstance(active_pending, Mapping)
+                    and str(active_pending.get("status")) == "PROCESSING"
+                    and hmac.compare_digest(str(active_pending.get("state_hash") or ""), digest)
+                    and int(active_pending.get("initiated_by_user_id", -1)) == int(user_id)
+                ):
+                    # A newer authorization attempt owns the pending slot.
+                    # Never clear it or overwrite its owner/status from this
+                    # superseded callback.
+                    return updated, {"failed": True, "superseded": True}
+                updated.pop("ctrader_oauth_pending", None)
+                authorization = dict(updated.get("ctrader_oauth_authorization") or {})
+                old_vault = updated.get(CTRADER_OAUTH_VAULT_KEY)
+                old_account = updated.get("ctrader_account")
+                previous_grant_usable = (
+                    isinstance(old_vault, Mapping)
+                    and str(old_vault.get("status") or "").upper() == "ACTIVE"
+                    and isinstance(old_account, Mapping)
+                    and bool(old_account.get("ctid_trader_account_id") or old_account.get("account_id"))
+                    and str(authorization.get("status") or "").upper() == "ACTIVE"
+                )
+                authorization.update({
+                    "status": "ACTIVE" if previous_grant_usable else "REAUTHORIZATION_REQUIRED",
+                    "authorized_by_user_id": int(user_id),
+                    "initiated_by_user_id": int(user_id),
+                    "last_authorization_failure_code": getattr(exc, "code", "oauth_exchange_failed"),
+                    "last_authorization_failed_at": ctrader_utc_now().isoformat(),
+                })
+                updated["ctrader_oauth_authorization"] = authorization
+                return updated, {"failed": True, "superseded": False}
+            self.persistence.transform_configuration_for_workspace(
+                workspace_id=int(workspace_id), connection_id=str(connection_id), transform=fail
+            )
+            raise
+
+        def store(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            active_pending = updated.get("ctrader_oauth_pending")
+            if not (
+                isinstance(active_pending, Mapping)
+                and str(active_pending.get("status")) == "PROCESSING"
+                and hmac.compare_digest(str(active_pending.get("state_hash") or ""), digest)
+                and int(active_pending.get("workspace_id", -1)) == int(workspace_id)
+                and str(active_pending.get("connection_id") or "") == str(connection_id)
+                and int(active_pending.get("initiated_by_user_id", -1)) == int(user_id)
+            ):
+                raise CTraderOAuthAuthorizationError(
+                    "oauth_state_superseded",
+                    "A newer cTrader authorization attempt replaced this callback. Start or complete the current authorization instead.",
+                )
+            updated[CTRADER_OAUTH_VAULT_KEY] = envelope
+            updated.pop("ctrader_oauth_pending", None)
+            updated.pop("ctrader_account", None)
+            authorization = dict(updated.get("ctrader_oauth_authorization") or {})
+            authorization.update({
+                "status": "ACCOUNT_SELECTION_REQUIRED",
+                "authorized_by_user_id": int(user_id),
+                "initiated_by_user_id": int(user_id),
+                "scope": "accounts",
+                "environment": consumed_context["environment"],
+                "authorized_at": ctrader_utc_now().isoformat(),
+                "expires_at": str(envelope.get("expires_at") or ""),
+            })
+            updated["ctrader_oauth_authorization"] = authorization
+            return updated, {"status": "ACCOUNT_SELECTION_REQUIRED"}
+
+        try:
+            self.persistence.transform_configuration_for_workspace(
+                workspace_id=int(workspace_id), connection_id=str(connection_id), transform=store
+            )
+        except CTraderOAuthAuthorizationError:
+            # A newer attempt superseded this in-flight callback. Preserve the
+            # newer pending state and never convert this into a token-store
+            # failure that could mutate the active connection.
+            raise
+        except Exception:
+            # A DB/network error can occur after COMMIT has succeeded. Re-read
+            # the scoped record and accept only the exact envelope we just sealed.
+            stored = False
+            try:
+                current = self._workspace_ctrader_connection(
+                    workspace_id=workspace_id, connection_id=connection_id
+                )
+                current_configuration = current.configuration or {}
+                stored = (
+                    current_configuration.get(CTRADER_OAUTH_VAULT_KEY) == envelope
+                    and "ctrader_oauth_pending" not in current_configuration
+                    and str((current_configuration.get("ctrader_oauth_authorization") or {}).get("status"))
+                    == "ACCOUNT_SELECTION_REQUIRED"
+                )
+            except Exception:
+                stored = False
+            if not stored:
+                def mark_store_failure(configuration: dict[str, Any]):
+                    updated = dict(configuration or {})
+                    updated.pop("ctrader_oauth_pending", None)
+                    authorization = dict(updated.get("ctrader_oauth_authorization") or {})
+                    previous_vault = updated.get(CTRADER_OAUTH_VAULT_KEY)
+                    previous_account = updated.get("ctrader_account")
+                    previous_active = (
+                        isinstance(previous_vault, Mapping)
+                        and str(previous_vault.get("status") or "").upper() == "ACTIVE"
+                        and isinstance(previous_account, Mapping)
+                        and bool(previous_account.get("ctid_trader_account_id") or previous_account.get("account_id"))
+                        and str(authorization.get("status") or "").upper() == "ACTIVE"
+                    )
+                    authorization.update({
+                        "status": "ACTIVE" if previous_active else "REAUTHORIZATION_REQUIRED",
+                        "authorized_by_user_id": int(user_id),
+                        "initiated_by_user_id": int(user_id),
+                        "last_authorization_failure_code": "oauth_token_persistence_failed",
+                        "last_authorization_failed_at": ctrader_utc_now().isoformat(),
+                    })
+                    updated["ctrader_oauth_authorization"] = authorization
+                    return updated, {"marked": True}
+                try:
+                    self.persistence.transform_configuration_for_workspace(
+                        workspace_id=int(workspace_id), connection_id=str(connection_id),
+                        transform=mark_store_failure,
+                    )
+                except Exception:
+                    pass
+                raise CTraderOAuthAuthorizationError(
+                    "oauth_token_persistence_failed",
+                    "cTrader authorized the application, but TTL could not confirm secure token persistence. Start authorization again; do not reuse the previous callback.",
+                    retryable=True,
+                ) from None
+        return {
+            "status": "ACCOUNT_SELECTION_REQUIRED",
+            "expires_at": str(envelope.get("expires_at") or ""),
+            "scope": "accounts",
+            # The route removes this internal signal before serializing the response.
+            "_oauth_cookie_secure": str(consumed_context.get("redirect_uri") or "").lower().startswith("https://"),
+        }
+
+    def list_ctrader_authorized_accounts(
+        self, *, workspace_id: int, connection_id: str, user_id: int
+    ) -> list[dict[str, Any]]:
+        connection = self._workspace_ctrader_connection(workspace_id=workspace_id, connection_id=connection_id)
+        authorization = (connection.configuration or {}).get("ctrader_oauth_authorization") or {}
+        owner = authorization.get("authorized_by_user_id") or authorization.get("initiated_by_user_id") or authorization.get("connection_created_by_user_id")
+        if owner in (None, "") or int(owner) != int(user_id):
+            raise PermissionError("Only the member who authorized this cTrader connection may retrieve and select its accounts.")
+        if str(authorization.get("status")) not in {"ACCOUNT_SELECTION_REQUIRED", "ACTIVE"}:
+            raise CTraderOAuthAuthorizationError("oauth_account_selection_not_ready", "Complete cTrader authorization before retrieving accounts.")
+        fresh_connection, token_bundle, _rotated = self._ensure_ctrader_oauth_fresh(
+            connection, require_selected_account=False
+        )
+        client_id, client_secret = self._ctrader_application_credentials()
+        if not client_id or not client_secret:
+            raise CTraderOAuthAuthorizationError("oauth_app_not_configured", "The TTL cTrader application credentials are not configured.")
+        try:
+            raw_accounts = CTraderAdapter.discover_authorized_accounts(
+                client_id=client_id,
+                client_secret=client_secret,
+                access_token=token_bundle["access_token"],
+                environment=str(getattr(fresh_connection.environment, "value", fresh_connection.environment)),
+            )
+        except (CTraderOAuthAuthorizationError, CTraderReauthorizationRequired):
+            raise
+        except Exception:
+            raise CTraderOAuthAuthorizationError(
+                "oauth_account_discovery_failed",
+                "TTL could not retrieve accounts granted to this cTrader authorization. Reauthorize the intended cTrader ID and account.",
+                retryable=True,
+            ) from None
+        return normalize_authorized_accounts(raw_accounts, environment=str(getattr(fresh_connection.environment, "value", fresh_connection.environment)))
+
+    def select_ctrader_authorized_account(
+        self, *, workspace_id: int, connection_id: str, user_id: int, account_id: str
+    ) -> dict[str, Any]:
+        requested = str(account_id or "").strip()
+        if not requested or len(requested) > 40 or not requested.isdigit():
+            raise CTraderOAuthAuthorizationError("oauth_account_id_invalid", "Select a valid cTrader trader account ID.")
+        accounts = self.list_ctrader_authorized_accounts(
+            workspace_id=workspace_id, connection_id=connection_id, user_id=user_id
+        )
+        selected = next((item for item in accounts if item["account_id"] == requested), None)
+        if selected is None:
+            raise CTraderOAuthAuthorizationError("oauth_account_not_granted", "The selected cTrader account is not among the accounts granted to this application.")
+        if not selected.get("eligible"):
+            raise CTraderOAuthAuthorizationError(
+                "oauth_account_environment_mismatch",
+                "The selected cTrader account environment does not match this Provider Connection. Create a connection with the matching demo/live environment.",
+            )
+        connection = self._workspace_ctrader_connection(workspace_id=workspace_id, connection_id=connection_id)
+
+        def transform(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            current_auth = dict(updated.get("ctrader_oauth_authorization") or {})
+            owner = current_auth.get("authorized_by_user_id") or current_auth.get("initiated_by_user_id")
+            if owner in (None, "") or int(owner) != int(user_id):
+                raise PermissionError("The cTrader authorization owner changed before account selection.")
+            envelope = updated.get(CTRADER_OAUTH_VAULT_KEY)
+            if not isinstance(envelope, dict) or str(envelope.get("status", "")).upper() != "ACTIVE":
+                raise CTraderReauthorizationRequired("Complete cTrader OAuth authorization again before selecting an account.")
+            updated["ctrader_account"] = {
+                "ctid_trader_account_id": selected["account_id"],
+                "is_live": selected["environment"] == "live",
+                "trader_login": selected.get("trader_login"),
+                "broker_title_short": selected.get("broker_title_short"),
+                "selected_by_user_id": int(user_id),
+                "selected_at": ctrader_utc_now().isoformat(),
+            }
+            current_auth.update({
+                "status": "ACTIVE",
+                "selected_account_id": selected["account_id"],
+                "selected_at": ctrader_utc_now().isoformat(),
+            })
+            updated["ctrader_oauth_authorization"] = current_auth
+            return updated, {"selected": True}
+
+        updated_connection, _ = self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=transform
+        )
+        updated_connection.status = ConnectionStatus.DISCONNECTED
+        updated_connection.health = ConnectionHealth.UNKNOWN
+        updated_connection.connected = False
+        updated_connection.verified = False
+        updated_connection.updated_at = ctrader_utc_now().replace(tzinfo=None)
+        self.persistence.update(updated_connection)
+        # Remove any stale unselected runtime so the next hydration sees the
+        # newly selected ctidTraderAccountId. Do not suppress unregister errors.
+        try:
+            self.registry.unregister(str(connection_id))
+        except KeyError:
+            pass
+        self._load_workspace_connections(int(workspace_id), connect=False)
+        return {
+            "status": "ACTIVE",
+            "connection_id": str(connection_id),
+            "account_id": selected["account_id"],
+            "environment": selected["environment"],
+            "trader_login": selected.get("trader_login"),
+            "broker_title_short": selected.get("broker_title_short"),
+        }
+
+    def set_ctrader_oauth_tokens(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+        access_token: str,
+        refresh_token: str,
+        expires_in: int = DEFAULT_EXPIRES_IN_SECONDS,
+        user_id: int | None = None,
+    ) -> ProviderConnection:
+        """Bootstrap/replace a cTrader token pair through the existing verify route.
+
+        Only a verified, workspace-scoped Provider Connection may be changed.
+        The token pair is encrypted before persistence and never returned.
+        """
+        connection = self.persistence.get(str(connection_id), workspace_id=int(workspace_id))
+        if connection is None or int(connection.workspace_id) != int(workspace_id):
+            raise KeyError("Provider connection was not found in the requested workspace.")
+        if not self._is_ctrader_provider(connection.provider):
+            raise ValueError("OAuth token bootstrap is supported only for cTrader connections.")
+        key = self._ctrader_token_encryption_key()
+        envelope = seal_ctrader_token_bundle(
+            encryption_key=key,
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            access_token=str(access_token),
+            refresh_token=str(refresh_token),
+            expires_in=int(expires_in),
+            now=ctrader_utc_now(),
+            status="ACTIVE",
+        )
+
+        def transform(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            authorization = dict(updated.get("ctrader_oauth_authorization") or {})
+            existing_owner = authorization.get("authorized_by_user_id") or authorization.get("initiated_by_user_id") or authorization.get("connection_created_by_user_id")
+            if user_id is None:
+                # Backward compatibility for unowned legacy connections that are
+                # migrated by trusted internal lifecycle code. The authenticated
+                # API route always supplies current_user.id. Never allow an
+                # ownerless call to mutate an existing member-owned or otherwise
+                # initialized multi-tenant OAuth authorization record.
+                if authorization or existing_owner not in (None, ""):
+                    raise PermissionError("An authenticated workspace member is required for this cTrader authorization.")
+            elif existing_owner not in (None, "") and int(existing_owner) != int(user_id):
+                raise PermissionError("Only the member who owns this cTrader authorization may replace its token pair.")
+            if updated.get("credential_reference"):
+                # A reference-only connection stays reference-only. Refuse a
+                # mixed reference + inline record instead of silently deleting
+                # either credential source during bootstrap.
+                inline = updated.get("credentials")
+                if isinstance(inline, Mapping) and inline:
+                    raise CTraderTokenLifecycleError(
+                        "The cTrader connection has both a credential reference and inline credentials. Reconcile the connection configuration before token bootstrap."
+                    )
+                self._store_ctrader_safe_credential_source(updated, {})
+            else:
+                resolved = resolve_connection_credentials(updated)
+                # Preserve safe account metadata while removing any stale
+                # inline token aliases and app credentials.
+                self._store_ctrader_safe_credential_source(updated, resolved)
+            updated[CTRADER_OAUTH_VAULT_KEY] = envelope
+            selected = updated.get("ctrader_account")
+            selected_id = (
+                (selected.get("ctid_trader_account_id") or selected.get("account_id"))
+                if isinstance(selected, Mapping) else None
+            ) or updated.get("ctid_trader_account_id") or updated.get("account_id")
+            if user_id is not None:
+                authorization.update({
+                    "status": "ACTIVE" if selected_id else "ACCOUNT_SELECTION_REQUIRED",
+                    "authorized_by_user_id": int(user_id),
+                    "scope": "accounts",
+                    "authorized_at": ctrader_utc_now().isoformat(),
+                })
+                if selected_id:
+                    authorization["selected_account_id"] = str(selected_id)
+                updated["ctrader_oauth_authorization"] = authorization
+            return updated, {"updated": True}
+
+        updated_connection, _ = self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            transform=transform,
+        )
+        return updated_connection
+
+    def _ensure_ctrader_oauth_fresh(
+        self,
+        connection: ProviderConnection,
+        *,
+        force_refresh: bool = False,
+        require_selected_account: bool = False,
+    ) -> tuple[ProviderConnection, dict[str, str], bool]:
+        """Load or rotate a cTrader token bundle under a workspace row lock.
+
+        The persistence callback holds a SELECT FOR UPDATE lock while the
+        provider's single-use refresh token is exchanged and both replacement
+        tokens are committed together. RLS remains enabled and the query is
+        additionally filtered by workspace_id and connection_id.
+
+        Legacy token maintenance defaults to not requiring a modern selected
+        account record so pre-OAuth credentials can be safely migrated. Every
+        operational runtime/reporting consumer must explicitly set
+        require_selected_account=True. The account-discovery flow explicitly
+        leaves it False because selection has not happened yet.
+        """
+        if not self._is_ctrader_provider(connection.provider):
+            raise ValueError("cTrader OAuth lifecycle called for a non-cTrader connection.")
+        configuration = connection.configuration or {}
+        authorization = configuration.get("ctrader_oauth_authorization") or {}
+        authorization_status = str(authorization.get("status") or "").strip().upper()
+        if authorization_status and authorization_status not in {"ACTIVE", "ACCOUNT_SELECTION_REQUIRED"}:
+            raise CTraderReauthorizationRequired(
+                "The cTrader authorization is not active. Complete customer authorization again before using this connection."
+            )
+        if require_selected_account:
+            selected = configuration.get("ctrader_account")
+            selected_id = (
+                (selected.get("ctid_trader_account_id") or selected.get("account_id"))
+                if isinstance(selected, Mapping) else None
+            )
+            selected_id = selected_id or configuration.get("ctid_trader_account_id") or configuration.get("account_id")
+            persisted_credentials = configuration.get("credentials")
+            if not selected_id and isinstance(persisted_credentials, Mapping):
+                selected_id = (
+                    persisted_credentials.get("ctid_trader_account_id")
+                    or persisted_credentials.get("ctidTraderAccountId")
+                    or persisted_credentials.get("account_id")
+                )
+            if not selected_id and configuration.get("credential_reference"):
+                try:
+                    referenced_credentials = resolve_connection_credentials(configuration)
+                    selected_id = (
+                        referenced_credentials.get("ctid_trader_account_id")
+                        or referenced_credentials.get("ctidTraderAccountId")
+                        or referenced_credentials.get("account_id")
+                    )
+                except CredentialReferenceError:
+                    selected_id = None
+            if not selected_id or authorization_status == "ACCOUNT_SELECTION_REQUIRED":
+                raise CTraderReauthorizationRequired(
+                    "Select an authorized cTrader trading account before verification or synchronization."
+                )
+        key = self._ctrader_token_encryption_key()
+        if not key:
+            raise CTraderTokenLifecycleError(
+                "CTRADER_TOKEN_ENCRYPTION_KEY must be configured before cTrader token refresh or migration."
+            )
+        client_id, client_secret = self._ctrader_application_credentials()
+        if not client_id or not client_secret:
+            raise CTraderTokenLifecycleError(
+                "cTrader application credentials are not configured on the backend."
+            )
+
+        rotation_succeeded = False
+
+        def transform(configuration: dict[str, Any]):
+            nonlocal rotation_succeeded
+            updated = dict(configuration or {})
+            latest_authorization = updated.get("ctrader_oauth_authorization") or {}
+            latest_status = str(latest_authorization.get("status") or "").strip().upper()
+            if latest_status and latest_status not in {"ACTIVE", "ACCOUNT_SELECTION_REQUIRED"}:
+                return updated, {"error": "reauthorization", "message": "The cTrader authorization is no longer active."}
+            if require_selected_account:
+                latest_selected = updated.get("ctrader_account")
+                latest_selected_id = (
+                    (latest_selected.get("ctid_trader_account_id") or latest_selected.get("account_id"))
+                    if isinstance(latest_selected, Mapping) else None
+                ) or updated.get("ctid_trader_account_id") or updated.get("account_id")
+                if not latest_selected_id and updated.get("credential_reference"):
+                    try:
+                        latest_referenced_credentials = resolve_connection_credentials(updated)
+                        latest_selected_id = (
+                            latest_referenced_credentials.get("ctid_trader_account_id")
+                            or latest_referenced_credentials.get("ctidTraderAccountId")
+                            or latest_referenced_credentials.get("account_id")
+                        )
+                    except CredentialReferenceError as exc:
+                        return updated, {"error": "configuration", "message": str(exc)}
+                if not latest_selected_id or latest_status == "ACCOUNT_SELECTION_REQUIRED":
+                    return updated, {"error": "reauthorization", "message": "Select an authorized cTrader trading account before using this connection."}
+            envelope = updated.get(CTRADER_OAUTH_VAULT_KEY)
+            resolved: dict[str, Any] = {}
+            if not isinstance(envelope, dict):
+                try:
+                    resolved = resolve_connection_credentials(updated)
+                except CredentialReferenceError as exc:
+                    return updated, {"error": "configuration", "message": str(exc)}
+                access = resolved.get("access_token") or resolved.get("accessToken") or resolved.get("token")
+                refresh = resolved.get("refresh_token") or resolved.get("refreshToken")
+                if not refresh:
+                    # A legacy access-only token cannot refresh itself. Preserve
+                    # it as encrypted inactive material when present; if neither
+                    # token exists, record the reauthorization state without
+                    # manufacturing a placeholder token such as the string None.
+                    self._store_ctrader_safe_credential_source(updated, resolved)
+                    if access:
+                        updated[CTRADER_OAUTH_VAULT_KEY] = seal_legacy_ctrader_access_token(
+                            encryption_key=key,
+                            workspace_id=int(connection.workspace_id),
+                            connection_id=str(connection.id),
+                            access_token=str(access),
+                            now=ctrader_utc_now(),
+                        )
+                    else:
+                        updated[CTRADER_OAUTH_VAULT_KEY] = {
+                            "version": 1,
+                            "status": "REAUTHORIZATION_REQUIRED",
+                            "ciphertext": None,
+                            "expires_at": None,
+                            "updated_at": ctrader_utc_now().isoformat(),
+                        }
+                    return updated, {"error": "reauthorization", "message": "A fresh cTrader access/refresh token pair is required."}
+                try:
+                    # Existing inline tokens do not carry a trusted expiry field
+                    # in the legacy schema. Exchange the old refresh token once
+                    # and store only the rotated, encrypted pair.
+                    refreshed = refresh_ctrader_token_bundle(
+                        client_id=str(client_id),
+                        client_secret=str(client_secret),
+                        refresh_token=str(refresh),
+                    )
+                    rotation_succeeded = True
+                except CTraderReauthorizationRequired as exc:
+                    self._store_ctrader_safe_credential_source(updated, resolved)
+                    if access:
+                        # Keep the previous access token only as encrypted,
+                        # inactive evidence; a rejected refresh token must never
+                        # be retried, but the credential itself is not silently
+                        # destroyed during the migration.
+                        updated[CTRADER_OAUTH_VAULT_KEY] = seal_legacy_ctrader_access_token(
+                            encryption_key=key,
+                            workspace_id=int(connection.workspace_id),
+                            connection_id=str(connection.id),
+                            access_token=str(access),
+                            now=ctrader_utc_now(),
+                        )
+                    else:
+                        updated[CTRADER_OAUTH_VAULT_KEY] = {
+                            "version": 1,
+                            "status": "REAUTHORIZATION_REQUIRED",
+                            "ciphertext": None,
+                            "expires_at": None,
+                            "updated_at": ctrader_utc_now().isoformat(),
+                        }
+                    return updated, {"error": "reauthorization", "message": str(exc)}
+                except CTraderTokenRefreshUnavailable as exc:
+                    # A rate-limit response is retryable and does not indicate
+                    # that the provider consumed the refresh token. Migrate the
+                    # legacy pair into the vault when an access token exists;
+                    # if only a refresh token exists, leave the config untouched
+                    # and retry under the same row lock on the next operation.
+                    if access:
+                        self._store_ctrader_safe_credential_source(updated, resolved)
+                        updated[CTRADER_OAUTH_VAULT_KEY] = seal_ctrader_token_bundle(
+                            encryption_key=key,
+                            workspace_id=int(connection.workspace_id),
+                            connection_id=str(connection.id),
+                            access_token=str(access),
+                            refresh_token=str(refresh),
+                            expires_in=1,
+                            now=ctrader_utc_now(),
+                        )
+                    return updated, {"error": "unavailable", "message": str(exc)}
+
+                self._store_ctrader_safe_credential_source(updated, resolved)
+                updated[CTRADER_OAUTH_VAULT_KEY] = seal_ctrader_token_bundle(
+                    encryption_key=key,
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                    access_token=refreshed["access_token"],
+                    refresh_token=refreshed["refresh_token"],
+                    expires_in=refreshed["expires_in"],
+                    now=ctrader_utc_now(),
+                )
+                bundle = {
+                    "access_token": refreshed["access_token"],
+                    "refresh_token": refreshed["refresh_token"],
+                    "token_expires_at": refreshed["expires_at"],
+                }
+                return updated, {"bundle": bundle, "rotated": True}
+
+            if str(envelope.get("status", "ACTIVE")).upper() != "ACTIVE":
+                return updated, {"error": "reauthorization", "message": "cTrader authorization must be renewed."}
+
+            try:
+                bundle = open_ctrader_token_bundle(
+                    encryption_key=key,
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                    envelope=envelope,
+                )
+            except CTraderTokenLifecycleError as exc:
+                return updated, {"error": "configuration", "message": str(exc)}
+
+            # Clean any legacy plaintext token aliases if a mixed record was
+            # left by an older or partial integration.
+            inline = updated.get("credentials")
+            if updated.get("credential_reference"):
+                # Never discard an ambiguous inline credential record. The
+                # canonical resolver deliberately rejects mixed sources.
+                if isinstance(inline, dict) and inline:
+                    return updated, {
+                        "error": "configuration",
+                        "message": "The cTrader connection has both a credential reference and inline credentials. Reconcile the configuration before token rotation.",
+                    }
+                updated.pop("credentials", None)
+            elif isinstance(inline, dict):
+                safe_credentials = strip_inline_ctrader_tokens(inline)
+                safe_credentials.pop("client_id", None)
+                safe_credentials.pop("client_secret", None)
+                if safe_credentials != inline:
+                    updated["credentials"] = safe_credentials
+
+            expires_at = envelope.get("expires_at")
+            if not force_refresh and not token_bundle_due_for_refresh(expires_at):
+                return updated, {
+                    "bundle": {
+                        **bundle,
+                        "token_expires_at": str(expires_at),
+                    },
+                    "rotated": False,
+                }
+
+            try:
+                refreshed = refresh_ctrader_token_bundle(
+                    client_id=str(client_id),
+                    client_secret=str(client_secret),
+                    refresh_token=bundle["refresh_token"],
+                )
+                rotation_succeeded = True
+            except CTraderReauthorizationRequired as exc:
+                envelope = dict(envelope)
+                envelope["status"] = "REAUTHORIZATION_REQUIRED"
+                envelope["updated_at"] = ctrader_utc_now().isoformat()
+                updated[CTRADER_OAUTH_VAULT_KEY] = envelope
+                return updated, {"error": "reauthorization", "message": str(exc)}
+            except CTraderTokenRefreshUnavailable as exc:
+                return updated, {"error": "unavailable", "message": str(exc)}
+
+            updated[CTRADER_OAUTH_VAULT_KEY] = seal_ctrader_token_bundle(
+                encryption_key=key,
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+                access_token=refreshed["access_token"],
+                refresh_token=refreshed["refresh_token"],
+                expires_in=refreshed["expires_in"],
+                now=ctrader_utc_now(),
+            )
+            return updated, {
+                "bundle": {
+                    "access_token": refreshed["access_token"],
+                    "refresh_token": refreshed["refresh_token"],
+                    "token_expires_at": refreshed["expires_at"],
+                },
+                "rotated": True,
+            }
+
+        try:
+            updated_connection, result = self.persistence.transform_configuration_for_workspace(
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+                transform=transform,
+            )
+        except NotImplementedError as exc:
+            raise CTraderTokenLifecycleError(
+                "The active Provider Connections persistence backend does not support safe cTrader token rotation."
+            ) from exc
+        except Exception:
+            if rotation_succeeded:
+                # Spotware invalidates the previous refresh token as soon as
+                # it issues a replacement. If TTL cannot durably commit that
+                # pair, fail closed and require a new authorization rather
+                # than retrying a possibly consumed refresh token.
+                raise CTraderReauthorizationRequired(
+                    "cTrader issued a replacement token pair but TTL could not persist it safely. Reauthorize the cTrader account."
+                ) from None
+            raise CTraderTokenLifecycleError(
+                "TTL could not safely access or update the workspace-scoped cTrader credential record. Retry the operation."
+            ) from None
+
+        if result.get("error") == "reauthorization":
+            raise CTraderReauthorizationRequired(result.get("message") or "Reauthorize the cTrader account.")
+        if result.get("error") == "unavailable":
+            raise CTraderTokenRefreshUnavailable(result.get("message") or "cTrader token refresh is temporarily unavailable.")
+        if result.get("error") == "configuration":
+            raise CTraderTokenLifecycleError(result.get("message") or "Stored cTrader tokens are unavailable.")
+        bundle = result.get("bundle")
+        if not isinstance(bundle, dict):
+            raise CTraderTokenLifecycleError("cTrader token lifecycle did not return a valid in-memory token bundle.")
+        return updated_connection, bundle, bool(result.get("rotated"))
+
+    @staticmethod
+    def _apply_ctrader_tokens_to_runtime(
+        runtime: RuntimeConnection,
+        connection: ProviderConnection,
+        bundle: Mapping[str, Any],
+    ) -> None:
+        """Update only in-memory cTrader credentials; persisted values stay encrypted."""
+        runtime.connection.configuration = dict(connection.configuration or {})
+        provider = runtime.provider
+        connector = getattr(provider, "connector", None)
+        adapter = getattr(connector, "adapter", None)
+        if adapter is None:
+            return
+        client = getattr(adapter, "client", None)
+        previous_access_token = getattr(client, "access_token", None) if client is not None else None
+        next_access_token = bundle.get("access_token")
+        access_token_changed = bool(
+            next_access_token and previous_access_token != next_access_token
+        )
+        for name, value in (
+            ("access_token", next_access_token),
+            ("refresh_token", bundle.get("refresh_token")),
+            ("token_expires_at", bundle.get("token_expires_at")),
+        ):
+            if value is not None and hasattr(adapter, name):
+                setattr(adapter, name, value)
+        if client is not None:
+            for name, value in (
+                ("access_token", next_access_token),
+                ("refresh_token", bundle.get("refresh_token")),
+                ("token_expires_at", bundle.get("token_expires_at")),
+            ):
+                if value is not None and hasattr(client, name):
+                    setattr(client, name, value)
+            if access_token_changed:
+                # An already-open cTrader socket remains bound to the prior
+                # authorization. Clear only its authorization latch so the
+                # provider's next connect() re-runs application/account auth
+                # with the replacement access token.
+                authorized = getattr(client, "_authorized", None)
+                clear = getattr(authorized, "clear", None)
+                if callable(clear):
+                    clear()
+
     def _load_connection(
         self,
         *,
@@ -836,10 +2717,14 @@ class ProviderConnectionsService:
                 f"was not found in workspace {workspace_id}."
             )
 
-        # Backfill PSC for connections created before the V2 contextual layer.
-        psc_id = self._ensure_provider_source_context(connection)
-        if connection.configuration.get("provider_source_context_id") == psc_id:
-            self.persistence.update(connection)
+        ctrader_bundle: dict[str, str] | None = None
+        if connect and self._is_ctrader_provider(connection.provider):
+            connection, ctrader_bundle, _token_rotated = self._ensure_ctrader_oauth_fresh(
+                connection, require_selected_account=True
+            )
+
+        # Backfill/retry PSC after a previously transient association failure.
+        self._repair_provider_source_context_if_missing(connection)
 
         if self.registry.exists(
             connection_id,
@@ -849,6 +2734,8 @@ class ProviderConnectionsService:
             )
 
             if connect:
+                if ctrader_bundle is not None and self._is_ctrader_provider(connection.provider):
+                    self._apply_ctrader_tokens_to_runtime(runtime, connection, ctrader_bundle)
                 provider = runtime.provider
 
                 # Desktop providers expose a direct connected flag.
@@ -857,7 +2744,18 @@ class ProviderConnectionsService:
                     "connected",
                 ):
                     if not provider.connected:
-                        provider.connect()
+                        try:
+                            provider.connect()
+                        except CTraderAuthorizationError:
+                            if ctrader_bundle is None or not self._is_ctrader_provider(connection.provider):
+                                raise
+                            connection, ctrader_bundle, _ = self._ensure_ctrader_oauth_fresh(
+                                connection,
+                                force_refresh=True,
+                                require_selected_account=True,
+                            )
+                            self._apply_ctrader_tokens_to_runtime(runtime, connection, ctrader_bundle)
+                            provider.connect()
 
                 # Gateway providers expose connection state through their
                 # connector/adapter lifecycle rather than `provider.connected`.
@@ -894,10 +2792,26 @@ class ProviderConnectionsService:
 
             return runtime
 
-        runtime = self._hydrate_runtime_connection(
-            connection,
-            connect=connect,
-        )
+        if self._is_ctrader_provider(connection.provider):
+            runtime = self._hydrate_runtime_connection(connection, connect=False)
+            if connect:
+                try:
+                    runtime.provider.connect()
+                except CTraderAuthorizationError:
+                    if ctrader_bundle is None:
+                        raise
+                    connection, ctrader_bundle, _ = self._ensure_ctrader_oauth_fresh(
+                        connection,
+                        force_refresh=True,
+                        require_selected_account=True,
+                    )
+                    self._apply_ctrader_tokens_to_runtime(runtime, connection, ctrader_bundle)
+                    runtime.provider.connect()
+        else:
+            runtime = self._hydrate_runtime_connection(
+                connection,
+                connect=connect,
+            )
 
         self.registry.register(
             runtime,
@@ -1596,6 +3510,34 @@ class ProviderConnectionsService:
     # Connections
     # --------------------------------------------------------
 
+    def workspace_connection_summary_readonly(
+        self,
+        workspace_id: int,
+        *,
+        db: Any,
+    ) -> list[dict[str, Any]]:
+        """Read connection-state aggregates without lifecycle repair or runtime hydration.
+
+        The supplied request Session retains the caller's verified workspace
+        RLS context. Persistence implementations must perform a SELECT-only
+        workspace-scoped aggregate and must not open a second database Session.
+        """
+        if isinstance(workspace_id, bool):
+            raise ValueError("workspace_id must be a positive integer.")
+        try:
+            normalized_workspace_id = int(workspace_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("workspace_id must be a positive integer.") from exc
+        if normalized_workspace_id <= 0:
+            raise ValueError("workspace_id must be a positive integer.")
+        reader = getattr(self.persistence, "workspace_connection_summary", None)
+        if not callable(reader):
+            raise RuntimeError("provider_connection_readonly_summary_unavailable")
+        rows = reader(normalized_workspace_id, db=db)
+        if not isinstance(rows, list):
+            raise TypeError("Provider Connection read-only summary returned an invalid result.")
+        return rows
+
     def connections(
         self,
         workspace_id: int,
@@ -2062,6 +4004,7 @@ class ProviderConnectionsService:
 
         connection = self.persistence.get(
             connection_id,
+            workspace_id=int(workspace_id),
         )
 
         if connection is None:
@@ -2160,13 +4103,22 @@ class ProviderConnectionsService:
         if connection.engine != "desktop_trading_engine":
             raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
 
-        credentials = connection.configuration.get("credentials", {}) or {}
+        configuration = connection.configuration or {}
+        credentials = configuration.get("credentials", {}) or {}
+        selected_ctrader_account = configuration.get("ctrader_account")
+        selected_ctrader_account_id = (
+            selected_ctrader_account.get("ctid_trader_account_id") or selected_ctrader_account.get("account_id")
+            if isinstance(selected_ctrader_account, Mapping) else None
+        )
         expected_account_id = (
-            credentials.get("account_id")
+            selected_ctrader_account_id
+            or credentials.get("account_id")
             or credentials.get("account")
             or credentials.get("login")
             or credentials.get("account_number")
             or credentials.get("user")
+            or configuration.get("ctid_trader_account_id")
+            or configuration.get("account_id")
         )
         if expected_account_id is not None:
             expected_account_id = str(expected_account_id)
@@ -2205,10 +4157,20 @@ class ProviderConnectionsService:
                     or credentials.get("login")
                     or credentials.get("account_number")
                     or credentials.get("user")
+                    or configuration.get("ctid_trader_account_id")
+                    or configuration.get("account_id")
                 )
                 if existing_account_id in (None, ""):
-                    credentials["account_id"] = str(observed_account_id)
-                    configuration["credentials"] = credentials
+                    if self._is_ctrader_provider(connection.provider) and configuration.get("credential_reference"):
+                        # Keep reference-only credentials reference-only. A
+                        # discovered cTrader account ID is non-secret canonical
+                        # connection metadata, so store it at the configuration
+                        # root instead of introducing mixed reference/inline
+                        # credentials that the resolver correctly rejects.
+                        configuration["ctid_trader_account_id"] = str(observed_account_id)
+                    else:
+                        credentials["account_id"] = str(observed_account_id)
+                        configuration["credentials"] = credentials
                     connection.configuration = configuration
 
         bridge = connection.configuration.get("bridge")
@@ -3186,6 +5148,56 @@ class ProviderConnectionsService:
         # configurations remain readable while their onboarding contracts are
         # migrated. Resolution failures fail closed and are not logged with data.
         credentials = resolve_connection_credentials(connection.configuration or {})
+        if self._is_ctrader_provider(connection.provider):
+            configuration = connection.configuration or {}
+            selected_account = configuration.get("ctrader_account")
+            canonical_account_id = (
+                (selected_account.get("ctid_trader_account_id") or selected_account.get("account_id"))
+                if isinstance(selected_account, Mapping) else None
+            ) or configuration.get("ctid_trader_account_id") or configuration.get("account_id")
+            if canonical_account_id in (None, ""):
+                canonical_account_id = (
+                    credentials.get("ctid_trader_account_id")
+                    or credentials.get("ctidTraderAccountId")
+                    or credentials.get("account_id")
+                )
+            if canonical_account_id not in (None, ""):
+                credentials["account_id"] = str(canonical_account_id)
+            authorization = configuration.get("ctrader_oauth_authorization") or {}
+            authorization_status = str(authorization.get("status") or "").strip().upper()
+            account_selection_pending = authorization_status == "ACCOUNT_SELECTION_REQUIRED"
+            authorization_inactive = bool(authorization_status and authorization_status != "ACTIVE")
+            envelope = configuration.get(CTRADER_OAUTH_VAULT_KEY)
+            if authorization_inactive or account_selection_pending or not canonical_account_id or not isinstance(envelope, dict) or str(envelope.get("status", "ACTIVE")).upper() != "ACTIVE":
+                if connect:
+                    raise CTraderReauthorizationRequired(
+                        "Complete cTrader authorization and select the exact authorized trading account before verification or synchronization."
+                    )
+                # Read-only workspace hydration remains available, but the
+                # native adapter stays inert until a customer-selected account
+                # ID and active encrypted token bundle are both present.
+                credentials = strip_inline_ctrader_tokens(credentials)
+                credentials.pop("client_id", None)
+                credentials.pop("client_secret", None)
+                credentials["_ttl_ctrader_reauthorization_required"] = True
+            else:
+                try:
+                    bundle = open_ctrader_token_bundle(
+                        encryption_key=self._ctrader_token_encryption_key(),
+                        workspace_id=int(connection.workspace_id),
+                        connection_id=str(connection.id),
+                        envelope=envelope,
+                    )
+                    credentials.update(bundle)
+                    credentials["account_id"] = str(canonical_account_id)
+                    credentials["token_expires_at"] = str(envelope.get("expires_at") or "")
+                except CTraderTokenLifecycleError:
+                    if connect:
+                        raise
+                    credentials = strip_inline_ctrader_tokens(credentials)
+                    credentials.pop("client_id", None)
+                    credentials.pop("client_secret", None)
+                    credentials["_ttl_ctrader_reauthorization_required"] = True
 
         provider_key = str(connection.provider).strip().lower()
 
@@ -3290,9 +5302,10 @@ class ProviderConnectionsService:
                 provider=gateway_provider,
             )
 
-        if connection.engine == (
-            "financial_engine"
-        ):
+        if str(connection.engine or "").strip().lower() in {
+            "financial",
+            "financial_engine",
+        }:
 
             financial_provider = (
                 self._build_financial_provider(
@@ -3414,7 +5427,15 @@ class ProviderConnectionsService:
                 )
             )
 
-            return IBKRGatewayAdapter(
+            gateway_adapter_type = load_optional_provider_adapter(
+                module_name=(
+                    "app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter"
+                ),
+                attribute_name="IBKRGatewayAdapter",
+                provider="interactive_brokers_gateway",
+                dependency="ibapi",
+            )
+            return gateway_adapter_type(
                 host=host,
                 port=port,
                 client_id=client_id,
@@ -4011,8 +6032,7 @@ class ProviderConnectionsService:
         adapter_credentials = dict(credentials)
 
         if provider_key == "ctrader":
-            client_id = os.getenv("CTRADER_CLIENT_ID")
-            client_secret = os.getenv("CTRADER_CLIENT_SECRET")
+            client_id, client_secret = self._ctrader_application_credentials()
 
             if not client_id:
                 raise RuntimeError(
@@ -4037,10 +6057,6 @@ class ProviderConnectionsService:
 
             "mt4": MT4Adapter,
 
-            "interactive brokers": IBKRAdapter,
-
-            "ibkr": IBKRAdapter,
-
             "ctrader": CTraderAdapter,
 
             "ninjatrader": NinjaTraderAdapter,
@@ -4061,7 +6077,17 @@ class ProviderConnectionsService:
 
         }
 
-        adapter_type = adapter_map.get(provider_key)
+        if provider_key in {"interactive brokers", "ibkr"}:
+            adapter_type = load_optional_provider_adapter(
+                module_name=(
+                    "app.services.evidence_acquisition.desktop_trading_engine.adapters.ibkr_adapter"
+                ),
+                attribute_name="IBKRAdapter",
+                provider="interactive_brokers_desktop",
+                dependency="ibapi",
+            )
+        else:
+            adapter_type = adapter_map.get(provider_key)
 
         if adapter_type is None:
 
@@ -4635,6 +6661,8 @@ class ProviderConnectionsService:
 
         connector = None
         adapter = None
+        result_payload: dict[str, Any] | None = None
+        cleanup_complete = True
 
         try:
             connector = (
@@ -4724,7 +6752,7 @@ class ProviderConnectionsService:
                 )
             )
 
-            return {
+            result_payload = {
                 "success": success,
 
                 "message": (
@@ -4938,7 +6966,7 @@ class ProviderConnectionsService:
                 "type": type(exc).__name__,
                 "message": safe_message[:1000],
             }
-            return {
+            result_payload = {
                 "success": False,
                 "message": (
                     f"Gateway provider connection test failed: "
@@ -5016,12 +7044,23 @@ class ProviderConnectionsService:
                 try:
                     connector.disconnect()
                 except Exception:
-                    pass
+                    cleanup_complete = False
+                    _LOGGER.exception("Gateway test connector cleanup failed")
             elif adapter is not None:
                 try:
                     adapter.disconnect()
                 except Exception:
-                    pass
+                    cleanup_complete = False
+                    _LOGGER.exception("Gateway test adapter cleanup failed")
+
+        if result_payload is None:
+            result_payload = {"success": False, "message": "Gateway connection test produced no result."}
+        result_payload["cleanup_complete"] = cleanup_complete
+        if not cleanup_complete:
+            result_payload["success"] = False
+            result_payload["cleanup_error"] = "gateway_test_cleanup_failed"
+            result_payload["message"] = "Gateway provider test completed with a cleanup failure. The staged connection requires cleanup recovery."
+        return result_payload
 
     def create_gateway_connection(
         self,
@@ -5033,195 +7072,137 @@ class ProviderConnectionsService:
         synchronization_profile: str,
         evidence_categories: list[str],
         credentials: dict[str, Any],
-    ):
-        """
-        Create and persist a Gateway Provider Connection.
-
-        Creation is allowed only after the live Gateway test succeeds.
-        """
-
-        connection_name = (
-            " ".join(
-                connection_name.strip().split()
-            )
-        )
-
+        db: Any | None = None,
+        actor_user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Create a Gateway connection after pre-network capacity staging."""
+        connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
-
-        provider_key = (
-            provider.lower()
+        provider_key = provider.lower()
+        normalized_credentials = dict(credentials)
+        runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
+        existing = self._find_existing_connection_for_create(
+            workspace_id=workspace_id, connection_id=runtime_connection_id,
+            provider=provider, connection_name=connection_name,
+            engine="gateway_trading_engine", environment=environment,
+            synchronization_profile=synchronization_profile,
+            evidence_categories=evidence_categories, db=db,
         )
-
-        normalized_credentials = dict(
-            credentials
-        )
+        if existing is not None:
+            return self._existing_connection_summary(existing)
 
         if provider_key in {
-            "interactive_brokers",
-            "interactive brokers",
-            "ibkr",
-            "ibkr gateway",
-            "ibkr_gateway",
+            "interactive_brokers", "interactive brokers", "ibkr",
+            "ibkr gateway", "ibkr_gateway",
         }:
-            normalized_credentials.setdefault(
-                "host",
-                os.getenv(
-                    "IBKR_HOST",
-                    "127.0.0.1",
-                ),
-            )
-
-            normalized_credentials.setdefault(
-                "port",
-                int(
-                    os.getenv(
-                        "IBKR_PORT",
-                        "4002",
-                    )
-                ),
-            )
-
-            normalized_credentials.setdefault(
-                "client_id",
-                int(
-                    os.getenv(
-                        "IBKR_CLIENT_ID",
-                        "1",
-                    )
-                ),
-            )
-
-        test_result = (
-            self.test_gateway_connection(
-                workspace_id=workspace_id,
-                provider=provider,
-                connection_name=connection_name,
-                environment=environment,
-                synchronization_profile=(
-                    synchronization_profile
-                ),
-                evidence_categories=(
-                    evidence_categories
-                ),
-                credentials=(
-                    normalized_credentials
-                ),
-            )
-        )
-
-        if not test_result["success"]:
-            raise RuntimeError(
-                test_result.get(
-                    "message",
-                    "Gateway connection test failed.",
-                )
-            )
+            normalized_credentials.setdefault("host", os.getenv("IBKR_HOST", "127.0.0.1"))
+            normalized_credentials.setdefault("port", int(os.getenv("IBKR_PORT", "4002")))
+            normalized_credentials.setdefault("client_id", int(os.getenv("IBKR_CLIENT_ID", "1")))
 
         runtime_connection = ProviderConnection(
-            id=(
-                f"{workspace_id}:"
-                f"{provider}:"
-                f"{connection_name}"
-            ),
-
-            workspace_id=workspace_id,
-
-            connection_name=connection_name,
-
-            provider=provider,
-
+            id=runtime_connection_id, workspace_id=workspace_id,
+            connection_name=connection_name, provider=provider,
             engine="gateway_trading_engine",
-
-            environment=ConnectionEnvironment(
-                environment.lower()
-            ),
-
+            environment=ConnectionEnvironment(environment.lower()),
             configuration={
-                "credentials":
-                    normalized_credentials,
-
-                "synchronization_profile":
-                    synchronization_profile,
-
-                "evidence_categories":
-                    list(
-                        evidence_categories
-                    ),
+                "credentials": normalized_credentials,
+                "synchronization_profile": synchronization_profile,
+                "evidence_categories": list(evidence_categories),
             },
-
-            status=(ConnectionStatus.WAITING_FOR_BRIDGE if mt4_waiting else ConnectionStatus.CONNECTED),
-
-            health=(ConnectionHealth.UNKNOWN if mt4_waiting else ConnectionHealth.HEALTHY),
-
-            connected=(False if mt4_waiting else True),
-
-            verified=False,
+            status=ConnectionStatus.CONNECTING, health=ConnectionHealth.UNKNOWN,
+            connected=False, verified=False,
         )
-
-        connector = self._build_gateway_connector(
-            workspace_id=workspace_id,
-            provider=provider,
-            environment=environment,
-            synchronization_profile=(
-                synchronization_profile
-            ),
-            evidence_categories=(
-                evidence_categories
-            ),
-            credentials=normalized_credentials,
+        staged, staged_existing = self._stage_provider_connection_create(
+            runtime_connection, db=db, actor_user_id=actor_user_id,
         )
+        if staged_existing is not None:
+            return self._existing_connection_summary(staged_existing)
 
-        gateway_provider = BaseGatewayProvider(
-            self._gateway_provider_descriptor(
-                connector.adapter
-            ),
-            connector,
-        )
+        # With all release gates disabled, preserve the existing V1 test-then-
+        # connect lifecycle. The metered path avoids a throwaway test session:
+        # it tests the same provider connection that will be persisted.
+        try:
+            if not staged:
+                test_result = self.test_gateway_connection(
+                    workspace_id=workspace_id, provider=provider,
+                    connection_name=connection_name, environment=environment,
+                    synchronization_profile=synchronization_profile,
+                    evidence_categories=evidence_categories,
+                    credentials=normalized_credentials,
+                )
+                if not test_result.get("success") or not test_result.get("cleanup_complete", True):
+                    raise RuntimeError(test_result.get("message", "Gateway connection test failed."))
 
-        gateway_provider.initialize()
-
-        gateway_provider.connect()
-
-        # TradeStation may rotate the refresh token during OAuth refresh.
-        # Capture the provider-issued token before the first durable save.
-        rotated_refresh_token = getattr(
-            getattr(connector, "adapter", None),
-            "refresh_token",
-            None,
-        )
-        if rotated_refresh_token:
-            normalized_credentials["refresh_token"] = str(
-                rotated_refresh_token
+            # Connector construction is local composition; no provider I/O occurs.
+            connector = self._build_gateway_connector(
+                workspace_id=workspace_id, provider=provider, environment=environment,
+                synchronization_profile=synchronization_profile or "institutional",
+                evidence_categories=evidence_categories, credentials=normalized_credentials,
             )
+            gateway_provider = BaseGatewayProvider(
+                self._gateway_provider_descriptor(connector.adapter), connector,
+            )
+        except Exception:
+            if staged:
+                self._abort_staged_provider_connection_create(
+                    runtime_connection, db=db, cleanup_complete=True,
+                    error_code="gateway_provider_composition_failed",
+                )
+            raise
 
-        runtime = RuntimeConnection(
-            connection=runtime_connection,
-            provider=gateway_provider,
-        )
+        runtime = RuntimeConnection(connection=runtime_connection, provider=gateway_provider)
+        try:
+            gateway_provider.initialize()
+            gateway_provider.connect()
 
-        self._register_connection(
-            runtime
-        )
+            if staged:
+                package = connector.synchronize()
+                validation = connector.validator.validate(package)
+                if not bool(getattr(package, "successful", False)) or not bool(getattr(validation, "valid", False)):
+                    raise RuntimeError("gateway_provider_validation_failed")
+        except Exception:
+            if staged:
+                self._abort_staged_provider_connection_create(
+                    runtime_connection, db=db, runtime=runtime,
+                    error_code="gateway_provider_create_or_validation_failed",
+                )
+            else:
+                self._disconnect_runtime_after_failed_create(runtime)
+            raise
+
+        rotated_refresh_token = getattr(getattr(connector, "adapter", None), "refresh_token", None)
+        if rotated_refresh_token:
+            normalized_credentials["refresh_token"] = str(rotated_refresh_token)
+        configuration = dict(runtime_connection.configuration or {})
+        configuration["credentials"] = normalized_credentials
+        runtime_connection.configuration = configuration
+        runtime_connection.status = ConnectionStatus.CONNECTED
+        runtime_connection.health = ConnectionHealth.HEALTHY
+        runtime_connection.connected = True
+        runtime_connection.verified = False
+
+        if staged:
+            registered_connection = self._finalize_staged_provider_connection_create(
+                runtime, db=db, actor_user_id=actor_user_id,
+            )
+        else:
+            registered_connection = self._register_connection(
+                runtime, db=db, actor_user_id=actor_user_id,
+            )
+        if registered_connection is not runtime_connection:
+            return self._existing_connection_summary(registered_connection)
 
         return {
-            "id":
-                runtime_connection.id,
-
-            "provider":
-                runtime_connection.provider,
-
-            "connection_name":
-                runtime_connection.connection_name,
-
-            "status":
-                runtime_connection.status.value,
-
-            "synchronization_profile":
-                synchronization_profile,
-
-            "created_at":
-                runtime_connection.created_at,
+            "id": runtime_connection.id,
+            "provider": runtime_connection.provider,
+            "connection_name": runtime_connection.connection_name,
+            "status": runtime_connection.status.value,
+            "synchronization_profile": synchronization_profile,
+            "created_at": runtime_connection.created_at,
         }
+
+
+
 
     def _synchronize_financial_batch(
         self,
@@ -5315,7 +7296,7 @@ class ProviderConnectionsService:
             ],
         }
 
-    def create_financial_connection(
+    def test_financial_connection(
         self,
         *,
         workspace_id: int,
@@ -5326,75 +7307,318 @@ class ProviderConnectionsService:
         evidence_categories: list[str],
         credentials: dict[str, Any],
     ) -> dict[str, Any]:
-        """
-        Create and persist a Financial Provider Connection.
-
-        Creation is allowed only after the provider authentication test
-        succeeds. The ProviderConnection stores the explicit provider-issued
-        endpoint/credential configuration required to reconstruct the runtime.
-
-        This method does not introduce a manual document/evidence upload path.
-        """
-
-        provider = provider.strip()
-        connection_name = " ".join(
-            connection_name.strip().split()
-        )
-
-        connection_environment = ConnectionEnvironment(
-            environment.lower()
-        )
-
-        # Build and authenticate the exact provider connection submitted for
-        # this workspace. No provider configuration is inferred.
+        """Connect/authenticate a Financial provider without persisting it."""
         financial_provider = self._build_financial_provider(
             workspace_id=workspace_id,
             provider=provider,
             environment=environment,
             credentials=credentials,
-            connect=True,
+            connect=False,
         )
+        try:
+            financial_provider.connect()
+            financial_provider.authenticate()
+            success = bool(financial_provider.connected() and financial_provider.authenticated())
+            return {
+                "success": success,
+                "message": (
+                    "Financial provider connection authenticated successfully."
+                    if success
+                    else "Financial provider connection did not reach an authenticated state."
+                ),
+                "provider": provider,
+                "environment": environment,
+                "connection_name": connection_name,
+                "synchronization_profile": synchronization_profile,
+                "evidence_categories": list(evidence_categories or []),
+            }
+        finally:
+            connector = getattr(financial_provider, "connector", None)
+            disconnect = getattr(connector, "disconnect", None)
+            if callable(disconnect):
+                try:
+                    disconnect()
+                except Exception:
+                    _LOGGER.warning("Financial test connector cleanup failed", exc_info=True)
 
-        financial_provider.connector.connection.state = (
-            financial_provider.connector.connection.state
+    def verify_financial_connection(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+    ) -> dict[str, Any]:
+        """Re-authenticate and persist verification for one Financial connection.
+
+        Verification is deliberately limited to the Financial Engine's
+        connection-scoped provider adapter. It does not acquire financial data,
+        synchronize evidence, or publish anything into the Universal Evidence
+        Adapter. A fresh connector authentication cycle is forced so a cached
+        in-memory ``authenticated`` flag cannot make a stale verification pass.
+        """
+        runtime = self._load_connection(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            connect=False,
+        )
+        connection = runtime.connection
+        engine = str(connection.engine or "").strip().lower()
+        if engine not in {"financial", "financial_engine"}:
+            raise ValueError(
+                "Provider connection does not belong to the Financial Engine."
+            )
+
+        sync_session = self._get_synchronization_session(
+            connection.id, workspace_id=int(connection.workspace_id),
+        )
+        if sync_session is not None and sync_session.get("status") == "running":
+            raise RuntimeError("provider_connection_synchronization_in_progress")
+        if connection.status == ConnectionStatus.SYNCHRONIZING:
+            if not self._recover_stale_synchronization(connection):
+                raise RuntimeError("provider_connection_synchronization_in_progress")
+
+        provider = runtime.provider
+        disconnect = getattr(provider, "disconnect", None)
+        connect = getattr(provider, "connect", None)
+        authenticate = getattr(provider, "authenticate", None)
+        is_connected = getattr(provider, "connected", None)
+        is_authenticated = getattr(provider, "authenticated", None)
+        if not all(
+            callable(item)
+            for item in (disconnect, connect, authenticate, is_connected, is_authenticated)
+        ):
+            raise NotImplementedError(
+                "Financial provider does not expose the required connection and authentication lifecycle."
+            )
+
+        checks: list[dict[str, Any]] = []
+        failure: Exception | None = None
+        failure_stage = "reset"
+        cleanup_complete: bool | None = None
+        connected = False
+        authenticated = False
+
+        try:
+            # The Financial connector can retain an authenticated state in the
+            # process registry. Reset it before checking credentials so the
+            # authenticate call is executed for this verification request.
+            disconnect()
+            checks.append({
+                "name": "runtime_state_reset",
+                "passed": True,
+                "message": "Previous in-memory authentication state was reset.",
+            })
+
+            failure_stage = "connect"
+            connect()
+            connected = bool(is_connected())
+            checks.append({
+                "name": "provider_connection",
+                "passed": connected,
+                "message": (
+                    "Financial connector entered the connected state."
+                    if connected
+                    else "Financial connector did not enter the connected state."
+                ),
+            })
+            if not connected:
+                raise FinancialConnectionError(
+                    "Financial provider connection was not established."
+                )
+
+            failure_stage = "authenticate"
+            authenticate()
+            authenticated = bool(is_authenticated())
+            checks.append({
+                "name": "provider_authentication",
+                "passed": authenticated,
+                "message": (
+                    "Financial provider authentication succeeded."
+                    if authenticated
+                    else "Financial provider authentication was not confirmed."
+                ),
+            })
+            if not authenticated:
+                raise FinancialAuthenticationError(
+                    "Financial provider authentication was not confirmed."
+                )
+
+        except Exception as exc:
+            # Do not return exception messages: provider errors may contain
+            # endpoint details, OAuth response bodies, or credential material.
+            failure = exc
+            _LOGGER.warning(
+                "Financial provider verification failed: connection_id=%s stage=%s error_type=%s",
+                connection.id,
+                failure_stage,
+                type(exc).__name__,
+            )
+            try:
+                disconnect()
+                cleanup_complete = True
+            except Exception as cleanup_exc:
+                cleanup_complete = False
+                _LOGGER.warning(
+                    "Financial provider verification cleanup failed: connection_id=%s error_type=%s",
+                    connection.id,
+                    type(cleanup_exc).__name__,
+                )
+
+            connected = False
+            authenticated = False
+            if not any(item["name"] == "runtime_state_reset" for item in checks):
+                checks.append({
+                    "name": "runtime_state_reset",
+                    "passed": False,
+                    "message": "Previous in-memory authentication state could not be reset.",
+                })
+            if not any(item["name"] == "provider_connection" for item in checks):
+                checks.append({
+                    "name": "provider_connection",
+                    "passed": False,
+                    "message": "Financial provider connection could not be confirmed.",
+                })
+            if not any(item["name"] == "provider_authentication" for item in checks):
+                checks.append({
+                    "name": "provider_authentication",
+                    "passed": False,
+                    "message": (
+                        "Authentication was not attempted because the connection check failed."
+                        if failure_stage in {"reset", "connect"}
+                        else "Financial provider authentication could not be confirmed."
+                    ),
+                })
+            if cleanup_complete is False:
+                checks.append({
+                    "name": "runtime_cleanup",
+                    "passed": False,
+                    "message": "Financial provider runtime cleanup could not be confirmed.",
+                })
+
+        verified = failure is None and connected and authenticated
+        connection.connected = bool(verified)
+        connection.verified = bool(verified)
+        if verified:
+            connection.status = ConnectionStatus.CONNECTED
+            connection.health = ConnectionHealth.HEALTHY
+        else:
+            connection.status = (
+                ConnectionStatus.DISCONNECTED
+                if cleanup_complete is not False
+                else ConnectionStatus.FAILED
+            )
+            connection.health = ConnectionHealth.ERROR
+
+        connection.updated_at = datetime.utcnow()
+        # Persistence is deliberately outside the provider exception handler:
+        # a failed database write must fail the request rather than report a
+        # verification state that was not durably recorded.
+        self.persistence.update(connection)
+
+        error_code = None
+        error_type = None
+        if failure is not None:
+            error_code = f"financial_provider_{failure_stage}_failed"
+            error_type = type(failure).__name__
+
+        return {
+            "connection_id": connection.id,
+            "workspace_id": connection.workspace_id,
+            "provider": connection.provider,
+            "engine": connection.engine,
+            "verified": bool(verified),
+            "connected": bool(connection.connected),
+            "authenticated": bool(verified),
+            "status": connection.status.value,
+            "health": connection.health.value,
+            "checks": checks,
+            "error": error_code,
+            "error_type": error_type,
+            "cleanup_complete": cleanup_complete,
+        }
+
+    def create_financial_connection(
+        self,
+        *,
+        workspace_id: int,
+        provider: str,
+        connection_name: str,
+        environment: str,
+        synchronization_profile: str,
+        evidence_categories: list[str],
+        credentials: dict[str, Any],
+        db: Any | None = None,
+        actor_user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Create a Financial connection after pre-network capacity reservation."""
+        provider = provider.strip()
+        connection_name = " ".join(connection_name.strip().split())
+        connection_environment = ConnectionEnvironment(environment.lower())
+        runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
+        existing = self._find_existing_connection_for_create(
+            workspace_id=workspace_id, connection_id=runtime_connection_id,
+            provider=provider, connection_name=connection_name,
+            engine="financial_engine", environment=environment,
+            synchronization_profile=synchronization_profile,
+            evidence_categories=evidence_categories, db=db,
+        )
+        if existing is not None:
+            return self._existing_connection_summary(existing)
+
+        # Pure provider composition and credential validation happen before
+        # staging; connect/authenticate are strictly after capacity commit.
+        financial_provider = self._build_financial_provider(
+            workspace_id=workspace_id, provider=provider, environment=environment,
+            credentials=credentials, connect=False,
         )
 
         runtime_connection = ProviderConnection(
-            id=(
-                f"{workspace_id}:"
-                f"{provider}:"
-                f"{connection_name}"
-            ),
-            workspace_id=workspace_id,
-            connection_name=connection_name,
-            provider=provider,
-            engine="financial_engine",
-            environment=connection_environment,
+            id=runtime_connection_id, workspace_id=workspace_id,
+            connection_name=connection_name, provider=provider,
+            engine="financial_engine", environment=connection_environment,
             configuration={
                 "credentials": dict(credentials),
-                "synchronization_profile": (
-                    synchronization_profile
-                ),
-                "evidence_categories": list(
-                    evidence_categories
-                ),
+                "synchronization_profile": synchronization_profile,
+                "evidence_categories": list(evidence_categories),
             },
-            status=ConnectionStatus.CONNECTED,
-            health=ConnectionHealth.HEALTHY,
-            connected=financial_provider.connected(),
-            verified=financial_provider.authenticated(),
+            status=ConnectionStatus.CONNECTING, health=ConnectionHealth.UNKNOWN,
+            connected=False, verified=False,
         )
+        staged, staged_existing = self._stage_provider_connection_create(
+            runtime_connection, db=db, actor_user_id=actor_user_id,
+        )
+        if staged_existing is not None:
+            return self._existing_connection_summary(staged_existing)
+
+        runtime = RuntimeConnection(connection=runtime_connection, provider=financial_provider)
+        try:
+            financial_provider.connect()
+            financial_provider.authenticate()
+        except Exception:
+            if staged:
+                self._abort_staged_provider_connection_create(
+                    runtime_connection, db=db, runtime=runtime,
+                    error_code="financial_provider_authentication_failed",
+                )
+            else:
+                self._disconnect_runtime_after_failed_create(runtime)
+            raise
 
         financial_provider.connection_id = runtime_connection.id
+        runtime_connection.status = ConnectionStatus.CONNECTED
+        runtime_connection.health = ConnectionHealth.HEALTHY
+        runtime_connection.connected = bool(financial_provider.connected())
+        runtime_connection.verified = bool(financial_provider.authenticated())
 
-        runtime = RuntimeConnection(
-            connection=runtime_connection,
-            provider=financial_provider,
-        )
-
-        self._register_connection(
-            runtime
-        )
+        if staged:
+            registered_connection = self._finalize_staged_provider_connection_create(
+                runtime, db=db, actor_user_id=actor_user_id,
+            )
+        else:
+            registered_connection = self._register_connection(
+                runtime, db=db, actor_user_id=actor_user_id,
+            )
+        if registered_connection is not runtime_connection:
+            return self._existing_connection_summary(registered_connection)
 
         return {
             "id": runtime_connection.id,
@@ -5408,6 +7632,8 @@ class ProviderConnectionsService:
             "created_at": runtime_connection.created_at,
         }
 
+
+
     def create_desktop_connection(
         self,
         *,
@@ -5419,16 +7645,19 @@ class ProviderConnectionsService:
         evidence_categories: list[str],
         credentials: dict[str, Any] | None = None,
         credential_reference: str | None = None,
+        db: Any | None = None,
+        actor_user_id: int | None = None,
     ) -> DesktopConnectionCreateResponse:
-        """
-        Create and persist a Desktop Provider Connection.
+        """Create a Desktop connection after pre-network capacity reservation."""
+        from app.services.entitlements_v2.provider_connection_capacity import (
+            provider_connection_metering_enabled,
+        )
 
-        Bridge-enabled providers are provisioned without attempting to
-        connect to an absent local terminal session. Direct providers retain
-        their existing create-time connection behavior.
-        """
-
-        self._ensure_desktop_engine_running()
+        metering_enabled = provider_connection_metering_enabled()
+        # Preserve the established non-metered engine startup sequence while
+        # moving V2 metered startup behind the durable capacity reservation.
+        if not metering_enabled:
+            self._ensure_desktop_engine_running()
 
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
@@ -5438,22 +7667,78 @@ class ProviderConnectionsService:
             credential_reference=credential_reference,
         )
         connection_name = " ".join(connection_name.strip().split())
-
         bridge_definition = get_bridge_definition(provider)
-        # Bridge-capable Desktop providers use the common onboarding lifecycle
-        # without changing their validated acquisition transport. PAIRING_AGENT
-        # providers receive a connection-scoped pairing credential; the
-        # provider-specific artifact/install path remains authoritative.
-        # LOCAL_BRIDGE providers reuse their already-installed native/local
-        # bridge and therefore do not receive a synthetic pairing credential.
-        pairing_supported = bool(
-            bridge_definition.pairing_supported
-        )
-        bridge_required = (
-            pairing_supported
-            or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
-        )
+        pairing_supported = bool(bridge_definition.pairing_supported)
+        bridge_required = pairing_supported or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
         waiting_for_bridge = bridge_required
+        runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
+        existing = self._find_existing_connection_for_create(
+            workspace_id=workspace_id,
+            connection_id=runtime_connection_id,
+            provider=provider,
+            connection_name=connection_name,
+            engine="desktop_trading_engine",
+            environment=environment,
+            synchronization_profile=synchronization_profile,
+            evidence_categories=evidence_categories,
+            db=db,
+        )
+        if existing is not None:
+            return self._existing_desktop_create_response(existing, workspace_id=workspace_id)
+
+        ctrader_oauth_pending = False
+        if provider_key == "ctrader":
+            access_token = desktop_credentials.get("access_token") or desktop_credentials.get("accessToken")
+            refresh_token = desktop_credentials.get("refresh_token") or desktop_credentials.get("refreshToken")
+            if bool(access_token) != bool(refresh_token):
+                raise CTraderReauthorizationRequired(
+                    "A cTrader connection requires both OAuth tokens. Use the customer authorization flow rather than supplying only one token."
+                )
+            if not access_token and not refresh_token:
+                ctrader_oauth_pending = True
+                if persisted_credential_config.get("credential_reference"):
+                    # Preserve reference-only credentials exactly; do not mix
+                    # the reference with inline values or customer tokens.
+                    persisted_credential_config = dict(persisted_credential_config)
+                    persisted_credential_config.pop("credentials", None)
+                else:
+                    safe_credentials = strip_inline_ctrader_tokens(desktop_credentials)
+                    safe_credentials.pop("client_id", None)
+                    safe_credentials.pop("client_secret", None)
+                    persisted_credential_config = {"credentials": safe_credentials}
+                initial_authorization = {"status": "NOT_AUTHORIZED"}
+                if actor_user_id is not None:
+                    initial_authorization["connection_created_by_user_id"] = int(actor_user_id)
+                    initial_authorization["authorized_by_user_id"] = int(actor_user_id)
+                persisted_credential_config["ctrader_oauth_authorization"] = initial_authorization
+                desktop_credentials["_ttl_ctrader_reauthorization_required"] = True
+            else:
+                try:
+                    expires_in = int(desktop_credentials.get("expires_in") or desktop_credentials.get("expiresIn") or DEFAULT_EXPIRES_IN_SECONDS)
+                except (TypeError, ValueError) as exc:
+                    raise CTraderTokenLifecycleError("cTrader token expiresIn must be a positive integer.") from exc
+                oauth_envelope = seal_ctrader_token_bundle(
+                    encryption_key=self._ctrader_token_encryption_key(),
+                    workspace_id=int(workspace_id),
+                    connection_id=str(runtime_connection_id),
+                    access_token=str(access_token),
+                    refresh_token=str(refresh_token),
+                    expires_in=expires_in,
+                    now=ctrader_utc_now(),
+                )
+                expires_at = oauth_envelope.get("expires_at")
+                if persisted_credential_config.get("credential_reference"):
+                    persisted_credential_config = dict(persisted_credential_config)
+                    persisted_credential_config[CTRADER_OAUTH_VAULT_KEY] = oauth_envelope
+                else:
+                    safe_credentials = strip_inline_ctrader_tokens(desktop_credentials)
+                    safe_credentials.pop("client_id", None)
+                    safe_credentials.pop("client_secret", None)
+                    persisted_credential_config = {
+                        "credentials": safe_credentials,
+                        CTRADER_OAUTH_VAULT_KEY: oauth_envelope,
+                    }
+                desktop_credentials["token_expires_at"] = expires_at
 
         pairing_token: str | None = None
         if pairing_supported:
@@ -5472,7 +7757,6 @@ class ProviderConnectionsService:
                     if account_value not in (None, ""):
                         desktop_credentials["account_id"] = str(account_value)
                         break
-
         if provider_key in {"metatrader 5", "mt5"}:
             desktop_credentials.setdefault("server", os.getenv("MT5_SERVER"))
             desktop_credentials.setdefault("terminal_path", os.getenv("MT5_TERMINAL"))
@@ -5483,26 +7767,18 @@ class ProviderConnectionsService:
             environment=environment,
             credentials=desktop_credentials,
         )
-
-        if not waiting_for_bridge and not desktop_provider.connected:
-            desktop_provider.connect()
-
         bridge_configuration = {
             "mode": bridge_definition.mode.value,
             "name": bridge_definition.bridge_name,
             "version": bridge_definition.bridge_version,
             "pairing_supported": pairing_supported,
-            "pairing_state": (
-                BridgePairingState.PENDING.value
-                if pairing_supported
-                else BridgePairingState.NOT_APPLICABLE.value
-            ),
+            "pairing_state": BridgePairingState.PENDING.value if pairing_supported else BridgePairingState.NOT_APPLICABLE.value,
         }
         if pairing_token is not None:
             bridge_configuration["pairing_token"] = pairing_token
 
         runtime_connection = ProviderConnection(
-            id=f"{workspace_id}:{provider}:{connection_name}",
+            id=runtime_connection_id,
             workspace_id=workspace_id,
             connection_name=connection_name,
             provider=provider,
@@ -5514,40 +7790,82 @@ class ProviderConnectionsService:
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),
             },
-            status=(
-                ConnectionStatus.WAITING_FOR_BRIDGE
-                if waiting_for_bridge
-                else ConnectionStatus.CONNECTED
-            ),
-            health=(
-                ConnectionHealth.UNKNOWN
-                if waiting_for_bridge
-                else ConnectionHealth.HEALTHY
-            ),
-            connected=not waiting_for_bridge,
+            status=ConnectionStatus.WAITING_FOR_BRIDGE if waiting_for_bridge else ConnectionStatus.CONNECTING,
+            health=ConnectionHealth.UNKNOWN,
+            connected=False,
             verified=False,
         )
-
-        runtime = RuntimeConnection(
-            connection=runtime_connection,
-            provider=desktop_provider,
+        staged, staged_existing = self._stage_provider_connection_create(
+            runtime_connection,
+            db=db,
+            actor_user_id=actor_user_id,
         )
-        self._register_connection(runtime)
+        if staged_existing is not None:
+            return self._existing_desktop_create_response(staged_existing, workspace_id=workspace_id)
 
-        if (
-            provider_key in {"metatrader 4", "mt4"}
-            and pairing_token is not None
-        ):
+        if staged:
+            try:
+                self._ensure_desktop_engine_running()
+            except Exception:
+                self._abort_staged_provider_connection_create(
+                    runtime_connection, db=db, cleanup_complete=True,
+                    error_code="desktop_engine_start_failed",
+                )
+                raise
+
+        runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
+        if not waiting_for_bridge and not ctrader_oauth_pending and not desktop_provider.connected:
+            try:
+                desktop_provider.connect()
+            except Exception:
+                if staged:
+                    self._abort_staged_provider_connection_create(
+                        runtime_connection,
+                        db=db,
+                        runtime=runtime,
+                        error_code="desktop_provider_connect_failed",
+                    )
+                else:
+                    self._disconnect_runtime_after_failed_create(runtime)
+                raise
+
+        if waiting_for_bridge:
+            runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
+            runtime_connection.health = ConnectionHealth.UNKNOWN
+            runtime_connection.connected = False
+        elif ctrader_oauth_pending:
+            runtime_connection.status = ConnectionStatus.DISCONNECTED
+            runtime_connection.health = ConnectionHealth.UNKNOWN
+            runtime_connection.connected = False
+            runtime_connection.verified = False
+        else:
+            runtime_connection.status = ConnectionStatus.CONNECTED
+            runtime_connection.health = ConnectionHealth.HEALTHY
+            runtime_connection.connected = bool(getattr(desktop_provider, "connected", False))
+
+        if staged:
+            registered_connection = self._finalize_staged_provider_connection_create(
+                runtime,
+                db=db,
+                actor_user_id=actor_user_id,
+            )
+        else:
+            registered_connection = self._register_connection(
+                runtime,
+                db=db,
+                actor_user_id=actor_user_id,
+            )
+        if registered_connection is not runtime_connection:
+            return self._existing_desktop_create_response(registered_connection, workspace_id=workspace_id)
+
+        if provider_key in {"metatrader 4", "mt4"} and pairing_token is not None:
             register_mt4_pairing(
                 pairing_token=pairing_token,
                 connection_id=runtime_connection.id,
                 workspace_id=workspace_id,
                 environment=environment,
             )
-        elif (
-            provider_key == "motivewave"
-            and pairing_token is not None
-        ):
+        elif provider_key == "motivewave" and pairing_token is not None:
             register_motivewave_pairing(
                 pairing_token=pairing_token,
                 connection_id=runtime_connection.id,
@@ -5575,6 +7893,7 @@ class ProviderConnectionsService:
             ),
             bridge_pairing_token=pairing_token,
         )
+
 
     def download_desktop_bridge(
         self,

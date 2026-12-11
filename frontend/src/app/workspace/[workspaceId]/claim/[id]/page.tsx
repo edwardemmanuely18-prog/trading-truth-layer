@@ -18,6 +18,8 @@ import {
   type WorkspaceUsageSummary,
 } from "../../../../../lib/api";
 import Navbar from "../../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 import ClaimLifecycleActions from "../../../../../components/ClaimLifecycleActions";
 import CreateClaimVersionButton from "../../../../../components/CreateClaimVersionButton";
 import EditClaimDraftButton from "../../../../../components/EditClaimDraftButton";
@@ -25,10 +27,10 @@ import EquityCurveChart from "../../../../../components/EquityCurveChart";
 import AuditTimeline from "../../../../../components/AuditTimeline";
 import { useAuth } from "../../../../../components/AuthProvider";
 
-function formatDateTime(value?: string | null) {
+function formatDateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -616,6 +618,7 @@ function ScopeTradesTable({
   emptyText: string;
   showExclusionColumns?: boolean;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const safe = Array.isArray(rows) ? rows : [];
 
   return (
@@ -665,7 +668,7 @@ function ScopeTradesTable({
                 >
                   <td className="px-3 py-2">{row.index}</td>
                   <td className="px-3 py-2">{row.trade_id}</td>
-                  <td className="px-3 py-2">{formatDateTime(row.opened_at)}</td>
+                  <td className="px-3 py-2">{formatDateTime(row.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td>
                   <td className="px-3 py-2">{row.symbol}</td>
                   <td className="px-3 py-2">{row.side}</td>
                   <td className="px-3 py-2">{row.member_id}</td>
@@ -989,6 +992,7 @@ function ClaimGraph({
   rootId?: number | null;
   parentId?: number | null;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const nodes: ClaimGraphNode[] = [];
 
   if (rootId) {
@@ -1076,6 +1080,7 @@ function ClaimGraph({
 }
 
 export default function WorkspaceClaimDetailPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -1216,7 +1221,7 @@ export default function WorkspaceClaimDetailPage() {
         api.getClaimSchema(claimId),
         api.getClaimPreview(claimId),
         api.getClaimVersions(claimId),
-        api.getAuditEventsForEntity("claim_schema", claimId),
+        api.getAuditEventsForEntity(workspaceId, "claim_schema", claimId),
         api.getClaimEquityCurve(claimId),
         api.getClaimTrades(claimId).catch(() => emptyTradeEvidence(claimId)),
         api.getWorkspaceUsage(workspaceId).catch(() => null),
@@ -1926,9 +1931,9 @@ export default function WorkspaceClaimDetailPage() {
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <DetailRow label="Status" value={claim.status} />
                 <DetailRow label="Network State" value={networkLabel ?? "—"} />
-                <DetailRow label="Verified At" value={formatDateTime(claim.verified_at)} />
-                <DetailRow label="Published At" value={formatDateTime(claim.published_at)} />
-                <DetailRow label="Locked At" value={formatDateTime(claim.locked_at)} />
+                <DetailRow label="Verified At" value={formatDateTime(claim.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} />
+                <DetailRow label="Published At" value={formatDateTime(claim.published_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} />
+                <DetailRow label="Locked At" value={formatDateTime(claim.locked_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} />
                 <DetailRow label="Root Claim" value={lineageSummary?.root ?? "—"} />
                 <DetailRow label="Parent Claim" value={lineageSummary?.parent ?? "—"} />
                 <DetailRow label="Version Number" value={lineageSummary?.version ?? "—"} />
@@ -1941,7 +1946,7 @@ export default function WorkspaceClaimDetailPage() {
                     <DetailRow label="Integrity Status" value={integrity.integrity_status} />
                     <DetailRow label="Hash Match" value={String(integrity.hash_match)} />
                     <DetailRow label="Trade Count" value={integrity.trade_count} />
-                    <DetailRow label="Verified At" value={formatDateTime(integrity.verified_at)} />
+                    <DetailRow label="Verified At" value={formatDateTime(integrity.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} />
                   </div>
 
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -2025,7 +2030,7 @@ export default function WorkspaceClaimDetailPage() {
 
                       <div className="mt-2 text-sm text-slate-700">{d.summary}</div>
 
-                      <div className="mt-2 text-xs text-slate-500">{formatDateTime(d.opened_at)}</div>
+                      <div className="mt-2 text-xs text-slate-500">{formatDateTime(d.opened_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
 
                       {canManageClaimActions && d.status === "open" ? (
                         <div className="mt-3 flex gap-2">

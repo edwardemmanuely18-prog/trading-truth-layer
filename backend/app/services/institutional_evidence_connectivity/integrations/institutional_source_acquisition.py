@@ -37,7 +37,9 @@ from .institutional_api import (
     InstitutionalApiContractError,
     ValidatedInstitutionalAcquisition,
     acquire_institutional_evidence,
+    acquisition_request_sha256,
 )
+from app.services.api_clients_v2.provider_dispatch_lifecycle import ProviderDispatchLifecycle
 
 
 perf_logger = get_performance_logger(__name__)
@@ -424,6 +426,8 @@ class InstitutionalSourceAcquisitionHandler:
         acquire_fn: Callable[..., ValidatedInstitutionalAcquisition] = acquire_institutional_evidence,
         clock: Callable[[], datetime] = utc_now,
         max_connection_test_age_seconds: int | None = None,
+        provider_dispatch_session_factory: Callable[[], Any] | None = None,
+        provider_dispatch_metering_exempt: bool = False,
     ) -> None:
         if not callable(connection_resolver):
             raise TypeError("connection_resolver must be callable")
@@ -442,6 +446,12 @@ class InstitutionalSourceAcquisitionHandler:
         self.acquire_fn = acquire_fn
         self.clock = clock if clock is not None else utc_now
         self.max_connection_test_age_seconds = max_connection_test_age_seconds
+        if provider_dispatch_session_factory is not None and not callable(provider_dispatch_session_factory):
+            raise TypeError("provider_dispatch_session_factory must be callable")
+        self.provider_dispatch_session_factory = provider_dispatch_session_factory
+        if not isinstance(provider_dispatch_metering_exempt, bool):
+            raise TypeError("provider_dispatch_metering_exempt must be a boolean")
+        self.provider_dispatch_metering_exempt = provider_dispatch_metering_exempt
 
     def __call__(
         self,
@@ -612,6 +622,7 @@ class InstitutionalSourceAcquisitionHandler:
                 cursor=page_context.cursor,
             )
             request_payload["idempotency_key"] = page_idempotency_key
+        dispatch_lifecycle = None
         try:
             source_call_perf_started = time.perf_counter()
             saved_capabilities = get("discovered_capabilities_json")
@@ -625,6 +636,45 @@ class InstitutionalSourceAcquisitionHandler:
                 raise InstitutionalApiContractError(
                     "A successful discovery with a pinned API-declared system_id is required before acquisition."
                 )
+            dispatch_callbacks = {}
+            if self.provider_dispatch_session_factory is not None and not self.provider_dispatch_metering_exempt:
+                dispatch_lifecycle = ProviderDispatchLifecycle(self.provider_dispatch_session_factory)
+                page_number = page_context.page_number if page_context is not None else 1
+                system_key = str(get("system_key") or connection_id).strip()
+                provider_key = "institutional_source_" + hashlib.sha256(
+                    f"{request.workspace_id}:{system_key}".encode("utf-8")
+                ).hexdigest()[:24]
+                operation_key = (
+                    "iec.claim_acquisition.create" if request.claim_ref
+                    else "iec.general_acquisition.create"
+                )
+                dispatch_lifecycle.prepare(
+                    workspace_id=request.workspace_id,
+                    provider_key=provider_key,
+                    idempotency_key=page_idempotency_key,
+                    payload_sha256=acquisition_request_sha256(request_payload),
+                    source_reference=connection_id,
+                    operation_key=operation_key,
+                    dispatch_metadata={
+                        "adapter_ref": self.ADAPTER_REF,
+                        "request_id": request.request_id,
+                        "route_id": route.route_id,
+                        "profile_id": request.institutional_profile_id,
+                        "source_node_id": route.source_node_id,
+                        "psc_id": route.psc_id,
+                        "page_number": page_number,
+                    },
+                    attempt_metadata={
+                        "adapter_ref": self.ADAPTER_REF,
+                        "transport": "https_json",
+                        "method": "POST",
+                        "page_number": page_number,
+                    },
+                )
+                dispatch_callbacks = {
+                    "on_dispatch_started": dispatch_lifecycle.mark_dispatch_started,
+                    "on_response_received": dispatch_lifecycle.mark_provider_response,
+                }
             source_result = self.acquire_fn(
                 str(get("base_url")), str(get("acquisition_path")),
                 system_id=remote_system_id.strip(),
@@ -637,6 +687,7 @@ class InstitutionalSourceAcquisitionHandler:
                 requested_metric_keys=requested_metric_keys,
                 idempotency_key=page_idempotency_key,
                 required_fields=tuple(requirement.required_fields) if raw_evidence_requested else (),
+                **dispatch_callbacks,
             )
             perf_logger.info(
                 "TTL_PERF event=source_fetch_complete request_id=%s route_id=%s page_number=%s elapsed_ms=%.3f source_record_count=%d source_metric_count=%d response_bytes=%s",
@@ -647,6 +698,14 @@ class InstitutionalSourceAcquisitionHandler:
                 getattr(source_result, "response_bytes", 0),
             )
         except AuthorizationDenied as exc:
+            if dispatch_lifecycle is not None:
+                try:
+                    dispatch_lifecycle.handle_transport_exception(exc)
+                except Exception as lifecycle_exc:
+                    perf_logger.warning(
+                        "IEC_PROVIDER_DISPATCH_SETTLEMENT_FAILED request_id=%s route_id=%s error_type=%s",
+                        request.request_id, route.route_id, type(lifecycle_exc).__name__,
+                    )
             perf_logger.warning(
                 "TTL_PERF event=source_fetch_rejected request_id=%s route_id=%s page_number=%s elapsed_ms=%.3f error_type=%s",
                 request.request_id, route.route_id,
@@ -655,6 +714,14 @@ class InstitutionalSourceAcquisitionHandler:
             )
             raise
         except InstitutionalApiContractError as exc:
+            if dispatch_lifecycle is not None:
+                try:
+                    dispatch_lifecycle.handle_transport_exception(exc)
+                except Exception as lifecycle_exc:
+                    perf_logger.warning(
+                        "IEC_PROVIDER_DISPATCH_SETTLEMENT_FAILED request_id=%s route_id=%s error_type=%s",
+                        request.request_id, route.route_id, type(lifecycle_exc).__name__,
+                    )
             perf_logger.warning(
                 "TTL_PERF event=source_fetch_failed request_id=%s route_id=%s page_number=%s elapsed_ms=%.3f error_type=%s http_status=%s",
                 request.request_id, route.route_id,
@@ -680,6 +747,14 @@ class InstitutionalSourceAcquisitionHandler:
                 metadata={"adapter_ref": self.ADAPTER_REF, "source_record_count": 0, "source_metric_count": 0},
             )
         except Exception as exc:
+            if dispatch_lifecycle is not None:
+                try:
+                    dispatch_lifecycle.handle_transport_exception(exc)
+                except Exception as lifecycle_exc:
+                    perf_logger.warning(
+                        "IEC_PROVIDER_DISPATCH_SETTLEMENT_FAILED request_id=%s route_id=%s error_type=%s",
+                        request.request_id, route.route_id, type(lifecycle_exc).__name__,
+                    )
             # Avoid source exception text in public results or durable events.
             perf_logger.warning(
                 "TTL_PERF event=source_fetch_failed request_id=%s route_id=%s page_number=%s elapsed_ms=%.3f error_type=%s",

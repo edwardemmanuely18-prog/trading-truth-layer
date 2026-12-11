@@ -21,17 +21,17 @@ function supportedTimeZone(value: unknown): string | null {
   }
 }
 
-export function resolveV2WorkspaceTimezone(claimEvidenceIntelligence: unknown): string {
+export function readV2SnapshotDisplayTimezone(claimEvidenceIntelligence: unknown): string | null {
   const intelligence = asRecord(claimEvidenceIntelligence);
-  if (!intelligence) return DEFAULT_V2_WORKSPACE_TIMEZONE;
+  if (!intelligence) return null;
 
   const sections = asRecord(intelligence.sections);
   const timelineSection = asRecord(sections?.evidence_timeline);
   const timeline = asRecord(intelligence.evidence_timeline);
   const observedPeriod = asRecord(intelligence.observed_evidence_period);
 
-  // The canonical V2 timeline section is authoritative. Root timeline and
-  // observed-scope values are compatibility fallbacks for older snapshots.
+  // Read only timezone metadata that was actually captured in this snapshot.
+  // Absence remains absence; no default is misrepresented as historical fact.
   const candidates = [
     timelineSection?.display_timezone,
     timeline?.display_timezone,
@@ -41,5 +41,9 @@ export function resolveV2WorkspaceTimezone(claimEvidenceIntelligence: unknown): 
     const zone = supportedTimeZone(candidate);
     if (zone) return zone;
   }
-  return DEFAULT_V2_WORKSPACE_TIMEZONE;
+  return null;
+}
+
+export function resolveV2WorkspaceTimezone(claimEvidenceIntelligence: unknown): string {
+  return readV2SnapshotDisplayTimezone(claimEvidenceIntelligence) ?? DEFAULT_V2_WORKSPACE_TIMEZONE;
 }

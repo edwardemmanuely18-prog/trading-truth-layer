@@ -1,5 +1,7 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
+
 import { useState, type ReactNode } from "react";
 import TrustIntelligenceTI04MonitoringGraphs from "./TrustIntelligenceTI04MonitoringGraphs";
 
@@ -282,6 +284,7 @@ function ExecutiveTab({
 }
 
 function TraceStep({ step, index }: { step: Value; index: number }) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   const references = arrayValues(step.references);
   const missingFields = arrayValues(step.missing_fields);
   const criteria = safeArrayRecords(step.criteria);
@@ -325,6 +328,7 @@ function TraceStep({ step, index }: { step: Value; index: number }) {
 }
 
 function CoverageExceptionRegister({ coverage }: { coverage: Value }) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   const exceptions = safeArrayRecords(coverage.exceptions);
   const summary = record(coverage.exception_summary);
   const status = text(coverage.exceptions_evaluation_status, "NOT_ESTABLISHED").toUpperCase();
@@ -531,6 +535,7 @@ function ReliancePurposeRegister({ readiness, boundary }: { readiness: Value; bo
 }
 
 function ConstraintRegister({ items, status }: { items: Value[]; status: unknown }) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   return (
     <Section
       eyebrow="Shared governance · constraint register"
@@ -599,6 +604,7 @@ function ConstraintRegister({ items, status }: { items: Value[]; status: unknown
 }
 
 export default function TrustIntelligenceTI04CoverageConfidence({ data, graphs, workspaceId }: Props) {
+  const { formatTimestamp } = useTIWorkspacePresentation();
   const [activeView, setActiveView] = useState<ViewKey>("coverage");
   const coverage = record(data.coverage);
   const confidence = record(data.confidence);
@@ -903,21 +909,4 @@ function formatSnapshot(value: unknown): string {
   const snapshot = raw.match(/^UCS[-:]?(\d+):(\d+):([a-z][a-z0-9_-]*)$/i);
   if (snapshot) return `UCS snapshot · Claim ${snapshot[1]} · Record ${snapshot[2]} · ${display(snapshot[3])}`;
   return readableReference(raw, "Not established");
-}
-
-function formatTimestamp(value: unknown): string {
-  if (!value) return "Not established";
-  const date = new Date(String(value));
-  if (Number.isNaN(date.getTime())) return display(value);
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")} GMT+3`;
 }

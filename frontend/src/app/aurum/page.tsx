@@ -1,5 +1,7 @@
 "use client";
 
+import { browserFetch } from "../../lib/api";
+
 import { useEffect, useState } from "react";
 import AurumNav from "../../components/AurumNav";
 
@@ -32,9 +34,7 @@ export default function AurumPage() {
     async function load() {
       try {
         const response =
-          await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL}/aurum/overview`
-          );
+          await browserFetch("/api/aurum/overview", { method: "GET", cache: "no-store" });
 
         const json =
           await response.json();

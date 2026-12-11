@@ -1,5 +1,6 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import {
   DefinitionGrid,
   Limitations,
@@ -11,7 +12,6 @@ import {
 import {
   arrayStrings,
   asRecord,
-  formatTimestamp,
   humanizeKey,
   recordArray,
   stringValue,
@@ -231,6 +231,7 @@ export default function TrustIntelligenceTI02InstitutionalState({
   canonicalState = {},
   graphs = {},
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
   const canonical = asRecord(canonicalState);
   const readiness = asRecord(data.readiness_context ?? canonical.readiness);
   const confidenceDimensions = asRecord(
@@ -349,12 +350,12 @@ export default function TrustIntelligenceTI02InstitutionalState({
           <div className="mt-3 grid gap-2 sm:grid-cols-3">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
               <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">Current snapshot time</div>
-              <div className="mt-1 text-xs font-semibold text-slate-900">{stateTransition.current_observed_at ? formatTimestamp(stateTransition.current_observed_at) : "Not supplied"}</div>
+              <div className="mt-1 text-xs font-semibold text-slate-900">{stateTransition.current_observed_at ? presentation.formatTimestamp(stateTransition.current_observed_at) : "Not supplied"}</div>
               <div className="mt-1 text-[9px] text-slate-500">{stringValue(stateTransition.current_timestamp_basis, "NOT_SUPPLIED")}</div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
               <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">Prior snapshot time</div>
-              <div className="mt-1 text-xs font-semibold text-slate-900">{stateTransition.previous_observed_at ? formatTimestamp(stateTransition.previous_observed_at) : "Not supplied"}</div>
+              <div className="mt-1 text-xs font-semibold text-slate-900">{stateTransition.previous_observed_at ? presentation.formatTimestamp(stateTransition.previous_observed_at) : "Not supplied"}</div>
               <div className="mt-1 text-[9px] text-slate-500">{stringValue(stateTransition.previous_timestamp_basis, "NOT_SUPPLIED")}</div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -540,7 +541,7 @@ export default function TrustIntelligenceTI02InstitutionalState({
               entries={[
                 {
                   label: "Generated",
-                  value: generatedAt ? formatTimestamp(generatedAt) : undefined,
+                  value: generatedAt ? presentation.formatTimestamp(generatedAt) : undefined,
                 },
                 { label: "Canonical claim", value: claimId },
                 { label: "Canonical version", value: versionNumber },
@@ -814,7 +815,7 @@ export default function TrustIntelligenceTI02InstitutionalState({
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
             <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Generated</div>
-            <div className="mt-1.5 text-sm font-medium text-slate-800">{generatedAt ? formatTimestamp(generatedAt) : "Not established"}</div>
+            <div className="mt-1.5 text-sm font-medium text-slate-800">{generatedAt ? presentation.formatTimestamp(generatedAt) : "Not established"}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
             <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">State reference</div>

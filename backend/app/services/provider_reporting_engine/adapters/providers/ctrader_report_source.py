@@ -8,6 +8,7 @@ adapter's ``acquire()`` path.  The existing cTrader Open API transport facade
 is reused strictly as the authenticated provider transport boundary.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 import time
@@ -49,36 +50,47 @@ class CTraderReportSource:
 
     @classmethod
     def from_connection(cls, connection: Any) -> "CTraderReportSource":
+        """Build reporting transport from the canonical encrypted token vault."""
+        try:
+            from app.services.provider_connections.service import provider_connections_service
+            connection, token_bundle, _rotated = provider_connections_service._ensure_ctrader_oauth_fresh(
+                connection, require_selected_account=True
+            )
+        except Exception as exc:
+            # Keep provider secrets and response bodies out of reporting errors.
+            raise ReportingAcquisitionError(
+                "cTrader reporting authorization is unavailable. Reauthorize the cTrader account or retry later."
+            ) from None
+
         configuration = getattr(connection, "configuration", {}) or {}
-        credentials = configuration.get("credentials", {}) if isinstance(configuration, dict) else {}
+        try:
+            from app.services.provider_connections.credential_references import resolve_connection_credentials
+            credentials = resolve_connection_credentials(configuration if isinstance(configuration, dict) else {})
+        except Exception:
+            raise ReportingAcquisitionError(
+                "cTrader reporting connection metadata is unavailable. Reconcile the provider credential reference."
+            ) from None
         if not isinstance(credentials, dict):
             credentials = {}
 
-        client_id = credentials.get("client_id") or credentials.get("clientId")
-        client_secret = credentials.get("client_secret") or credentials.get("clientSecret")
-        access_token = credentials.get("access_token") or credentials.get("accessToken") or credentials.get("token")
+        client_id, client_secret = provider_connections_service._ctrader_application_credentials()
+        access_token = token_bundle.get("access_token")
+        refresh_token = token_bundle.get("refresh_token")
+        token_expires_at = token_bundle.get("token_expires_at")
+        selected_account = configuration.get("ctrader_account", {}) if isinstance(configuration, dict) else {}
         account_id = (
-            credentials.get("account_id")
+            (selected_account.get("ctid_trader_account_id") if isinstance(selected_account, Mapping) else None)
+            or credentials.get("account_id")
             or credentials.get("ctid_trader_account_id")
             or credentials.get("ctidTraderAccountId")
+            or (configuration.get("ctid_trader_account_id") if isinstance(configuration, dict) else None)
+            or (configuration.get("account_id") if isinstance(configuration, dict) else None)
         )
-        # The canonical ProviderConnection environment is authoritative for
-        # Provider Reporting. Credentials are a subordinate transport payload
-        # and must not be allowed to silently override the canonical account
-        # environment (e.g. a demo connection carrying a stale ``live`` value).
+
         canonical_environment = getattr(connection, "environment", None)
         if canonical_environment is not None:
-            canonical_environment = getattr(
-                canonical_environment,
-                "value",
-                canonical_environment,
-            )
-
-        environment = str(
-            canonical_environment
-            or credentials.get("environment")
-            or "live"
-        ).strip().lower()
+            canonical_environment = getattr(canonical_environment, "value", canonical_environment)
+        environment = str(canonical_environment or "live").strip().lower()
         if environment in {"development", "sandbox", "paper"}:
             environment = "demo"
         elif environment not in {"live", "demo"}:
@@ -86,33 +98,28 @@ class CTraderReportSource:
 
         missing = [
             name
-            for name, value in (
-                ("client_id", client_id),
-                ("client_secret", client_secret),
-                ("access_token", access_token),
-            )
+            for name, value in (("client_id", client_id), ("client_secret", client_secret), ("access_token", access_token), ("refresh_token", refresh_token))
             if not value
         ]
         if missing:
             raise ReportingAcquisitionError(
-                "cTrader authenticated reporting requires " + ", ".join(missing) + "."
+                "cTrader authenticated reporting requires backend application credentials and an authorized token pair."
             )
 
         try:
             from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
                 _CTraderOpenApiClient,
             )
-
             client = _CTraderOpenApiClient(
                 client_id=str(client_id),
                 client_secret=str(client_secret),
                 access_token=str(access_token),
                 account_id=str(account_id) if account_id not in (None, "") else None,
                 environment=environment,
+                refresh_token=str(refresh_token),
+                token_expires_at=str(token_expires_at) if token_expires_at else None,
                 timeout=float(credentials.get("timeout", 20.0)),
             )
-            # Provider-native currency resolution remains authoritative. A
-            # configured currency is retained only as a final fallback.
             configured_currency = (
                 credentials.get("currency")
                 or credentials.get("account_currency")
@@ -120,15 +127,11 @@ class CTraderReportSource:
                 or (configuration.get("account_currency") if isinstance(configuration, dict) else None)
             )
             if configured_currency not in (None, ""):
-                try:
-                    setattr(client, "_ttl_configured_currency", str(configured_currency).strip())
-                except Exception:
-                    pass
-        except Exception as exc:  # pragma: no cover - environment-dependent import
+                setattr(client, "_ttl_configured_currency", str(configured_currency).strip())
+        except Exception:
             raise ReportingAcquisitionError(
-                "Unable to initialize the cTrader Open API transport for reporting. "
-                "The backend must have Spotware's official 'ctrader-open-api' package installed."
-            ) from exc
+                "Unable to initialize the cTrader Open API transport for reporting."
+            ) from None
 
         return cls(client)
 

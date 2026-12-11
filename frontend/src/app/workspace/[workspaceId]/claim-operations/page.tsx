@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 import ClaimOperationsPageShell, {
   Metric,
   Panel,
@@ -52,6 +53,10 @@ export default function ClaimOperationsOverviewPage() {
   const workspaceId = Number(params.workspaceId);
 
   return (
+    <EntitlementPageGate
+      entitlementKey="feature.claim_operations.page.overview.access"
+      featureLabel="Claim Operations Overview"
+    >
     <ClaimOperationsPageShell
       workspaceId={workspaceId}
       current="overview"
@@ -200,5 +205,6 @@ export default function ClaimOperationsOverviewPage() {
         </p>
       </div>
     </ClaimOperationsPageShell>
+    </EntitlementPageGate>
   );
 }

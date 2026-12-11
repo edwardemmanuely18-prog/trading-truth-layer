@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, case, or_, and_
 from app.core.db import get_db
+from app.core.rls_context import set_rls_market_environment_state_write_context
 from app.api.deps import get_ucs_service
-from app.api.authorization_v2_deps import require_v2_workspace_access
-from app.api.v2_workspace_access import require_v2_workspace_operator_or_owner
+from app.api.authorization_v2_deps import require_v2_domain_access
 from app.services.market_environment.repositories.market_environment_repository import MarketEnvironmentRepository
 from app.services.market_environment.acquisition.execution import AcquisitionExecutionService
 from app.services.market_environment.acquisition.intelligence import (
@@ -27,25 +27,29 @@ from app.services.market_environment.schemas.acquisition import AcquisitionRunCr
 from app.services.market_environment.schemas.source import ConnectorUpdate
 from app.services.market_environment.models import MarketEnvironmentSource, MarketEnvironmentDataset
 from app.services.market_environment.models import MarketEnvironmentAcquisitionRun, MarketEnvironmentClaimContextSnapshot, MarketEnvironmentStateScopeProfile
-from app.services.market_environment.api.dependencies import require_market_environment_platform_admin
+from app.services.market_environment.api.dependencies import (
+    require_market_environment_platform_admin,
+    require_market_environment_audit_access,
+    require_market_environment_operating_user,
+    require_market_environment_page_access,
+)
 from app.services.market_environment.api.overview_projection import build_market_environment_overview
 from app.services.market_environment.acquisition.scheduler import MarketEnvironmentScheduler
-from app.services.market_environment.tasks.worker import execute_next
 
 logger = logging.getLogger(__name__)
 
 router=APIRouter(prefix="/workspaces/{workspace_id}/market-environment",tags=["Market Environment"])
 
 @router.get("/overview")
-def overview(workspace_id:int, access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def overview(workspace_id:int, access=Depends(require_market_environment_page_access('overview', operation_entitlements=('feature.market_environment.analytics.core',), requires_market_data=True, requires_advanced_mode=False)), db:Session=Depends(get_db)):
     return build_market_environment_overview(workspace_id=workspace_id, db=db)
 
 @router.get("/sources")
-def sources(workspace_id:int, access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def sources(workspace_id:int, access=Depends(require_market_environment_page_access('sources', operation_entitlements=(), requires_market_data=False, requires_advanced_mode=False)), db:Session=Depends(get_db)):
     return [_source(x) for x in MarketEnvironmentRepository(db).list_sources()]
 
 @router.get("/connectors")
-def connectors(workspace_id:int, access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def connectors(workspace_id:int, access=Depends(require_market_environment_page_access('connectors', operation_entitlements=(), requires_market_data=False, requires_advanced_mode=False)), db:Session=Depends(get_db)):
     from sqlalchemy import select
     rows=db.execute(select(MarketEnvironmentConnector).order_by(MarketEnvironmentConnector.connector_code)).scalars().all()
     return [{"id":x.id,"source_id":x.source_id,"connector_code":x.connector_code,"connector_version":x.connector_version,"enabled":x.enabled,
@@ -61,18 +65,18 @@ def update_connector(workspace_id:int,connector_code:str,payload:ConnectorUpdate
     if payload.configuration is not None: row.configuration=payload.configuration
     if payload.credential_env_names is not None: row.credential_env_names=payload.credential_env_names
     db.add(row)
-    db.add(MarketEnvironmentAuditEvent(workspace_id=None,actor_user_id=user.id,event_type="CONNECTOR_CONFIGURATION_UPDATED",
+    db.add(MarketEnvironmentAuditEvent(workspace_id=None,provenance_scope="PLATFORM",actor_user_id=user.id,event_type="CONNECTOR_CONFIGURATION_UPDATED",
         entity_type="CONNECTOR",entity_id=row.id,event_payload={"connector_code":row.connector_code,"enabled":row.enabled,
         "licensing_status":row.licensing_status,"credential_env_names":row.credential_env_names,"secret_values_stored":False}))
     db.commit(); db.refresh(row)
     return {"id":row.id,"connector_code":row.connector_code,"enabled":row.enabled,"licensing_status":row.licensing_status,"credential_env_names":row.credential_env_names,"configuration":row.configuration,"credential_values_exposed":False}
 
 @router.get("/datasets")
-def datasets(workspace_id:int, source_code:str|None=None, access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def datasets(workspace_id:int, source_code:str|None=None, access=Depends(require_market_environment_page_access('datasets', operation_entitlements=(), requires_market_data=False, requires_advanced_mode=False)), db:Session=Depends(get_db)):
     return [_dataset(x) for x in MarketEnvironmentRepository(db).list_datasets(source_code)]
 
 @router.get("/series")
-def series(workspace_id:int, dimension_code:str|None=None, access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def series(workspace_id:int, dimension_code:str|None=None, access=Depends(require_market_environment_page_access('series', operation_entitlements=(), requires_market_data=False, requires_advanced_mode=False)), db:Session=Depends(get_db)):
     return [_series(x) for x in MarketEnvironmentRepository(db).list_series(dimension_code)]
 
 @router.get("/acquisition/intelligence/{dataset_code}")
@@ -85,7 +89,7 @@ def acquisition_intelligence(
     claim_period_end: date | None = None,
     collection_mode: str = Query("HISTORICAL_BACKFILL"),
     series_codes: list[str] | None = Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('acquisition', operation_entitlements=(), requires_market_data=True, requires_advanced_mode=False)),
     db: Session = Depends(get_db),
 ):
     """Return catalog guidance and a read-only inventory of stored canonical observations.
@@ -384,7 +388,7 @@ def acquisition_intelligence(
 
 
 @router.get("/dimensions")
-def dimensions(workspace_id:int, access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def dimensions(workspace_id:int, access=Depends(require_market_environment_page_access('dimension_states', operation_entitlements=(), requires_market_data=False, requires_advanced_mode=False)), db:Session=Depends(get_db)):
     return [{"dimension_code":x.dimension_code,"display_name":x.display_name,"description":x.description,"core_dimension":x.core_dimension,"methodology_status":x.methodology_status,"display_order":x.display_order} for x in MarketEnvironmentRepository(db).list_dimensions()]
 
 @router.get("/observations")
@@ -398,7 +402,7 @@ def observations(
     offset:int=Query(0,ge=0),
     paged:bool=Query(False),
     exclude_series_ids:list[str]|None=Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('observation', operation_entitlements=(), requires_market_data=True, requires_advanced_mode=False)),
     db:Session=Depends(get_db),
 ):
     if start_date and end_date and start_date>end_date:
@@ -425,7 +429,7 @@ def states(
     scope_code:str="GLOBAL",
     limit:int=Query(500,ge=1,le=2000),
     snapshot_id:str|None=None,
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('dimension_states', operation_entitlements=('feature.market_environment.analytics.core',), requires_market_data=True, requires_advanced_mode=False)),
     db:Session=Depends(get_db),
 ):
     return [_state(x) for x in MarketEnvironmentRepository(db).list_states(scope_code,limit,snapshot_id)]
@@ -436,9 +440,11 @@ def materialize_contemporaneous_claim_scope_states(
     workspace_id: int,
     claim_id: int,
     version_number: int = Query(..., ge=1),
-    user=Depends(require_v2_workspace_operator_or_owner),
+    user=Depends(require_market_environment_operating_user),
     db: Session = Depends(get_db),
     ucs=Depends(get_ucs_service),
+    claim_operations_access=Depends(require_v2_domain_access("claim_operations", "read_only")),
+    market_environment_access=Depends(require_market_environment_page_access('dimension_states', minimum_level='operating', operation_entitlements=('feature.market_environment.analytics.core', 'feature.market_environment.claim_context.read'), requires_market_data=True, requires_advanced_mode=False)),
 ):
     """Register the canonical claim scope and materialize states for today's UTC date.
 
@@ -453,6 +459,7 @@ def materialize_contemporaneous_claim_scope_states(
     if not loaded.found or loaded.claim is None:
         raise HTTPException(404, "Canonical claim/version not found.")
     try:
+        set_rls_market_environment_state_write_context(db, True)
         claim_context = ClaimScopeAdapter().from_claim(loaded.claim)
         relevance = RelevanceResolver().resolve(claim_context)
         if relevance.get("status") != "RESOLVED":
@@ -464,6 +471,7 @@ def materialize_contemporaneous_claim_scope_states(
         )
         db.add(MarketEnvironmentAuditEvent(
             workspace_id=workspace_id,
+            provenance_scope="WORKSPACE",
             actor_user_id=user.id,
             event_type="ENVIRONMENT_STATE_CONTEMPORANEOUS_MATERIALIZATION_REQUESTED",
             entity_type="STATE_SCOPE_PROFILE",
@@ -499,6 +507,7 @@ def materialize_due_contemporaneous_state_scopes(
 ):
     """Run daily UTC materialization for all registered, due scope profiles."""
     try:
+        set_rls_market_environment_state_write_context(db, True)
         outcomes = ContemporaneousDimensionStateMaterializer(db).materialize_due_profiles()
         summary = {
             "due_profiles_checked": len(outcomes),
@@ -509,6 +518,7 @@ def materialize_due_contemporaneous_state_scopes(
         }
         db.add(MarketEnvironmentAuditEvent(
             workspace_id=None,
+            provenance_scope="PLATFORM",
             actor_user_id=user.id,
             event_type="ENVIRONMENT_STATE_DAILY_MATERIALIZATION_SCHEDULER_EXECUTED",
             entity_type="STATE_MATERIALIZATION_SCHEDULER",
@@ -554,14 +564,14 @@ def state_snapshots(
     workspace_id:int,
     scope_code:str="GLOBAL",
     limit:int=Query(50,ge=1,le=200),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('dimension_states', operation_entitlements=('feature.market_environment.analytics.core',), requires_market_data=True, requires_advanced_mode=False)),
     db:Session=Depends(get_db),
 ):
     """Return one history record per materialized dimension-state snapshot."""
     return MarketEnvironmentRepository(db).list_state_snapshots(scope_code,limit)
 
 @router.get("/analytics/methods")
-def analytics_methods(workspace_id:int, access=Depends(require_v2_workspace_access)):
+def analytics_methods(workspace_id:int, access=Depends(require_market_environment_page_access('analytics', operation_entitlements=('feature.market_environment.analytics.core',), requires_market_data=False, requires_advanced_mode=False))):
     from app.services.market_environment.analytics.methodology_registry import METHODS
     return [
         {
@@ -582,7 +592,7 @@ def analytics_methods(workspace_id:int, access=Depends(require_v2_workspace_acce
 def analytics_availability(
     workspace_id:int,
     series_ids:list[str]|None=Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('analytics', operation_entitlements=('feature.market_environment.analytics.core',), requires_market_data=True, requires_advanced_mode=False)),
     db:Session=Depends(get_db),
 ):
     """Current value-bearing observation coverage by enabled series.
@@ -646,7 +656,7 @@ def indicators(
     offset: int = Query(0, ge=0),
     paged: bool = Query(False),
     exclude_series_ids: list[str] | None = Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('analytics', operation_entitlements=('feature.market_environment.analytics.core',), requires_market_data=True, requires_advanced_mode=False)),
     db: Session = Depends(get_db),
 ):
     from sqlalchemy import func, or_, select, desc
@@ -772,7 +782,7 @@ def analytics_batches(
     status: str | None = None,
     search: str | None = None,
     exclude_series_ids: list[str] | None = Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('analytics', operation_entitlements=('feature.market_environment.analytics.core', 'feature.market_environment.analytics.advanced'), requires_market_data=True, requires_advanced_mode=True)),
     db: Session = Depends(get_db),
 ):
     from sqlalchemy import func, or_, select, desc
@@ -852,7 +862,7 @@ def analytics_batch_results(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     exclude_series_ids: list[str] | None = Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('analytics', operation_entitlements=('feature.market_environment.analytics.core', 'feature.market_environment.analytics.advanced'), requires_market_data=True, requires_advanced_mode=True)),
     db: Session = Depends(get_db),
 ):
     from sqlalchemy import func, select
@@ -945,8 +955,10 @@ def analytics_batch_results(
 def recompute_indicators(
     workspace_id: int,
     payload: IndicatorRecomputeRequest,
-    user=Depends(require_v2_workspace_operator_or_owner),
+    user=Depends(require_market_environment_operating_user),
     db: Session = Depends(get_db),
+
+    market_environment_access=Depends(require_market_environment_page_access('analytics', minimum_level='operating', operation_entitlements=('feature.market_environment.analytics.core', 'feature.market_environment.analytics.advanced'), requires_market_data=True, requires_advanced_mode=True)),
 ):
     try:
         batch = AnalyticsTimelineService(db).recompute(
@@ -963,6 +975,7 @@ def recompute_indicators(
         )
         db.add(MarketEnvironmentAuditEvent(
             workspace_id=workspace_id,
+            provenance_scope="WORKSPACE",
             actor_user_id=user.id,
             event_type="ANALYTICS_TIMELINE_RECOMPUTED",
             entity_type="ANALYTICS_BATCH",
@@ -1011,10 +1024,11 @@ def recompute_indicators(
 
 
 @router.post("/states/snapshot")
-def create_state_snapshot(workspace_id:int, scope_code:str="GLOBAL", as_of_date:date|None=None, user=Depends(require_v2_workspace_operator_or_owner), db:Session=Depends(get_db)):
+def create_state_snapshot(workspace_id:int, scope_code:str="GLOBAL", as_of_date:date|None=None, user=Depends(require_market_environment_platform_admin), db:Session=Depends(get_db)):
     try:
+        set_rls_market_environment_state_write_context(db, True)
         result=EnvironmentSnapshotService(db).create_snapshot(scope_code=scope_code,as_of_date=as_of_date)
-        db.add(MarketEnvironmentAuditEvent(workspace_id=workspace_id,actor_user_id=user.id,event_type="ENVIRONMENT_STATE_SNAPSHOT_CREATED",entity_type="STATE_SNAPSHOT",entity_id=str(result.get("snapshot_id")),event_payload={"scope_code":scope_code,"as_of_date":str(result.get("as_of_date") or as_of_date),"methodology_version":result.get("methodology_version")}))
+        db.add(MarketEnvironmentAuditEvent(workspace_id=None,provenance_scope="PLATFORM",actor_user_id=user.id,event_type="ENVIRONMENT_STATE_SNAPSHOT_CREATED",entity_type="STATE_SNAPSHOT",entity_id=str(result.get("snapshot_id")),event_payload={"scope_code":scope_code,"as_of_date":str(result.get("as_of_date") or as_of_date),"methodology_version":result.get("methodology_version")}))
         db.commit()
         return result
     except ValueError as exc:
@@ -1023,7 +1037,9 @@ def create_state_snapshot(workspace_id:int, scope_code:str="GLOBAL", as_of_date:
     except Exception as exc: db.rollback(); raise HTTPException(400,str(exc)) from exc
 
 @router.post("/acquisition/runs",status_code=201)
-def create_acquisition_run(workspace_id:int, payload:AcquisitionRunCreate, user=Depends(require_v2_workspace_operator_or_owner), db:Session=Depends(get_db)):
+def create_acquisition_run(workspace_id:int, payload:AcquisitionRunCreate, user=Depends(require_market_environment_operating_user), db:Session=Depends(get_db),
+    market_environment_access=Depends(require_market_environment_page_access('acquisition', minimum_level='operating', operation_entitlements=(), requires_market_data=True, requires_advanced_mode=False)),
+):
     try:
         run=AcquisitionExecutionService(db).create_run(workspace_id=workspace_id,user_id=user.id,dataset_code=payload.dataset_code,series_codes=payload.series_codes,start_date=payload.start_date,end_date=payload.end_date,idempotency_key=payload.idempotency_key)
         return _run(run)
@@ -1037,7 +1053,7 @@ def list_acquisition_runs(
     paged: bool = Query(False),
     exclude_source_ids: list[str] | None = Query(None),
     exclude_dataset_ids: list[str] | None = Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('acquisition', operation_entitlements=(), requires_market_data=False, requires_advanced_mode=False)),
     db: Session = Depends(get_db),
 ):
     repository = MarketEnvironmentRepository(db)
@@ -1064,20 +1080,30 @@ def list_acquisition_runs(
     rows = repository.list_runs(workspace_id, min(max(limit, 1), 250))
     return [_run(row) for row in rows]
 
-@router.post("/acquisition/runs/{run_id}/execute")
-def execute_acquisition_run(workspace_id:int,run_id:str,user=Depends(require_v2_workspace_operator_or_owner),db:Session=Depends(get_db)):
-    run=db.get(MarketEnvironmentAcquisitionRun,run_id)
-    if run is None or run.requested_workspace_id != workspace_id: raise HTTPException(404,"Acquisition run not found.")
-    try: return _run(AcquisitionExecutionService(db).execute_run(run_id,worker_id=f"api-user-{user.id}"))
-    except LookupError as exc: raise HTTPException(404,str(exc)) from exc
-    except RuntimeError as exc: raise HTTPException(409,str(exc)) from exc
-    except Exception as exc:
-        from app.services.market_environment.connectors.base import MarketDataConnector
-        safe_message = MarketDataConnector.safe_error_message(exc)
-        raise HTTPException(502,f"Acquisition failed: {getattr(exc,'code','ACQUISITION_FAILED')}: {safe_message}") from exc
+@router.post("/acquisition/runs/{run_id}/execute", status_code=202)
+def execute_acquisition_run(workspace_id:int,run_id:str,user=Depends(require_market_environment_operating_user),db:Session=Depends(get_db),
+    market_environment_access=Depends(require_market_environment_page_access('acquisition', minimum_level='operating', operation_entitlements=(), requires_market_data=True, requires_advanced_mode=False)),
+):
+    """Queue execution; provider writes are owned by the dedicated worker process."""
+    run=db.execute(select(MarketEnvironmentAcquisitionRun).where(
+        MarketEnvironmentAcquisitionRun.id==run_id,
+        MarketEnvironmentAcquisitionRun.requested_workspace_id==workspace_id,
+    ).with_for_update()).scalar_one_or_none()
+    if run is None: raise HTTPException(404,"Acquisition run not found.")
+    if run.status in {"SUCCEEDED", "CANCELLED"}: raise HTTPException(409,"This acquisition run is already terminal.")
+    if run.status == "RUNNING" and run.lease_expires_at and run.lease_expires_at > datetime.now(timezone.utc):
+        raise HTTPException(409,"Acquisition run is currently leased by a worker.")
+    run.status="PENDING"; run.completed_at=None; run.error_code=None; run.error_message=None
+    run.next_attempt_at=None; run.worker_id=None; run.lease_expires_at=None
+    db.commit(); db.refresh(run)
+    result=_run(run); result.update({"queued": True, "execution_mode": "DEDICATED_WORKER"})
+    return result
 
 @router.post("/claim-context/{claim_id}/materialize",status_code=201)
-def materialize_claim_context(workspace_id:int,claim_id:int,version_number:int=Query(...,ge=1),user=Depends(require_v2_workspace_operator_or_owner),db:Session=Depends(get_db),ucs=Depends(get_ucs_service)):
+def materialize_claim_context(workspace_id:int,claim_id:int,version_number:int=Query(...,ge=1),user=Depends(require_market_environment_operating_user),db:Session=Depends(get_db),ucs=Depends(get_ucs_service),
+    claim_operations_access=Depends(require_v2_domain_access("claim_operations", "read_only")),
+    market_environment_access=Depends(require_market_environment_page_access('claim_context', minimum_level='operating', operation_entitlements=('feature.market_environment.claim_context.read',), requires_market_data=True, requires_advanced_mode=False)),
+):
     result=ucs.load_claim_state(workspace_id=workspace_id,claim_id=claim_id,version_number=version_number,load_snapshot=False)
     if not result.found or result.claim is None:
         raise HTTPException(404,"Canonical claim/version not found.")
@@ -1085,6 +1111,7 @@ def materialize_claim_context(workspace_id:int,claim_id:int,version_number:int=Q
         row=ClaimContextSnapshotService(db).materialize(result.claim)
         db.add(MarketEnvironmentAuditEvent(
             workspace_id=workspace_id,
+            provenance_scope="WORKSPACE",
             actor_user_id=user.id,
             event_type="CLAIM_MARKET_CONTEXT_SNAPSHOT_MATERIALIZED",
             entity_type="CLAIM_MARKET_CONTEXT_SNAPSHOT",
@@ -1120,7 +1147,7 @@ def materialize_claim_context(workspace_id:int,claim_id:int,version_number:int=Q
         ) from None
 
 @router.get("/claim-context/{claim_id}")
-def get_claim_context(workspace_id:int,claim_id:int,version_number:int=Query(...,ge=1),access=Depends(require_v2_workspace_access),db:Session=Depends(get_db)):
+def get_claim_context(workspace_id:int,claim_id:int,version_number:int=Query(...,ge=1),claim_operations_access=Depends(require_v2_domain_access("claim_operations", "read_only")),access=Depends(require_market_environment_page_access('claim_context', operation_entitlements=('feature.market_environment.claim_context.read',), requires_market_data=True, requires_advanced_mode=False)),db:Session=Depends(get_db)):
     row=MarketEnvironmentRepository(db).get_context(workspace_id,claim_id,version_number)
     if row is None: raise HTTPException(404,"No Market Environment context snapshot exists for this claim version.")
     return _context(row)
@@ -1137,7 +1164,7 @@ def releases(
     offset: int = Query(0, ge=0),
     paged: bool = Query(False),
     exclude_source_ids: list[str] | None = Query(None),
-    access=Depends(require_v2_workspace_access),
+    access=Depends(require_market_environment_page_access('releases', operation_entitlements=(), requires_market_data=True, requires_advanced_mode=False)),
     db: Session = Depends(get_db),
 ):
     """Return release registry rows with explicit provenance and optional pagination.
@@ -1288,28 +1315,32 @@ def releases(
     }
 
 @router.get("/audit-events")
-def audit_events(workspace_id:int, entity_type:str|None=None, entity_id:str|None=None, limit:int=Query(250,ge=1,le=2000), access=Depends(require_v2_workspace_access), db:Session=Depends(get_db)):
+def audit_events(workspace_id:int, entity_type:str|None=None, entity_id:str|None=None, limit:int=Query(250,ge=1,le=2000), access=Depends(require_market_environment_audit_access), db:Session=Depends(get_db)):
     from sqlalchemy import select, desc
-    query=select(MarketEnvironmentAuditEvent).where(MarketEnvironmentAuditEvent.workspace_id==workspace_id)
+    query=select(MarketEnvironmentAuditEvent).where(MarketEnvironmentAuditEvent.provenance_scope=="WORKSPACE", MarketEnvironmentAuditEvent.workspace_id==workspace_id)
     if entity_type: query=query.where(MarketEnvironmentAuditEvent.entity_type==entity_type.upper())
     if entity_id: query=query.where(MarketEnvironmentAuditEvent.entity_id==entity_id)
     rows=db.execute(query.order_by(desc(MarketEnvironmentAuditEvent.created_at)).limit(limit)).scalars().all()
     return [{"id":r.id,"event_type":r.event_type,"entity_type":r.entity_type,"entity_id":r.entity_id,
-        "event_payload":r.event_payload,"actor_user_id":r.actor_user_id,"created_at":r.created_at} for r in rows]
+        "provenance_scope":r.provenance_scope,"event_payload":r.event_payload,
+        "actor_user_id":r.actor_user_id,"created_at":r.created_at} for r in rows]
 
 @router.get("/platform/audit-events")
 def platform_audit_events(workspace_id:int, entity_type:str|None=None, entity_id:str|None=None,
                           limit:int=Query(250,ge=1,le=2000),
                           user=Depends(require_market_environment_platform_admin), db:Session=Depends(get_db)):
-    query=select(MarketEnvironmentAuditEvent).where(MarketEnvironmentAuditEvent.workspace_id.is_(None))
+    query=select(MarketEnvironmentAuditEvent).where(MarketEnvironmentAuditEvent.provenance_scope=="PLATFORM", MarketEnvironmentAuditEvent.workspace_id.is_(None))
     if entity_type: query=query.where(MarketEnvironmentAuditEvent.entity_type==entity_type.upper())
     if entity_id: query=query.where(MarketEnvironmentAuditEvent.entity_id==entity_id)
     rows=db.execute(query.order_by(MarketEnvironmentAuditEvent.created_at.desc()).limit(limit)).scalars().all()
     return [{"id":r.id,"event_type":r.event_type,"entity_type":r.entity_type,"entity_id":r.entity_id,
-        "event_payload":r.event_payload,"actor_user_id":r.actor_user_id,"created_at":r.created_at} for r in rows]
+        "provenance_scope":r.provenance_scope,"event_payload":r.event_payload,
+        "actor_user_id":r.actor_user_id,"created_at":r.created_at} for r in rows]
 
 @router.post("/acquisition/runs/{run_id}/retry")
-def retry_acquisition_run(workspace_id:int,run_id:str,user=Depends(require_v2_workspace_operator_or_owner),db:Session=Depends(get_db)):
+def retry_acquisition_run(workspace_id:int,run_id:str,user=Depends(require_market_environment_operating_user),db:Session=Depends(get_db),
+    market_environment_access=Depends(require_market_environment_page_access('acquisition', minimum_level='operating', operation_entitlements=(), requires_market_data=True, requires_advanced_mode=False)),
+):
     run=db.execute(select(MarketEnvironmentAcquisitionRun).where(MarketEnvironmentAcquisitionRun.id==run_id,
         MarketEnvironmentAcquisitionRun.requested_workspace_id==workspace_id).with_for_update()).scalar_one_or_none()
     if run is None: raise HTTPException(404,"Acquisition run not found.")
@@ -1323,37 +1354,34 @@ def retry_acquisition_run(workspace_id:int,run_id:str,user=Depends(require_v2_wo
     # Persist the retry request before execution so the audit trail survives provider failures.
     run.status="PENDING"; run.completed_at=None; run.error_code=None; run.error_message=None; run.next_attempt_at=None
     run.worker_id=None; run.lease_expires_at=None
-    db.add(MarketEnvironmentAuditEvent(workspace_id=workspace_id,actor_user_id=user.id,event_type="ACQUISITION_RETRY_REQUESTED",entity_type="ACQUISITION_RUN",entity_id=run.id,event_payload={"attempt_count":run.attempt_count,"max_attempts":run.max_attempts}))
+    db.add(MarketEnvironmentAuditEvent(workspace_id=workspace_id,provenance_scope="WORKSPACE",actor_user_id=user.id,event_type="ACQUISITION_RETRY_REQUESTED",entity_type="ACQUISITION_RUN",entity_id=run.id,event_payload={"attempt_count":run.attempt_count,"max_attempts":run.max_attempts}))
     db.commit()
 
-    # Retry is synchronous in this deployment, matching the Execute action.
-    # Do not return the intermediate PENDING state and require a second click.
-    try:
-        return _run(AcquisitionExecutionService(db).execute_run(run_id,worker_id=f"api-user-{user.id}"))
-    except LookupError as exc:
-        raise HTTPException(404,str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(409,str(exc)) from exc
-    except Exception as exc:
-        from app.services.market_environment.connectors.base import MarketDataConnector
-        safe_message = MarketDataConnector.safe_error_message(exc)
-        raise HTTPException(502,f"Acquisition retry failed: {getattr(exc,'code','ACQUISITION_FAILED')}: {safe_message}") from exc
+    db.refresh(run)
+    result = _run(run)
+    result.update({"queued": True, "execution_mode": "DEDICATED_WORKER"})
+    return result
 
 @router.post("/scheduler/plan-due")
 def plan_due_runs(workspace_id:int,user=Depends(require_market_environment_platform_admin),db:Session=Depends(get_db)):
     try:
-        rows=MarketEnvironmentScheduler(db).plan_due_runs()
+        from app.core.rls_context import set_rls_context
+        set_rls_context(db, workspace_id=workspace_id, user_id=int(user.id))
+        rows=MarketEnvironmentScheduler(db).plan_due_runs(workspace_id=workspace_id, requested_by_user_id=int(user.id))
         return {"created_runs":[_run(x) for x in rows],"count":len(rows)}
     except Exception as exc:
         db.rollback(); raise HTTPException(400,f"Scheduler planning failed: {exc}") from exc
 
-@router.post("/scheduler/execute-next")
-def execute_next_scheduled_run(workspace_id:int,user=Depends(require_market_environment_platform_admin)):
-    try:
-        row=execute_next(worker_id=f"scheduler-user-{user.id}")
-        return {"run":_run(row) if row else None}
-    except Exception as exc:
-        raise HTTPException(502,f"Scheduled acquisition failed: {getattr(exc,'code','ACQUISITION_FAILED')}: {exc}") from exc
+@router.post("/scheduler/execute-next", status_code=202)
+def execute_next_scheduled_run(workspace_id:int,user=Depends(require_market_environment_platform_admin),db:Session=Depends(get_db)):
+    """Expose the next workspace queue item; the dedicated worker owns execution."""
+    from app.core.rls_context import set_rls_context
+    set_rls_context(db, workspace_id=workspace_id)
+    row=db.execute(select(MarketEnvironmentAcquisitionRun).where(
+        MarketEnvironmentAcquisitionRun.requested_workspace_id==workspace_id,
+        MarketEnvironmentAcquisitionRun.status=="PENDING",
+    ).order_by(MarketEnvironmentAcquisitionRun.created_at.asc()).limit(1)).scalar_one_or_none()
+    return {"run":_run(row) if row else None, "execution_mode":"DEDICATED_WORKER", "worker_owns_provider_writes":True}
 
 def _source(x): return {"id":x.id,"source_code":x.source_code,"source_name":x.source_name,"authority_class":x.authority_class,"producer_authority":x.producer_authority,"base_url":x.base_url,"documentation_url":x.documentation_url,"authentication_type":x.authentication_type,"licensing_class":x.licensing_class,"terms_url":x.terms_url,"enabled":x.enabled,"source_metadata":x.source_metadata}
 def _dataset(x): return {"id":x.id,"source_id":x.source_id,"dataset_code":x.dataset_code,"dataset_name":x.dataset_name,"description":x.description,"default_frequency":x.default_frequency,"enabled":x.enabled,"schedule_interval_minutes":x.schedule_interval_minutes}

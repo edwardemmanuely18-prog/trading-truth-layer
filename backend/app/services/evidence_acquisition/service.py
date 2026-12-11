@@ -108,6 +108,68 @@ class EvidenceAcquisitionService:
     # Overview
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _overview_engine_key(value: Any) -> str:
+        raw = str(value or "unclassified").strip().lower()
+        return {
+            "desktop": "desktop_trading",
+            "desktop_trading_engine": "desktop_trading",
+            "gateway_trading_engine": "gateway",
+            "financial_engine": "financial",
+        }.get(raw, raw or "unclassified")
+
+    def overview_sources_readonly(
+        self,
+        workspace_id: int,
+        *,
+        db,
+    ) -> dict[str, Any]:
+        """Return source identities and grouped connection state without mutations.
+
+        Unlike ``sources()``, this method does not call the Provider Connections
+        runtime hydration path. It uses a bounded persistence aggregate on the
+        already-authorized request Session and never invokes stale-sync recovery,
+        Provider Source Context repair, external provider connection, or runtime
+        registry hydration.
+        """
+        if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
+            raise ValueError("A positive integer workspace_id is required.")
+
+        provider_records = self.runtime.providers.providers()
+        provider_definitions: list[dict[str, str]] = []
+        seen_definitions: set[tuple[str, str]] = set()
+        for provider in provider_records:
+            name = str(getattr(provider, "name", "") or "").strip()
+            engine = self._overview_engine_key(getattr(provider, "engine", None))
+            key = (engine, name.casefold())
+            if not name or key in seen_definitions:
+                continue
+            seen_definitions.add(key)
+            provider_definitions.append({"name": name, "engine": engine})
+
+        connection_rows = provider_connections_service.workspace_connection_summary_readonly(
+            workspace_id,
+            db=db,
+        )
+        normalized_connections: list[dict[str, Any]] = []
+        for item in connection_rows:
+            if not isinstance(item, dict):
+                raise TypeError("Provider Connection aggregate row is invalid.")
+            normalized_connections.append({
+                "engine": self._overview_engine_key(item.get("engine")),
+                "provider": str(item.get("provider") or "").strip(),
+                "configured_connections": int(item.get("configured_connections") or 0),
+                "connected_connections": int(item.get("connected_connections") or 0),
+                "healthy_connections": int(item.get("healthy_connections") or 0),
+                "verified_connections": int(item.get("verified_connections") or 0),
+                "latest_connection_record_updated_at": item.get("latest_connection_record_updated_at"),
+            })
+        return {
+            "workspace_id": workspace_id,
+            "provider_definitions": provider_definitions,
+            "workspace_connections": normalized_connections,
+        }
+
     def overview(self) -> OverviewSummary:
         """
         Overview consumed by the institutional dashboard.

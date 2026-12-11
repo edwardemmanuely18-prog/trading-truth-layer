@@ -1,0 +1,140 @@
+{
+  "documentKey": "refund_policy",
+  "title": "Refund Policy",
+  "version": "1.0.3",
+  "locale": "en",
+  "jurisdictionScope": "GLOBAL_PLATFORM_SCOPE",
+  "routePath": "/refund",
+  "lifecycleStatus": "EFFECTIVE",
+  "publishedAt": "2026-12-07T16:50:00Z",
+  "effectiveAt": "2026-12-07T16:50:00Z",
+  "lastUpdatedAt": "2026-12-07T16:50:00Z",
+  "draftPreparedOn": "2026-12-07",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": "1.0.2",
+  "approvalReference": "TTL-OWNER-PUBLICATION-DECISION-2026-12-07-PUBLIC-LEGAL-CONTENT-UPGRADE-01",
+  "sourceDisposition": "OWNER_ISSUED_PUBLIC_LEGAL_CONTENT_UPDATE; ALIGNED_TO_TTL_V2_WORKSPACE_SETTINGS_AND_DOCUMENTED_IMPLEMENTATION_LIMITS; SUPERSEDES_VERSION_1.0.2; NO_EXTERNAL_LEGAL_REVIEW_OR_REGULATORY_CERTIFICATION_IS_ASSERTED",
+  "summary": "How refund requests, subscription cancellation and payment adjustments are handled for TTL purchases processed through Paddle, separately from workspace access and data lifecycle.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "The Trading Truth Layer (TTL) team operates TTL as institutional trading evidence, verification and trust infrastructure. Paid subscriptions and purchases provide access to the software capabilities and capacity stated in the applicable purchase flow or written commercial order. Depending on the offer, release and configuration, those capabilities may relate to evidence acquisition and governance, claims and claim-specific verification, market context, Trust Intelligence, investigation, reporting, workspace administration or controlled external disclosure."
+    },
+    {
+      "type": "paragraph",
+      "text": "This Policy governs refund requests and subscription cancellation. A purchase does not guarantee that a particular claim will be verified, that a particular assessment or investigation conclusion will result, or that any investment, trading or commercial outcome will occur. The price, plan, service scope and billing cadence applicable to a transaction are the details shown in the purchase flow or agreed in the relevant written order. Mandatory rights under laws applicable to the customer are not excluded by this Policy."
+    }
+  ],
+  "sections": [
+    {
+      "id": "refund-window",
+      "title": "1. Refund Requests for Paddle Transactions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL paid plans and purchases are billed through Paddle. Under Paddle's published global Refund Policy, transactions are generally non-refundable except where applicable law requires a refund or Paddle decides to grant a discretionary refund. Paddle may consider a discretionary refund request submitted within fourteen (14) days of the relevant transaction date; submitting a request within that period does not guarantee approval. For a subscription renewal, the relevant transaction date is the date of that renewal. Separate statutory withdrawal, refund or product-defect rights may apply depending on the customer and jurisdiction, and this Policy does not reduce any mandatory right. Paddle's current Refund Policy and Buyer Terms govern Paddle's transaction review and payment-side refund decision."
+        },
+        {
+          "type": "paragraph",
+          "text": "To submit a refund request for a Paddle transaction, use the buyer-support or refund link in your Paddle transaction confirmation email or visit https://paddle.net and select the relevant refund or transaction-support option. Provide the account email address and Paddle transaction or order reference. For a technical or service-delivery issue, you may also contact support@tradingtruthlayer.com so the TTL team can investigate the Platform issue and, where appropriate, coordinate with Paddle. Do not include full payment-card numbers, security codes, passwords or payment authentication credentials in a support request."
+        },
+        {
+          "type": "paragraph",
+          "text": "For a material technical problem or product defect, contact TTL support first so the Platform issue can be investigated. If the issue cannot be resolved, use Paddle Buyer Support for the applicable transaction and provide the relevant transaction details and a description of the issue. Any refund remains subject to Paddle's published policy, the transaction terms and mandatory law; contacting TTL or Paddle does not itself guarantee a refund."
+        }
+      ]
+    },
+    {
+      "id": "review-processing",
+      "title": "2. Review and Payment Processing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Paddle acts as seller of record for transactions processed through its Merchant of Record or authorised-reseller service and processes the transaction refund. If TTL agrees that a refund or other payment adjustment should be made because of a Platform or service issue, TTL will communicate that decision to Paddle through the applicable supplier process; TTL does not pay the transaction refund directly to the buyer. Paddle determines and executes the payment-side refund under its Buyer Terms, Refund Policy, the transaction details and applicable law."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where approved, a refund is generally returned through the original payment method where possible, subject to Paddle's policy and payment-method limitations. The time for a credit to appear depends on Paddle, the payment method, bank, card issuer and payment network. TTL does not promise a processing time controlled by those parties. Paddle's current Buyer Refund Policy is available at https://www.paddle.com/legal/refund-policy."
+        },
+        {
+          "type": "paragraph",
+          "text": "A refund, reversal or chargeback may affect or end the paid access associated with the transaction, in accordance with the applicable subscription state and TTL's access rules. Refund or payment events do not automatically erase historical evidence, records or audit history retained by TTL under its applicable retention and access policies."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL and Paddle have separate responsibilities. TTL supplies and supports the Platform and may investigate a service-delivery issue or communicate a proposed refund or adjustment through the applicable supplier process. Paddle makes and processes the payment-side refund for a Paddle transaction under its buyer terms, refund policy and applicable law. TTL does not promise that a request will be approved or that Paddle will process a payment within a period outside TTL's control."
+        }
+      ]
+    },
+    {
+      "id": "cancellation",
+      "title": "3. Subscription Cancellation",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To cancel a Paddle-managed subscription, use the Manage Subscription link in the Paddle transaction or subscription confirmation email, or visit https://paddle.net and follow the subscription-management instructions. If you cannot access the buyer portal, contact Paddle Buyer Support through the support route shown in your transaction confirmation. TTL support can assist with Platform access or account questions but does not directly cancel a payment mandate held by Paddle."
+        },
+        {
+          "type": "paragraph",
+          "text": "Under Paddle's published buyer terms, subscription cancellation generally takes effect at the end of the current billing period and prevents future renewal charges, unless the transaction terms or applicable law provide otherwise. Paid TTL access is maintained only for the confirmed entitlement period. Cancellation prevents future renewal; it does not by itself submit or guarantee a refund for a payment already made. A refund request is separate and must follow the Paddle and TTL rules that apply to the transaction."
+        },
+        {
+          "type": "paragraph",
+          "text": "A cancellation, refund, reversal or chargeback may change the subscription state or plan-derived entitlement after the relevant Paddle event is received and reconciled by TTL. Workspace membership, role permissions and other access controls remain separate from the paid entitlement. Cancelling a subscription or obtaining a payment refund does not, by itself, close a workspace, authorise access to restricted material or permanently delete evidence, records or audit history."
+        }
+      ]
+    },
+    {
+      "id": "commercial-terms",
+      "title": "4. Purchase Details and Applicable Rights",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The plan, price, billing frequency, service capacity and applicable purchase conditions are displayed before payment in Paddle checkout or set out in a written commercial order. Paddle's transaction confirmation and buyer terms identify the applicable seller, transaction currency, taxes and purchase details. This Policy does not change the description or capacity of any plan."
+        },
+        {
+          "type": "paragraph",
+          "text": "Paddle's Buyer Terms and Refund Policy apply to payment transactions processed through Paddle. Any additional or more favourable refund right expressly provided by TTL for a transaction also applies. Nothing in this Policy limits a consumer or other mandatory right that cannot lawfully be excluded under the law applicable to the customer."
+        },
+        {
+          "type": "paragraph",
+          "text": "A plan or payment does not buy a more favourable verification result, a higher Trust Intelligence score or band, a reduced evidence standard or a particular investigative conclusion. TTL applies the relevant evidence requirements and methods according to the defined claim, subject, scope, source material and applicable methodology, not the amount paid."
+        },
+        {
+          "type": "paragraph",
+          "text": "Any plan-derived access or capacity is subject to the entitlement state confirmed through TTL's billing controls and to the separate membership, permission and security controls applicable to the workspace. A payment confirmation, browser redirect or refund request is not itself proof of a current entitlement, a workspace closure or a data-disposition operation."
+        }
+      ]
+    },
+    {
+      "id": "free-services",
+      "title": "5. Free Services",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A free plan or trial for which no payment was made does not create a payment amount to refund. This does not affect any non-waivable right or remedy that may apply under law."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "6. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For payment transactions, refunds and subscription cancellation, use Paddle Buyer Support at https://paddle.net or the support/manage-subscription links in your Paddle transaction confirmation. For TTL software access, technical support and service-delivery questions, contact the Trading Truth Layer (TTL) team:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

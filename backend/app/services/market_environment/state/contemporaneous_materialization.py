@@ -312,6 +312,7 @@ class ContemporaneousDimensionStateMaterializer:
                 )
                 self.db.add(MarketEnvironmentAuditEvent(
                     workspace_id=None,
+                    provenance_scope="PLATFORM",
                     actor_user_id=None,
                     event_type="ENVIRONMENT_STATE_SCHEDULED_MATERIALIZATION",
                     entity_type="STATE_SNAPSHOT" if outcome.get("snapshot_id") else "STATE_SCOPE_PROFILE",
@@ -342,6 +343,7 @@ class ContemporaneousDimensionStateMaterializer:
                     failed_profile.last_error = str(exc)[:2000]
                     self.db.add(MarketEnvironmentAuditEvent(
                         workspace_id=None,
+                        provenance_scope="PLATFORM",
                         actor_user_id=None,
                         event_type="ENVIRONMENT_STATE_SCHEDULED_MATERIALIZATION_FAILED",
                         entity_type="STATE_SCOPE_PROFILE",

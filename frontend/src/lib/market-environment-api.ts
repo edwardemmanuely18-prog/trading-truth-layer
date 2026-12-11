@@ -564,6 +564,10 @@ export type MarketEnvironmentStateSnapshotResult = {
 export type MarketEnvironmentAcquisitionRun = {
   id: string;
   status: string;
+  /** Queue acknowledgement returned by execute/retry requests. */
+  queued?: boolean;
+  /** Provider collection is performed by the dedicated worker, not the API request. */
+  execution_mode?: string | null;
   requested_start_date?: string | null;
   requested_end_date?: string | null;
   requested_series_codes: string[];

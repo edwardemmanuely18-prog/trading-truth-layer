@@ -1,6 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 
 import {
   useTrustIntelligenceDomain,
@@ -12,10 +13,10 @@ import TrustIntelligenceOverview from "@/components/trust-intelligence-v2/TrustI
 import { asRecord } from "@/components/trust-intelligence-v2/TrustIntelligenceUtils";
 import { DefinitionGrid, SectionCard, StateBadge } from "@/components/trust-intelligence-v2/TrustIntelligencePrimitives";
 
-export default function TrustIntelligenceOverviewPage() {
+function TrustIntelligenceOverviewPageContent() {
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
-  const { data, error, loading, reload } = useTrustIntelligenceDomain(workspaceId);
+  const { data, error, loading, reload, snapshotRetained } = useTrustIntelligenceDomain(workspaceId);
   const availability = asRecord(data?.availability);
 
   return (
@@ -41,8 +42,8 @@ export default function TrustIntelligenceOverviewPage() {
       </div>
 
       {loading ? <PageLoading /> : null}
-      {!loading && error ? <PageError message={error} onRetry={reload} /> : null}
-      {!loading && !error && data && availability.materialized === false ? (
+      {!loading && error ? <PageError failure={error} onRetry={reload} snapshotRetained={snapshotRetained} /> : null}
+      {!loading && data && (!error || snapshotRetained) && availability.materialized === false ? (
         <div className="space-y-5">
           <NoCanonicalState scope="the Trust Intelligence overview" />
           <SectionCard title="Read-model availability" description="The domain remains inspectable even when the institution does not yet have sufficient canonical state to establish a synthesis.">
@@ -55,7 +56,18 @@ export default function TrustIntelligenceOverviewPage() {
           </SectionCard>
         </div>
       ) : null}
-      {!loading && !error && data && availability.materialized !== false ? <TrustIntelligenceOverview data={data} /> : null}
+      {!loading && data && (!error || snapshotRetained) && availability.materialized !== false ? <TrustIntelligenceOverview data={data} /> : null}
     </div>
+  );
+}
+
+export default function TrustIntelligenceOverviewPage() {
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.trust_intelligence.page.overview.access"
+      featureLabel="Trust Intelligence Overview"
+    >
+      <TrustIntelligenceOverviewPageContent />
+    </EntitlementPageGate>
   );
 }

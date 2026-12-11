@@ -14,6 +14,7 @@ import type {
   MarketEnvironmentState,
 } from "../../lib/market-environment-api";
 import { marketEnvironmentApi } from "../../lib/market-environment-api";
+import WorkspaceRequestFailureNotice from "../WorkspaceRequestFailureNotice";
 import {
   filterProviderReadinessSummary,
   filterVisibleMarketEnvironmentAcquisitionRuns,
@@ -27,7 +28,6 @@ import {
 import {
   ActionButton,
   DataTable,
-  ErrorNotice,
   ExternalLink,
   InfoNotice,
   LoadingState,
@@ -35,7 +35,7 @@ import {
   PageHeading,
   Panel,
   StatusPill,
-  formatTimestamp,
+  useMarketEnvironmentRegionalTime,
   formatUiLabel,
 } from "./MarketEnvironmentUI";
 
@@ -56,9 +56,12 @@ function providerHealthLabel(value: string) {
   return labels[value] ?? formatUiLabel(value);
 }
 
-function runPeriod(run: MarketEnvironmentAcquisitionRun): string {
-  const start = run.requested_start_date || "Start not supplied";
-  const end = run.requested_end_date || "Latest available";
+function runPeriod(
+  run: MarketEnvironmentAcquisitionRun,
+  formatDateOnly: (value?: string | null, fallback?: string) => string,
+): string {
+  const start = run.requested_start_date ? formatDateOnly(run.requested_start_date, "Start not supplied") : "Start not supplied";
+  const end = run.requested_end_date ? formatDateOnly(run.requested_end_date, "Latest available") : "Latest available";
   return `${start} – ${end}`;
 }
 
@@ -102,6 +105,7 @@ function ReadinessDetail({ row }: { row: MarketEnvironmentProviderReadiness }) {
 }
 
 export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId: number }) {
+  const { formatTimestamp, formatDateOnly } = useMarketEnvironmentRegionalTime();
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [dimensions, setDimensions] = useState<MarketEnvironmentDimension[]>([]);
   const [sources, setSources] = useState<MarketEnvironmentSource[]>([]);
@@ -111,12 +115,12 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
   const [runs, setRuns] = useState<MarketEnvironmentAcquisitionRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
+  const [requestFailure, setRequestFailure] = useState<unknown | null>(null);
 
   const load = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
     else setLoading(true);
-    setError("");
+    setRequestFailure(null);
     try {
       const [overviewResult, dimensionRows, stateRows, runRows, sourceRows, datasetRows, seriesRows] = await Promise.all([
         marketEnvironmentApi.getOverview(workspaceId),
@@ -135,7 +139,7 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
       setDatasets(datasetRows);
       setSeries(seriesRows);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Market Environment overview could not be loaded.");
+      setRequestFailure(err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -164,7 +168,16 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
   if (loading) return <LoadingState label="Loading Market Environment operating picture…" />;
 
   if (!overview) {
-    return <div className="space-y-4">{error ? <ErrorNotice message={error} /> : null}</div>;
+    return (
+      <div className="space-y-4">
+        <WorkspaceRequestFailureNotice
+          error={requestFailure ?? new Error("Market Environment overview could not be loaded.")}
+          areaLabel="Market Environment overview"
+          fallbackMessage="TTL could not retrieve the Market Environment operating picture."
+          onRetry={() => void load()}
+        />
+      </div>
+    );
   }
 
   const dataHealth = overview.data_health;
@@ -189,7 +202,14 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
         description="A governed view of source authority, provider configuration, observed market data, dimension coverage and workspace acquisition activity. External context is descriptive; it does not establish claim truth, causality or investment decisions."
         actions={<ActionButton variant="light" onClick={() => void load(true)} disabled={refreshing}><RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />Refresh</ActionButton>}
       />
-      {error ? <ErrorNotice message={error} onDismiss={() => setError("")} /> : null}
+      {requestFailure ? (
+        <WorkspaceRequestFailureNotice
+          error={requestFailure}
+          areaLabel="Market Environment overview"
+          fallbackMessage="TTL could not refresh the Market Environment operating picture."
+          onRetry={() => void load(true)}
+        />
+      ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <MetricCard tone="blue" label="Market dimensions" value={safeCount(overview.dimensions)} note="Enabled canonical dimensions · platform catalog" />
@@ -270,7 +290,7 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
                       <span>{state ? `${state.series_observed}/${state.series_expected} series observed` : "Coverage snapshot not materialized"}</span>
                       {state ? <><span>·</span><span>Confidence: {formatUiLabel(state.confidence_band)}</span><span>·</span><span>Coherence: {formatUiLabel(state.coherence_status)}</span></> : null}
                     </div>
-                    {state ? <div className="mt-2 truncate text-[9px] text-slate-400">As of {formatUiLabel(state.scope_code)} · {String(state.as_of_date)} · Snapshot {state.snapshot_id ? `${state.snapshot_id.slice(0, 8)}…` : "ID not supplied"}</div> : null}
+                    {state ? <div className="mt-2 truncate text-[9px] text-slate-400">As of {formatUiLabel(state.scope_code)} · {formatDateOnly(String(state.as_of_date))} · Snapshot {state.snapshot_id ? `${state.snapshot_id.slice(0, 8)}…` : "ID not supplied"}</div> : null}
                   </Link>
                 );
               })}
@@ -287,7 +307,7 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
         <div className="space-y-5">
           <Panel title="Data currency and operating scope" description="Platform-global observation coverage is distinct from workspace acquisition history.">
             <div className="space-y-3">
-              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3"><div><div className="text-xs text-slate-500">Latest observation period</div><div className="mt-1 text-sm font-semibold text-slate-900">{dataHealth?.latest_observation_period ? String(dataHealth.latest_observation_period) : "Not established"}</div><div className="text-[10px] text-slate-400">When the underlying market value was measured</div></div><Activity className="h-4 w-4 text-slate-400" /></div>
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3"><div><div className="text-xs text-slate-500">Latest observation period</div><div className="mt-1 text-sm font-semibold text-slate-900">{dataHealth?.latest_observation_period ? formatDateOnly(String(dataHealth.latest_observation_period)) : "Not established"}</div><div className="text-[10px] text-slate-400">When the underlying market value was measured</div></div><Activity className="h-4 w-4 text-slate-400" /></div>
               <div className="border-b border-slate-100 pb-3"><div className="text-xs text-slate-500">Latest ingestion</div><div className="mt-1 text-sm font-semibold text-slate-900">{dataHealth?.latest_ingested_at ? formatTimestamp(dataHealth.latest_ingested_at) : "Not established"}</div><div className="text-[10px] text-slate-400">When TTL retrieved and persisted a current observation</div></div>
               <div className="flex items-start justify-between gap-3"><div><div className="text-xs text-slate-500">Workspace acquisition history</div><div className="mt-1 text-sm font-semibold text-slate-900">{safeCount(acquisitionSummary?.total)} runs</div><div className="text-[10px] text-slate-400">{safeCount(acquisitionSummary?.succeeded)} succeeded · {safeCount(acquisitionSummary?.failed)} failed</div></div><Link href={`/workspace/${workspaceId}/market-environment/acquisition`} className="text-xs font-semibold text-blue-700">Open runs →</Link></div>
             </div>
@@ -367,7 +387,7 @@ export default function MarketEnvironmentOverview({ workspaceId }: { workspaceId
                             </div>
                             <div className="min-w-0">
                               <span className="mr-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">Requested period</span>
-                              <span className="text-[13px] font-semibold tabular-nums text-slate-800">{runPeriod(run)}</span>
+                              <span className="text-[13px] font-semibold tabular-nums text-slate-800">{runPeriod(run, formatDateOnly)}</span>
                             </div>
                           </div>
                         </div>

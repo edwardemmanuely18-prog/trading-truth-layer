@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.core.db import Base
@@ -13,11 +13,17 @@ class IEANInvitation(Base):
 
     __tablename__ = "iean_invitations"
     __table_args__ = (
+        UniqueConstraint("invitation_id", "participant_id", name="uq_iean_invitations_invitation_participant"),
+        ForeignKeyConstraint(
+            ["request_id", "participant_id"],
+            ["iean_evidence_requests.request_id", "iean_evidence_requests.participant_id"],
+            name="fk_iean_invitations_request_participant",
+        ),
         Index("ix_iean_invitations_request_status", "request_id", "status"),
         Index("ix_iean_invitations_expires_at", "expires_at"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(BigInteger, primary_key=True, index=True)
     invitation_id = Column(String(64), nullable=False, unique=True, index=True)
 
     request_id = Column(
@@ -48,6 +54,6 @@ class IEANInvitation(Base):
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     declined_at = Column(DateTime(timezone=True), nullable=True)
 
-    request = relationship("IEANEvidenceRequest")
-    participant = relationship("ExternalParticipant")
+    request = relationship("IEANEvidenceRequest", foreign_keys=[request_id])
+    participant = relationship("ExternalParticipant", foreign_keys=[participant_id])
     issued_by = relationship("User", foreign_keys=[issued_by_user_id])

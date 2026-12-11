@@ -10,6 +10,10 @@ import ClaimOperationsPageShell, {
   Metric,
   Panel,
 } from "@/components/claim-operations/ClaimOperationsShell";
+import {
+  resolveClaimOperationsReadFailure,
+  type ClaimOperationsReadFailure,
+} from "@/components/claim-operations/claimOperationsPageState";
 import { CLAIM_PROFILES } from "@/components/claim-operations/ucsV2Model";
 
 export default function SchemaRegistryV2Page() {
@@ -24,6 +28,8 @@ export default function SchemaRegistryV2Page() {
   >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [readFailure, setReadFailure] = useState<ClaimOperationsReadFailure | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -41,6 +47,8 @@ export default function SchemaRegistryV2Page() {
 
         if (!active) return;
 
+        // Keep an existing service/access banner visible until both reads succeed.
+        setReadFailure(null);
         setUsage(
           usageResult as unknown as Record<string, unknown>
         );
@@ -52,11 +60,18 @@ export default function SchemaRegistryV2Page() {
       } catch (cause) {
         if (!active) return;
 
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Unable to load workspace governance posture."
-        );
+        const pageFailure = resolveClaimOperationsReadFailure(cause, "Schema Registry");
+        if (pageFailure) {
+          setReadFailure(pageFailure);
+          setError("");
+        } else {
+          setReadFailure(null);
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Unable to load workspace governance posture."
+          );
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -67,7 +82,7 @@ export default function SchemaRegistryV2Page() {
     return () => {
       active = false;
     };
-  }, [workspaceId]);
+  }, [workspaceId, loadAttempt]);
 
   const observedTypes = useMemo(() => {
     const set = new Set<string>();
@@ -120,10 +135,25 @@ export default function SchemaRegistryV2Page() {
     <ClaimOperationsPageShell
       workspaceId={workspaceId}
       current="schema-registry"
+      pageState={
+        readFailure
+          ? readFailure.state === "service_unavailable"
+            ? { state: "service_unavailable" }
+            : { state: "authorization_restricted" }
+          : null
+      }
+      pageStateContext={readFailure?.context}
+      onPageStateRetry={
+        readFailure?.state === "service_unavailable"
+          ? () => setLoadAttempt((current) => current + 1)
+          : undefined
+      }
       eyebrow="Institutional Workspace Governance"
       title="Schema Registry"
       description="The registry is the governance center for claim operations. It determines whether the workspace has the capacity, permissions and operating posture required to create and manage canonical claims; it is not a secondary Claim Builder."
     >
+      {readFailure ? null : (
+        <>
       {error ? (
         <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
           {error}
@@ -289,6 +319,8 @@ export default function SchemaRegistryV2Page() {
           </Link>
         </div>
       </div>
+        </>
+      )}
     </ClaimOperationsPageShell>
   );
 }

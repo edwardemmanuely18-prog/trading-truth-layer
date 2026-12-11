@@ -21,6 +21,39 @@ from ..verification import VerificationSnapshot
 
 
 
+class CTraderAuthorizationError(RuntimeError):
+    """A safe, user-actionable cTrader account authorization failure."""
+
+
+class _CTraderReauthorizationPlaceholderClient:
+    """Disconnected runtime placeholder for a connection awaiting OAuth reauthorization.
+
+    It keeps existing connections visible during read-only workspace hydration
+    without attempting to use an expired or unavailable token. Once a fresh
+    token pair is loaded, CTraderAdapter.connect() replaces this placeholder
+    with the native Open API client.
+    """
+
+    _ttl_reauthorization_placeholder = True
+
+    def __init__(self) -> None:
+        self.access_token: str | None = None
+        self.refresh_token: str | None = None
+        self.token_expires_at: str | None = None
+
+    def connect(self) -> None:
+        raise CTraderAuthorizationError(
+            "A fresh cTrader access/refresh token pair is required. Reauthorize the account."
+        )
+
+    def disconnect(self) -> None:
+        return None
+
+    @staticmethod
+    def is_connected() -> bool:
+        return False
+
+
 class _CTraderOpenApiClient:
     """
     Provider-native synchronous facade over Spotware's official
@@ -67,6 +100,8 @@ class _CTraderOpenApiClient:
         access_token: str,
         account_id: str | None,
         environment: str,
+        refresh_token: str | None = None,
+        token_expires_at: str | None = None,
         timeout: float = 20.0,
     ) -> None:
         try:
@@ -115,6 +150,8 @@ class _CTraderOpenApiClient:
         self.client_id = client_id
         self.client_secret = client_secret
         self.access_token = access_token
+        self.refresh_token = refresh_token
+        self.token_expires_at = token_expires_at
         self.requested_account_id = str(account_id) if account_id else None
         self.environment = (
             "demo"
@@ -468,23 +505,93 @@ class _CTraderOpenApiClient:
 
         return value
 
+    def list_authorized_accounts(self) -> list[dict[str, Any]]:
+        """Return accounts granted to this OAuth token without binding one.
+
+        This method intentionally stops after ProtoOAGetAccountListByAccessTokenReq.
+        It never sends ProtoOAAccountAuthReq and must not auto-select an account.
+        """
+        with self._client_lock:
+            if self._client is None or not getattr(self._client, "isConnected", False):
+                self._start_client()
+            try:
+                app_req = self.ProtoOAApplicationAuthReq()
+                app_req.clientId = self.client_id
+                app_req.clientSecret = self.client_secret
+                try:
+                    self._send(app_req)
+                except Exception:
+                    raise CTraderAuthorizationError(
+                        "cTrader application authentication failed. Check the TTL Open API application configuration."
+                    ) from None
+
+                account_req = self.ProtoOAGetAccountListByAccessTokenReq()
+                account_req.accessToken = self.access_token
+                try:
+                    response = self._send(account_req)
+                except Exception:
+                    raise CTraderAuthorizationError(
+                        "cTrader could not retrieve accounts granted to this authorization. Reauthorize the cTrader ID and grant the intended account."
+                    ) from None
+
+                rows = [
+                    self._dict_account(value)
+                    for value in getattr(response, "ctidTraderAccount", [])
+                ]
+                if not rows:
+                    raise CTraderAuthorizationError(
+                        "cTrader returned no accounts authorized for this application. Reauthorize and grant at least one account."
+                    )
+                return [dict(row) for row in rows]
+            finally:
+                native_client = self._client
+                if native_client is not None:
+                    stopped = threading.Event()
+
+                    def _stop_after_account_discovery() -> None:
+                        try:
+                            native_client.stopService()
+                        finally:
+                            self._connected.clear()
+                            self._authorized.clear()
+                            stopped.set()
+
+                    try:
+                        self.reactor.callFromThread(_stop_after_account_discovery)
+                        stopped.wait(timeout=min(max(float(self.timeout), 1.0), 5.0))
+                    except Exception:
+                        self._connected.clear()
+                        self._authorized.clear()
+                    self._client = None
+
     def _authorize(self) -> None:
         app_req = self.ProtoOAApplicationAuthReq()
         app_req.clientId = self.client_id
         app_req.clientSecret = self.client_secret
-        self._send(app_req)
+        try:
+            self._send(app_req)
+        except Exception:
+            raise CTraderAuthorizationError(
+                "cTrader application authentication failed. Confirm the backend Open API application credentials and application status."
+            ) from None
 
         account_req = self.ProtoOAGetAccountListByAccessTokenReq()
         account_req.accessToken = self.access_token
-        response = self._send(account_req)
+        try:
+            response = self._send(account_req)
+        except Exception:
+            raise CTraderAuthorizationError(
+                "cTrader could not retrieve accounts for this access token. Renew the authorization and grant the intended trading account."
+            ) from None
 
         accounts = [
             self._dict_account(value)
             for value in getattr(response, "ctidTraderAccount", [])
         ]
         if not accounts:
-            raise RuntimeError(
-                "cTrader access token returned no authorized trader accounts."
+            raise CTraderAuthorizationError(
+                "cTrader returned no accounts authorized for this application. "
+                "Reauthorize the cTrader ID and explicitly grant the intended trading account."
             )
 
         self._account_list = accounts
@@ -501,14 +608,9 @@ class _CTraderOpenApiClient:
                 None,
             )
             if selected is None:
-                available = ", ".join(
-                    str(item.get("account_id"))
-                    for item in accounts
-                    if item.get("account_id") is not None
-                )
-                raise RuntimeError(
-                    f"Configured cTrader account_id {requested} is not authorized "
-                    f"for the supplied access token. Authorized accounts: {available}"
+                raise CTraderAuthorizationError(
+                    "The configured cTrader trading account is not authorized for this application. "
+                    "Reauthorize the intended account or select the correct cTrader account ID."
                 )
 
         if selected is None:
@@ -524,9 +626,9 @@ class _CTraderOpenApiClient:
 
         is_live = selected.get("is_live")
         if is_live is not None and bool(is_live) != (self.environment == "live"):
-            raise RuntimeError(
-                "Selected cTrader account environment does not match the connection "
-                f"environment ({self.environment})."
+            raise CTraderAuthorizationError(
+                "The authorized cTrader account environment does not match this connection. "
+                "Use a demo account for a demo connection or a live account for a live connection."
             )
 
         self._selected_account = selected
@@ -534,7 +636,12 @@ class _CTraderOpenApiClient:
         auth_req = self.ProtoOAAccountAuthReq()
         auth_req.ctidTraderAccountId = int(selected["account_id"])
         auth_req.accessToken = self.access_token
-        self._send(auth_req)
+        try:
+            self._send(auth_req)
+        except Exception:
+            raise CTraderAuthorizationError(
+                "cTrader rejected authorization for the selected trading account. Renew the account grant and verify its demo/live environment."
+            ) from None
         self._authorized.set()
 
     def connect(self) -> None:
@@ -1734,6 +1841,8 @@ class CTraderAdapter(BaseDesktopAdapter):
         client_id: str | None = None,
         client_secret: str | None = None,
         access_token: str | None = None,
+        refresh_token: str | None = None,
+        token_expires_at: str | None = None,
         account_id: str | None = None,
         environment: str = "live",
     ) -> None:
@@ -1743,6 +1852,8 @@ class CTraderAdapter(BaseDesktopAdapter):
         self.client_id = client_id
         self.client_secret = client_secret
         self.access_token = access_token
+        self.refresh_token = refresh_token
+        self.token_expires_at = token_expires_at
         self.requested_account_id = account_id
 
         normalized_environment = (
@@ -1792,6 +1903,17 @@ class CTraderAdapter(BaseDesktopAdapter):
             or credentials.get("accessToken")
         )
 
+        refresh_token = (
+            credentials.get("refresh_token")
+            or credentials.get("refreshToken")
+        )
+
+        token_expires_at = (
+            credentials.get("token_expires_at")
+            or credentials.get("expires_at")
+            or credentials.get("expiresAt")
+        )
+
         account_id = (
             credentials.get("account_id")
             or credentials.get("ctid_trader_account_id")
@@ -1808,40 +1930,59 @@ class CTraderAdapter(BaseDesktopAdapter):
                 "cTrader client_secret is required."
             )
 
+        if not access_token and credentials.get("_ttl_ctrader_reauthorization_required"):
+            return cls(
+                client=_CTraderReauthorizationPlaceholderClient(),
+                client_id=str(client_id),
+                client_secret=str(client_secret),
+                access_token=None,
+                refresh_token=None,
+                token_expires_at=None,
+                account_id=(str(account_id) if account_id else None),
+                environment=environment,
+            )
+
         # The actual official cTrader Open API client construction
         # is intentionally isolated here.
         client = cls._build_open_api_client(
             client_id=str(client_id),
             client_secret=str(client_secret),
-            access_token=(
-                str(access_token)
-                if access_token
-                else None
-            ),
-            account_id=(
-                str(account_id)
-                if account_id
-                else None
-            ),
+            access_token=(str(access_token) if access_token else None),
+            account_id=(str(account_id) if account_id else None),
             environment=environment,
+            refresh_token=(str(refresh_token) if refresh_token else None),
+            token_expires_at=(str(token_expires_at) if token_expires_at else None),
         )
 
         return cls(
             client=client,
             client_id=str(client_id),
             client_secret=str(client_secret),
-            access_token=(
-                str(access_token)
-                if access_token
-                else None
-            ),
-            account_id=(
-                str(account_id)
-                if account_id
-                else None
-            ),
+            access_token=(str(access_token) if access_token else None),
+            refresh_token=(str(refresh_token) if refresh_token else None),
+            token_expires_at=(str(token_expires_at) if token_expires_at else None),
+            account_id=(str(account_id) if account_id else None),
             environment=environment,
         )
+
+    @classmethod
+    def discover_authorized_accounts(
+        cls,
+        *,
+        client_id: str,
+        client_secret: str,
+        access_token: str,
+        environment: str,
+    ) -> list[dict[str, Any]]:
+        """Discover OAuth-granted accounts without selecting a trading account."""
+        native = cls._build_open_api_client(
+            client_id=str(client_id),
+            client_secret=str(client_secret),
+            access_token=str(access_token),
+            account_id=None,
+            environment=str(environment),
+        )
+        return native.list_authorized_accounts()
 
     @staticmethod
     def _build_open_api_client(
@@ -1851,6 +1992,8 @@ class CTraderAdapter(BaseDesktopAdapter):
         access_token: str | None,
         account_id: str | None,
         environment: str,
+        refresh_token: str | None = None,
+        token_expires_at: str | None = None,
     ) -> Any:
         """
         Build the provider-native cTrader Open API client.
@@ -1873,6 +2016,8 @@ class CTraderAdapter(BaseDesktopAdapter):
             access_token=access_token,
             account_id=account_id,
             environment=environment,
+            refresh_token=refresh_token,
+            token_expires_at=token_expires_at,
         )
 
     # ------------------------------------------------------------------
@@ -1906,6 +2051,21 @@ class CTraderAdapter(BaseDesktopAdapter):
         if self.client is None:
             raise RuntimeError(
                 "cTrader client has not been initialized."
+            )
+
+        if getattr(self.client, "_ttl_reauthorization_placeholder", False):
+            if not self.access_token:
+                raise CTraderAuthorizationError(
+                    "A fresh cTrader access/refresh token pair is required. Reauthorize the account."
+                )
+            self.client = self._build_open_api_client(
+                client_id=str(self.client_id or ""),
+                client_secret=str(self.client_secret or ""),
+                access_token=str(self.access_token),
+                account_id=(str(self.requested_account_id) if self.requested_account_id else None),
+                environment=self.environment,
+                refresh_token=(str(self.refresh_token) if self.refresh_token else None),
+                token_expires_at=(str(self.token_expires_at) if self.token_expires_at else None),
             )
 
         self.client.connect()

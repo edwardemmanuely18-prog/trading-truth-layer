@@ -55,6 +55,18 @@ def scope_contains(
             return False, "submission_mismatch"
         return True, "submission_scope"
 
+    extended_scope_kinds = {
+        "institution", "fund", "strategy", "account", "investigation", "record"
+    }
+    if grant_scope.scope_kind.value in extended_scope_kinds:
+        if requested_scope.scope_kind != grant_scope.scope_kind:
+            return False, "scope_kind_mismatch"
+        if requested_scope.scope_resource_kind != grant_scope.scope_resource_kind:
+            return False, "scope_resource_kind_mismatch"
+        if requested_scope.scope_resource_id != grant_scope.scope_resource_id:
+            return False, "scope_resource_mismatch"
+        return True, f"{grant_scope.scope_kind.value}_scope"
+
     return False, "unsupported_scope"
 
 

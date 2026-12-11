@@ -5,6 +5,13 @@ import { RefreshCw } from "lucide-react";
 import { useParams } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
+import {
+  resolveEvidenceRegistryPageFailure,
+  type EvidenceRegistryPageFailure,
+} from "../../../../components/evidence-registry/evidenceRegistryPageState";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 import {
   api,
   type V2EvidenceRegistryRecord,
@@ -36,6 +43,9 @@ const TABS: Array<{
 
 function formatDate(
   value: string | null,
+  timezone: string,
+  locale: string,
+  dateFormat: string,
 ) {
   if (!value) {
     return "—";
@@ -47,19 +57,13 @@ function formatDate(
     return value;
   }
 
-  return new Intl.DateTimeFormat(
-    "en-GB",
-    {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      timeZoneName: "short",
-      hour12: false,
-    },
-  ).format(date);
+  return formatWorkspaceDateTime(
+    date,
+    timezone,
+    { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short", hour12: false },
+    locale,
+    dateFormat,
+  );
 }
 
 function displayValue(value: unknown) {
@@ -94,7 +98,75 @@ function getProviderReference(
   );
 }
 
+type TradingRecordsScope = {
+  workspaceId: number;
+  page: number;
+  tab: TradingTab;
+};
+
+type TradingSummaryScope = {
+  workspaceId: number;
+};
+
+function TradingRecordsFailureNotice({
+  failure,
+  area,
+  onRetry,
+}: {
+  failure: EvidenceRegistryPageFailure;
+  area: "records" | "summary";
+  onRetry: () => void;
+}) {
+  const context = failure.context;
+
+  if (failure.kind === "authorization") {
+    return (
+      <WorkspacePageStateBanner
+        state={{ state: "authorization_restricted" }}
+        context={context}
+      />
+    );
+  }
+
+  if (failure.kind === "plan") {
+    return (
+      <WorkspacePageStateBanner
+        state={{ state: "plan_unavailable" }}
+        context={context}
+      />
+    );
+  }
+
+  if (failure.kind === "service") {
+    return (
+      <WorkspacePageStateBanner
+        state={{
+          state: "service_unavailable",
+          onRetry,
+          nextStep: area === "records"
+            ? "Retry loading this trading-record page."
+            : "Retry retrieving the trading-record summary.",
+        }}
+        context={context}
+      />
+    );
+  }
+
+  return (
+    <section
+      role="status"
+      aria-live="polite"
+      data-evidence-registry-neutral={area}
+      className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 text-slate-800"
+    >
+      <h2 className="text-sm font-semibold">Registry response not verified</h2>
+      <p className="mt-2 text-sm leading-6 text-slate-600">{context}</p>
+    </section>
+  );
+}
+
 export default function TradingRecordsPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{
     workspaceId: string;
   }>();
@@ -103,6 +175,9 @@ export default function TradingRecordsPage() {
 
   const [records, setRecords] =
     useState<V2EvidenceRegistryRecord[]>([]);
+
+  const [recordsScope, setRecordsScope] =
+    useState<TradingRecordsScope | null>(null);
 
   const [activeTab, setActiveTab] =
     useState<TradingTab>("TRADE");
@@ -123,37 +198,51 @@ export default function TradingRecordsPage() {
     } | null>(null);
 
   const [tabCounts, setTabCounts] =
-    useState<Record<TradingTab, number>>({
-      TRADE: 0,
-      ORDER: 0,
-      POSITION: 0,
-      EXECUTION: 0,
-      DEAL: 0,
-      INSTRUMENT: 0,
-      MARKET_DATA: 0,
-      QUOTE: 0,
-    });
+    useState<Record<TradingTab, number> | null>(null);
+  const [summaryScope, setSummaryScope] =
+    useState<TradingSummaryScope | null>(null);
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [pageFailure, setPageFailure] =
+    useState<EvidenceRegistryPageFailure | null>(null);
+  const [pageFailureScope, setPageFailureScope] =
+    useState<TradingRecordsScope | null>(null);
+  const [summaryFailure, setSummaryFailure] =
+    useState<EvidenceRegistryPageFailure | null>(null);
+  const [summaryFailureScope, setSummaryFailureScope] =
+    useState<TradingSummaryScope | null>(null);
 
   const requestSequenceRef = useRef(0);
+  const summaryRequestSequenceRef = useRef(0);
 
   async function loadTradingRecords(
     requestedPage: number = page,
     requestedTab: TradingTab = activeTab,
   ) {
     const requestId = ++requestSequenceRef.current;
+    const requestedScope: TradingRecordsScope = {
+      workspaceId,
+      page: requestedPage,
+      tab: requestedTab,
+    };
+    const sameSnapshotScope =
+      recordsScope?.workspaceId === workspaceId &&
+      recordsScope?.page === requestedPage &&
+      recordsScope?.tab === requestedTab;
 
-    try {
-      setLoading(true);
-      setError(null);
-
-      // Never keep the previous tab/page visible while the new scoped
-      // registry request is in flight. This prevents cross-tab stale data.
+    setLoading(true);
+    if (!sameSnapshotScope) {
+      // A tab, page, or workspace change must never display records from a
+      // different query context while the new scoped read is in flight.
       setRecords([]);
       setPagination(null);
+      setRecordsScope(null);
+      setPageFailure(null);
+      setPageFailureScope(null);
+    }
 
+    try {
       const pageResponse =
         await api.getV2EvidenceRegistryPage(
           workspaceId,
@@ -162,26 +251,32 @@ export default function TradingRecordsPage() {
           requestedTab,
         );
 
-      // A slower request from a previous tab/page must never overwrite the
-      // state belonging to the currently active request.
       if (requestId !== requestSequenceRef.current) {
         return;
       }
 
       setRecords(pageResponse.records);
       setPagination(pageResponse.pagination);
+      setRecordsScope(requestedScope);
+      setPageFailure(null);
+      setPageFailureScope(null);
     } catch (err) {
       if (requestId !== requestSequenceRef.current) {
         return;
       }
 
       console.error(err);
+      const failure = resolveEvidenceRegistryPageFailure(err);
+      setPageFailure(failure);
+      setPageFailureScope(requestedScope);
 
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load trading records."
-      );
+      // Only a transient service failure on the exact same workspace/tab/page
+      // may retain a previously verified snapshot. All other failures clear it.
+      if (failure.kind !== "service" || !sameSnapshotScope) {
+        setRecords([]);
+        setPagination(null);
+        setRecordsScope(null);
+      }
     } finally {
       if (requestId === requestSequenceRef.current) {
         setLoading(false);
@@ -189,16 +284,33 @@ export default function TradingRecordsPage() {
     }
   }
 
-  async function loadTradingSummary() {
+  async function loadTradingSummary(
+    requestedWorkspaceId: number = workspaceId,
+  ) {
+    const requestId = ++summaryRequestSequenceRef.current;
+    const sameWorkspaceSnapshot =
+      summaryScope?.workspaceId === requestedWorkspaceId &&
+      tabCounts !== null;
+
+    setSummaryLoading(true);
+    if (!sameWorkspaceSnapshot) {
+      setTabCounts(null);
+      setSummaryScope(null);
+      setSummaryFailure(null);
+      setSummaryFailureScope(null);
+    }
+
     try {
       const summaryResponse =
         await api.getV2EvidenceRegistrySummary(
-          workspaceId,
+          requestedWorkspaceId,
         );
 
-      const counts =
-        summaryResponse.evidence_type_counts;
+      if (requestId !== summaryRequestSequenceRef.current) {
+        return;
+      }
 
+      const counts = summaryResponse.evidence_type_counts;
       setTabCounts({
         TRADE: counts.TRADE ?? 0,
         ORDER: counts.ORDER ?? 0,
@@ -209,25 +321,91 @@ export default function TradingRecordsPage() {
         MARKET_DATA: counts.MARKET_DATA ?? 0,
         QUOTE: counts.QUOTE ?? 0,
       });
+      setSummaryScope({ workspaceId: requestedWorkspaceId });
+      setSummaryFailure(null);
+      setSummaryFailureScope(null);
     } catch (err) {
+      if (requestId !== summaryRequestSequenceRef.current) {
+        return;
+      }
+
       console.error(err);
+      const failure = resolveEvidenceRegistryPageFailure(err);
+      setSummaryFailure(failure);
+      setSummaryFailureScope({ workspaceId: requestedWorkspaceId });
+
+      // A summary snapshot can survive only a transient failure in the same
+      // workspace. Other decisions invalidate the old counts immediately.
+      if (failure.kind !== "service" || !sameWorkspaceSnapshot) {
+        setTabCounts(null);
+        setSummaryScope(null);
+      }
+    } finally {
+      if (requestId === summaryRequestSequenceRef.current) {
+        setSummaryLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    if (!Number.isFinite(workspaceId)) {
-      setError("Invalid workspace ID.");
+    if (!Number.isFinite(workspaceId) || workspaceId <= 0) {
+      setRecords([]);
+      setPagination(null);
+      setRecordsScope(null);
+      setPageFailure({
+        kind: "neutral",
+        context: "The workspace identifier is not valid. Trading records could not be requested.",
+      });
+      setPageFailureScope(null);
+      setTabCounts(null);
+      setSummaryScope(null);
+      setSummaryFailure({
+        kind: "neutral",
+        context: "The workspace identifier is not valid. Registry summary counts could not be requested.",
+      });
+      setSummaryFailureScope(null);
       setLoading(false);
-      return;
+      setSummaryLoading(false);
+      return () => {
+        requestSequenceRef.current += 1;
+        summaryRequestSequenceRef.current += 1;
+      };
     }
 
+    setPage(1);
     void Promise.all([
       loadTradingRecords(1, activeTab),
-      loadTradingSummary(),
+      loadTradingSummary(workspaceId),
     ]);
+
+    return () => {
+      // Invalidate reads started for a workspace that is no longer active.
+      requestSequenceRef.current += 1;
+      summaryRequestSequenceRef.current += 1;
+    };
   }, [workspaceId]);
 
-  const filteredRecords = records;
+  const hasCurrentRecordsSnapshot =
+    recordsScope?.workspaceId === workspaceId &&
+    recordsScope?.page === page &&
+    recordsScope?.tab === activeTab;
+  const visibleRecords = hasCurrentRecordsSnapshot ? records : [];
+  const visiblePagination = hasCurrentRecordsSnapshot ? pagination : null;
+  const visibleTabCounts = summaryScope?.workspaceId === workspaceId
+    ? tabCounts
+    : null;
+  const visiblePageFailure =
+    pageFailureScope?.workspaceId === workspaceId &&
+    pageFailureScope?.page === page &&
+    pageFailureScope?.tab === activeTab
+      ? pageFailure
+      : null;
+  const visibleSummaryFailure =
+    summaryFailureScope?.workspaceId === workspaceId
+      ? summaryFailure
+      : null;
+
+  const filteredRecords = visibleRecords;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -258,15 +436,15 @@ export default function TradingRecordsPage() {
               onClick={() =>
                 void Promise.all([
                   loadTradingRecords(page, activeTab),
-                  loadTradingSummary(),
+                  loadTradingSummary(workspaceId),
                 ])
               }
-              disabled={loading}
+              disabled={loading || summaryLoading}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-4 w-4 ${
-                  loading ? "animate-spin" : ""
+                  loading || summaryLoading ? "animate-spin" : ""
                 }`}
               />
               Refresh
@@ -274,17 +452,33 @@ export default function TradingRecordsPage() {
           </div>
         </div>
 
-        {error && (
-          <section className="mb-6 rounded-2xl border border-red-200 bg-red-50 px-5 py-4">
-            <div className="text-sm font-semibold text-red-800">
-              Trading Records unavailable
-            </div>
-
-            <div className="mt-1 text-sm text-red-700">
-              {error}
-            </div>
-          </section>
-        )}
+        <div className="mb-6 space-y-3">
+          {!Number.isFinite(workspaceId) || workspaceId <= 0 ? (
+            <section
+              role="status"
+              aria-live="polite"
+              data-evidence-registry-neutral="workspace"
+              className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 text-slate-800"
+            >
+              <h2 className="text-sm font-semibold">Trading Records unavailable</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">The workspace identifier is not valid. No registry data has been displayed.</p>
+            </section>
+          ) : null}
+          {visiblePageFailure ? (
+            <TradingRecordsFailureNotice
+              failure={visiblePageFailure}
+              area="records"
+              onRetry={() => void loadTradingRecords(page, activeTab)}
+            />
+          ) : null}
+          {visibleSummaryFailure ? (
+            <TradingRecordsFailureNotice
+              failure={visibleSummaryFailure}
+              area="summary"
+              onRetry={() => void loadTradingSummary(workspaceId)}
+            />
+          ) : null}
+        </div>
 
         <section className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
           <div className="border-b border-slate-200 px-6 pt-5">
@@ -320,7 +514,9 @@ export default function TradingRecordsPage() {
                           : "bg-slate-100 text-slate-500",
                       ].join(" ")}
                     >
-                      {tabCounts[tab.key]}
+                      {visibleTabCounts
+                        ? visibleTabCounts[tab.key].toLocaleString()
+                        : "—"}
                     </span>
                   </button>
                 );
@@ -335,9 +531,9 @@ export default function TradingRecordsPage() {
               </div>
 
               <div className="mt-1 text-xs text-slate-500">
-                {pagination
-                  ? pagination.total_records.toLocaleString()
-                  : 0}{" "}
+                {visiblePagination
+                  ? visiblePagination.total_records.toLocaleString()
+                  : "—"}{" "}
                 record
                 {pagination?.total_records === 1
                   ? ""
@@ -345,11 +541,11 @@ export default function TradingRecordsPage() {
               </div>
             </div>
 
-            {loading ? (
+            {loading && !hasCurrentRecordsSnapshot ? (
               <div className="py-16 text-center text-sm text-slate-500">
                 Loading trading evidence...
               </div>
-            ) : filteredRecords.length === 0 ? (
+            ) : hasCurrentRecordsSnapshot && filteredRecords.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center">
                 <div className="text-sm font-semibold text-slate-800">
                   No {TABS.find(
@@ -363,7 +559,7 @@ export default function TradingRecordsPage() {
                   connection alone does not create a trading record.
                 </p>
               </div>
-            ) : (
+            ) : hasCurrentRecordsSnapshot ? (
               <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-slate-200">
                   <thead className="bg-slate-50">
@@ -457,30 +653,30 @@ export default function TradingRecordsPage() {
                         </td>
 
                         <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-500">
-                          {formatDate(record.registered_at)}
+                          {formatDate(record.registered_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            )}
+            ) : null}
           </div>
         </section>
 
-        {pagination && pagination.total_pages > 0 && (
+        {visiblePagination && visiblePagination.total_pages > 0 && (
           <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4">
             <div className="text-xs text-slate-500">
               Page{" "}
               <span className="font-semibold text-slate-700">
-                {pagination.page.toLocaleString()}
+                {visiblePagination.page.toLocaleString()}
               </span>{" "}
               of{" "}
               <span className="font-semibold text-slate-700">
-                {pagination.total_pages.toLocaleString()}
+                {visiblePagination.total_pages.toLocaleString()}
               </span>
               {" · "}
-              {pagination.total_records.toLocaleString()} records
+              {visiblePagination.total_records.toLocaleString()} records
             </div>
 
             <div className="flex gap-2">
@@ -488,11 +684,11 @@ export default function TradingRecordsPage() {
                 type="button"
                 disabled={
                   loading ||
-                  !pagination.has_previous
+                  !visiblePagination.has_previous
                 }
                 onClick={() => {
                   const previousPage =
-                    pagination.page - 1;
+                    visiblePagination.page - 1;
 
                   setPage(previousPage);
 
@@ -510,11 +706,11 @@ export default function TradingRecordsPage() {
                 type="button"
                 disabled={
                   loading ||
-                  !pagination.has_next
+                  !visiblePagination.has_next
                 }
                 onClick={() => {
                   const nextPage =
-                    pagination.page + 1;
+                    visiblePagination.page + 1;
 
                   setPage(nextPage);
 

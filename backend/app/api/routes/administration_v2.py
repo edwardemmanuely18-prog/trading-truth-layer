@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.authorization_v2_deps import require_optional_mapped_entitlement
 from app.core.db import get_db
 from app.models.user import User
 from app.services.audit_service import log_audit_event
@@ -37,9 +38,27 @@ from app.services.administration_v2.iean.participant_service import (
 )
 from app.services.administration_v2.iean.request_service import EvidenceRequestService
 from app.services.administration_v2.iean.submission_service import SubmissionService
+from app.services.notifications_v2.iean_publisher import (
+    publish_iean_submission_review_best_effort,
+)
 
 
-router = APIRouter(prefix="/workspaces/{workspace_id}/iean", tags=["Administration V2 / IEAN"])
+router = APIRouter(
+    prefix="/workspaces/{workspace_id}/iean",
+    tags=["Administration V2 / IEAN"],
+    # Commercial IEAN access applies only to this authenticated internal
+    # control-plane router. External token/session endpoints are registered
+    # by iean_external.py and intentionally remain separate.
+    dependencies=[
+        Depends(
+            require_optional_mapped_entitlement(
+                "feature.administration.iean.access",
+                "operation",
+                "iean.external_participants",
+            )
+        )
+    ],
+)
 
 
 class ParticipantCreate(BaseModel):
@@ -77,8 +96,16 @@ class EvidenceRequestCreate(BaseModel):
 
 class SubmissionReviewPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    decision: str = Field(min_length=2, max_length=32)
+    decision: Literal["ACCEPTED", "REJECTED", "MORE_INFORMATION_REQUIRED"]
     note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("decision", mode="before")
+    @classmethod
+    def normalize_decision(cls, value: Any) -> str:
+        normalized = str(value or "").strip().upper()
+        if normalized not in {"ACCEPTED", "REJECTED", "MORE_INFORMATION_REQUIRED"}:
+            raise ValueError("decision must be ACCEPTED, REJECTED, or MORE_INFORMATION_REQUIRED")
+        return normalized
 
 
 def _actor_auth(
@@ -580,7 +607,9 @@ def review_submission(
     if target is None:
         raise HTTPException(status_code=404, detail="IEAN submission not found")
 
-    log_audit_event(
+    # This is an IEAN human review disposition only. It does not verify or
+    # publish canonical evidence and does not change claim lifecycle state.
+    audit_event = log_audit_event(
         db,
         event_type="iean_submission_reviewed",
         entity_type="iean_submission",
@@ -588,12 +617,19 @@ def review_submission(
         actor_id=str(current_user.id),
         workspace_id=str(workspace_id),
         new_state={
-            "decision": payload.decision.strip().upper(),
+            "decision": payload.decision,
             "note": payload.note,
         },
+    )
+
+    # log_audit_event commits by default. The notification append is a separate
+    # best-effort transaction; a publisher failure cannot remove the audit row.
+    publish_iean_submission_review_best_effort(
+        db,
+        audit_event_id=audit_event.id,
     )
     return {
         "submission_id": submission_id,
         "review_recorded": True,
-        "decision": payload.decision.strip().upper(),
+        "decision": payload.decision,
     }

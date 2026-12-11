@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.models.trade import Trade
 
@@ -25,6 +25,12 @@ from app.services.broker_connectors.ibkr_gateway_client import (
 from app.services.trade_import.ibkr_state_sync import (
     sync_ibkr_account_state,
     sync_ibkr_positions,
+)
+from app.core.temporal_values import (
+    TemporalValueError,
+    parse_temporal_value,
+    build_trade_temporal_provenance,
+    utc_now_naive,
 )
 
 
@@ -71,6 +77,12 @@ class IBKRImporter(BaseTradeImporter):
             )
 
             imported = 0
+            rejected = 0
+            errors = []
+            source_timezone = (
+                getattr(connection, "source_timezone", None)
+                or getattr(credential, "source_timezone", None)
+            )
 
             for trade_row in trades:
 
@@ -95,19 +107,18 @@ class IBKRImporter(BaseTradeImporter):
                     continue
 
                 try:
-
-                    opened_at = (
-                        datetime.strptime(
-                            trade_row["executed_at"],
-                            "%Y%m%d;%H%M%S",
-                        )
+                    opened_temporal = parse_temporal_value(
+                        trade_row["executed_at"],
+                        source_timezone=source_timezone,
+                        formats=("%Y%m%d;%H%M%S", "%Y%m%d %H:%M:%S"),
+                        field_name="IBKR Flex execution time",
                     )
-
-                except Exception:
-
-                    opened_at = (
-                        datetime.utcnow()
+                except (TemporalValueError, ValueError, TypeError) as exc:
+                    rejected += 1
+                    errors.append(
+                        f"Execution {trade_row.get('trade_id', 'unknown')}: {exc}"
                     )
+                    continue
 
                 trade = Trade(
 
@@ -122,8 +133,7 @@ class IBKRImporter(BaseTradeImporter):
                     side=
                         trade_row["side"].lower(),
 
-                    opened_at=
-                        opened_at,
+                    opened_at=opened_temporal.storage_utc_naive,
 
                     closed_at=None,
 
@@ -169,8 +179,13 @@ class IBKRImporter(BaseTradeImporter):
                     import_source=
                         "ibkr_flex",
 
-                    raw_trade_hash=
-                        trade_hash,
+                    raw_trade_hash=trade_hash,
+                    temporal_provenance=build_trade_temporal_provenance(
+                        source_system="IBKR_FLEX",
+                        opened_at=opened_temporal,
+                        ingested_at=datetime.now(timezone.utc),
+                    ),
+                    ingestion_timestamp=utc_now_naive(),
                 )
 
                 db.add(trade)
@@ -185,20 +200,17 @@ class IBKRImporter(BaseTradeImporter):
                 imported
             )
 
-            sync_job.records_skipped = (
-                detected - imported
-            )
+            sync_job.records_skipped = detected - imported
 
             db.commit()
 
             return {
                 "success": True,
-                "records_detected":
-                    detected,
-                "records_imported":
-                    imported,
-                "records_skipped":
-                    detected - imported,
+                "records_detected": detected,
+                "records_imported": imported,
+                "records_rejected": rejected,
+                "records_skipped": detected - imported,
+                "temporal_errors": errors[:20],
             }
 
         # ==========================================
@@ -239,6 +251,12 @@ class IBKRImporter(BaseTradeImporter):
             )
 
             imported = 0
+            rejected = 0
+            errors = []
+            source_timezone = (
+                getattr(connection, "source_timezone", None)
+                or getattr(credential, "source_timezone", None)
+            )
 
             for execution in executions:
 
@@ -268,6 +286,19 @@ class IBKRImporter(BaseTradeImporter):
                 if existing:
                     continue
 
+                try:
+                    opened_temporal = parse_temporal_value(
+                        execution.get("executed_at"),
+                        source_timezone=source_timezone,
+                        field_name="IBKR Gateway execution time",
+                    )
+                except (TemporalValueError, ValueError, TypeError) as exc:
+                    rejected += 1
+                    errors.append(
+                        f"Execution {execution.get('execution_id', 'unknown')}: {exc}"
+                    )
+                    continue
+
                 trade = Trade(
 
                     workspace_id=
@@ -283,8 +314,7 @@ class IBKRImporter(BaseTradeImporter):
                             "side"
                         ].lower(),
 
-                    opened_at=
-                        datetime.utcnow(),
+                    opened_at=opened_temporal.storage_utc_naive,
 
                     closed_at=None,
 
@@ -324,8 +354,13 @@ class IBKRImporter(BaseTradeImporter):
                     import_source=
                         "ibkr_gateway",
 
-                    raw_trade_hash=
-                        trade_hash,
+                    raw_trade_hash=trade_hash,
+                    temporal_provenance=build_trade_temporal_provenance(
+                        source_system="IBKR_GATEWAY",
+                        opened_at=opened_temporal,
+                        ingested_at=datetime.now(timezone.utc),
+                    ),
+                    ingestion_timestamp=utc_now_naive(),
                 )
 
                 db.add(trade)
@@ -340,20 +375,17 @@ class IBKRImporter(BaseTradeImporter):
                 imported
             )
 
-            sync_job.records_skipped = (
-                detected - imported
-            )
+            sync_job.records_skipped = detected - imported
 
             db.commit()
 
             return {
                 "success": True,
-                "records_detected":
-                    detected,
-                "records_imported":
-                    imported,
-                "records_skipped":
-                    detected - imported,
+                "records_detected": detected,
+                "records_imported": imported,
+                "records_rejected": rejected,
+                "records_skipped": detected - imported,
+                "temporal_errors": errors[:20],
             }
 
         finally:

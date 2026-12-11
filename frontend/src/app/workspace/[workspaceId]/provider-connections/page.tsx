@@ -1,12 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     useParams,
     useRouter,
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
+import {
+    getWorkspaceAccessErrorMessage,
+    resolveWorkspaceAccessError,
+} from "../../../../lib/workspace-access-messaging";
 
 import {
     getProviderConnectionsOverview,
@@ -15,6 +22,7 @@ import {
     getProviderConnection,
     synchronizeProviderConnection,
     verifyProviderConnection,
+    deleteProviderConnection,
     type ProviderConnectionsOverview,
     type ProviderConnectionActivity,
     type ProviderConnectionRecord,
@@ -22,7 +30,50 @@ import {
 
 
 
+type ProviderConnectionsPageFailure = {
+    kind: "authorization_restricted" | "service_unavailable" | "neutral";
+    context: string;
+};
+
+function isNetworkOrServiceFailure(error: unknown): boolean {
+    if (!error || typeof error !== "object") return false;
+
+    const record = error as Record<string, unknown>;
+    const payload = record.payload && typeof record.payload === "object"
+        ? record.payload as Record<string, unknown>
+        : {};
+    const statusValue = record.status ?? record.statusCode ?? record.status_code ?? payload.status ?? payload.status_code;
+    const status = Number(statusValue);
+    if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
+
+    const code = String(payload.code ?? record.code ?? "").trim().toLowerCase();
+    if (["upstream_service_error", "service_unavailable", "internal_server_error", "bad_gateway", "gateway_timeout"].includes(code)) {
+        return true;
+    }
+
+    const name = String(record.name ?? "");
+    const message = String(record.message ?? "").trim();
+    return name === "TypeError" && /failed to fetch|network request failed|load failed|fetch failed/i.test(message);
+}
+
+function classifyProviderConnectionsFailure(error: unknown, fallback: string): ProviderConnectionsPageFailure {
+    const accessFailure = resolveWorkspaceAccessError(error);
+    if (accessFailure) {
+        return {
+            kind: "authorization_restricted",
+            context: getWorkspaceAccessErrorMessage(accessFailure).description,
+        };
+    }
+
+    if (isNetworkOrServiceFailure(error)) {
+        return { kind: "service_unavailable", context: fallback };
+    }
+
+    return { kind: "neutral", context: fallback };
+}
+
 export default function ProviderConnectionsPage() {
+    const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
 
     const router = useRouter();
 
@@ -50,6 +101,9 @@ export default function ProviderConnectionsPage() {
     const [verifyingConnectionId, setVerifyingConnectionId] =
         useState<string | null>(null);
 
+    const [deletingConnectionId, setDeletingConnectionId] =
+        useState<string | null>(null);
+
     const params = useParams<{
         workspaceId: string;
     }>();
@@ -58,9 +112,26 @@ export default function ProviderConnectionsPage() {
         params.workspaceId,
     );
 
+    const [pageFailure, setPageFailure] =
+        useState<ProviderConnectionsPageFailure | null>(null);
+
+    const [loadAttempt, setLoadAttempt] = useState(0);
+    const [loadedWorkspaceId, setLoadedWorkspaceId] = useState<number | null>(null);
+    const hasCurrentWorkspaceData = loadedWorkspaceId === workspaceId;
+
+    const recordPageFailure = useCallback((error: unknown, fallback: string) => {
+        setPageFailure(classifyProviderConnectionsFailure(error, fallback));
+    }, []);
+
+    const retryLoad = useCallback(() => {
+        // This refreshes read-only registry state; it never replays a mutation.
+        setLoadAttempt((current) => current + 1);
+    }, []);
+
     async function handleSynchronize(
         connection: ProviderConnectionRecord,
     ) {
+        setPageFailure(null);
         setSynchronizingConnectionId(connection.id);
 
         try {
@@ -97,9 +168,9 @@ export default function ProviderConnectionsPage() {
             }
         } catch (error) {
             console.error(error);
-
-            alert(
-                `Unable to start synchronization for ${connection.connection_name}.`,
+            recordPageFailure(
+                error,
+                `The synchronization request for ${connection.connection_name} could not be confirmed. Refresh the Provider Connections registry to inspect its current state before submitting another synchronization.`,
             );
         } finally {
             setSynchronizingConnectionId(null);
@@ -109,6 +180,7 @@ export default function ProviderConnectionsPage() {
     async function handleVerify(
         connection: ProviderConnectionRecord,
     ) {
+        setPageFailure(null);
         try {
             setVerifyingConnectionId(connection.id);
 
@@ -133,20 +205,66 @@ export default function ProviderConnectionsPage() {
             }
         } catch (error) {
             console.error(error);
-
-            alert(
-                `Unable to verify ${connection.connection_name}.`,
+            recordPageFailure(
+                error,
+                `Verification for ${connection.connection_name} could not be confirmed. Refresh the Provider Connections registry to inspect its current state before repeating the verification.`,
             );
         } finally {
             setVerifyingConnectionId(null);
         }
     }
 
-    async function loadLastSuccessfulSync(
-        providerConnections: ProviderConnectionRecord[],
+
+    async function handleDelete(
+        connection: ProviderConnectionRecord,
     ) {
+        const confirmed = window.confirm(
+            `Delete the Provider Connection "${connection.connection_name}"?
+
+The durable connection record will be removed and its capacity released. Provider Source Context history will be retained. This action cannot be undone.`,
+        );
+        if (!confirmed) return;
+
+        setPageFailure(null);
+        setDeletingConnectionId(connection.id);
+        try {
+            const result = await deleteProviderConnection(workspaceId, connection.id);
+            const [updatedOverview, updatedConnections, updatedActivity] = await Promise.all([
+                getProviderConnectionsOverview(workspaceId),
+                getProviderConnections(workspaceId),
+                getProviderConnectionActivity(workspaceId),
+            ]);
+            setOverview(updatedOverview);
+            setConnections(updatedConnections);
+            setActivity(updatedActivity);
+            await loadLastSuccessfulSync(updatedConnections);
+
+            if (result.cleanup_status === "pending_retry") {
+                alert(
+                    `The Provider Connection was deleted and its capacity released. External runtime or Provider Source Context cleanup is still pending and can be retried safely.`,
+                );
+            } else if (result.deleted) {
+                alert(`Provider Connection "${connection.connection_name}" was deleted.`);
+            } else {
+                alert("The Provider Connection was already deleted. Cleanup was checked again.");
+            }
+        } catch (error) {
+            console.error(error);
+            recordPageFailure(
+                error,
+                `The delete result for ${connection.connection_name} could not be confirmed. Refresh the Provider Connections registry to verify its current state before attempting another deletion.`,
+            );
+        } finally {
+            setDeletingConnectionId(null);
+        }
+    }
+
+    const loadLastSuccessfulSync = useCallback(async (
+        providerConnections: ProviderConnectionRecord[],
+        isActive: () => boolean = () => true,
+    ) => {
         if (providerConnections.length === 0) {
-            setLastSuccessfulSync(null);
+            if (isActive()) setLastSuccessfulSync(null);
             return;
         }
 
@@ -159,6 +277,8 @@ export default function ProviderConnectionsPage() {
                     ),
                 ),
             );
+
+            if (!isActive()) return;
 
             const successfulSyncs = details
                 .filter(
@@ -185,87 +305,110 @@ export default function ProviderConnectionsPage() {
 
             setLastSuccessfulSync(latest);
         } catch (error) {
-            console.error(
-                "Unable to load last successful synchronization:",
-                error,
-            );
-
-            setLastSuccessfulSync(null);
+            if (isActive()) {
+                console.error(
+                    "Unable to load last successful synchronization:",
+                    error,
+                );
+                setLastSuccessfulSync(null);
+            }
         }
-    }
+    }, [workspaceId]);
 
     useEffect(() => {
-
         let mounted = true;
+        setLoading(true);
+        setPageFailure(null);
 
         async function load() {
-
             try {
-
-                const [
-                    updatedOverview,
-                    updatedConnections,
-                    updatedActivity,
-                ] = await Promise.all([
+                const [updatedOverview, updatedConnections, updatedActivity] = await Promise.all([
                     getProviderConnectionsOverview(workspaceId),
                     getProviderConnections(workspaceId),
                     getProviderConnectionActivity(workspaceId),
                 ]);
 
-                if (mounted) {
+                if (!mounted) return;
 
-                    setOverview(updatedOverview);
-                    setConnections(updatedConnections);
-                    setActivity(updatedActivity);
+                setOverview(updatedOverview);
+                setConnections(updatedConnections);
+                setActivity(updatedActivity);
+                await loadLastSuccessfulSync(updatedConnections, () => mounted);
 
-                    await loadLastSuccessfulSync(
-                        updatedConnections,
-                    );
-
-                }
-
+                if (mounted) setLoadedWorkspaceId(workspaceId);
             } catch (error) {
-
-                console.error(error);
-
-            } finally {
-
                 if (mounted) {
-
-                    setLoading(false);
-
+                    recordPageFailure(
+                        error,
+                        "Provider Connections information could not be loaded. Retry to retrieve the current registry, engine status and provider activity.",
+                    );
                 }
-
+            } finally {
+                if (mounted) setLoading(false);
             }
-
         }
 
-        load();
+        void load();
 
         return () => {
-
             mounted = false;
-
         };
+    }, [workspaceId, loadAttempt, loadLastSuccessfulSync, recordPageFailure]);
 
-    }, [workspaceId]);
+    const pageFailureNotice = pageFailure?.kind === "authorization_restricted"
+        ? (
+            <WorkspacePageStateBanner
+                state={{ state: "authorization_restricted" }}
+                context={pageFailure.context}
+            />
+        )
+        : pageFailure?.kind === "service_unavailable"
+          ? (
+              <WorkspacePageStateBanner
+                  state={{ state: "service_unavailable", onRetry: retryLoad }}
+                  context={pageFailure.context}
+              />
+          )
+          : pageFailure?.kind === "neutral"
+            ? (
+                <section role="status" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <h2 className="text-sm font-semibold text-slate-900">Provider Connections could not be loaded</h2>
+                    <p className="mt-2 text-sm leading-6 text-slate-700">{pageFailure.context}</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+                        <p>Next step: reload the Provider Connections registry.</p>
+                        <button type="button" onClick={retryLoad} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100">
+                            Retry request
+                        </button>
+                    </div>
+                </section>
+            )
+            : null;
 
-    if (loading) {
+    if (!hasCurrentWorkspaceData && !pageFailure) {
         return (
             <div className="min-h-screen bg-slate-50">
                 <Navbar />
-
                 <div className="mx-auto max-w-7xl px-6 py-10">
                     <div className="rounded-2xl border bg-white p-16 text-center">
                         <div className="text-lg font-semibold text-slate-700">
                             Loading Provider Connections...
                         </div>
-
                         <div className="mt-2 text-sm text-slate-500">
                             Loading the provider connection registry and runtime status.
                         </div>
                     </div>
                 </div>
+            </div>
+        );
+    }
+
+    if (!hasCurrentWorkspaceData && pageFailure) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <Navbar />
+                <main className="mx-auto max-w-7xl px-6 py-10">
+                    {pageFailureNotice}
+                </main>
             </div>
         );
     }
@@ -277,6 +420,13 @@ export default function ProviderConnectionsPage() {
             <Navbar />
 
             <div className="mx-auto max-w-7xl px-6 py-10">
+
+                {pageFailureNotice ? <div className="mb-6">{pageFailureNotice}</div> : null}
+                {loading ? (
+                    <p role="status" className="mb-4 text-sm text-slate-500">
+                        Refreshing Provider Connections registry and activity...
+                    </p>
+                ) : null}
 
                 {/* ====================================================== */}
                 {/* Hero */}
@@ -695,8 +845,8 @@ export default function ProviderConnectionsPage() {
                                                                 handleVerify(connection)
                                                             }
                                                             disabled={
-                                                                verifyingConnectionId ===
-                                                                connection.id
+                                                                verifyingConnectionId === connection.id ||
+                                                                deletingConnectionId === connection.id
                                                             }
                                                         >
                                                             {verifyingConnectionId ===
@@ -715,10 +865,9 @@ export default function ProviderConnectionsPage() {
                                                                 )
                                                             }
                                                             disabled={
-                                                                synchronizingConnectionId ===
-                                                                    connection.id ||
-                                                                connection.status ===
-                                                                    "synchronizing"
+                                                                synchronizingConnectionId === connection.id ||
+                                                                deletingConnectionId === connection.id ||
+                                                                connection.status === "synchronizing"
                                                             }
                                                         >
                                                             {synchronizingConnectionId ===
@@ -727,6 +876,19 @@ export default function ProviderConnectionsPage() {
                                                                 "synchronizing"
                                                                 ? "Synchronizing..."
                                                                 : "Synchronize"}
+                                                        </button>
+
+                                                        <button
+                                                            className="rounded-lg border border-red-300 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                                            onClick={() => handleDelete(connection)}
+                                                            disabled={
+                                                                deletingConnectionId === connection.id ||
+                                                                synchronizingConnectionId === connection.id ||
+                                                                verifyingConnectionId === connection.id ||
+                                                                connection.status === "synchronizing"
+                                                            }
+                                                        >
+                                                            {deletingConnectionId === connection.id ? "Deleting..." : "Delete"}
                                                         </button>
                                                     </div>
                                                 </td>
@@ -836,9 +998,7 @@ export default function ProviderConnectionsPage() {
                             title="Last Successful Sync"
                             value={
                                 lastSuccessfulSync
-                                    ? new Date(
-                                        lastSuccessfulSync,
-                                    ).toLocaleString()
+                                    ? formatWorkspaceDateTime(lastSuccessfulSync, workspaceTimezone, { dateStyle: "medium", timeStyle: "short" }, workspaceLocale, workspaceDateFormat)
                                     : "Not reported"
                             }
                             status={
@@ -880,6 +1040,7 @@ export default function ProviderConnectionsPage() {
 
                         <button
                             onClick={async () => {
+                                setPageFailure(null);
                                 setRefreshingActivity(true);
 
                                 try {
@@ -891,9 +1052,9 @@ export default function ProviderConnectionsPage() {
                                     setActivity(updatedActivity);
                                 } catch (error) {
                                     console.error(error);
-
-                                    alert(
-                                        "Unable to refresh provider activity.",
+                                    recordPageFailure(
+                                        error,
+                                        "Provider activity could not be refreshed. Retry to reload the registry and its activity summary.",
                                     );
                                 } finally {
                                     setRefreshingActivity(false);

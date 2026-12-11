@@ -68,6 +68,7 @@ class BaseConnectionPersistence(ABC):
     def get(
         self,
         connection_id: str,
+        workspace_id: int | None = None,
     ) -> Optional[ProviderConnection]:
         """
         Retrieve a Provider Connection.
@@ -98,6 +99,23 @@ class BaseConnectionPersistence(ABC):
         """
         Return all Provider Connections for a workspace.
         """
+
+    def transform_configuration_for_workspace(
+        self,
+        *,
+        workspace_id: int,
+        connection_id: str,
+        transform,
+    ):
+        """Atomically transform one workspace-scoped connection configuration.
+
+        Implementations serialize concurrent transforms for the same row.
+        The transform receives a defensive config copy and returns
+        ``(new_config, result)``. Used for single-use OAuth token rotation.
+        """
+        raise NotImplementedError(
+            "Workspace-scoped atomic configuration transforms are not supported by this persistence backend."
+        )
 
     @abstractmethod
     def clear(

@@ -9,11 +9,20 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_token
+from app.core.rls_context import (
+    set_rls_context,
+    set_rls_iean_request_scope,
+    set_rls_iean_session_scope,
+    set_rls_iean_session_token_context,
+)
 from app.models.external_participant import ExternalParticipant
 from app.models.iean_evidence_request import IEANEvidenceRequest
 from app.models.iean_invitation import IEANInvitation
 from app.models.iean_submission import IEANSubmission
 from app.models.iean_submission_session import IEANSubmissionSession
+from app.services.notifications_v2.iean_publisher import (
+    publish_iean_submission_registered_best_effort,
+)
 
 from .assurance_service import SubmissionAssuranceService
 from .attestation_service import AttestationService
@@ -21,6 +30,7 @@ from .authorization_service import IEANAuthorizationService
 from .contracts import (
     AssuranceState,
     EvidenceClass,
+    ParticipantStatus,
     RequestStatus,
     SubmissionStatus,
 )
@@ -71,57 +81,240 @@ class SubmissionService:
         ).encode("utf-8")
         return len(canonical)
 
-    def resolve_session(self, raw_session_token: str) -> IEANSubmissionSession:
-        token = str(raw_session_token or "").strip()
-        if len(token) < 20:
+    def _resolve_session_hash(
+        self,
+        session_token_hash: str,
+        *,
+        allow_lifecycle_normalization: bool = False,
+    ) -> IEANSubmissionSession:
+        token_hash = str(session_token_hash or "").strip().lower()
+        if len(token_hash) != 64 or any(ch not in "0123456789abcdef" for ch in token_hash):
             raise InvitationRevoked("Invalid IEAN submission session")
 
-        session = (
+        # First establish an exact external-session bootstrap scope. Do not use
+        # ttl.session_token_hash: that GUC belongs exclusively to internal
+        # authenticated browser sessions.
+        set_rls_iean_session_token_context(self.db, token_hash)
+        session_query = (
             self.db.query(IEANSubmissionSession)
-            .filter(IEANSubmissionSession.session_token_hash == hash_token(token))
-            .first()
+            .filter(IEANSubmissionSession.session_token_hash == token_hash)
         )
+        # Real SQLAlchemy Query exposes populate_existing(), which is required
+        # to refresh any identity-mapped session row before authorization.
+        # Minimal contract-test query doubles may implement only filter/first;
+        # keep them compatible without weakening the production SQLAlchemy path.
+        populate_existing = getattr(session_query, "populate_existing", None)
+        if callable(populate_existing):
+            session_query = populate_existing()
+        session = session_query.first()
         if session is None:
             raise InvitationRevoked("Invalid IEAN submission session")
 
-        now = datetime.now(timezone.utc)
-        if session.status != "ACTIVE":
-            raise InvitationRevoked(session.session_id)
-        if session.expires_at <= now:
-            session.status = "EXPIRED"
-            self.db.commit()
-            raise InvitationExpired(session.session_id)
-
-        session.last_seen_at = now
-        return session
-
-    def _resolve_context(
-        self,
-        session: IEANSubmissionSession,
-    ) -> tuple[IEANInvitation, IEANEvidenceRequest, ExternalParticipant]:
+        # Promote the token bootstrap to the persisted session/invitation/
+        # participant relationship before reading its parent invitation.
+        set_rls_iean_session_scope(
+            self.db,
+            session_id=session.session_id,
+            invitation_id=session.invitation_id,
+            participant_id=session.participant_id,
+        )
         invitation = (
             self.db.query(IEANInvitation)
             .filter(IEANInvitation.invitation_id == session.invitation_id)
             .first()
         )
+        if invitation is None or invitation.participant_id != session.participant_id:
+            raise ScopeViolation("Submission session invitation binding is invalid.")
+
+        set_rls_iean_request_scope(
+            self.db,
+            request_id=invitation.request_id,
+            participant_id=session.participant_id,
+        )
+
+        now = datetime.now(timezone.utc)
+        if session.status != "ACTIVE" or session.revoked_at is not None:
+            raise InvitationRevoked(session.session_id)
+        if session.completed_at is not None and not allow_lifecycle_normalization:
+            raise InvitationRevoked("IEAN submission session is already completed")
+        if session.expires_at <= now and not allow_lifecycle_normalization:
+            # Read paths deny the expired bearer session without attempting a
+            # row mutation. Write paths acquire the parent/session locks and
+            # persist the EXPIRED transition before returning the denial.
+            raise InvitationExpired(session.session_id)
+
+        # This resolver is a read/authorization boundary. Do not mutate
+        # last_seen_at here: the C2.4A runtime envelope is SELECT-only.
+        return session
+
+    def resolve_session(self, raw_session_token: str) -> IEANSubmissionSession:
+        token = str(raw_session_token or "").strip()
+        if len(token) < 20:
+            raise InvitationRevoked("Invalid IEAN submission session")
+        return self._resolve_session_hash(hash_token(token))
+
+    def _lock_session_context(
+        self,
+        session_token_hash: str,
+    ) -> tuple[IEANSubmissionSession, IEANInvitation, IEANEvidenceRequest, ExternalParticipant]:
+        """Lock and validate the complete external lifecycle chain for writes.
+
+        Lock order is participant -> request -> invitation -> session ->
+        submission. It matches the participant-suspension and invitation-revoke
+        paths. Token/bootstrap resolution remains read-only; state transitions
+        happen only after the authoritative rows are locked.
+        """
+        session_seed = self._resolve_session_hash(
+            session_token_hash,
+            allow_lifecycle_normalization=True,
+        )
+        invitation_seed = (
+            self.db.query(IEANInvitation)
+            .filter(IEANInvitation.invitation_id == session_seed.invitation_id)
+            .first()
+        )
+        if invitation_seed is None:
+            raise InvitationExpired("Invitation no longer exists")
+        request_seed = (
+            self.db.query(IEANEvidenceRequest)
+            .filter(IEANEvidenceRequest.request_id == invitation_seed.request_id)
+            .first()
+        )
+        if request_seed is None:
+            raise RequestNotFound(invitation_seed.request_id)
+
+        participant = (
+            self.db.query(ExternalParticipant)
+            .filter(
+                ExternalParticipant.workspace_id == request_seed.workspace_id,
+                ExternalParticipant.participant_id == session_seed.participant_id,
+            )
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        request = (
+            self.db.query(IEANEvidenceRequest)
+            .filter(
+                IEANEvidenceRequest.workspace_id == request_seed.workspace_id,
+                IEANEvidenceRequest.request_id == invitation_seed.request_id,
+            )
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        invitation = (
+            self.db.query(IEANInvitation)
+            .filter(IEANInvitation.invitation_id == session_seed.invitation_id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        session = (
+            self.db.query(IEANSubmissionSession)
+            .filter(
+                IEANSubmissionSession.session_id == session_seed.session_id,
+                IEANSubmissionSession.session_token_hash == session_token_hash,
+            )
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if participant is None or request is None or invitation is None or session is None:
+            raise ScopeViolation("IEAN lifecycle parent chain could not be locked")
+        if (
+            invitation.request_id != request.request_id
+            or invitation.participant_id != participant.participant_id
+            or session.invitation_id != invitation.invitation_id
+            or session.participant_id != participant.participant_id
+            or request.participant_id != participant.participant_id
+            or request.workspace_id != participant.workspace_id
+        ):
+            raise ScopeViolation("IEAN lifecycle parent chain changed during validation")
+
+        now = datetime.now(timezone.utc)
+        if session.status != "ACTIVE" or session.revoked_at is not None:
+            raise InvitationRevoked(session.session_id)
+        if session.completed_at is not None:
+            session.status = "COMPLETED"
+            self.db.commit()
+            raise InvitationRevoked("IEAN submission session is already completed")
+
+        # Expiry is evaluated before invitation/request state rejection so an
+        # expired parent yields the matching EXPIRED terminal state. This keeps
+        # the database timestamp constraints and lifecycle status consistent.
+        if (
+            session.expires_at <= now
+            or invitation.status == "EXPIRED"
+            or invitation.expires_at <= now
+            or request.status == RequestStatus.EXPIRED.value
+            or request.expires_at <= now
+        ):
+            session.status = "EXPIRED"
+            self.db.commit()
+            if session.expires_at <= now:
+                raise InvitationExpired(session.session_id)
+            if invitation.status == "EXPIRED" or invitation.expires_at <= now:
+                raise InvitationExpired(invitation.invitation_id)
+            raise InvitationExpired(request.request_id)
+
+        if invitation.status != "ACCEPTED":
+            session.status = "REVOKED"
+            session.revoked_at = now
+            self.db.commit()
+            raise InvitationRevoked(invitation.invitation_id)
+        if participant.status != ParticipantStatus.ACTIVE.value:
+            session.status = "REVOKED"
+            session.revoked_at = now
+            self.db.commit()
+            raise InvitationRevoked("External participant is not active")
+
+        valid_request_states = {
+            RequestStatus.ACCEPTED.value,
+            RequestStatus.SUBMITTED.value,
+            RequestStatus.PRESERVED.value,
+            RequestStatus.ASSURED.value,
+            RequestStatus.CANONICALIZATION_PENDING.value,
+        }
+        if request.status not in valid_request_states:
+            # DRAFT/AUTHORIZED/ISSUED/DECLINED/REVOKED/CANCELLED/FAILED/
+            # REGISTERED requests cannot authorize an active submission session.
+            session.status = "REVOKED"
+            session.revoked_at = now
+            self.db.commit()
+            raise InvitationRevoked(request.request_id)
+
+        return session, invitation, request, participant
+
+    def _resolve_context(
+        self,
+        session: IEANSubmissionSession,
+        *,
+        invitation: IEANInvitation | None = None,
+        request: IEANEvidenceRequest | None = None,
+        participant: ExternalParticipant | None = None,
+    ) -> tuple[IEANInvitation, IEANEvidenceRequest, ExternalParticipant]:
+        if invitation is None:
+            invitation = (
+                self.db.query(IEANInvitation)
+                .filter(IEANInvitation.invitation_id == session.invitation_id)
+                .first()
+            )
         if invitation is None:
             raise InvitationExpired("Invitation no longer exists")
         if invitation.participant_id != session.participant_id:
             raise ScopeViolation("Submission session participant binding is invalid.")
-        if invitation.status in {
-            "REVOKED",
-            "EXPIRED",
-            "DECLINED",
-        }:
+        if invitation.status != "ACCEPTED":
             raise InvitationRevoked(invitation.invitation_id)
         if invitation.expires_at <= datetime.now(timezone.utc):
             raise InvitationExpired(invitation.invitation_id)
 
-        request = (
-            self.db.query(IEANEvidenceRequest)
-            .filter(IEANEvidenceRequest.request_id == invitation.request_id)
-            .first()
-        )
+        if request is None:
+            request = (
+                self.db.query(IEANEvidenceRequest)
+                .filter(IEANEvidenceRequest.request_id == invitation.request_id)
+                .first()
+            )
         if request is None:
             raise RequestNotFound(invitation.request_id)
         if request.expires_at <= datetime.now(timezone.utc):
@@ -135,16 +328,19 @@ class SubmissionService:
         }:
             raise InvitationRevoked(request.request_id)
 
-        participant = (
-            self.db.query(ExternalParticipant)
-            .filter(
-                ExternalParticipant.participant_id == session.participant_id,
-                ExternalParticipant.workspace_id == request.workspace_id,
+        if participant is None:
+            participant = (
+                self.db.query(ExternalParticipant)
+                .filter(
+                    ExternalParticipant.participant_id == session.participant_id,
+                    ExternalParticipant.workspace_id == request.workspace_id,
+                )
+                .first()
             )
-            .first()
-        )
         if participant is None:
             raise RequestNotFound(request.request_id)
+        if participant.status != ParticipantStatus.ACTIVE.value:
+            raise InvitationRevoked("External participant is not active")
 
         return invitation, request, participant
 
@@ -185,14 +381,7 @@ class SubmissionService:
         }
 
     def start(self, *, session_token_hash: str, request_id: str) -> IEANSubmission:
-        session = (
-            self.db.query(IEANSubmissionSession)
-            .filter(IEANSubmissionSession.session_token_hash == session_token_hash)
-            .first()
-        )
-        if session is None:
-            raise InvitationRevoked("Invalid IEAN submission session")
-        invitation, request, participant = self._resolve_context(session)
+        session, invitation, request, participant = self._lock_session_context(session_token_hash)
         if request.request_id != request_id:
             raise ScopeViolation("Submission request does not match the active IEAN session.")
 
@@ -215,11 +404,15 @@ class SubmissionService:
                 ]),
             )
             .order_by(IEANSubmission.created_at.desc())
+            .populate_existing()
+            .with_for_update()
             .first()
         )
         if existing is not None:
             metadata = dict(existing.artifact_metadata_json or {})
-            if metadata.get("session_id") == session.session_id:
+            iean_metadata = dict(metadata.get("iean") or {})
+            existing_session_id = iean_metadata.get("session_id") or metadata.get("session_id")
+            if existing_session_id == session.session_id:
                 return existing
 
         now = datetime.now(timezone.utc)
@@ -262,15 +455,7 @@ class SubmissionService:
         submission_id: str,
         payload: Mapping[str, Any],
     ) -> IEANSubmission:
-        session = (
-            self.db.query(IEANSubmissionSession)
-            .filter(IEANSubmissionSession.session_token_hash == session_token_hash)
-            .first()
-        )
-        if session is None:
-            raise InvitationRevoked("Invalid IEAN submission session")
-
-        invitation, request, participant = self._resolve_context(session)
+        session, invitation, request, participant = self._lock_session_context(session_token_hash)
         self.authorization.require_external_submission(
             participant=participant,
             request=request,
@@ -286,6 +471,8 @@ class SubmissionService:
                 IEANSubmission.request_id == request.request_id,
                 IEANSubmission.participant_id == participant.participant_id,
             )
+            .populate_existing()
+            .with_for_update()
             .first()
         )
         if submission is None:
@@ -303,8 +490,8 @@ class SubmissionService:
         # session_id out of the submission columns; it is preserved in artifact metadata.
         started_metadata = dict(submission.artifact_metadata_json or {})
         iean_metadata = dict(started_metadata.get("iean") or {})
-        if iean_metadata.get("session_id") not in {None, session.session_id}:
-            raise ScopeViolation("Submission was started by a different IEAN session.")
+        if iean_metadata.get("session_id") != session.session_id:
+            raise ScopeViolation("Submission is not bound to this exact IEAN session.")
 
         content_hash = self._hash_payload(payload)
         duplicate = (
@@ -395,6 +582,8 @@ class SubmissionService:
         request.updated_at = now
         request.revision += 1
 
+        session.status = "COMPLETED"
+        session.completed_at = now
         session.last_seen_at = now
         self.db.commit()
         self.db.refresh(submission)
@@ -446,10 +635,31 @@ class SubmissionService:
         request.status = RequestStatus.REGISTERED.value
         request.updated_at = submission.updated_at
         request.revision += 1
-        session.completed_at = submission.updated_at
+        session.status = "COMPLETED"
+        session.completed_at = session.completed_at or submission.updated_at
         session.last_seen_at = submission.updated_at
         self.db.commit()
         self.db.refresh(submission)
+
+        # The verified request scope intentionally clears the session GUC. The
+        # registration notification requires the exact request + session +
+        # participant tuple, so restore only the already-verified session ID
+        # while preserving the request and participant scope. Internal
+        # user/workspace identity remains cleared in this external flow.
+        set_rls_context(
+            self.db,
+            iean_session_id=session.session_id,
+        )
+
+        # The canonical Registry handoff and IEAN REGISTERED transition are
+        # already committed. Publish the in-app source event in a separate
+        # best-effort transaction so a Notifications failure can never reverse
+        # canonical evidence registration. The source projector reconciler can
+        # recover this durable source state if the append is temporarily down.
+        publish_iean_submission_registered_best_effort(
+            self.db,
+            submission_id=submission.submission_id,
+        )
         return submission
 
     def submit(

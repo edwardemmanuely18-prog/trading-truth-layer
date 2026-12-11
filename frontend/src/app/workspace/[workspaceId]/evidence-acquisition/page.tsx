@@ -11,6 +11,10 @@ import {
 
 import Navbar from "../../../../components/Navbar";
 import Link from "next/link";
+import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
+import WorkspaceAccessNotice from "../../../../components/WorkspaceAccessNotice";
+import { getUserFacingWorkspaceError, resolveWorkspaceAccessError, type WorkspaceAccessError } from "../../../../lib/workspace-access-messaging";
+
 
 import {
 
@@ -19,6 +23,40 @@ import {
     type EvidenceAcquisitionOverview,
 
 } from "../../../../lib/api";
+
+
+function isNetworkOrServiceFailure(error: unknown): boolean {
+    if (!error || typeof error !== "object") return false;
+
+    const record = error as {
+        name?: unknown;
+        message?: unknown;
+        status?: unknown;
+        statusCode?: unknown;
+        code?: unknown;
+        payload?: unknown;
+    };
+
+    const statusValue = record.status ?? record.statusCode;
+    const status = typeof statusValue === "number" ? statusValue : Number.NaN;
+    if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
+
+    const payload = record.payload && typeof record.payload === "object"
+        ? record.payload as Record<string, unknown>
+        : null;
+    const code = String(payload?.code ?? record.code ?? "").trim().toLowerCase();
+    if ([
+        "service_unavailable",
+        "upstream_service_error",
+        "gateway_timeout",
+        "bad_gateway",
+        "internal_server_error",
+    ].includes(code)) return true;
+
+    const name = typeof record.name === "string" ? record.name : "";
+    const message = typeof record.message === "string" ? record.message : "";
+    return name === "TypeError" && /failed to fetch|network request failed|fetch failed|load failed/i.test(message);
+}
 
 export default function EvidenceAcquisitionOverviewPage() {
 
@@ -46,69 +84,67 @@ export default function EvidenceAcquisitionOverviewPage() {
 
     ] = useState(true);
 
+    const [accessFailure, setAccessFailure] = useState<WorkspaceAccessError | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    const [serviceFailure, setServiceFailure] = useState(false);
+    const [loadAttempt, setLoadAttempt] = useState(0);
+
+    function retryLoad() {
+        setLoading(true);
+        setOverview(null);
+        setAccessFailure(null);
+        setLoadError(null);
+        setServiceFailure(false);
+        setLoadAttempt((current) => current + 1);
+    }
+
     useEffect(() => {
+        let active = true;
 
         async function load() {
+            setLoading(true);
+            setOverview(null);
+            setAccessFailure(null);
+            setLoadError(null);
+            setServiceFailure(false);
 
             try {
+                const response = await getEvidenceAcquisitionOverview(workspaceId);
+                if (active) setOverview(response);
+            } catch (error) {
+                if (!active) return;
 
-                const response =
-
-                    await getEvidenceAcquisitionOverview(
-
-                        workspaceId,
-
-                    );
-
-                setOverview(
-
-                    response,
-
+                const access = resolveWorkspaceAccessError(error);
+                const isServiceFailure = !access && isNetworkOrServiceFailure(error);
+                setAccessFailure(access);
+                setServiceFailure(isServiceFailure);
+                setLoadError(
+                    access || isServiceFailure
+                        ? null
+                        : getUserFacingWorkspaceError(
+                            error,
+                            "Evidence Acquisition could not be loaded. Please try again or contact your workspace administrator if the issue continues.",
+                        ),
                 );
-
+            } finally {
+                if (active) setLoading(false);
             }
-
-            catch (error) {
-
-                console.error(
-
-                    error,
-
-                );
-
-            }
-
-            finally {
-
-                setLoading(
-
-                    false,
-
-                );
-
-            }
-
         }
 
-        if (
-
-            !Number.isNaN(
-
-                workspaceId,
-
-            )
-
-        ) {
-
-            load();
-
+        if (Number.isSafeInteger(workspaceId) && workspaceId > 0) {
+            void load();
+        } else {
+            setOverview(null);
+            setAccessFailure(null);
+            setServiceFailure(false);
+            setLoading(false);
+            setLoadError("A valid workspace could not be identified for this request.");
         }
 
-    }, [
-
-        workspaceId,
-
-    ]);
+        return () => {
+            active = false;
+        };
+    }, [workspaceId, loadAttempt]);
 
     if (loading) {
 
@@ -116,7 +152,7 @@ export default function EvidenceAcquisitionOverviewPage() {
 
             <div className="min-h-screen bg-slate-50">
 
-                <Navbar />
+                <Navbar workspaceId={workspaceId} />
 
                 <div className="mx-auto max-w-7xl px-6 py-10">
 
@@ -136,11 +172,22 @@ export default function EvidenceAcquisitionOverviewPage() {
 
             <div className="min-h-screen bg-slate-50">
 
-                <Navbar />
+                <Navbar workspaceId={workspaceId} />
 
                 <div className="mx-auto max-w-7xl px-6 py-10">
 
-                    Unable to load Evidence Acquisition.
+                    {accessFailure ? (
+                        <WorkspaceAccessNotice failure={accessFailure} />
+                    ) : serviceFailure ? (
+                        <WorkspacePageStateBanner
+                            state={{ state: "service_unavailable", onRetry: retryLoad }}
+                        />
+                    ) : (
+                        <div role="alert" className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-800 shadow-sm">
+                            <h2 className="font-semibold">Evidence Acquisition could not be loaded</h2>
+                            <p className="mt-2 leading-6">{loadError ?? "The request could not be completed. Please review the request and try again."}</p>
+                        </div>
+                    )}
 
                 </div>
 
@@ -154,7 +201,7 @@ export default function EvidenceAcquisitionOverviewPage() {
 
         <div className="min-h-screen bg-slate-50">
 
-            <Navbar />
+            <Navbar workspaceId={workspaceId} />
 
             <div className="mx-auto max-w-7xl px-6 py-10">
 

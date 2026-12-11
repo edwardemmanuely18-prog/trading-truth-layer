@@ -20,13 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
-from app.api.deps import (
-    get_current_user,
-    get_db,
-    get_ucs_service,
-    require_workspace_operator_or_owner,
-)
-from app.models.user import User
+from app.api.deps import get_db, get_ucs_service
+from app.api.workspace_rls_scope import with_workspace_rls_context
+from app.api.route_policy_dependencies import require_route_policy
+from app.api.authorization_v2_deps import require_v2_capability
+from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_MANAGE
 from app.services.provider_connections.service import provider_connections_service
 from app.services.provider_source_context import provider_source_context_service
 from app.services.institutional_evidence_connectivity.contracts.common import (
@@ -69,6 +67,7 @@ from app.services.institutional_evidence_connectivity.services.ucs_requirement_m
     UCSRequirementMappingRegistry,
 )
 from app.services.institutional_evidence_connectivity.contracts.request import RoutePolicy
+from app.services.api_clients_v2.provider_dispatch_lifecycle import request_scoped_session_factory
 
 
 # This exact host/database pair is already used by the repository's protected
@@ -180,14 +179,6 @@ class ClaimScopedAcquisitionResponse(BaseModel):
     claim_sufficiency_evaluated: Literal[False] = False
     tvs_verdict: None = None
     claim_lifecycle_mutated: Literal[False] = False
-
-
-def _require_workspace_operator(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> None:
-    require_workspace_operator_or_owner(workspace_id, current_user, db)
 
 
 def _read_env_bool(environ: dict[str, str], name: str) -> bool:
@@ -599,8 +590,8 @@ def _safe_errors(errors: Any) -> list[ClaimAcquisitionErrorOutput]:
     "/profiles/{profile_id}/institutional-sources/{system_connection_id}/claims/{claim_id}/versions/{claim_version_number}/acquisitions",
     response_model=ClaimScopedAcquisitionResponse,
     summary="Acquire one explicitly mapped institutional supporting requirement for a staging UCS claim",
-    dependencies=[Depends(_require_workspace_operator)],
 )
+@with_workspace_rls_context
 def acquire_staging_claim_evidence(
     workspace_id: int,
     profile_id: str,
@@ -608,7 +599,10 @@ def acquire_staging_claim_evidence(
     claim_id: int,
     claim_version_number: int,
     body: ClaimScopedAcquisitionBody,
+    route_access: Any = Depends(require_route_policy("iec.claim_acquisition")),
+    capability_access: Any = Depends(require_v2_capability(EVIDENCE_ACQUISITION_MANAGE)),
     ucs_service: Any = Depends(get_ucs_service),
+    db: Session = Depends(get_db),
 ) -> ClaimScopedAcquisitionResponse:
     """Execute one claim-scoped fixture acquisition only in the explicit staging process."""
     if min(workspace_id, claim_id, claim_version_number) < 1 or not profile_id.strip() or not system_connection_id.strip():
@@ -621,6 +615,13 @@ def acquire_staging_claim_evidence(
         raise HTTPException(status_code=404, detail="Institutional system connection not found in this workspace/profile.")
     if row.workspace_id != workspace_id or row.institutional_profile_id != profile_id or row.system_connection_id != system_connection_id:
         raise HTTPException(status_code=403, detail="Institutional connection identity does not match the requested scope.")
+    if str(getattr(row, "lifecycle_status", "ACTIVE") or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(status_code=409, detail="Institutional connection is decommissioned; claim acquisition is disabled.")
+    profile = topology_repository.get_profile(workspace_id, profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Institutional profile not found in this workspace.")
+    if str(getattr(profile, "lifecycle_status", "ACTIVE") or "ACTIVE").upper() != "ACTIVE":
+        raise HTTPException(status_code=409, detail="Institutional profile is retired; claim acquisition is disabled.")
     if str(row.state or "").upper() != "CAPABILITIES_DISCOVERED" or row.last_discovery_at is None:
         raise HTTPException(status_code=409, detail="Run a successful connection test and family-scoped capability discovery before acquisition.")
     source_environment, _label = normalize_source_environment(row.environment)
@@ -712,6 +713,8 @@ def acquire_staging_claim_evidence(
         selected_requirement_mapping_ids=selected_mapping_ids,
         source_id_resolver=_resolve_source_ids,
         institutional_connection_test_max_age_seconds=max_age_seconds,
+        institutional_provider_dispatch_session_factory=request_scoped_session_factory(db),
+        institutional_provider_dispatch_metering_exempt=True,
     )
     scoped_idempotency_key = _scoped_idempotency_key(
         workspace_id=workspace_id,
@@ -869,7 +872,6 @@ __all__ = [
     "_staging_mapping_binding",
     "_claim_identity_and_lifecycle",
     "_invalidate_canonical_claim_cache",
-    "_require_workspace_operator",
     "_resolve_source_ids",
     "_stable_claim_correlation_id",
     "_stable_claim_request_id",

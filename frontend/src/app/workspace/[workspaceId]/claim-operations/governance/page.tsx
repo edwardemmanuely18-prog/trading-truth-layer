@@ -2,12 +2,21 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8001";
-const TOKEN_STORAGE_KEY = "ttl_access_token";
+import { browserFetch } from "../../../../../lib/api";
+import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
+import ClaimOperationsPageShell from "@/components/claim-operations/ClaimOperationsShell";
+import {
+  resolveClaimOperationsReadFailure,
+  isNetworkOrServiceFailure,
+} from "@/components/claim-operations/claimOperationsPageState";
+import {
+  getWorkspaceAccessErrorMessage,
+  resolveWorkspaceAccessError,
+} from "@/lib/workspace-access-messaging";
+import type { WorkspacePageState } from "@/components/WorkspacePageStateBanner";
 
 type GovernanceRecord = {
   id: number;
@@ -50,11 +59,6 @@ const REVIEW_ASSESSMENTS = [
   ["PARTIALLY_CONTRADICTS_CLAIM", "Partially contradicts claim"],
   ["CONTRADICTS_CLAIM", "Contradicts claim"],
 ] as const;
-
-function token() {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-}
 
 function formatApiDetail(detail: unknown): string {
   if (typeof detail === "string" && detail.trim()) {
@@ -100,22 +104,31 @@ function formatApiDetail(detail: unknown): string {
     : String(detail);
 }
 
+class GovernanceApiError extends Error {
+  readonly status: number;
+  readonly payload: unknown;
+  readonly rawBody: unknown;
+
+  constructor(status: number, payload: unknown, message: string, rawBody: unknown = payload) {
+    super(message);
+    this.name = "GovernanceApiError";
+    this.status = status;
+    this.payload = payload;
+    this.rawBody = rawBody;
+  }
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const accessToken = token();
-
-  const response = await fetch(
-    `${API_BASE_URL}${path}`,
+  const response = await browserFetch(
+    path,
     {
       ...init,
       cache: "no-store",
       headers: {
         "Content-Type": "application/json",
-        ...(accessToken
-          ? { Authorization: `Bearer ${accessToken}` }
-          : {}),
         ...(init?.headers ?? {}),
       },
     },
@@ -136,12 +149,60 @@ async function request<T>(
         ? (body as { detail?: unknown }).detail
         : undefined;
 
-    throw new Error(
+    const structuredBody = body && typeof body === "object" && !Array.isArray(body)
+      ? body as Record<string, unknown>
+      : {};
+    const detailRecord = detail && typeof detail === "object" && !Array.isArray(detail)
+      ? detail as Record<string, unknown>
+      : null;
+    const normalizedPayload = detailRecord
+      ? { ...structuredBody, ...detailRecord }
+      : body;
+
+    throw new GovernanceApiError(
+      response.status,
+      normalizedPayload,
       formatApiDetail(detail ?? `Request failed (${response.status})`),
+      body,
     );
   }
 
   return body as T;
+}
+
+type GovernanceActionFailure =
+  | { state: "authorization_restricted"; context: string }
+  | { state: "service_unavailable"; context: string; nextStep: string };
+
+function toGovernanceWorkspacePageState(failure: GovernanceActionFailure): WorkspacePageState {
+  return failure.state === "authorization_restricted"
+    ? { state: "authorization_restricted" }
+    : { state: "service_unavailable", nextStep: failure.nextStep };
+}
+
+function resolveGovernanceActionFailure(
+  error: unknown,
+  context: string,
+  nextStep: string,
+): GovernanceActionFailure | null {
+  const accessFailure = resolveWorkspaceAccessError(error);
+  if (accessFailure) {
+    const message = getWorkspaceAccessErrorMessage(accessFailure);
+    return {
+      state: "authorization_restricted",
+      context: `${message.description} ${message.nextStep}`,
+    };
+  }
+
+  if (isNetworkOrServiceFailure(error)) {
+    return {
+      state: "service_unavailable",
+      context,
+      nextStep,
+    };
+  }
+
+  return null;
 }
 
 function label(value: string) {
@@ -154,21 +215,19 @@ function formatMetadataValue(value: string): string {
   return value.replace(/_/g, " ");
 }
 
-function formatDate(value?: string | null) {
+function formatDate(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "Not available";
 
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return formatWorkspaceDateOnly(value.trim(), timezone, locale, dateFormat);
+  }
   const date = new Date(value);
-
   return Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat(
-        "en-GB",
-        {
-          dateStyle: "medium",
-          timeStyle: "short",
-          timeZone: "Africa/Nairobi",
-        },
-      ).format(date);
+    : formatWorkspaceDateTime(date, timezone, {
+        day: "2-digit", month: "short", year: "numeric",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short",
+      }, locale, dateFormat);
 }
 
 export default function ClaimGovernancePage() {
@@ -176,6 +235,7 @@ export default function ClaimGovernancePage() {
   const search = useSearchParams();
 
   const workspaceId = Number(params.workspaceId);
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat, status: workspaceTimeStatus, error: workspaceTimeError, refreshWorkspaceTime } = useWorkspaceTime();
   const claimId = Number(search.get("claim_id"));
   const version = Number(search.get("version_number"));
   const claimType = search.get("claim_type") ?? "";
@@ -184,8 +244,15 @@ export default function ClaimGovernancePage() {
 
   const [history, setHistory] =
     useState<GovernanceHistory | null>(null);
+  const [historyScopeKey, setHistoryScopeKey] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [pageState, setPageState] = useState<WorkspacePageState | null>(null);
+  const [pageStateContext, setPageStateContext] = useState("");
+  const [pageStateSource, setPageStateSource] = useState<"history_read" | "action_authorization" | "action_ambiguous_write" | "action_rematerialize" | null>(null);
+  const pageStateSourceRef = useRef<typeof pageStateSource>(null);
+  const loadSequence = useRef(0);
+  const materializationIdempotencyRef = useRef<{ scope: string; key: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -197,41 +264,110 @@ export default function ClaimGovernancePage() {
     [version],
   );
 
+  const currentHistoryScopeKey = `${workspaceId}:${claimId}:${version}:${claimType}`;
+  const currentHistory = historyScopeKey === currentHistoryScopeKey ? history : null;
+
+  const getMaterializationIdempotencyKey = useCallback((preferredKey?: string) => {
+    const existing = materializationIdempotencyRef.current;
+    if (existing?.scope === currentHistoryScopeKey) {
+      return existing.key;
+    }
+    const key = preferredKey?.trim() || globalThis.crypto.randomUUID();
+    materializationIdempotencyRef.current = { scope: currentHistoryScopeKey, key };
+    return key;
+  }, [currentHistoryScopeKey]);
+
+  const clearMaterializationIdempotencyKey = useCallback(() => {
+    if (materializationIdempotencyRef.current?.scope === currentHistoryScopeKey) {
+      materializationIdempotencyRef.current = null;
+    }
+  }, [currentHistoryScopeKey]);
+
+  const applyPageState = useCallback((
+    next: WorkspacePageState | null,
+    context: string,
+    source: typeof pageStateSource,
+  ) => {
+    pageStateSourceRef.current = source;
+    setPageStateSource(source);
+    setPageState(next);
+    setPageStateContext(context);
+  }, []);
+
+  const clearPageState = useCallback(() => {
+    pageStateSourceRef.current = null;
+    setPageStateSource(null);
+    setPageState(null);
+    setPageStateContext("");
+  }, []);
+
   const load = useCallback(async () => {
+    if (!hasGovernanceContext) return;
+    const requestId = ++loadSequence.current;
+    const requestScopeKey = `${workspaceId}:${claimId}:${version}:${claimType}`;
     setLoading(true);
-    setError("");
 
     try {
-      const data =
-        await request<GovernanceHistory>(
-          `/api/workspaces/${workspaceId}/claims/${claimId}/ucs/governance/history?${query}`,
-        );
-
-      setHistory(data);
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : String(e),
+      const data = await request<GovernanceHistory>(
+        `/api/workspaces/${workspaceId}/claims/${claimId}/ucs/governance/history?${query}`,
       );
+
+      if (requestId !== loadSequence.current) return;
+      setHistory(data);
+      setHistoryScopeKey(requestScopeKey);
+      setError("");
+      // A successful explicit history refresh resolves an ambiguous record-save response.
+      // It does not erase an authorization denial or a separate rematerialization failure.
+      if (
+        pageStateSourceRef.current === "history_read" ||
+        pageStateSourceRef.current === "action_ambiguous_write"
+      ) {
+        clearPageState();
+      }
+    } catch (cause) {
+      if (requestId !== loadSequence.current) return;
+      const failure = resolveClaimOperationsReadFailure(cause, "Governance history");
+      if (failure) {
+        applyPageState(
+          failure.state === "authorization_restricted"
+            ? { state: "authorization_restricted" }
+            : { state: "service_unavailable" },
+          failure.context,
+          "history_read",
+        );
+        setError("");
+      } else {
+        if (pageStateSourceRef.current === "history_read") clearPageState();
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+      // On a same-claim refresh failure, the last successful history remains visible.
     } finally {
-      setLoading(false);
+      if (requestId === loadSequence.current) setLoading(false);
     }
-  }, [workspaceId, claimId, query]);
+  }, [workspaceId, claimId, query, version, claimType, hasGovernanceContext, applyPageState, clearPageState]);
 
   useEffect(() => {
+    loadSequence.current += 1;
+    setHistory(null);
+    setHistoryScopeKey("");
+    clearPageState();
+
     if (hasGovernanceContext) {
+      setError("");
+      setNotice("");
       void load();
-      return;
+    } else {
+      setLoading(false);
+      setError(
+        "Governance context is missing. Open Claim Governance from a specific claim/version so claim_id and version_number are preserved in the URL.",
+      );
     }
 
-    setLoading(false);
-    setHistory(null);
-    setError(
-      "Governance context is missing. Open Claim Governance from a specific claim/version so claim_id and version_number are preserved in the URL.",
-    );
-  }, [
-    hasGovernanceContext,
-    load,
-  ]);
+    return () => {
+      // Ignore late responses when the claim/version changes or the route unmounts.
+      loadSequence.current += 1;
+    };
+  }, [hasGovernanceContext, workspaceId, claimId, version, claimType, load, clearPageState]);
 
   async function rematerialize() {
     if (!hasGovernanceContext) {
@@ -251,26 +387,37 @@ export default function ClaimGovernancePage() {
     setBusy("materialize");
     setNotice("");
     setError("");
+    clearPageState();
 
     try {
+      const idempotencyKey = getMaterializationIdempotencyKey();
       await request(
         `/api/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize?claim_type=${encodeURIComponent(
           claimType,
         )}&version_number=${encodeURIComponent(
           String(version),
         )}`,
-        { method: "POST" },
+        { method: "POST", headers: { "Idempotency-Key": idempotencyKey } },
       );
+      clearMaterializationIdempotencyKey();
 
       setNotice(
         "Plane B rematerialized. TVS now reflects the persisted governance state.",
       );
-
+      clearPageState();
       await load();
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : String(e),
+    } catch (cause) {
+      const failure = resolveGovernanceActionFailure(
+        cause,
+        "The Plane B rematerialization request could not be confirmed.",
+        "Refresh Governance History and inspect the current materialization state before requesting rematerialization again.",
       );
+      if (failure) {
+        applyPageState(toGovernanceWorkspacePageState(failure), failure.context, failure.state === "authorization_restricted" ? "action_authorization" : "action_rematerialize");
+        setError("");
+      } else {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       setBusy("");
     }
@@ -305,6 +452,7 @@ export default function ClaimGovernancePage() {
     setBusy(type);
     setNotice("");
     setError("");
+    clearPageState();
 
     try {
       const summary = String(
@@ -508,6 +656,10 @@ export default function ClaimGovernancePage() {
         ? `Record #${createdRecord.id}`
         : "The governance record";
 
+      // The canonical governance POST is confirmed. Clear the form before the
+      // independent rematerialization request so a projection failure cannot
+      // lead to duplicate record submission.
+      formElement.reset();
       setNotice(
         `${label(type.slice(0, -1))} recorded successfully. ${recordLabel} is persisted for claim #${claimId}, version ${version}. Rematerializing Plane B…`,
       );
@@ -517,39 +669,67 @@ export default function ClaimGovernancePage() {
       // cannot erase the operator's confirmation that the record was saved.
       setBusy("rematerialize-after-change");
 
-      let rematerializationSucceeded = false;
-
       try {
+        const governanceMaterializationKey = createdRecord.id
+          ? `ttl-governance-materialize:${workspaceId}:${claimId}:${version}:${createdRecord.id}`
+          : getMaterializationIdempotencyKey();
+        materializationIdempotencyRef.current = {
+          scope: currentHistoryScopeKey,
+          key: governanceMaterializationKey,
+        };
         await request(
           `/api/workspaces/${workspaceId}/claims/${claimId}/ucs/materialize?claim_type=${encodeURIComponent(
             claimType,
           )}&version_number=${encodeURIComponent(
             String(version),
           )}`,
-          { method: "POST" },
+          { method: "POST", headers: { "Idempotency-Key": governanceMaterializationKey } },
         );
+        clearMaterializationIdempotencyKey();
 
-        rematerializationSucceeded = true;
         setNotice(
           `${label(type.slice(0, -1))} recorded successfully. Plane B rematerialized and TVS now reflects the updated governance state.`,
         );
+        clearPageState();
       } catch (rematerializationError) {
-        setError(
-          rematerializationError instanceof Error
-            ? `The governance record was saved, but Plane B rematerialization failed: ${rematerializationError.message}`
-            : `The governance record was saved, but Plane B rematerialization failed: ${formatApiDetail(rematerializationError)}`,
+        const failure = resolveGovernanceActionFailure(
+          rematerializationError,
+          "The governance record was saved, but Plane B rematerialization could not be confirmed.",
+          "The governance record is already persisted. Refresh Governance History and inspect materialization state; do not resubmit the governance form.",
         );
-      }
-
-      if (rematerializationSucceeded) {
-        formElement.reset();
+        if (failure) {
+          applyPageState(
+            toGovernanceWorkspacePageState(failure),
+            failure.context,
+            failure.state === "authorization_restricted" ? "action_authorization" : "action_rematerialize",
+          );
+          setError("");
+        } else {
+          setError(
+            rematerializationError instanceof Error
+              ? `The governance record was saved, but Plane B rematerialization failed: ${rematerializationError.message}`
+              : `The governance record was saved, but Plane B rematerialization failed: ${formatApiDetail(rematerializationError)}`,
+          );
+        }
       }
 
       await load();
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : String(e),
+    } catch (cause) {
+      const failure = resolveGovernanceActionFailure(
+        cause,
+        "The governance record submission could not be confirmed.",
+        "Refresh Governance History to verify whether the record was saved before submitting again.",
       );
+      if (failure) {
+        applyPageState(
+          toGovernanceWorkspacePageState(failure),
+          failure.context,
+          failure.state === "authorization_restricted" ? "action_authorization" : "action_ambiguous_write",
+        );
+        setError("");
+      } else {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       setBusy("");
     }
@@ -587,64 +767,60 @@ export default function ClaimGovernancePage() {
   ];
 
   return (
-    <main className="min-h-screen bg-slate-50 px-5 py-8 text-slate-950">
-      <div className="mx-auto max-w-7xl space-y-7">
-        <header className="rounded-3xl border border-slate-300 bg-white p-7 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-5">
+    <ClaimOperationsPageShell
+      workspaceId={workspaceId}
+      current="governance"
+      eyebrow="Governance Control"
+      title="Claim Governance"
+      description="Governance records are canonical inputs to TVS. Structured approvals, challenges, disputes and independent reviews are persisted against one claim/version and rematerialized into Plane B before TVS recalculates the affected components."
+      pageState={pageState}
+      pageStateContext={pageStateContext}
+      onPageStateRetry={pageState?.state === "service_unavailable" && pageStateSource === "history_read" ? () => void load() : undefined}
+    >
+      <div className="space-y-7">
+        {workspaceTimeStatus === "loading" ? (
+          <div role="status" className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+            Loading the authoritative workspace timezone. Timestamp display is temporarily using UTC.
+          </div>
+        ) : null}
+        {workspaceTimeStatus === "error" ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <span>Workspace timezone could not be loaded; timestamps are temporarily shown in UTC. {workspaceTimeError || "Refresh the workspace time context before relying on local display times."}</span>
+            <button type="button" onClick={() => void refreshWorkspaceTime()} className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold">Retry</button>
+          </div>
+        ) : null}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-                Claim Operations
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                Governance context
               </div>
-              <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-                Claim Governance
-              </h1>
-              <p className="mt-3 max-w-4xl text-sm leading-7 text-slate-600">
-                Governance records are canonical inputs to TVS. Structured
-                approvals, challenges, disputes and independent reviews are
-                persisted against one claim/version and rematerialized into
-                Plane B before TVS recalculates the affected components.
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                All governance records and history below are scoped to this exact claim and version.
               </p>
             </div>
-
             <Link
               href={`/workspace/${workspaceId}/ucs/${claimId}?claim_type=${encodeURIComponent(
                 claimType,
               )}&version_number=${version}`}
-              className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
             >
               Back to Claim
             </Link>
           </div>
 
-          <div className="mt-5 grid gap-3 md:grid-cols-4">
-            <Info
-              label="Claim"
-              value={claimId > 0 ? `#${claimId}` : "Not supplied"}
-            />
-            <Info
-              label="Type"
-              value={
-                claimType
-                  ? formatMetadataValue(claimType)
-                  : "Not supplied"
-              }
-            />
-            <Info
-              label="Version"
-              value={
-                version > 0 ? String(version) : "Not supplied"
-              }
-            />
+          <div className="mt-4 grid gap-3 md:grid-cols-4">
+            <Info label="Claim" value={claimId > 0 ? `#${claimId}` : "Not supplied"} />
+            <Info label="Type" value={claimType ? formatMetadataValue(claimType) : "Not supplied"} />
+            <Info label="Version" value={version > 0 ? String(version) : "Not supplied"} />
             <Info
               label="History State"
-              value={
-                history?.materialization_status
-                  ? formatMetadataValue(history.materialization_status)
-                  : (hasGovernanceContext ? "Loading" : "Context required")
-              }
+              value={currentHistory?.materialization_status
+                ? formatMetadataValue(currentHistory.materialization_status)
+                : (hasGovernanceContext ? (loading ? "Loading" : pageState ? "Unavailable" : "Not loaded") : "Context required")}
             />
           </div>
-        </header>
+        </section>
 
         {notice ? (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-900">
@@ -740,11 +916,13 @@ export default function ClaimGovernancePage() {
             </div>
           </div>
 
-          {!history ? (
+          {!currentHistory ? (
             <div className="p-6 text-sm text-slate-600">
               {loading
                 ? "Loading governance history…"
-                : "No history available."}
+                : pageState || error
+                  ? "Governance history could not be verified."
+                  : "Governance history has not been loaded for this claim/version."}
             </div>
           ) : (
             <div className="space-y-6 p-6">
@@ -762,13 +940,13 @@ export default function ClaimGovernancePage() {
                     key={key}
                     label={label(key)}
                     value={String(
-                      history[key].length,
+                      currentHistory[key].length,
                     )}
                   />
                 ))}
               </div>
 
-              {history.record_count === 0 ? (
+              {currentHistory.record_count === 0 ? (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-sm text-emerald-900">
                   Governance history is materialized for
                   this exact claim/version and currently
@@ -776,12 +954,12 @@ export default function ClaimGovernancePage() {
                 </div>
               ) : null}
 
-              {history.record_count > 0 ? (
+              {currentHistory.record_count > 0 ? (
                 <div className="grid gap-3 md:grid-cols-4">
                   <ControlSummary
                     label="Approved decisions"
                     value={String(
-                      history.approvals.filter(
+                      currentHistory.approvals.filter(
                         (record) =>
                           record.status.toUpperCase() ===
                           "APPROVED",
@@ -793,7 +971,7 @@ export default function ClaimGovernancePage() {
                   <ControlSummary
                     label="Active challenges"
                     value={String(
-                      history.challenges.filter(
+                      currentHistory.challenges.filter(
                         (record) =>
                           [
                             "OPEN",
@@ -812,7 +990,7 @@ export default function ClaimGovernancePage() {
                   <ControlSummary
                     label="Active disputes"
                     value={String(
-                      history.disputes.filter(
+                      currentHistory.disputes.filter(
                         (record) =>
                           [
                             "OPEN",
@@ -831,7 +1009,7 @@ export default function ClaimGovernancePage() {
                   <ControlSummary
                     label="Independent reviews"
                     value={String(
-                      history.reviews.length,
+                      currentHistory.reviews.length,
                     )}
                     description="Independent Review input"
                   />
@@ -847,11 +1025,14 @@ export default function ClaimGovernancePage() {
                   "approvals",
                 ] as const
               ).map((key) =>
-                history[key].length ? (
+                currentHistory[key].length ? (
                   <RecordTable
                     key={key}
                     title={label(key)}
-                    records={history[key]}
+                    records={currentHistory[key]}
+                    timezone={workspaceTimezone}
+                    locale={workspaceLocale}
+                    dateFormat={workspaceDateFormat}
                   />
                 ) : null,
               )}
@@ -859,7 +1040,7 @@ export default function ClaimGovernancePage() {
           )}
         </section>
       </div>
-    </main>
+    </ClaimOperationsPageShell>
   );
 }
 
@@ -1229,9 +1410,15 @@ function ControlSummary({
 function RecordTable({
   title,
   records,
+  timezone,
+  locale,
+  dateFormat,
 }: {
   title: string;
   records: GovernanceRecord[];
+  timezone: string;
+  locale: string;
+  dateFormat: string;
 }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-300">
@@ -1349,6 +1536,9 @@ function RecordTable({
                   <td className="whitespace-nowrap px-4 py-4 text-slate-600">
                     {formatDate(
                       record.created_at,
+                      timezone,
+                      locale,
+                      dateFormat,
                     )}
                   </td>
 

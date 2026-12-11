@@ -15,7 +15,22 @@ from fastapi import Depends
 from fastapi import Header
 
 from typing import Any
-from fastapi import Header
+
+from app.api.authorization_v2_deps import (
+    require_v2_capability,
+    require_v2_capability_and_optional_entitlement,
+)
+from app.api.acquisition_entitlement import (
+    entitlements_v2_enabled,
+    is_acquisition_adapter_available,
+)
+from dataclasses import asdict, is_dataclass
+from sqlalchemy.orm import Session
+from app.core.db import get_db
+from app.services.authorization_v2.capabilities import (
+    EVIDENCE_ACQUISITION_READ,
+    EVIDENCE_ACQUISITION_MANAGE,
+)
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
     handle_mt4_bridge_message,
@@ -61,6 +76,17 @@ bridge_router = APIRouter(
     tags=["Evidence Acquisition Bridge"],
 )
 
+_EVIDENCE_ACQUISITION_READ = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.access"
+)
+_EVIDENCE_ACQUISITION_SOURCES_READ = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.sources.read"
+)
+_EVIDENCE_ACQUISITION_DIAGNOSTICS_READ = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_MANAGE, "feature.evidence.acquisition.diagnostics.read"
+)
+_EVIDENCE_ACQUISITION_MANAGE = require_v2_capability(EVIDENCE_ACQUISITION_MANAGE)
+
 
 # ============================================================================
 # Dependencies
@@ -86,7 +112,7 @@ def get_evidence_acquisition_service(
     "/overview",
 
     summary="Evidence Acquisition Overview",
-
+    dependencies=[Depends(_EVIDENCE_ACQUISITION_READ)],
 )
 
 def overview(
@@ -98,10 +124,70 @@ def overview(
         get_evidence_acquisition_service,
 
     ),
+    db: Session = Depends(get_db),
 
 ):
 
-    return service.overview()
+    overview = service.overview()
+    if not entitlements_v2_enabled():
+        return overview
+
+    # When commercial enforcement is enabled, show only engines that have an
+    # effective workspace grant plus a fully validated adapter/mapping.
+    engine_aliases = {
+        "desktop": "desktop_trading",
+        "gateway": "gateway",
+        "financial": "financial",
+    }
+    source_rows = service.sources(workspace_id)
+    visible_sources = []
+    for item in source_rows:
+        engine_key = engine_aliases.get(
+            str(item.get("engine") or "").strip().lower(),
+            str(item.get("engine") or ""),
+        )
+        if is_acquisition_adapter_available(
+            db,
+            workspace_id=workspace_id,
+            engine_key=engine_key,
+            provider_code=item.get("name"),
+        ):
+            visible_sources.append(item)
+    data = asdict(overview) if is_dataclass(overview) else dict(overview)
+    allowed = {
+        key for key, engine_key in engine_aliases.items()
+        if any(str(item.get("engine") or "").strip().lower() in {key, engine_key, f"{engine_key}_engine"} for item in visible_sources)
+    }
+    data["engines"] = {key: value for key, value in (data.get("engines") or {}).items() if key in allowed}
+    data["providers"] = {
+        "total": len(visible_sources),
+        "certified": sum(bool(item.get("certified")) for item in visible_sources),
+        "active": sum(bool(item.get("active")) for item in visible_sources),
+        "synchronizing": 0,
+        "failed": 0,
+    }
+    data["summary"] = {
+        "connected_sources": sum(bool(item.get("connected")) for item in visible_sources),
+        "registered_adapters": len(visible_sources),
+        "active_synchronizations": 0,
+        "evidence_packages": 0,
+    }
+    runtime = dict(data.get("runtime") or {})
+    runtime["registered_engines"] = len(allowed)
+    runtime["running_engines"] = sum(bool(value.get("healthy")) for value in data["engines"].values())
+    runtime["active_connections"] = sum(int(item.get("connected_connections") or 0) for item in visible_sources)
+    runtime["synchronization_jobs"] = 0
+    data["runtime"] = runtime
+    bridge = dict(data.get("bridge") or {})
+    for key in list(bridge):
+        if key.startswith("desktop") and "desktop" not in allowed:
+            bridge[key] = False if isinstance(bridge[key], bool) else 0
+        elif key.startswith("gateway") and "gateway" not in allowed:
+            bridge[key] = False if isinstance(bridge[key], bool) else 0
+        elif key.startswith("financial"):
+            bridge[key] = False if isinstance(bridge[key], bool) else 0
+    data["bridge"] = bridge
+    return data
 
 
 # ============================================================================
@@ -114,7 +200,7 @@ def overview(
     "/sources",
 
     summary="Evidence Acquisition Sources",
-
+    dependencies=[Depends(_EVIDENCE_ACQUISITION_READ), Depends(_EVIDENCE_ACQUISITION_SOURCES_READ)],
 )
 
 def sources(
@@ -126,12 +212,30 @@ def sources(
         get_evidence_acquisition_service,
 
     ),
+    db: Session = Depends(get_db),
 
 ):
 
-    return service.sources(
-        workspace_id,
-    )
+    rows = service.sources(workspace_id)
+    if not entitlements_v2_enabled():
+        return rows
+    engine_aliases = {
+        "desktop": "desktop_trading",
+        "desktop_trading_engine": "desktop_trading",
+        "gateway": "gateway",
+        "gateway_trading_engine": "gateway",
+        "financial": "financial",
+        "financial_engine": "financial",
+    }
+    return [
+        item for item in rows
+        if is_acquisition_adapter_available(
+            db,
+            workspace_id=workspace_id,
+            engine_key=engine_aliases.get(str(item.get("engine") or "").strip().lower(), str(item.get("engine") or "")),
+            provider_code=item.get("name"),
+        )
+    ]
 
 
 # ============================================================================
@@ -144,7 +248,7 @@ def sources(
     "/synchronizations",
 
     summary="Evidence Acquisition Synchronizations",
-
+    dependencies=[Depends(_EVIDENCE_ACQUISITION_READ)],
 )
 
 def synchronizations(
@@ -172,7 +276,7 @@ def synchronizations(
     "/diagnostics",
 
     summary="Evidence Acquisition Diagnostics",
-
+    dependencies=[Depends(_EVIDENCE_ACQUISITION_READ), Depends(_EVIDENCE_ACQUISITION_DIAGNOSTICS_READ)],
 )
 
 def diagnostics(
@@ -297,10 +401,9 @@ def multicharts_bridge(
 # ============================================================================
 
 
-@bridge_router.get(
-    "/ninjatrader",
-    summary="NinjaTrader Desktop Bridge Diagnostics",
-)
+# Intentionally not registered as a public route. These diagnostics expose
+# host bridge endpoints and provider account details; a future workspace-
+# scoped, capability-gated diagnostics contract is required.
 def ninjatrader_bridge_diagnostics():
     """
     Read-only diagnostics for the locally running NinjaTrader native bridge.
@@ -357,10 +460,9 @@ def ninjatrader_bridge_diagnostics():
 # ============================================================================
 
 
-@bridge_router.get(
-    "/sierrachart",
-    summary="Sierra Chart DTC Bridge Diagnostics",
-)
+# Intentionally not registered as a public route. These diagnostics expose
+# host bridge endpoints and provider account details; a future workspace-
+# scoped, capability-gated diagnostics contract is required.
 def sierrachart_bridge_diagnostics():
     """
     Read-only diagnostics for the locally running Sierra Chart DTC server.

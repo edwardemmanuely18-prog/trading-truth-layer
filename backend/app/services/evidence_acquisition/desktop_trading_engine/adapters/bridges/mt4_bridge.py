@@ -119,14 +119,33 @@ def register_mt4_pairing(*, pairing_token: str, connection_id: str, workspace_id
         _MT4_PAIRINGS[token] = {"connection_id": str(connection_id), "workspace_id": str(workspace_id), "environment": normalized}
 
 
-def unregister_mt4_pairing(*, pairing_token: str | None = None, connection_id: str | None = None) -> None:
+def unregister_mt4_pairing(
+    *,
+    pairing_token: str | None = None,
+    connection_id: str | None = None,
+    workspace_id: int | None = None,
+) -> None:
+    """Unregister an MT4 pairing, optionally constrained to its owning workspace."""
+    expected_workspace_id = None if workspace_id is None else str(int(workspace_id))
     with _MT4_SESSIONS_LOCK:
         if pairing_token:
-            _MT4_PAIRINGS.pop(str(pairing_token).strip(), None)
+            token = str(pairing_token).strip()
+            context = _MT4_PAIRINGS.get(token)
+            if context is not None and (
+                expected_workspace_id is None
+                or context.get("workspace_id") == expected_workspace_id
+            ):
+                _MT4_PAIRINGS.pop(token, None)
         if connection_id:
             target = str(connection_id)
-            for token, ctx in list(_MT4_PAIRINGS.items()):
-                if ctx.get("connection_id") == target:
+            for token, context in list(_MT4_PAIRINGS.items()):
+                if (
+                    context.get("connection_id") == target
+                    and (
+                        expected_workspace_id is None
+                        or context.get("workspace_id") == expected_workspace_id
+                    )
+                ):
                     _MT4_PAIRINGS.pop(token, None)
 
 

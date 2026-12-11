@@ -542,7 +542,83 @@ def _promote_explicit_numeric_fields(
 
 
 
-def _serialize_record(record: Any) -> dict[str, Any]:
+
+_ADVANCED_LINEAGE_EXACT_KEYS = frozenset({
+    "evidence_origin",
+    "origin",
+    "evidence_acquisition_method",
+    "synchronization_method",
+    "synchronization_timestamp",
+    "synchronization_sequence",
+    "institutional_trust_tier",
+    "source_engine",
+    "engine",
+    "source_system",
+    "origin_engine",
+    "source_node_id",
+    "psc_id",
+    "institutional_source_connection_id",
+    "institutional_source_system_id",
+    "institutional_source_record_id",
+    "institutional_source_record_type",
+    "source_metric_input_evidence_refs",
+    "source_metric_source_input_refs",
+    "raw_payload_hash",
+    "source_native_payload_hash",
+})
+
+
+def _is_advanced_lineage_key(key: Any) -> bool:
+    normalized = str(key or "").strip().lower().replace("-", "_")
+    compact = normalized.replace("_", "")
+    return (
+        normalized in _ADVANCED_LINEAGE_EXACT_KEYS
+        or "provenance" in compact
+        or "lineage" in compact
+        or "chainofcustody" in compact
+        or compact in {
+            "sourcereferences",
+            "sourcerefs",
+            "sourceinputrefs",
+            "inputevidencerefs",
+            "parentevidencerefs",
+            "evidencerefs",
+            "ancestry",
+        }
+    )
+
+
+def _without_advanced_lineage(value: Any) -> Any:
+    """Recursively remove detailed provenance/reference paths from API output."""
+    if isinstance(value, Mapping):
+        return {
+            str(key): _without_advanced_lineage(item)
+            for key, item in value.items()
+            if not _is_advanced_lineage_key(key)
+        }
+    if isinstance(value, list):
+        return [_without_advanced_lineage(item) for item in value]
+    if isinstance(value, tuple):
+        return [_without_advanced_lineage(item) for item in value]
+    return value
+
+
+def _redact_advanced_lineage(record: Mapping[str, Any]) -> dict[str, Any]:
+    sanitized = _without_advanced_lineage(record)
+    if not isinstance(sanitized, dict):
+        sanitized = dict(record)
+    # These two payload sections are the canonical detailed lineage surfaces.
+    # Preserve the remaining canonical evidence payload and integrity fields.
+    sanitized["provenance_payload"] = None
+    sanitized["advanced_lineage_available"] = False
+    return sanitized
+
+
+def _serialize_record(
+    record: Any,
+    *,
+    include_advanced_lineage: bool = True,
+) -> dict[str, Any]:
     """
     Convert an EvidenceRegistryRecord into a stable API representation.
 
@@ -979,7 +1055,9 @@ def _serialize_record(record: Any) -> dict[str, Any]:
             or serialized.get("synchronization_timestamp")
         )
 
-    return serialized
+    if include_advanced_lineage:
+        return serialized
+    return _redact_advanced_lineage(serialized)
 
 def _all_workspace_records(
     workspace_id: int,
@@ -1107,6 +1185,7 @@ def _claim_workspace_records(
             "workspace_id": workspace_id,
             "requested_type_count": len(normalized_types),
             "query_variant_count": len(query_types),
+            "query_type_values": list(query_types),
             "returned_record_count": len(records),
             "include_payload": kwargs.get("include_payload", False),
             "registered_at_start": (registered_at_start.isoformat() if registered_at_start else None),
@@ -1191,6 +1270,7 @@ def get_v2_claim_registry_context(
 
     registered_at_start, registered_at_end = _registered_at_scope_bounds(scope)
 
+    context_profile_started = perf_counter()
     records = _claim_workspace_records(
         workspace_id,
         required_evidence_types=normalized_types,
@@ -1198,18 +1278,24 @@ def get_v2_claim_registry_context(
         registered_at_end=registered_at_end,
         preserve_order=preserve_order,
     )
+    registry_fetch_elapsed = perf_counter() - context_profile_started
 
+    sort_started = perf_counter()
     records.sort(
         key=lambda record: record.registered_at
         or datetime.min,
         reverse=True,
     )
+    sort_elapsed = perf_counter() - sort_started
 
+    serialization_started = perf_counter()
     serialized_records = [
         _serialize_record(record)
         for record in records
     ]
+    serialization_elapsed = perf_counter() - serialization_started
 
+    projection_started = perf_counter()
     evidence_by_type: dict[str, list[dict[str, Any]]] = {}
     raw_evidence_type_counts: dict[str, int] = {}
     semantic_evidence_type_counts: dict[str, int] = {}
@@ -1282,6 +1368,8 @@ def get_v2_claim_registry_context(
             + 1
         )
 
+    evidence_projection_elapsed = perf_counter() - projection_started
+
     claim_type_value = getattr(claim_type, "value", claim_type)
     claim_type_value = (
         str(claim_type_value).upper()
@@ -1323,6 +1411,7 @@ def get_v2_claim_registry_context(
             "source_ids": list(getattr(scope, "source_ids", ()) or ()),
         }
 
+    summary_started = perf_counter()
     provenance_summary = _build_provenance_summary(canonical_records)
     explicit_reconciliation_status = provenance_summary.get("reconciliation_status")
     reconciliation_context = (
@@ -1333,6 +1422,32 @@ def get_v2_claim_registry_context(
         }
         if explicit_reconciliation_status is not None
         else {}
+    )
+
+    summary_elapsed = perf_counter() - summary_started
+
+    observed_scope_started = perf_counter()
+    observed_scope = _build_observed_scope(canonical_records)
+    observed_scope_elapsed = perf_counter() - observed_scope_started
+
+    context_total_elapsed = perf_counter() - context_profile_started
+    print(
+        "[UCS DEBUG][REGISTRY][CLAIM_CONTEXT_PROFILE]",
+        {
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "claim_type": claim_type_value,
+            "record_count": len(records),
+            "serialized_record_count": len(serialized_records),
+            "registry_fetch_seconds": round(registry_fetch_elapsed, 6),
+            "sort_seconds": round(sort_elapsed, 6),
+            "serialization_seconds": round(serialization_elapsed, 6),
+            "evidence_projection_seconds": round(evidence_projection_elapsed, 6),
+            "summary_seconds": round(summary_elapsed, 6),
+            "observed_scope_seconds": round(observed_scope_elapsed, 6),
+            "total_seconds": round(context_total_elapsed, 6),
+        },
+        flush=True,
     )
 
     return {
@@ -1356,7 +1471,7 @@ def get_v2_claim_registry_context(
             "claim_scoped": True,
             "reconciliation_status": explicit_reconciliation_status,
         },
-        "observed_scope": _build_observed_scope(canonical_records),
+        "observed_scope": observed_scope,
         "provenance": provenance_summary,
         "reconciliation_context": reconciliation_context,
         "metadata": {
@@ -1384,9 +1499,14 @@ def get_v2_evidence_registry_page(
     page_size: int = 50,
     evidence_type: str | None = None,
     evidence_types: list[str] | None = None,
+    provider_name: str | None = None,
+    lifecycle: str | None = None,
+    evidence_class: str | None = None,
+    include_advanced_lineage: bool = True,
 ) -> dict[str, Any]:
     """
-    Return one paginated page of V2 evidence registry records.
+    Return one paginated page of V2 evidence registry records with
+    workspace-scoped canonical Registry filters.
     """
 
     page = max(page, 1)
@@ -1410,6 +1530,9 @@ def get_v2_evidence_registry_page(
         if evidence_types
         else None
     )
+    normalized_provider_name = provider_name.strip() if provider_name and provider_name.strip() else None
+    normalized_lifecycle = lifecycle.strip().upper() if lifecycle and lifecycle.strip() else None
+    normalized_evidence_class = evidence_class.strip().upper() if evidence_class and evidence_class.strip() else None
 
     total_records = (
         database_evidence_registry_persistence
@@ -1417,6 +1540,9 @@ def get_v2_evidence_registry_page(
             workspace_id,
             evidence_type=normalized_evidence_type,
             evidence_types=normalized_evidence_types,
+            provider_name=normalized_provider_name,
+            lifecycle=normalized_lifecycle,
+            evidence_class=normalized_evidence_class,
         )
     )
 
@@ -1433,6 +1559,9 @@ def get_v2_evidence_registry_page(
             limit=page_size,
             evidence_type=normalized_evidence_type,
             evidence_types=normalized_evidence_types,
+            provider_name=normalized_provider_name,
+            lifecycle=normalized_lifecycle,
+            evidence_class=normalized_evidence_class,
         )
     )
 
@@ -1446,8 +1575,17 @@ def get_v2_evidence_registry_page(
         "workspace_id": workspace_id,
         "evidence_type": normalized_evidence_type,
         "evidence_types": normalized_evidence_types,
+        "filters": {
+            "evidence_type": normalized_evidence_type,
+            "provider_name": normalized_provider_name,
+            "lifecycle": normalized_lifecycle,
+            "evidence_class": normalized_evidence_class,
+        },
         "records": [
-            _serialize_record(record)
+            _serialize_record(
+                record,
+                include_advanced_lineage=include_advanced_lineage,
+            )
             for record in records
         ],
         "pagination": {
@@ -1548,6 +1686,8 @@ def get_v2_evidence_registry_summary(
 def get_v2_evidence_record(
     workspace_id: int,
     canonical_evidence_id: str,
+    *,
+    include_advanced_lineage: bool = True,
 ) -> dict[str, Any] | None:
     """
     Return one complete durable V2 evidence record.
@@ -1556,18 +1696,152 @@ def get_v2_evidence_record(
     does not materialize the entire workspace registry.
     """
 
-    return (
+    record = (
         database_evidence_registry_persistence
         .get_detail(
             workspace_id,
             canonical_evidence_id,
         )
     )
+    if record is None:
+        return None
+    if include_advanced_lineage:
+        return record
+    return _redact_advanced_lineage(record)
+
+
+def search_v2_evidence_registry_page(
+    workspace_id: int,
+    query: str,
+    *,
+    page: int = 1,
+    page_size: int = 50,
+    evidence_type: str | None = None,
+    provider_name: str | None = None,
+    lifecycle: str | None = None,
+    evidence_class: str | None = None,
+    include_advanced_lineage: bool = True,
+) -> dict[str, Any]:
+    """Return a bounded search page over one workspace's canonical Registry.
+
+    Database persistence streams only search candidates and defers canonical
+    and provenance payload columns. The service applies the same advanced-lineage
+    redaction before matching metadata so hidden lineage cannot affect results.
+    """
+    if not isinstance(workspace_id, int) or isinstance(workspace_id, bool) or workspace_id < 1:
+        raise ValueError("A positive integer workspace_id is required.")
+
+    normalized_query = str(query or "").strip()
+    if len(normalized_query) > 200:
+        raise ValueError("Registry search query must be 200 characters or fewer.")
+
+    page = max(int(page), 1)
+    page_size = min(max(int(page_size), 1), 50)
+    normalized_type = evidence_type.strip().upper() if evidence_type and evidence_type.strip() else None
+    normalized_provider = provider_name.strip() if provider_name and provider_name.strip() else None
+    normalized_lifecycle = lifecycle.strip().upper() if lifecycle and lifecycle.strip() else None
+    normalized_class = evidence_class.strip().upper() if evidence_class and evidence_class.strip() else None
+
+    if not normalized_query:
+        page_result = get_v2_evidence_registry_page(
+            workspace_id,
+            page=page,
+            page_size=page_size,
+            evidence_type=normalized_type,
+            provider_name=normalized_provider,
+            lifecycle=normalized_lifecycle,
+            evidence_class=normalized_class,
+            include_advanced_lineage=include_advanced_lineage,
+        )
+        return {
+            "workspace_id": workspace_id,
+            "query": normalized_query,
+            "filters": page_result["filters"],
+            "results": page_result["records"],
+            "pagination": page_result["pagination"],
+        }
+
+    offset = (page - 1) * page_size
+    total_matches = 0
+    page_results: list[dict[str, Any]] = []
+    query_lower = normalized_query.lower()
+
+    candidates = database_evidence_registry_persistence.workspace_search_candidates(
+        workspace_id,
+        normalized_query,
+        evidence_type=normalized_type,
+        provider_name=normalized_provider,
+        lifecycle=normalized_lifecycle,
+        evidence_class=normalized_class,
+    )
+    for record in candidates:
+        # Persistence must scope candidates, and the service independently
+        # fails closed if any adapter ever returns a cross-workspace row.
+        if record.workspace_id != workspace_id:
+            continue
+        provider = record.provider
+        searchable_values = [
+            record.canonical_evidence_id,
+            record.evidence_type.value if hasattr(record.evidence_type, "value") else str(record.evidence_type),
+            record.evidence_hash,
+            record.provider_id,
+            record.synchronization_batch,
+            record.synchronization_session,
+            provider.provider_name,
+            provider.provider_platform,
+            provider.broker_server,
+            provider.broker_account_id,
+            provider.broker_account_name,
+            provider.account_state,
+            provider.account_currency,
+            provider.original_ticket_id,
+            provider.original_deal_id,
+            provider.original_order_id,
+            provider.original_position_id,
+            provider.original_execution_id,
+        ]
+        searchable_metadata = record.metadata or {}
+        if not include_advanced_lineage:
+            searchable_metadata = _without_advanced_lineage(searchable_metadata)
+        searchable_values.extend(
+            str(value) for value in searchable_metadata.values() if value is not None
+        )
+        if not any(query_lower in str(value).lower() for value in searchable_values if value is not None):
+            continue
+
+        if offset <= total_matches < offset + page_size:
+            page_results.append(
+                _serialize_record(record, include_advanced_lineage=include_advanced_lineage)
+            )
+        total_matches += 1
+
+    total_pages = ceil(total_matches / page_size) if total_matches else 0
+    return {
+        "workspace_id": workspace_id,
+        "query": normalized_query,
+        "filters": {
+            "evidence_type": normalized_type,
+            "provider_name": normalized_provider,
+            "lifecycle": normalized_lifecycle,
+            "evidence_class": normalized_class,
+        },
+        "results": page_results,
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total_records": total_matches,
+            "total_pages": total_pages,
+            "has_previous": page > 1,
+            "has_next": page < total_pages,
+        },
+    }
 
 
 def search_v2_evidence_registry(
     workspace_id: int,
     query: str,
+    *,
+    include_advanced_lineage: bool = True,
 ) -> list[dict[str, Any]]:
     """
     Search V2 registry records using institutional identity fields
@@ -1577,7 +1851,10 @@ def search_v2_evidence_registry(
     normalized_query = query.strip().lower()
 
     if not normalized_query:
-        return get_v2_evidence_registry(workspace_id)
+        records = get_v2_evidence_registry(workspace_id)
+        if include_advanced_lineage:
+            return records
+        return [_redact_advanced_lineage(record) for record in records]
 
     matches: list[dict[str, Any]] = []
 
@@ -1607,9 +1884,12 @@ def search_v2_evidence_registry(
             provider.original_execution_id,
         ]
 
+        searchable_metadata = record.metadata or {}
+        if not include_advanced_lineage:
+            searchable_metadata = _without_advanced_lineage(searchable_metadata)
         searchable_values.extend(
             str(value)
-            for value in (record.metadata or {}).values()
+            for value in searchable_metadata.values()
             if value is not None
         )
 
@@ -1620,7 +1900,12 @@ def search_v2_evidence_registry(
         )
 
         if found:
-            matches.append(_serialize_record(record))
+            matches.append(
+                _serialize_record(
+                    record,
+                    include_advanced_lineage=include_advanced_lineage,
+                )
+            )
 
     matches.sort(
         key=lambda item: item["registered_at"] or "",
@@ -1637,5 +1922,6 @@ __all__ = [
     "get_v2_evidence_registry_summary",
     "get_v2_evidence_record",
     "search_v2_evidence_registry",
+    "search_v2_evidence_registry_page",
     "get_v2_claim_registry_context",
 ]

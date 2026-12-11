@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import hmac
 import ssl
 import urllib.error
 import urllib.parse
@@ -111,18 +112,24 @@ def handle_multicharts_bridge_message(
             ),
         )
 
-    # Optional bearer-token enforcement matches the other desktop bridge
-    # transport handlers without coupling the local client to authentication.
+    # Fail closed: this compatibility transport has no per-connection
+    # pairing lookup. It must have an explicit server-side bearer secret.
     configured_token = os.getenv("MULTICHARTS_BRIDGE_TOKEN", "").strip()
-    if configured_token:
-        expected = f"Bearer {configured_token}"
-        if authorization != expected:
-            return _multicharts_error(
-                request_id=request_id,
-                operation=operation,
-                code="MULTICHARTS_BRIDGE_UNAUTHORIZED",
-                message="Invalid MultiCharts bridge authorization.",
-            )
+    if not configured_token:
+        return _multicharts_error(
+            request_id=request_id,
+            operation=operation,
+            code="MULTICHARTS_BRIDGE_NOT_CONFIGURED",
+            message="MultiCharts bridge transport is disabled until its server token is configured.",
+        )
+    expected = f"Bearer {configured_token}"
+    if not isinstance(authorization, str) or not hmac.compare_digest(authorization, expected):
+        return _multicharts_error(
+            request_id=request_id,
+            operation=operation,
+            code="MULTICHARTS_BRIDGE_UNAUTHORIZED",
+            message="Invalid MultiCharts bridge authorization.",
+        )
 
     if operation == "debug_state":
         return _multicharts_success(

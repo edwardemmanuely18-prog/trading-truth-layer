@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 
 import MetaTrader5 as mt5
@@ -13,6 +13,11 @@ from app.models.account_snapshot import (
 
 from app.models.open_position import (
     OpenPosition,
+)
+from app.core.temporal_values import (
+    build_trade_temporal_provenance,
+    parse_epoch_timestamp,
+    utc_now_naive,
 )
 
 from app.services.trade_import.mt5_state_sync import (
@@ -76,19 +81,14 @@ class MT5Importer:
                     int(account_info.leverage)
                 )
 
-            to_date = datetime.utcnow()
+            to_date = datetime.now(timezone.utc)
 
             if connection.last_sync_at:
-
-                from_date = (
-                    connection.last_sync_at
-                )
-
+                # The legacy last_sync_at writer used datetime.utcnow(); its
+                # stored naive value is a known UTC wall clock, not source time.
+                from_date = connection.last_sync_at.replace(tzinfo=timezone.utc)
             else:
-
-                from_date = (
-                    to_date - timedelta(days=3650)
-                )
+                from_date = to_date - timedelta(days=3650)
 
             deals = mt5.history_deals_get(
                 from_date,
@@ -185,6 +185,22 @@ class MT5Importer:
                 if existing:
                     continue
 
+                opened_temporal = parse_epoch_timestamp(
+                    open_deal.time,
+                    epoch_unit="seconds",
+                    source_system="MT5",
+                    field_name="MT5 deal open time",
+                )
+                closed_temporal = (
+                    parse_epoch_timestamp(
+                        close_deal.time,
+                        epoch_unit="seconds",
+                        source_system="MT5",
+                        field_name="MT5 deal close time",
+                    )
+                    if close_deal else None
+                )
+
                 trade = Trade(
                     workspace_id=
                         connection.workspace_id,
@@ -201,17 +217,11 @@ class MT5Importer:
                         else "sell"
                     ),
 
-                    opened_at=
-                        datetime.utcfromtimestamp(
-                            open_deal.time
-                        ),
+                    opened_at=opened_temporal.storage_utc_naive,
 
                     closed_at=(
-                        datetime.utcfromtimestamp(
-                            close_deal.time
-                        )
-                        if close_deal
-                        else None
+                        closed_temporal.storage_utc_naive
+                        if closed_temporal else None
                     ),
 
                     entry_price=float(
@@ -268,8 +278,14 @@ class MT5Importer:
                     import_source=
                         "mt5_sync",
 
-                    raw_trade_hash=
-                        trade_hash,
+                    raw_trade_hash=trade_hash,
+                    temporal_provenance=build_trade_temporal_provenance(
+                        source_system="MT5",
+                        opened_at=opened_temporal,
+                        closed_at=closed_temporal,
+                        ingested_at=datetime.now(timezone.utc),
+                    ),
+                    ingestion_timestamp=utc_now_naive(),
                 )
 
                 db.add(trade)
@@ -290,9 +306,7 @@ class MT5Importer:
                 "completed"
             )
 
-            connection.last_sync_at = (
-                datetime.utcnow()
-            )
+            connection.last_sync_at = utc_now_naive()
 
             try:
 
@@ -501,6 +515,12 @@ class MT5Importer:
                 ):
                     side = "sell"
 
+                opened_temporal = parse_epoch_timestamp(
+                    position.time,
+                    epoch_unit="seconds",
+                    source_system="MT5",
+                    field_name="MT5 position open time",
+                )
                 record = OpenPosition(
                     workspace_id=
                         connection.workspace_id,
@@ -529,10 +549,13 @@ class MT5Importer:
                     floating_pnl=
                         float(position.profit),
 
-                    opened_at=
-                        datetime.utcfromtimestamp(
-                            position.time
-                        ),
+                    opened_at=opened_temporal.storage_utc_naive,
+                    temporal_provenance={
+                        "schema_version": 1,
+                        "source_system": "MT5",
+                        "events": {"opened_at": opened_temporal.to_provenance()},
+                        "ingested_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    },
                 )
 
                 db.add(record)

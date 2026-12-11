@@ -752,7 +752,7 @@ class ClaimGovernanceService:
 
         result = self._serialize(row)
 
-        self.record_audit(
+        audit_record = self.record_audit(
             workspace_id=workspace_id,
             claim_id=row.claim_id,
             version_number=row.version_number,
@@ -769,6 +769,8 @@ class ClaimGovernanceService:
                 "new_status": normalized,
             },
         )
+        # Internal route handoff; the API handler removes this field before response.
+        result["_notification_audit_source_event_id"] = f"governance_audit:{int(audit_record['id'])}"
 
         return result
 

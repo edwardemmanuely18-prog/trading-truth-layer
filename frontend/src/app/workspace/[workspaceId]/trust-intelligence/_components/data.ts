@@ -1,3 +1,4 @@
+import { formatWorkspaceDateTimeWithPreferences, type WorkspaceDatePreferences } from "@/lib/workspace-time";
 import type { TIRecord } from "./types";
 
 export function isRecord(value: unknown): value is TIRecord {
@@ -36,11 +37,12 @@ export function numberValue(value: unknown, fallback = "Not established"): strin
     : stringValue(value, fallback);
 }
 
-export function formatTimestamp(value: unknown): string {
-  if (typeof value !== "string" && typeof value !== "number") return "Not available";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleString();
+export function formatTimestamp(value: unknown, preferences?: WorkspaceDatePreferences): string {
+  if (!value) return "Not supplied";
+  if (!preferences) return typeof value === "string" ? value : String(value);
+  const parsed = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  return formatWorkspaceDateTimeWithPreferences(parsed, preferences, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function recordsFrom(value: unknown, ...keys: string[]): TIRecord[] {

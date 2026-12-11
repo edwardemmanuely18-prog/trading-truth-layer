@@ -44,6 +44,8 @@ def build_scoped_mt5_iec_service(
     institutional_connection_test_max_age_seconds: int | None = None,
     institutional_checkpoint_repository: Any | None = None,
     institutional_pagination_limits: InstitutionalPaginationLimits | None = None,
+    institutional_provider_dispatch_session_factory: Callable[[], Any] | None = None,
+    institutional_provider_dispatch_metering_exempt: bool = False,
     source_metric_reader: Any | None = None,
 ) -> InstitutionalEvidenceConnectivityService:
     """Build an IEC service with explicit acquisition adapter bindings.
@@ -85,6 +87,10 @@ def build_scoped_mt5_iec_service(
     if institutional_system_resolver is not None:
         # The default translator uses UEA's existing RawEvidence transport; callers
         # may inject a stricter translator where a source-specific contract needs it.
+        if institutional_provider_dispatch_session_factory is not None and not callable(institutional_provider_dispatch_session_factory):
+            raise TypeError("institutional_provider_dispatch_session_factory must be callable")
+        if not isinstance(institutional_provider_dispatch_metering_exempt, bool):
+            raise TypeError("institutional_provider_dispatch_metering_exempt must be a boolean")
         institutional_raw_evidence_adapter = institutional_raw_evidence_adapter or InstitutionalRawEvidenceAdapter()
         if registration_port is None:
             source_metric_registry = source_metric_registry or UEASourceMetricRegistry(
@@ -96,6 +102,8 @@ def build_scoped_mt5_iec_service(
             raw_evidence_adapter=institutional_raw_evidence_adapter,
             clock=clock,
             max_connection_test_age_seconds=institutional_connection_test_max_age_seconds,
+            provider_dispatch_session_factory=institutional_provider_dispatch_session_factory,
+            provider_dispatch_metering_exempt=institutional_provider_dispatch_metering_exempt,
         )
         dispatch.register_institutional_source_adapter(
             InstitutionalSourceAcquisitionHandler.ADAPTER_REF,

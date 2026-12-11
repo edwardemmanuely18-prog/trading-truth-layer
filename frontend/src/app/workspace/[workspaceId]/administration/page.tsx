@@ -1,9 +1,13 @@
 "use client";
 
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
+
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "@/lib/workspace-time";
 import {
   api,
   type IEANEvidenceClass,
@@ -13,6 +17,9 @@ import {
 } from "@/lib/api";
 import IEANControlShell from "@/components/administration-v2/IEANControlShell";
 import IEANMetricCard from "@/components/administration-v2/IEANMetricCard";
+import WorkspaceAccessNotice from "@/components/WorkspaceAccessNotice";
+import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
+import { resolveWorkspaceAccessError, type WorkspaceAccessError } from "@/lib/workspace-access-messaging";
 
 const PARTICIPANT_OPTIONS: Array<{ value: IEANParticipantType; label: string }> = [
   { value: "REVIEWER", label: "External Reviewer" },
@@ -63,28 +70,24 @@ const INITIAL_REQUEST_FORM = {
   expires_in_days: "7",
 };
 
-const UTC_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+const WORKSPACE_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   year: "numeric",
   month: "short",
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
-  timeZone: "UTC",
   timeZoneName: "short",
-});
+};
 
-function dateTime(value?: string | null) {
+function dateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : UTC_DATE_TIME_FORMATTER.format(date);
+  return formatWorkspaceDateTime(value, timezone, WORKSPACE_DATE_TIME_OPTIONS, locale, dateFormat);
 }
 
-function timeOfDayUTC(value: number | null) {
+function timeOfDay(value: number | null, timezone: string, locale: string, dateFormat: string) {
   if (value === null) return "Not refreshed";
-  return `Updated ${UTC_DATE_TIME_FORMATTER.format(new Date(value))}`;
+  return `Updated ${formatWorkspaceDateTime(new Date(value), timezone, WORKSPACE_DATE_TIME_OPTIONS, locale, dateFormat)}`;
 }
 
 function evidenceLabel(value: string) {
@@ -98,7 +101,8 @@ function administrationPath(workspaceId: number, child = "") {
   return `/workspace/${workspaceId}/administration${child}`;
 }
 
-export default function AdministrationIEANControlCenter() {
+function AdministrationIEANControlCenterContent() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
 
@@ -107,6 +111,8 @@ export default function AdministrationIEANControlCenter() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [requestFailures, setRequestFailures] = useState<Array<{ area: string; error: unknown; fallback: string }>>([]);
+  const [accessFailure, setAccessFailure] = useState<WorkspaceAccessError | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [participantForm, setParticipantForm] = useState(INITIAL_PARTICIPANT_FORM);
@@ -140,44 +146,75 @@ export default function AdministrationIEANControlCenter() {
     return { openRequests, submissions, registryLinked, awaitingAction };
   }, [requests]);
 
-  async function refresh() {
-    if (!Number.isInteger(workspaceId) || workspaceId <= 0) return;
+  function applyFailure(failure: unknown, fallback: string) {
+    const access = resolveWorkspaceAccessError(failure);
+    setAccessFailure(access);
+    setError(null);
+    setRequestFailures(access ? [] : [{ area: "IEAN control center", error: failure, fallback }]);
+  }
+
+  async function refresh(): Promise<boolean> {
+    if (!Number.isInteger(workspaceId) || workspaceId <= 0) return false;
 
     try {
       setLoading(true);
       setError(null);
-      const [participantRows, requestRows] = await Promise.all([
+      setRequestFailures([]);
+      setAccessFailure(null);
+      const [participantResult, requestResult] = await Promise.allSettled([
         api.listIEANParticipants(workspaceId),
         api.listIEANRequests(workspaceId),
       ]);
-      setParticipants(participantRows);
-      setRequests(requestRows);
+      const failures: Array<{ area: string; error: unknown; fallback: string }> = [];
+      const accessFailures: WorkspaceAccessError[] = [];
+      let participantRows: IEANParticipant[] | null = null;
 
-      setRequestForm((current) => {
-        const expected = PARTICIPANT_FOR_EVIDENCE[current.evidence_class];
-        const currentValid = participantRows.some(
-          (participant) =>
-            participant.participant_id === current.participant_id &&
-            participant.status === "ACTIVE" &&
-            participant.participant_type === expected,
-        );
-        if (currentValid) return current;
-        return {
-          ...current,
-          participant_id:
-            participantRows.find(
-              (participant) =>
-                participant.status === "ACTIVE" &&
-                participant.participant_type === expected,
-            )?.participant_id ?? "",
-        };
-      });
+      if (participantResult.status === "fulfilled") {
+        participantRows = participantResult.value;
+        setParticipants(participantRows);
+      } else {
+        const access = resolveWorkspaceAccessError(participantResult.reason);
+        if (access) accessFailures.push(access);
+        else failures.push({ area: "External participants", error: participantResult.reason, fallback: "Participant information could not be loaded." });
+      }
+
+      if (requestResult.status === "fulfilled") {
+        setRequests(requestResult.value);
+      } else {
+        const access = resolveWorkspaceAccessError(requestResult.reason);
+        if (access) accessFailures.push(access);
+        else failures.push({ area: "Evidence requests", error: requestResult.reason, fallback: "Evidence requests could not be loaded." });
+      }
+
+      if (participantRows !== null) {
+        const loadedParticipants = participantRows;
+        setRequestForm((current) => {
+          const expected = PARTICIPANT_FOR_EVIDENCE[current.evidence_class];
+          const currentValid = loadedParticipants.some(
+            (participant) =>
+              participant.participant_id === current.participant_id &&
+              participant.status === "ACTIVE" &&
+              participant.participant_type === expected,
+          );
+          if (currentValid) return current;
+          return {
+            ...current,
+            participant_id:
+              loadedParticipants.find(
+                (participant) =>
+                  participant.status === "ACTIVE" &&
+                  participant.participant_type === expected,
+              )?.participant_id ?? "",
+          };
+        });
+      }
+
+      setAccessFailure(accessFailures[0] ?? null);
+      setRequestFailures(failures);
+      return failures.length === 0 && accessFailures.length === 0;
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load IEAN control state.",
-      );
+      applyFailure(err, "Unable to load IEAN control state.");
+      return false;
     } finally {
       setLoading(false);
       setLastRefreshedAt(Date.now());
@@ -188,8 +225,9 @@ export default function AdministrationIEANControlCenter() {
     if (manualRefreshing) return;
     try {
       setManualRefreshing(true);
-      await refresh();
-      setMessage("IEAN control state refreshed.");
+      setMessage(null);
+      const refreshed = await refresh();
+      if (refreshed) setMessage("IEAN control state refreshed.");
     } finally {
       setManualRefreshing(false);
     }
@@ -210,6 +248,8 @@ export default function AdministrationIEANControlCenter() {
     try {
       setSaving("participant");
       setError(null);
+      setRequestFailures([]);
+      setAccessFailure(null);
       setMessage(null);
       const row = await api.createIEANParticipant(workspaceId, {
         participant_type: participantForm.participant_type,
@@ -222,7 +262,7 @@ export default function AdministrationIEANControlCenter() {
       setRequestForm((current) => ({ ...current, participant_id: row.participant_id }));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to register participant.");
+      applyFailure(err, "Unable to register the external participant.");
     } finally {
       setSaving(null);
     }
@@ -245,6 +285,8 @@ export default function AdministrationIEANControlCenter() {
     try {
       setSaving("request");
       setError(null);
+      setRequestFailures([]);
+      setAccessFailure(null);
       setMessage(null);
       const row = await api.createIEANRequest(workspaceId, {
         participant_id: requestForm.participant_id,
@@ -267,7 +309,7 @@ export default function AdministrationIEANControlCenter() {
       }));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create evidence request.");
+      applyFailure(err, "Unable to create the evidence request.");
     } finally {
       setSaving(null);
     }
@@ -277,13 +319,15 @@ export default function AdministrationIEANControlCenter() {
     try {
       setSaving(`invite:${requestId}`);
       setError(null);
+      setRequestFailures([]);
+      setAccessFailure(null);
       setMessage(null);
       const result = await api.issueIEANInvitation(workspaceId, requestId, { send_email: true });
       setInviteUrl(result.invitation_url ?? null);
       setMessage(`Invitation ${result.invitation_id} has been issued.`);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to issue invitation.");
+      applyFailure(err, "Unable to issue the external invitation.");
     } finally {
       setSaving(null);
     }
@@ -294,12 +338,14 @@ export default function AdministrationIEANControlCenter() {
     try {
       setSaving(`revoke:${requestId}`);
       setError(null);
+      setRequestFailures([]);
+      setAccessFailure(null);
       setMessage(null);
       await api.revokeIEANRequest(workspaceId, requestId);
       setMessage(`Request ${requestId} has been revoked.`);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to revoke request.");
+      applyFailure(err, "Unable to revoke the evidence request.");
     } finally {
       setSaving(null);
     }
@@ -317,6 +363,17 @@ export default function AdministrationIEANControlCenter() {
       title="Institutional Evidence Attestation Network"
       subtitle="Govern external evidence participation without creating workspace memberships. IEAN controls acquisition and participation; UEA canonicalizes; the Evidence Registry owns canonical evidence."
     >
+      {accessFailure ? <div className="mb-4"><WorkspaceAccessNotice failure={accessFailure} title="IEAN access is restricted" compact /></div> : null}
+      {requestFailures.map((failure, index) => (
+        <div key={`${failure.area}:${index}`} className="mb-4">
+          <WorkspaceRequestFailureNotice
+            error={failure.error}
+            areaLabel={failure.area}
+            fallbackMessage={failure.fallback}
+            onRetry={() => void manualRefresh()}
+          />
+        </div>
+      ))}
       {error ? <Notice tone="error">{error}</Notice> : null}
       {message ? <Notice tone="success">{message}</Notice> : null}
 
@@ -457,7 +514,7 @@ export default function AdministrationIEANControlCenter() {
       </div>
 
       <section className="mt-6 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-800">Operating queue</div><h2 className="mt-1 text-lg font-semibold">Recent evidence requests</h2></div><div className="flex items-center gap-3"><span className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-800">{metrics.awaitingAction} awaiting action</span><span className="hidden text-xs font-medium text-slate-600 sm:inline">{timeOfDayUTC(lastRefreshedAt)}</span><button type="button" onClick={() => void manualRefresh()} disabled={manualRefreshing || loading} className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 transition hover:border-indigo-300 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50">{manualRefreshing ? "Refreshing…" : "Refresh"}</button></div></div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-800">Operating queue</div><h2 className="mt-1 text-lg font-semibold">Recent evidence requests</h2></div><div className="flex items-center gap-3"><span className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-800">{metrics.awaitingAction} awaiting action</span><span className="hidden text-xs font-medium text-slate-600 sm:inline">{timeOfDay(lastRefreshedAt, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</span><button type="button" onClick={() => void manualRefresh()} disabled={manualRefreshing || loading} className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 transition hover:border-indigo-300 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50">{manualRefreshing ? "Refreshing…" : "Refresh"}</button></div></div>
         <div className="mt-5 overflow-auto rounded-2xl border border-slate-200">
           <table className="min-w-[1040px] w-full table-fixed text-left">
             <colgroup>
@@ -502,7 +559,7 @@ export default function AdministrationIEANControlCenter() {
                         {request.request_id}
                       </Link>
                       <div className="mt-1 text-xs font-medium text-slate-700">
-                        {dateTime(request.created_at)}
+                        {dateTime(request.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </div>
                     </td>
                     <td className="px-4 py-4 text-[13px] font-semibold text-slate-950">
@@ -521,7 +578,7 @@ export default function AdministrationIEANControlCenter() {
                       </div>
                     </td>
                     <td className="px-4 py-4 text-sm font-medium text-slate-800">
-                      {dateTime(request.expires_at)}
+                      {dateTime(request.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                     </td>
                     <td className="px-4 py-4">
                       <div className="flex justify-end gap-2">
@@ -670,4 +727,16 @@ function Select({ label, value, options, onChange, placeholder }: { label: strin
 }
 function Notice({ children, tone }: { children: string; tone: "error" | "success" }) {
   return <div role="alert" className={`mb-4 rounded-2xl border px-4 py-3 text-sm ${tone === "error" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{children}</div>;
+}
+
+
+export default function AdministrationIEANControlCenter() {
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.administration.iean.access"
+      featureLabel="IEAN control center"
+    >
+      <AdministrationIEANControlCenterContent />
+    </EntitlementPageGate>
+  );
 }

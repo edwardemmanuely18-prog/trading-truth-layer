@@ -1,7 +1,8 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import type { ReactNode } from "react";
-import { humanizeKey, isRecord, arrayStrings, statusClass, stringValue, titleCase, formatTimestamp } from "./TrustIntelligenceUtils";
+import { humanizeKey, isRecord, arrayStrings, statusClass, stringValue, titleCase } from "./TrustIntelligenceUtils";
 
 export function StateBadge({ value }: { value: unknown }) {
   return <span className={`inline-flex max-w-full items-center rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] ${statusClass(value)}`}>{titleCase(value)}</span>;
@@ -76,10 +77,11 @@ function isDateLike(value: unknown): boolean {
 }
 
 export function ReadableValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
+  const presentation = useTIWorkspacePresentation();
   if (value === null || value === undefined || value === "") return <span className="text-slate-400">Not established</span>;
   if (typeof value === "boolean") return <StateBadge value={value ? "SUPPORTED" : "NOT_ESTABLISHED"} />;
   if (typeof value === "number") return <span className="tabular-nums">{value.toLocaleString("en-US")}</span>;
-  if (typeof value === "string") return <span className="break-words">{isDateLike(value) ? formatTimestamp(value, value) : titleCase(value, value)}</span>;
+  if (typeof value === "string") return <span className="break-words">{isDateLike(value) ? presentation.formatTimestamp(value, value) : titleCase(value, value)}</span>;
   if (Array.isArray(value)) {
     if (!value.length) return <span className="text-slate-400">None</span>;
     const primitive = value.every((item) => !isRecord(item) && !Array.isArray(item));

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const root = process.cwd();
+const pagePath = path.join(root, "src/app/workspace/[workspaceId]/institutional-investigation-v2/cases/[investigationId]/investigative-analysis/page.tsx");
+const workbenchPath = path.join(root, "src/components/institutional-investigation-v2/operations/IISOperationalWorkbench.tsx");
+const apiPath = path.join(root, "src/lib/institutional-investigation-v2-api.ts");
+const registerPath = path.join(root, "src/components/institutional-investigation-v2/shared/IISRegisterTable.tsx");
+const page = fs.readFileSync(pagePath, "utf8");
+const workbench = fs.readFileSync(workbenchPath, "utf8");
+const api = fs.readFileSync(apiPath, "utf8");
+const register = fs.readFileSync(registerPath, "utf8");
+let assertions = 0;
+const check = (condition, message) => { assertions += 1; assert.ok(condition, message); };
+
+check(page.includes("fullWidthDatasets"), "IIS-06 must render case registers in full-width mode");
+check(page.includes('id: "planning"') && page.includes("api.getPlanningBundle(context)"), "Current case planning bundle must supply selector choices");
+check(page.includes('id: "evidence"') && page.includes("api.getCaseEvidenceMatrix(context, { includeAcquisitions: false })"), "Evidence selectors must use the authorized case evidence endpoint");
+check(page.includes('id: "timeline"') && page.includes("api.getInvestigationTimeline(context)"), "Temporal selectors must use the authorized case timeline endpoint");
+check(page.includes("current_approved_workplan") && page.includes("allowedIds"), "Question and hypothesis selectors must be filtered to the current approved workplan");
+check(page.includes('"evidence_link_ids"') && page.includes("evidenceOptions"), "Evidence IDs must be selected from case evidence records");
+check(page.includes("temporalOptions") && page.includes("reconstructionOptions") && page.includes("replayOptions"), "Temporal, reconstruction and replay IDs must be selected from registers");
+check(page.includes("canonicalOutputOptions") && page.includes("buildOutputReferencePayload"), "Canonical output identifiers and metadata must be resolved from selected workpaper records");
+check(workbench.includes("makeIISIdempotencyKey(spec.id)") && workbench.includes("structuredIdempotencyKey"), "Idempotency keys must be generated and retained by TTL for safe retries");
+check(page.includes("buildWorkpaperPayload") && page.includes("analysis_code:"), "Workpaper machine fields must be assembled by TTL");
+check(page.includes("claim_id") && page.includes("composite_snapshot_id"), "Exact case claim snapshot identity must be carried automatically when present");
+check(page.includes('group: "Workpaper management"') && page.includes('group: "Analytical examination"') && page.includes('group: "Canonical output lineage"') && page.includes('group: "Independent review and acceptance"'), "Operations must be grouped into the four approved functional areas");
+check(page.includes('kind: "multi-select"') && page.includes('kind: "select"'), "Identifiers must be selected through structured searchable controls");
+check(!page.includes("payloadText") && !page.includes("JSON}"), "IIS-06 must not expose raw JSON request editors");
+check(!page.includes('label: "Workpaper ID"') && !page.includes('label: "hypothesis id"'), "IIS-06 must not ask users to type record IDs");
+check(workbench.includes("max-h-none") && workbench.includes("min-w-full"), "Register tables must use full-width, non-infinite-scroll presentation");
+check(workbench.includes("fullWidthDatasets ? \"space-y-3\""), "Case intelligence panels must use a single full-width column when enabled");
+check(workbench.includes("IISRegisterTable") && workbench.includes("loadedScopeNote") && workbench.includes("pageSize={20}"), "Existing register pagination must remain available through IISRegisterTable with a 20-row display page");
+check(workbench.includes("humanFieldLabel") && workbench.includes("normalized.includes(\"_\")"), "Field names and snake-case enum values must be humanized");
+check(workbench.includes("formatIISLabel(normalized)"), "Machine enum display values must be converted without changing stored API values");
+check(api.includes("async getPlanningBundle(context") && api.includes("async getCaseEvidenceMatrix("), "Existing case-authorized read APIs must be reused");
+check(api.includes("async getInvestigationTimeline(context") && api.includes("async getAnalysisWorkpaper(context"), "Existing timeline and workpaper APIs must be reused");
+check(page.includes("historical_replays"), "Historical replay selectors must be sourced from the bounded case timeline projection");
+check(page.includes("formatIISLabel(rawType)") && page.includes("formatIISLabel(rawRelationship)"), "Evidence type, lifecycle and relationship values must be human-readable without underscores");
+check(page.includes("status"), "Workpaper operations must filter eligible records by lifecycle state");
+check(page.includes("minSelections: 2") && page.includes("minSelections: 1"), "Discrepancy and hypothesis source reference minimums must be enforced in the UI");
+check(page.includes("hypothesis_ids"), "Hypothesis examination choices must be constrained to the selected workpaper scope");
+check(page.includes("reference_metadata") && page.includes("output_version"), "Canonical output lineage payload must retain exact metadata and version");
+check(page.includes("alternative_explanations") && page.includes("materiality_context"), "Discrepancy form must preserve required analyst judgment fields");
+check(page.includes("examination_basis") && page.includes("reasoning"), "Hypothesis examination form must preserve required analyst reasoning");
+check(page.includes("decision") && page.includes("rationale"), "Independent review must retain an explicit decision and rationale");
+check(!page.includes("workpaper_id:") && !page.includes("question_ids: []"), "The page must not hard-code case record identifiers or fabricate records");
+
+
+check(page.includes("methodologyProcedureOptions") && page.includes("methodology_procedure_code"), "Methodology must be selected from approved workplan procedures rather than manually typed");
+check(page.includes("methodologyVersion: `WORKPLAN-${workplanVersion}/${resolvedCode}`"), "Methodology version reference must be pinned to the exact approved workplan and procedure code");
+check(page.includes('"methodology_procedures"') || page.includes('"methodology_procedures": methodology_procedures'), "Methodology selector must consume the bounded approved-procedure projection");
+check(workbench.includes("pageSize={20}") && workbench.includes('loadedScopeNote="The authorized endpoint result is retained; 20 records are displayed per page."'), "IIS-06 registers must display 20 records per page without changing endpoint limits");
+check(workbench.includes("expandedContent: (row) => <RecordDetailView value={row.__source} />"), "Record details must expand in a full-width row below the selected record");
+check(register.includes("Complete record details") && register.includes("aria-expanded={expanded}"), "Expanded record details must have accessible state and a separated full-width detail panel");
+check(workbench.includes("Methodology name") && workbench.includes("Methodology version reference"), "The selected workplan procedure must preview TTL-resolved methodology provenance");
+check(register.includes("pageSize?: number") && register.includes("effectivePageSize"), "Register pagination length must be configurable without changing the shared default");
+check(register.includes("expandedContent?: (row: T, index: number) => ReactNode") && register.includes("colSpan={columns.length}"), "Expanded record details must occupy a full-width row beneath the selected record");
+check(register.includes("Complete record details") && register.includes("Hide details"), "Expanded details need a distinct panel and accessible open/close control");
+
+console.log(`IIS-06 structured workbench regression: PASS\nAssertions: ${assertions}`);

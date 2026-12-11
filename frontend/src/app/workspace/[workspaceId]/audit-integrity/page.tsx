@@ -1,8 +1,10 @@
 "use client";
 
 import {
+    useCallback,
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from "react";
 
@@ -11,6 +13,24 @@ import { RefreshCw } from "lucide-react";
 import { useParams } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspacePageStateBanner, {
+    type WorkspacePageState,
+} from "../../../../components/WorkspacePageStateBanner";
+import {
+    resolveEvidenceRegistryPageFailure,
+} from "../../../../components/evidence-registry/evidenceRegistryPageState";
+import {
+    isTransientReadFailure,
+    isValidAuditEventsResponse,
+    isValidEvidenceRegistryPageResponse,
+    isValidEvidenceRegistrySummaryResponse,
+} from "../../../../components/evidence-registry/auditIntegrityPageState";
+import {
+    getWorkspaceAccessErrorMessage,
+    resolveWorkspaceAccessError,
+} from "../../../../lib/workspace-access-messaging";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 
 import {
     api,
@@ -68,6 +88,9 @@ function displayValue(
 
 function formatDate(
     value: string | null | undefined,
+    timezone: string,
+    locale: string,
+    dateFormat: string,
 ): string {
     if (!value) {
         return "—";
@@ -79,19 +102,13 @@ function formatDate(
         return value;
     }
 
-    return new Intl.DateTimeFormat(
-        "en-GB",
-        {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            timeZoneName: "short",
-            hour12: false,
-        },
-    ).format(date);
+    return formatWorkspaceDateTime(
+        date,
+        timezone,
+        { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short", hour12: false },
+        locale,
+        dateFormat,
+    );
 }
 
 function auditField(
@@ -327,7 +344,104 @@ function AuditObjectPanel({
     );
 }
 
+type AuditReadFailure = {
+    kind: "authorization" | "service" | "neutral";
+    context: string;
+};
+
+type ReadFailure = AuditReadFailure | ReturnType<typeof resolveEvidenceRegistryPageFailure>;
+
+function resolveAuditReadFailure(error: unknown): AuditReadFailure {
+    const accessFailure = resolveWorkspaceAccessError(error);
+    if (accessFailure) {
+        return {
+            kind: "authorization",
+            context: getWorkspaceAccessErrorMessage(accessFailure).description,
+        };
+    }
+    if (isTransientReadFailure(error)) {
+        return {
+            kind: "service",
+            context: "A network or server failure interrupted the audit-history read. A previously verified snapshot is retained only for this workspace.",
+        };
+    }
+    return {
+        kind: "neutral",
+        context: "TTL could not verify the audit-history response. No registry plan or workspace authorization decision has been inferred from this response.",
+    };
+}
+
+function toWorkspaceBannerState(
+    kind: ReadFailure["kind"],
+    onRetry: () => void,
+): WorkspacePageState | null {
+    if (kind === "authorization") {
+        return { state: "authorization_restricted" };
+    }
+    if (kind === "plan") {
+        return { state: "plan_unavailable" };
+    }
+    if (kind === "service") {
+        return { state: "service_unavailable", onRetry };
+    }
+    return null;
+}
+
+function NeutralReadNotice({
+    title,
+    context,
+}: {
+    title: string;
+    context: string;
+}) {
+    return (
+        <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="text-sm font-semibold text-slate-800">{title}</div>
+            <p className="mt-1 text-sm leading-6 text-slate-600">{context}</p>
+        </div>
+    );
+}
+
+function DataUnavailableNotice({ label }: { label: string }) {
+    return (
+        <div role="status" className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center text-sm text-slate-600">
+            {label} are not available until TTL verifies a response for this workspace.
+        </div>
+    );
+}
+
+function StaleSnapshotNotice({ label }: { label: string }) {
+    return (
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
+            Showing the last successfully retrieved {label} for this workspace. The latest refresh was interrupted by a service failure.
+        </div>
+    );
+}
+
+function FailurePresentation({
+    label,
+    failure,
+    onRetry,
+}: {
+    label: string;
+    failure: ReadFailure;
+    onRetry: () => void;
+}) {
+    const sharedState = toWorkspaceBannerState(failure.kind, onRetry);
+    return (
+        <section className="space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+            {sharedState ? (
+                <WorkspacePageStateBanner state={sharedState} context={failure.context} />
+            ) : (
+                <NeutralReadNotice title={`${label} could not be verified`} context={failure.context} />
+            )}
+        </section>
+    );
+}
+
 export default function AuditIntegrityPage() {
+    const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
     const params = useParams<{
         workspaceId: string;
     }>();
@@ -336,116 +450,217 @@ export default function AuditIntegrityPage() {
         params.workspaceId,
     );
 
-    const [
-        activeTab,
-        setActiveTab,
-    ] = useState<AuditTab>(
-        "AUDIT_TIMELINE",
-    );
+    const [activeTab, setActiveTab] = useState<AuditTab>("AUDIT_TIMELINE");
 
-    const [
-        auditEvents,
-        setAuditEvents,
-    ] = useState<V2AuditEvent[]>(
-        [],
-    );
+    const [auditEvents, setAuditEvents] = useState<V2AuditEvent[]>([]);
+    const [evidenceRecords, setEvidenceRecords] = useState<V2EvidenceRegistryRecord[]>([]);
+    const [summary, setSummary] = useState<V2EvidenceRegistrySummary | null>(null);
 
-    const [
-        evidenceRecords,
-        setEvidenceRecords,
-    ] = useState<
-        V2EvidenceRegistryRecord[]
-    >([]);
+    const [auditEventsReady, setAuditEventsReady] = useState(false);
+    const [evidenceRecordsReady, setEvidenceRecordsReady] = useState(false);
+    const [summaryReady, setSummaryReady] = useState(false);
 
-    const [
-        summary,
-        setSummary,
-    ] = useState<
-        V2EvidenceRegistrySummary | null
-    >(null);
+    const [auditLoading, setAuditLoading] = useState(false);
+    const [evidenceLoading, setEvidenceLoading] = useState(false);
+    const [summaryLoading, setSummaryLoading] = useState(false);
 
-    const [
-        loading,
-        setLoading,
-    ] = useState(true);
+    const [auditFailure, setAuditFailure] = useState<AuditReadFailure | null>(null);
+    const [evidenceFailure, setEvidenceFailure] = useState<ReturnType<typeof resolveEvidenceRegistryPageFailure> | null>(null);
+    const [summaryFailure, setSummaryFailure] = useState<ReturnType<typeof resolveEvidenceRegistryPageFailure> | null>(null);
 
-    const [
-        error,
-        setError,
-    ] = useState<string | null>(
-        null,
-    );
+    const [auditSnapshotStale, setAuditSnapshotStale] = useState(false);
+    const [evidenceSnapshotStale, setEvidenceSnapshotStale] = useState(false);
+    const [summarySnapshotStale, setSummarySnapshotStale] = useState(false);
 
-    async function loadAuditIntegrity() {
+    const currentWorkspaceIdRef = useRef(workspaceId);
+    currentWorkspaceIdRef.current = workspaceId;
+    const auditRequestSequence = useRef(0);
+    const evidenceRequestSequence = useRef(0);
+    const summaryRequestSequence = useRef(0);
+    const auditSnapshotWorkspaceRef = useRef<number | null>(null);
+    const evidenceSnapshotWorkspaceRef = useRef<number | null>(null);
+    const summarySnapshotWorkspaceRef = useRef<number | null>(null);
+
+    const loadAuditEvents = useCallback(async () => {
+        const requestWorkspaceId = workspaceId;
+        const requestId = ++auditRequestSequence.current;
+        if (!Number.isSafeInteger(requestWorkspaceId) || requestWorkspaceId <= 0) return;
+        setAuditLoading(true);
         try {
-            setLoading(true);
-            setError(null);
-
-            const [
-                eventsResponse,
-                evidenceResponse,
-                summaryResponse,
-            ] = await Promise.all([
-                api.getUcsV2AuditEventsForWorkspace(
-                    workspaceId,
-                    { limit: 100 },
-                ),
-
-                api.getV2EvidenceRegistryPage(
-                    workspaceId,
-                    1,
-                    50,
-                ),
-
-                api.getV2EvidenceRegistrySummary(
-                    workspaceId,
-                ),
-            ]);
-
-            setAuditEvents(
-                Array.isArray(
-                    eventsResponse,
-                )
-                    ? eventsResponse
-                    : [],
+            const response = await api.getUcsV2AuditEventsForWorkspace(
+                requestWorkspaceId,
+                { limit: 100 },
             );
-
-            setEvidenceRecords(
-                evidenceResponse.records,
-            );
-
-            setSummary(
-                summaryResponse,
-            );
-        } catch (err) {
-            console.error(err);
-
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : "Unable to load audit and integrity data.",
-            );
+            if (
+                requestId !== auditRequestSequence.current ||
+                currentWorkspaceIdRef.current !== requestWorkspaceId
+            ) return;
+            if (!isValidAuditEventsResponse(response, requestWorkspaceId)) {
+                throw new Error("The audit-history response did not match the requested workspace or expected event structure.");
+            }
+            setAuditEvents(response);
+            setAuditEventsReady(true);
+            auditSnapshotWorkspaceRef.current = requestWorkspaceId;
+            setAuditSnapshotStale(false);
+            setAuditFailure(null);
+        } catch (error) {
+            if (
+                requestId !== auditRequestSequence.current ||
+                currentWorkspaceIdRef.current !== requestWorkspaceId
+            ) return;
+            const failure = resolveAuditReadFailure(error);
+            const sameWorkspaceSnapshot = auditSnapshotWorkspaceRef.current === requestWorkspaceId;
+            if (failure.kind !== "service" || !sameWorkspaceSnapshot) {
+                setAuditEvents([]);
+                setAuditEventsReady(false);
+                auditSnapshotWorkspaceRef.current = null;
+                setAuditSnapshotStale(false);
+            } else {
+                setAuditSnapshotStale(true);
+            }
+            setAuditFailure(failure);
         } finally {
-            setLoading(false);
+            if (
+                requestId === auditRequestSequence.current &&
+                currentWorkspaceIdRef.current === requestWorkspaceId
+            ) setAuditLoading(false);
         }
-    }
+    }, [workspaceId]);
+
+    const loadEvidenceRecords = useCallback(async () => {
+        const requestWorkspaceId = workspaceId;
+        const requestId = ++evidenceRequestSequence.current;
+        if (!Number.isSafeInteger(requestWorkspaceId) || requestWorkspaceId <= 0) return;
+        setEvidenceLoading(true);
+        try {
+            const response = await api.getV2EvidenceRegistryPage(
+                requestWorkspaceId,
+                1,
+                50,
+            );
+            if (
+                requestId !== evidenceRequestSequence.current ||
+                currentWorkspaceIdRef.current !== requestWorkspaceId
+            ) return;
+            if (!isValidEvidenceRegistryPageResponse(response, requestWorkspaceId, 1, 50)) {
+                throw new Error("The canonical evidence response did not match the requested workspace/page or expected pagination structure.");
+            }
+            setEvidenceRecords(response.records);
+            setEvidenceRecordsReady(true);
+            evidenceSnapshotWorkspaceRef.current = requestWorkspaceId;
+            setEvidenceSnapshotStale(false);
+            setEvidenceFailure(null);
+        } catch (error) {
+            if (
+                requestId !== evidenceRequestSequence.current ||
+                currentWorkspaceIdRef.current !== requestWorkspaceId
+            ) return;
+            const failure = resolveEvidenceRegistryPageFailure(error);
+            const sameWorkspaceSnapshot = evidenceSnapshotWorkspaceRef.current === requestWorkspaceId;
+            if (failure.kind !== "service" || !sameWorkspaceSnapshot) {
+                setEvidenceRecords([]);
+                setEvidenceRecordsReady(false);
+                evidenceSnapshotWorkspaceRef.current = null;
+                setEvidenceSnapshotStale(false);
+            } else {
+                setEvidenceSnapshotStale(true);
+            }
+            setEvidenceFailure(failure);
+        } finally {
+            if (
+                requestId === evidenceRequestSequence.current &&
+                currentWorkspaceIdRef.current === requestWorkspaceId
+            ) setEvidenceLoading(false);
+        }
+    }, [workspaceId]);
+
+    const loadSummary = useCallback(async () => {
+        const requestWorkspaceId = workspaceId;
+        const requestId = ++summaryRequestSequence.current;
+        if (!Number.isSafeInteger(requestWorkspaceId) || requestWorkspaceId <= 0) return;
+        setSummaryLoading(true);
+        try {
+            const response = await api.getV2EvidenceRegistrySummary(requestWorkspaceId);
+            if (
+                requestId !== summaryRequestSequence.current ||
+                currentWorkspaceIdRef.current !== requestWorkspaceId
+            ) return;
+            if (!isValidEvidenceRegistrySummaryResponse(response, requestWorkspaceId)) {
+                throw new Error("The Evidence Registry summary did not match the requested workspace or expected summary structure.");
+            }
+            setSummary(response);
+            setSummaryReady(true);
+            summarySnapshotWorkspaceRef.current = requestWorkspaceId;
+            setSummarySnapshotStale(false);
+            setSummaryFailure(null);
+        } catch (error) {
+            if (
+                requestId !== summaryRequestSequence.current ||
+                currentWorkspaceIdRef.current !== requestWorkspaceId
+            ) return;
+            const failure = resolveEvidenceRegistryPageFailure(error);
+            const sameWorkspaceSnapshot = summarySnapshotWorkspaceRef.current === requestWorkspaceId;
+            if (failure.kind !== "service" || !sameWorkspaceSnapshot) {
+                setSummary(null);
+                setSummaryReady(false);
+                summarySnapshotWorkspaceRef.current = null;
+                setSummarySnapshotStale(false);
+            } else {
+                setSummarySnapshotStale(true);
+            }
+            setSummaryFailure(failure);
+        } finally {
+            if (
+                requestId === summaryRequestSequence.current &&
+                currentWorkspaceIdRef.current === requestWorkspaceId
+            ) setSummaryLoading(false);
+        }
+    }, [workspaceId]);
+
+    const refreshAll = useCallback(() => {
+        void loadAuditEvents();
+        void loadEvidenceRecords();
+        void loadSummary();
+    }, [loadAuditEvents, loadEvidenceRecords, loadSummary]);
 
     useEffect(() => {
-        if (
-            !Number.isFinite(
-                workspaceId,
-            )
-        ) {
-            setError(
-                "Invalid workspace ID.",
-            );
+        auditRequestSequence.current += 1;
+        evidenceRequestSequence.current += 1;
+        summaryRequestSequence.current += 1;
+        auditSnapshotWorkspaceRef.current = null;
+        evidenceSnapshotWorkspaceRef.current = null;
+        summarySnapshotWorkspaceRef.current = null;
+        setAuditEvents([]);
+        setEvidenceRecords([]);
+        setSummary(null);
+        setAuditEventsReady(false);
+        setEvidenceRecordsReady(false);
+        setSummaryReady(false);
+        setAuditLoading(false);
+        setEvidenceLoading(false);
+        setSummaryLoading(false);
+        setAuditFailure(null);
+        setEvidenceFailure(null);
+        setSummaryFailure(null);
+        setAuditSnapshotStale(false);
+        setEvidenceSnapshotStale(false);
+        setSummarySnapshotStale(false);
 
-            setLoading(false);
+        if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+            const context = "A valid workspace identifier is required before audit and integrity data can be retrieved.";
+            setAuditFailure({ kind: "neutral", context });
+            setEvidenceFailure({ kind: "neutral", context });
+            setSummaryFailure({ kind: "neutral", context });
             return;
         }
 
-        void loadAuditIntegrity();
-    }, [workspaceId]);
+        refreshAll();
+        return () => {
+            auditRequestSequence.current += 1;
+            evidenceRequestSequence.current += 1;
+            summaryRequestSequence.current += 1;
+        };
+    }, [workspaceId, refreshAll]);
 
     const verificationEvents =
         useMemo(() => {
@@ -486,14 +701,17 @@ export default function AuditIntegrityPage() {
                 activeTab,
         )?.label ?? "Audit & Integrity";
 
-    const integrityCount =
-        summary?.total_records ?? 0;
-
-    const auditCount =
-        auditEvents.length;
-
-    const verificationCount =
-        verificationEvents.length;
+    const integrityCount = summaryReady ? summary?.total_records ?? null : null;
+    const auditCount = auditEventsReady ? auditEvents.length : null;
+    const verificationCount = auditEventsReady ? verificationEvents.length : null;
+    const evidenceCount = evidenceRecordsReady ? evidenceRecords.length : null;
+    const activeTabLoading =
+        activeTab === "AUDIT_TIMELINE" || activeTab === "VERIFICATION_EVENTS"
+            ? auditLoading
+            : activeTab === "INTEGRITY_REGISTRY" || activeTab === "CHAIN_OF_CUSTODY"
+                ? evidenceLoading
+                : false;
+    const isRefreshing = auditLoading || evidenceLoading || summaryLoading;
 
     return (
         <div className="min-h-screen bg-slate-50">
@@ -525,15 +743,13 @@ export default function AuditIntegrityPage() {
 
                         <button
                             type="button"
-                            onClick={() =>
-                                void loadAuditIntegrity()
-                            }
-                            disabled={loading}
+                            onClick={refreshAll}
+                            disabled={isRefreshing}
                             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <RefreshCw
                                 className={
-                                    loading
+                                    isRefreshing
                                         ? "h-4 w-4 animate-spin"
                                         : "h-4 w-4"
                                 }
@@ -544,16 +760,30 @@ export default function AuditIntegrityPage() {
                     </div>
                 </div>
 
-                {error && (
-                    <section className="mb-6 rounded-2xl border border-red-200 bg-red-50 px-5 py-4">
-                        <div className="text-sm font-semibold text-red-800">
-                            Audit & Integrity unavailable
-                        </div>
-
-                        <div className="mt-1 text-sm text-red-700">
-                            {error}
-                        </div>
-                    </section>
+                {(auditFailure || evidenceFailure || summaryFailure) && (
+                    <div className="mb-6 space-y-4">
+                        {auditFailure && (
+                            <FailurePresentation
+                                label="Audit history"
+                                failure={auditFailure}
+                                onRetry={() => void loadAuditEvents()}
+                            />
+                        )}
+                        {evidenceFailure && (
+                            <FailurePresentation
+                                label="Canonical evidence and chain of custody"
+                                failure={evidenceFailure}
+                                onRetry={() => void loadEvidenceRecords()}
+                            />
+                        )}
+                        {summaryFailure && (
+                            <FailurePresentation
+                                label="Registry summary"
+                                failure={summaryFailure}
+                                onRetry={() => void loadSummary()}
+                            />
+                        )}
+                    </div>
                 )}
 
                 <section className="mb-6 grid gap-4 md:grid-cols-3">
@@ -564,7 +794,7 @@ export default function AuditIntegrityPage() {
                         </div>
 
                         <div className="mt-2 text-3xl font-bold text-slate-950">
-                            {auditCount.toLocaleString()}
+                            {auditCount === null ? "—" : auditCount.toLocaleString()}
                         </div>
 
                         <div className="mt-1 text-xs text-slate-500">
@@ -578,12 +808,17 @@ export default function AuditIntegrityPage() {
                         </div>
 
                         <div className="mt-2 text-3xl font-bold text-slate-950">
-                            {integrityCount.toLocaleString()}
+                            {integrityCount === null ? "—" : integrityCount.toLocaleString()}
                         </div>
 
                         <div className="mt-1 text-xs text-slate-500">
                             Records in the durable registry
                         </div>
+                        {summarySnapshotStale && (
+                            <div className="mt-2 text-xs font-medium text-amber-700">
+                                Previously verified workspace summary; latest refresh failed.
+                            </div>
+                        )}
                     </div>
 
                     <div className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
@@ -592,7 +827,7 @@ export default function AuditIntegrityPage() {
                         </div>
 
                         <div className="mt-2 text-3xl font-bold text-slate-950">
-                            {verificationCount.toLocaleString()}
+                            {verificationCount === null ? "—" : verificationCount.toLocaleString()}
                         </div>
 
                         <div className="mt-1 text-xs text-slate-500">
@@ -614,7 +849,7 @@ export default function AuditIntegrityPage() {
                                         activeTab ===
                                         tab.key;
 
-                                    let count = 0;
+                                    let count: number | null = null;
 
                                     if (
                                         tab.key ===
@@ -632,8 +867,7 @@ export default function AuditIntegrityPage() {
                                         tab.key ===
                                         "CHAIN_OF_CUSTODY"
                                     ) {
-                                        count =
-                                            evidenceRecords.length;
+                                        count = evidenceCount;
                                     } else if (
                                         tab.key ===
                                         "VERIFICATION_EVENTS"
@@ -676,7 +910,7 @@ export default function AuditIntegrityPage() {
                                                     " ",
                                                 )}
                                             >
-                                                {count}
+                                                {count === null ? "—" : count}
                                             </span>
                                         </button>
                                     );
@@ -695,12 +929,11 @@ export default function AuditIntegrityPage() {
                             </div>
                         </div>
 
-                        {loading ? (
+                        {activeTabLoading ? (
                             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center">
                                 <RefreshCw className="mx-auto h-5 w-5 animate-spin text-slate-400" />
-
                                 <div className="mt-3 text-sm text-slate-600">
-                                    Loading audit & integrity data...
+                                    Loading {activeTabLabel.toLowerCase()}...
                                 </div>
                             </div>
                         ) : (
@@ -708,8 +941,10 @@ export default function AuditIntegrityPage() {
                                 {activeTab ===
                                     "AUDIT_TIMELINE" && (
                                     <div className="space-y-3">
-                                        {auditEvents.length ===
-                                        0 ? (
+                                        {auditSnapshotStale && <StaleSnapshotNotice label="audit events" />}
+                                        {!auditEventsReady ? (
+                                            <DataUnavailableNotice label="Audit events" />
+                                        ) : auditEvents.length === 0 ? (
                                             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center text-sm text-slate-500">
                                                 No audit events were returned.
                                             </div>
@@ -761,6 +996,9 @@ export default function AuditIntegrityPage() {
                                                                             "created_at",
                                                                         ),
                                                                     ),
+                                                                    workspaceTimezone,
+                                                                    workspaceLocale,
+                                                                    workspaceDateFormat,
                                                                 )}
                                                             </div>
                                                         </div>
@@ -882,6 +1120,15 @@ export default function AuditIntegrityPage() {
 
                                 {activeTab ===
                                     "INTEGRITY_REGISTRY" && (
+                                    <>
+                                    {evidenceSnapshotStale && <StaleSnapshotNotice label="canonical evidence records" />}
+                                    {!evidenceRecordsReady ? (
+                                        <DataUnavailableNotice label="Canonical evidence records" />
+                                    ) : evidenceRecords.length === 0 ? (
+                                        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center text-sm text-slate-500">
+                                            No canonical evidence records were returned.
+                                        </div>
+                                    ) : (
                                     <div className="overflow-x-auto rounded-xl border border-slate-200">
                                         <table className="min-w-full">
                                             <thead className="bg-slate-50">
@@ -965,10 +1212,21 @@ export default function AuditIntegrityPage() {
                                             </tbody>
                                         </table>
                                     </div>
+                                    )}
+                                    </>
                                 )}
 
                                 {activeTab ===
                                     "CHAIN_OF_CUSTODY" && (
+                                    <>
+                                    {evidenceSnapshotStale && <StaleSnapshotNotice label="chain-of-custody records" />}
+                                    {!evidenceRecordsReady ? (
+                                        <DataUnavailableNotice label="Chain-of-custody records" />
+                                    ) : evidenceRecords.length === 0 ? (
+                                        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center text-sm text-slate-500">
+                                            No canonical evidence records were returned for chain-of-custody review.
+                                        </div>
+                                    ) : (
                                     <div className="overflow-x-auto rounded-xl border border-slate-200">
                                         <table className="min-w-full">
                                             <thead className="bg-slate-50">
@@ -1043,6 +1301,7 @@ export default function AuditIntegrityPage() {
                                                             <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-600">
                                                                 {formatDate(
                                                                     record.registered_at,
+                                                                    workspaceTimezone, workspaceLocale, workspaceDateFormat,
                                                                 )}
                                                             </td>
                                                         </tr>
@@ -1051,6 +1310,8 @@ export default function AuditIntegrityPage() {
                                             </tbody>
                                         </table>
                                     </div>
+                                    )}
+                                    </>
                                 )}
 
                                 {activeTab ===
@@ -1073,12 +1334,14 @@ export default function AuditIntegrityPage() {
                                 {activeTab ===
                                     "VERIFICATION_EVENTS" && (
                                     <div className="space-y-3">
+                                        {auditSnapshotStale && <StaleSnapshotNotice label="verification events" />}
                                         <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-600">
                                             Showing canonical verification events for this workspace.
                                         </div>
 
-                                        {verificationEvents.length ===
-                                        0 ? (
+                                        {!auditEventsReady ? (
+                                            <DataUnavailableNotice label="Verification events" />
+                                        ) : verificationEvents.length === 0 ? (
                                             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center text-sm text-slate-500">
                                                 No matching verification audit
                                                 events were returned.
@@ -1143,6 +1406,9 @@ export default function AuditIntegrityPage() {
                                                                             "created_at",
                                                                         ),
                                                                     ),
+                                                                    workspaceTimezone,
+                                                                    workspaceLocale,
+                                                                    workspaceDateFormat,
                                                                 )}
                                                             </div>
                                                         </div>

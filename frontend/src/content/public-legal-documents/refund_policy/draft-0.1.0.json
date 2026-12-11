@@ -1,0 +1,70 @@
+{
+  "documentKey": "refund_policy",
+  "title": "Refund Policy",
+  "version": "0.1.0",
+  "locale": "en",
+  "jurisdictionScope": "UNCONFIRMED",
+  "routePath": "/refund",
+  "lifecycleStatus": "DRAFT",
+  "publishedAt": null,
+  "effectiveAt": null,
+  "lastUpdatedAt": null,
+  "draftPreparedOn": "2026-11-17",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": null,
+  "approvalReference": null,
+  "sourceDisposition": "LEGACY_COPY_PRESERVED_NO_SUBSTANTIVE_LEGAL_REVISION",
+  "summary": "The current published Refund Policy copy, including its fourteen-day statement, preserved for controlled commercial and legal review.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "Trading Truth Layer is operated by Aurum Hybrid and provides subscription-based software services."
+    }
+  ],
+  "sections": [
+    {
+      "id": "refunds",
+      "title": "Refunds",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Customers may request a refund within fourteen (14) days of the original purchase date."
+        },
+        {
+          "type": "paragraph",
+          "text": "Refunds will be returned to the original payment method used for the transaction."
+        }
+      ]
+    },
+    {
+      "id": "subscription-cancellation",
+      "title": "Subscription Cancellation",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Customers may cancel their subscription at any time. Cancellation prevents future renewal charges. Access to paid services continues until the end of the current billing period."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For billing and refund assistance:"
+        },
+        {
+          "type": "paragraph",
+          "text": "support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

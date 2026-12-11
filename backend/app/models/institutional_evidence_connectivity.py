@@ -41,10 +41,21 @@ class IECInstitutionalProfileModel(Base):
     metadata_json = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+    lifecycle_status = Column(String(24), nullable=False, default="ACTIVE", server_default="ACTIVE")
+    retired_at = Column(DateTime(timezone=True), nullable=True)
+    retired_by = Column(String(255), nullable=True)
+    retirement_reason = Column(Text, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "institutional_profile_id", name="uq_iec_profile_workspace_id"),
+        CheckConstraint(
+            "(lifecycle_status = 'ACTIVE' AND retired_at IS NULL AND retired_by IS NULL AND retirement_reason IS NULL) "
+            "OR (lifecycle_status = 'RETIRED' AND retired_at IS NOT NULL AND retired_by IS NOT NULL "
+            "AND trim(retired_by) <> '' AND retirement_reason IS NOT NULL AND length(trim(retirement_reason)) >= 3)",
+            name="ck_iec_profile_lifecycle_v2",
+        ),
         Index("ix_iec_profile_workspace_type", "workspace_id", "institution_type"),
+        Index("ix_iec_profile_workspace_lifecycle_v2", "workspace_id", "lifecycle_status"),
     )
 
 
@@ -290,6 +301,10 @@ class IECInstitutionalSystemConnectionModel(Base):
     created_by = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+    lifecycle_status = Column(String(24), nullable=False, default="ACTIVE", server_default="ACTIVE")
+    decommissioned_at = Column(DateTime(timezone=True), nullable=True)
+    decommissioned_by = Column(String(255), nullable=True)
+    decommission_reason = Column(Text, nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -306,7 +321,14 @@ class IECInstitutionalSystemConnectionModel(Base):
         ),
         UniqueConstraint("workspace_id", "institutional_profile_id", "system_key", name="uq_iec_inst_system_profile_key"),
         UniqueConstraint("workspace_id", "system_connection_id", name="uq_iec_inst_system_workspace_id"),
+        CheckConstraint(
+            "(lifecycle_status = 'ACTIVE' AND decommissioned_at IS NULL AND decommissioned_by IS NULL AND decommission_reason IS NULL) "
+            "OR (lifecycle_status = 'DECOMMISSIONED' AND decommissioned_at IS NOT NULL AND decommissioned_by IS NOT NULL "
+            "AND trim(decommissioned_by) <> '' AND decommission_reason IS NOT NULL AND length(trim(decommission_reason)) >= 3)",
+            name="ck_iec_system_lifecycle_v2",
+        ),
         Index("ix_iec_inst_system_workspace_profile_state", "workspace_id", "institutional_profile_id", "state"),
+        Index("ix_iec_system_workspace_profile_lifecycle_v2", "workspace_id", "institutional_profile_id", "lifecycle_status"),
     )
 
 

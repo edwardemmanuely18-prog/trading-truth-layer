@@ -1367,17 +1367,28 @@ def _mt5_datetime_iso(value: Any) -> str | None:
     if value in (None, ""):
         return None
     if isinstance(value, datetime):
-        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-        return dt.isoformat()
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.isoformat()
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     text = str(value).strip()
     if not text:
         return None
+    iso_text = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        parsed_iso = datetime.fromisoformat(iso_text)
+        if parsed_iso.tzinfo is None or parsed_iso.utcoffset() is None:
+            return parsed_iso.isoformat()
+        return parsed_iso.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    except ValueError:
+        pass
     for fmt in (
         "%Y.%m.%d %H:%M:%S",
         "%Y-%m-%d %H:%M:%S",
     ):
         try:
-            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).isoformat()
+            # Provider-report textual dates do not carry an offset. Preserve
+            # them as source wall time until the report timezone is established.
+            return datetime.strptime(text, fmt).isoformat()
         except ValueError:
             continue
     return None

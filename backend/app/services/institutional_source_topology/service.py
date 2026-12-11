@@ -22,6 +22,8 @@ from .models import (
     build_account_key,
     build_workspace_account_id,
     normalize_account_id,
+    normalize_environment,
+    normalize_provider_id,
 )
 from .persistence import workspace_account_repository
 
@@ -212,18 +214,40 @@ class InstitutionalAccountTopologyService:
         return provider, platform or "UNKNOWN", environment
 
     def observe(self, observation: AccountObservation) -> WorkspaceAccount:
+        provider_id = normalize_provider_id(observation.provider_id)
+        if provider_id is None:
+            raise ValueError("provider_id is required for workspace account observation")
+        environment = normalize_environment(observation.environment)
         provider_account_id = normalize_account_id(observation.provider_account_id)
         if provider_account_id is None:
             raise ValueError("provider_account_id is required for workspace account observation")
 
+        # A connection marked verified cannot establish an account's canonical
+        # environment when its own environment is unresolved. Preserve the
+        # observation, but keep it outside the verified/capacity population.
+        identity_state = observation.identity_state
+        if environment == "unknown" and identity_state == AccountIdentityState.VERIFIED:
+            identity_state = AccountIdentityState.UNKNOWN
+
         account_key = build_account_key(
             workspace_id=observation.workspace_id,
-            provider_id=observation.provider_id,
-            environment=observation.environment,
+            provider_id=provider_id,
+            environment=environment,
             provider_account_id=provider_account_id,
         )
         workspace_account_id = build_workspace_account_id(account_key)
         now = observation.observed_at
+        metadata = dict(observation.metadata)
+        observed_provider_label = _clean(observation.provider_id) or provider_id
+        observed_environment_label = _clean(observation.environment) or "unknown"
+        provider_aliases = set(metadata.get("provider_id_observed_aliases") or ())
+        provider_aliases.add(observed_provider_label)
+        environment_aliases = set(metadata.get("environment_observed_aliases") or ())
+        environment_aliases.add(observed_environment_label)
+        metadata["provider_id_observed_aliases"] = sorted(provider_aliases)
+        metadata["provider_id_canonical"] = provider_id
+        metadata["environment_observed_aliases"] = sorted(environment_aliases)
+        metadata["environment_canonical"] = environment
 
         existing = self.repository.get_by_account_key(
             observation.workspace_id,
@@ -236,18 +260,18 @@ class InstitutionalAccountTopologyService:
             workspace_account_id=workspace_account_id,
             workspace_id=observation.workspace_id,
             account_key=account_key,
-            provider_id=observation.provider_id,
-            provider_name=observation.provider_name,
+            provider_id=provider_id,
+            provider_name=_clean(observation.provider_name) or str(observation.provider_id),
             platform=observation.platform,
-            environment=observation.environment,
+            environment=environment,
             provider_account_id=provider_account_id,
             account_name=observation.account_name,
             account_type=observation.account_type,
             currency=observation.currency,
-            identity_state=observation.identity_state,
+            identity_state=identity_state,
             first_seen_at=first_seen,
             last_seen_at=now,
-            metadata=dict(observation.metadata),
+            metadata=metadata,
             created_at=created_at,
             updated_at=now,
         )
@@ -269,7 +293,14 @@ class InstitutionalAccountTopologyService:
             provider_connection_id=observation.provider_connection_id,
             psc_id=observation.psc_id,
             last_observed_at=now,
-            metadata=dict(observation.metadata),
+            metadata={
+                **dict(observation.metadata),
+                "provider_id_observed": observed_provider_label,
+                "provider_id_canonical": provider_id,
+                "environment_observed": observed_environment_label,
+                "environment_canonical": environment,
+                "platform_observed": observation.platform,
+            },
         )
         return self.repository.upsert_observation(
             account=account,
@@ -380,16 +411,17 @@ class InstitutionalAccountTopologyService:
             provider = record.get("provider") or {}
             metadata = record.get("metadata") or {}
 
-            provider_id = (
+            provider_name = (
                 _clean(provider.get("provider_name"))
                 or _clean(provider.get("provider_platform"))
                 or "UNKNOWN"
             )
-            provider_name = provider_id
-            environment = (
+            provider_id = normalize_provider_id(provider_name)
+            if provider_id is None:
+                continue
+            environment = normalize_environment(
                 _clean(provider.get("account_environment"))
                 or _clean(metadata.get("environment"))
-                or "unknown"
             )
             platform = _clean(provider.get("provider_platform"))
             account_id = (
@@ -399,7 +431,7 @@ class InstitutionalAccountTopologyService:
             if not account_id:
                 continue
 
-            dedupe = (provider_id.lower(), environment.lower(), account_id)
+            dedupe = (provider_id, environment, account_id)
             if dedupe in seen:
                 continue
             seen.add(dedupe)
@@ -589,6 +621,22 @@ class InstitutionalAccountTopologyService:
                 },
             },
         }
+
+    def deactivate_connection_bindings(
+        self,
+        *,
+        workspace_id: int,
+        provider_connection_id: str,
+        db: Any | None = None,
+        reason: str = "Provider Connection deleted.",
+    ) -> dict[str, int]:
+        """Deactivate only source bindings owned by an explicitly deleted connection."""
+        return self.repository.deactivate_connection_bindings(
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(provider_connection_id),
+            db=db,
+            reason=reason,
+        )
 
     def list_workspace_accounts(self, workspace_id: int) -> dict[str, Any]:
         accounts = self.repository.list_workspace_accounts(workspace_id)

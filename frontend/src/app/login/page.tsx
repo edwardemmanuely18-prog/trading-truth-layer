@@ -3,202 +3,119 @@
 import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api } from "../../lib/api";
+import { api, setStoredActiveWorkspaceId } from "../../lib/api";
+import {
+  clearPostAuthRedirect,
+  normalizeSafeInternalRedirect,
+  PENDING_INVITE_SESSION_KEY,
+  resolvePostAuthenticationDestination,
+  storePostAuthRedirect,
+} from "../../lib/active-workspace-context";
 import { useAuth } from "../../components/AuthProvider";
 
-const ACTIVE_WORKSPACE_KEY = "ttl_active_workspace_id";
+const MFA_CHALLENGE_KEY = "ttl_mfa_challenge";
+const MFA_SETUP_KEY = "ttl_mfa_setup_required";
+const MFA_PASSKEY_KEY = "ttl_mfa_passkey_available";
+const MFA_TOTP_KEY = "ttl_mfa_totp_available";
 
 function LoginPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { refresh, user, workspaces, loading: authLoading, isAuthenticated } = useAuth();
-
   const inviteToken = useMemo(
-    () => searchParams.get("token") || searchParams.get("invite_token"),
+    () => searchParams.get("token") || searchParams.get("invite_token") || "",
     [searchParams]
   );
-
   const redirect = useMemo(() => searchParams.get("redirect") || null, [searchParams]);
-
   const prefilledEmail = useMemo(() => searchParams.get("email") || "", [searchParams]);
-
-  const registered = useMemo(
-    () => searchParams.get("registered"),
-    [searchParams]
-  );
-
-  const expired = useMemo(
-    () => searchParams.get("expired"),
-    [searchParams]
-  );
-
+  const registered = useMemo(() => searchParams.get("registered"), [searchParams]);
+  const expired = useMemo(() => searchParams.get("expired"), [searchParams]);
+  const logoutSucceeded = useMemo(() => searchParams.get("logout") === "success", [searchParams]);
   const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showResendVerification, setShowResendVerification] =
-    useState(false);
-
-  const [resendMessage, setResendMessage] =
-    useState("");
-
-  const [resending, setResending] =
-    useState(false);
-  
-
-  const inviteRedirect = useMemo(() => {
-    if (!inviteToken) return null;
-    return `/invite/${encodeURIComponent(inviteToken)}`;
-  }, [inviteToken]);
-
-  const finalRedirect = useMemo(() => {
-    if (redirect) return redirect;
-    if (inviteRedirect) return inviteRedirect;
-    return null;
-  }, [redirect, inviteRedirect]);
-
-  const registerHref = useMemo(() => {
-    const params = new URLSearchParams();
-
-    if (inviteToken) {
-      params.set("token", inviteToken);
-    }
-
-    if (finalRedirect) {
-      params.set("redirect", finalRedirect);
-    }
-
-    if (email.trim()) {
-      params.set("email", email.trim());
-    } else if (prefilledEmail.trim()) {
-      params.set("email", prefilledEmail.trim());
-    }
-
-    const query = params.toString();
-    return query ? `/register?${query}` : "/register";
-  }, [inviteToken, finalRedirect, email, prefilledEmail]);
+  const [showResendVerification, setShowResendVerification] = useState(false);
+  const [resendMessage, setResendMessage] = useState("");
+  const [resending, setResending] = useState(false);
 
   useEffect(() => {
-    if (prefilledEmail) {
-      setEmail(prefilledEmail);
+    if (inviteToken && typeof window !== "undefined") {
+      window.sessionStorage.setItem(PENDING_INVITE_SESSION_KEY, inviteToken);
     }
+  }, [inviteToken]);
+
+  const safeRedirect = useMemo(
+    () => normalizeSafeInternalRedirect(redirect),
+    [redirect],
+  );
+
+  useEffect(() => {
+    if (prefilledEmail) setEmail(prefilledEmail);
   }, [prefilledEmail]);
 
   useEffect(() => {
-    if (authLoading) return;
-    if (!isAuthenticated || !user) return;
-
-    if (finalRedirect) {
-      router.replace(finalRedirect);
-      return;
+    if (authLoading || !isAuthenticated || !user) return;
+    const pendingInvite = typeof window !== "undefined"
+      ? window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY)
+      : null;
+    const destination = resolvePostAuthenticationDestination(workspaces, {
+      pendingInvite: Boolean(pendingInvite),
+      redirect: safeRedirect,
+    });
+    if (destination.workspaceId !== null) {
+      setStoredActiveWorkspaceId(destination.workspaceId);
     }
+    router.replace(destination.href);
+  }, [authLoading, isAuthenticated, user, safeRedirect, workspaces, router]);
 
-    const firstWorkspace = workspaces?.[0];
-    if (firstWorkspace) {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(
-          ACTIVE_WORKSPACE_KEY,
-          String(firstWorkspace.workspace_id)
-        );
-      }
-
-      router.replace(`/workspace/${firstWorkspace.workspace_id}/dashboard`);
-      return;
-    }
-
-    router.replace("/");
-  }, [authLoading, isAuthenticated, user, finalRedirect, workspaces, router]);
-
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
     try {
-      setLoading(true);
-      setError(null);
-
-      const result = await api.login({
-        email: email.trim(),
-        password,
-      });
-
-      await refresh();
-
-      const firstWorkspace = result.workspaces?.[0];
-
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem(ACTIVE_WORKSPACE_KEY);
-
-        if (firstWorkspace) {
-          window.localStorage.setItem(
-            ACTIVE_WORKSPACE_KEY,
-            String(firstWorkspace.workspace_id)
-          );
-        }
-      }
-
-      if (finalRedirect) {
-        router.push(finalRedirect);
+      setLoading(true); setError(null); setShowResendVerification(false);
+      clearPostAuthRedirect(window.sessionStorage);
+      const result = await api.login({ email: email.trim(), password });
+      if (result.challenge_token) {
+        storePostAuthRedirect(window.sessionStorage, safeRedirect);
+        window.sessionStorage.setItem(MFA_CHALLENGE_KEY, result.challenge_token);
+        window.sessionStorage.setItem(MFA_SETUP_KEY, result.mfa_setup_required ? "true" : "false");
+        window.sessionStorage.setItem(MFA_PASSKEY_KEY, result.passkey_available ? "true" : "false");
+        window.sessionStorage.setItem(MFA_TOTP_KEY, result.totp_available ? "true" : "false");
+        router.push("/mfa");
         return;
       }
-
-      if (firstWorkspace) {
-        router.push(`/workspace/${firstWorkspace.workspace_id}/dashboard`);
-      } else {
-        router.push("/");
+      await refresh();
+      const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
+      const destination = resolvePostAuthenticationDestination(result.workspaces || [], {
+        pendingInvite: Boolean(pendingInvite),
+        redirect: safeRedirect,
+      });
+      clearPostAuthRedirect(window.sessionStorage);
+      if (destination.workspaceId !== null) {
+        setStoredActiveWorkspaceId(destination.workspaceId);
       }
+      router.push(destination.href);
     } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : "Login failed";
-
-        setError(message);
-
-        if (
-          message.includes(
-            "Please verify your email address"
-          )
-        ) {
-          setShowResendVerification(true);
-        }
-      }finally {
-      setLoading(false);
-    }
+      clearPostAuthRedirect(window.sessionStorage);
+      const message = err instanceof Error ? err.message : "Login failed";
+      setError(message);
+      if (message.toLowerCase().includes("verify your email")) setShowResendVerification(true);
+    } finally { setLoading(false); }
   }
 
   async function handleResendVerification() {
     try {
       setResending(true);
-
-      const result =
-        await api.resendVerification({
-          email: email.trim(),
-        });
-
-      setResendMessage(
-        result.message
-      );
+      const result = await api.resendVerification({ email: email.trim() });
+      setResendMessage(result.message);
     } catch (err) {
-      setResendMessage(
-        err instanceof Error
-          ? err.message
-          : "Unable to resend email"
-      );
-    } finally {
-      setResending(false);
-    }
+      setResendMessage(err instanceof Error ? err.message : "Unable to request verification email");
+    } finally { setResending(false); }
   }
 
   if (authLoading) {
-    return (
-      <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-900">
-        <div className="mx-auto max-w-md rounded-2xl border bg-white p-8 shadow-sm">
-          Loading session...
-        </div>
-      </main>
-    );
+    return <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-900"><div className="mx-auto max-w-md rounded-2xl border bg-white p-8 shadow-sm">Loading session...</div></main>;
   }
 
   return (
@@ -207,147 +124,25 @@ function LoginPageInner() {
         <div className="mb-6">
           <div className="text-sm text-slate-500">Trading Truth Layer</div>
           <h1 className="mt-2 text-3xl font-bold">Login</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Sign in to access your workspace operations surface.
-          </p>
+          <p className="mt-2 text-sm text-slate-600">Sign in to access your workspace operations surface.</p>
         </div>
-
-        {inviteToken ? (
-          <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
-            Sign in with the invited email to continue to workspace invite acceptance.
-          </div>
-        ) : null}
-
-        {redirect && !inviteToken ? (
-          <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-            Sign in to continue to your requested page.
-          </div>
-        ) : null}
-
-        {registered ? (
-          <div className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">
-            Account created successfully.
-            Please verify your email before signing in.
-          </div>
-        ) : null}
-
-        {expired ? (
-          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700">
-            Your session expired.
-            Please sign in again.
-          </div>
-        ) : null}
-
+        {registered ? <div className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">If your account was created, verification instructions have been sent. Verify your email before signing in.</div> : null}
+        {expired ? <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700">Your session expired. Please sign in again.</div> : null}
+        {logoutSucceeded ? <div role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">You have been signed out successfully.</div> : null}
+        {inviteToken ? <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">Sign in using the email address the invitation was sent to. You will confirm acceptance on the next page.</div> : null}
         <form onSubmit={onSubmit} className="space-y-4">
-          <div>
-            <label className="mb-2 block text-sm font-medium">Email</label>
-            <input
-              type="email"
-              className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-slate-500"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-sm font-medium">Password</label>
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                className="w-full rounded-xl border border-slate-300 px-4 py-3 pr-20 outline-none focus:border-slate-500"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
-
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-600 hover:text-slate-900"
-              >
-                {showPassword ? "Hide" : "Show"}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between">
-
-            <Link
-              href="/forgot-password"
-              className="text-sm text-slate-600 hover:underline"
-            >
-              Forgot Password?
-            </Link>
-
-          </div>
-
-          {showResendVerification && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
-
-              <p className="text-sm text-blue-800">
-                Your account is not verified.
-              </p>
-
-              <button
-                type="button"
-                onClick={handleResendVerification}
-                disabled={resending}
-                className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-white"
-              >
-                {resending
-                  ? "Sending..."
-                  : "Resend Verification Email"}
-              </button>
-
-              {resendMessage && (
-                <div className="mt-3 text-sm text-blue-700">
-                  {resendMessage}
-                </div>
-              )}
-            </div>
-          )}
-
-          {error ? (
-            <div className="break-words rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              {error}
-            </div>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-          >
-            {loading ? "Signing in..." : "Sign In"}
-          </button>
+          <div><label className="mb-2 block text-sm font-medium">Email</label><input type="email" className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-slate-500" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></div>
+          <div><label className="mb-2 block text-sm font-medium">Password</label><div className="relative"><input type={showPassword ? "text" : "password"} className="w-full rounded-xl border border-slate-300 px-4 py-3 pr-20 outline-none focus:border-slate-500" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /><button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-600">{showPassword ? "Hide" : "Show"}</button></div></div>
+          {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div> : null}
+          {showResendVerification ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"><button type="button" onClick={() => void handleResendVerification()} disabled={resending} className="font-semibold underline">{resending ? "Requesting..." : "Request verification email"}</button>{resendMessage ? <p className="mt-2">{resendMessage}</p> : null}</div> : null}
+          <button type="submit" disabled={loading} className="w-full rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white disabled:opacity-60">{loading ? "Signing in..." : "Sign In"}</button>
         </form>
-
-        <div className="mt-6 border-t pt-4 text-sm text-slate-600">
-          Need an account?{" "}
-          <Link href={registerHref} className="font-medium text-slate-900 hover:underline">
-            Create one
-          </Link>
-        </div>
+        <div className="mt-6 flex justify-between gap-3 border-t pt-4 text-sm"><Link href="/forgot-password" onClick={() => { if (typeof window !== "undefined") window.sessionStorage.setItem("ttl_password_recovery_email", email.trim()); }} className="text-slate-700 hover:underline">Forgot password?</Link><Link href={`/register${email ? `?email=${encodeURIComponent(email)}` : ""}`} className="font-medium text-slate-900 hover:underline">Create account</Link></div>
       </div>
     </main>
   );
 }
 
 export default function LoginPage() {
-  return (
-    <Suspense
-      fallback={
-        <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-900">
-          <div className="mx-auto max-w-md rounded-2xl border bg-white p-8 shadow-sm">
-            Loading login page...
-          </div>
-        </main>
-      }
-    >
-      <LoginPageInner />
-    </Suspense>
-  );
+  return <Suspense fallback={<main className="min-h-screen bg-slate-50 p-10">Loading login page...</main>}><LoginPageInner /></Suspense>;
 }

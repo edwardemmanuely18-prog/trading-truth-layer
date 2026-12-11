@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import uuid
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -173,8 +174,16 @@ class ProviderSourceContextRepository:
     def create(self, context: ProviderSourceContext) -> ProviderSourceContext:
         db = self._session()
         try:
-            if db.get(ProviderSourceContextModel, context.psc_id) is not None:
-                raise ValueError(f"PSC already exists: {context.psc_id}")
+            existing = (
+                db.query(ProviderSourceContextModel)
+                .filter(
+                    ProviderSourceContextModel.psc_id == context.psc_id,
+                    ProviderSourceContextModel.workspace_id == int(context.workspace_id),
+                )
+                .first()
+            )
+            if existing is not None:
+                raise ValueError("provider_source_context_already_exists_in_workspace")
             db.add(self._context_to_model(context))
             db.commit()
             return context
@@ -370,6 +379,7 @@ class ProviderSourceContextRepository:
             existing = (
                 db.query(ProviderSourceConnectionBindingModel)
                 .filter(
+                    ProviderSourceConnectionBindingModel.workspace_id == int(binding.workspace_id),
                     ProviderSourceConnectionBindingModel.psc_id == binding.psc_id,
                     ProviderSourceConnectionBindingModel.provider_connection_id == binding.provider_connection_id,
                 )
@@ -406,12 +416,72 @@ class ProviderSourceContextRepository:
         finally:
             db.close()
 
+    def deactivate_connection_bindings(
+        self,
+        *,
+        workspace_id: int,
+        provider_connection_id: str,
+        actor_id: str | None = None,
+        reason: str = "Provider Connection deleted.",
+    ) -> int:
+        """Deactivate active PSC bindings while preserving PSC and audit history.
+
+        This operation is idempotent. It never deletes Provider Source Contexts,
+        versions, capabilities, evidence profiles or events.
+        """
+        now = datetime.now(timezone.utc)
+        db = self._session()
+        try:
+            rows = (
+                db.query(ProviderSourceConnectionBindingModel)
+                .filter(
+                    ProviderSourceConnectionBindingModel.workspace_id == int(workspace_id),
+                    ProviderSourceConnectionBindingModel.provider_connection_id == str(provider_connection_id),
+                    ProviderSourceConnectionBindingModel.state == "ACTIVE",
+                )
+                .with_for_update()
+                .all()
+            )
+            for row in rows:
+                row.state = "INACTIVE"
+                row.effective_to = now
+                db.add(
+                    ProviderSourceContextEventModel(
+                        event_id=f"psc-event:{uuid.uuid4()}",
+                        workspace_id=int(workspace_id),
+                        psc_id=row.psc_id,
+                        event_type="PROVIDER_CONNECTION_BINDING_DEACTIVATED",
+                        old_state="ACTIVE",
+                        new_state="INACTIVE",
+                        before_hash=None,
+                        after_hash=None,
+                        actor_type="USER" if actor_id else "SYSTEM",
+                        actor_id=str(actor_id) if actor_id else None,
+                        reason=str(reason),
+                        metadata_json={
+                            "provider_connection_id": str(provider_connection_id),
+                            "binding_id": row.binding_id,
+                            "binding_role": row.binding_role,
+                            "psc_history_retained": True,
+                        },
+                        occurred_at=now,
+                    )
+                )
+            db.commit()
+            return len(rows)
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     def upsert_capability(self, capability: ProviderCapability) -> None:
         db = self._session()
         try:
             row = (
                 db.query(ProviderCapabilityModel)
                 .filter(
+                    ProviderCapabilityModel.workspace_id == int(capability.workspace_id),
                     ProviderCapabilityModel.psc_id == capability.psc_id,
                     ProviderCapabilityModel.capability_key == capability.capability_key,
                 )
@@ -449,7 +519,14 @@ class ProviderSourceContextRepository:
     def upsert_evidence_profile(self, profile: ProviderEvidenceProfile) -> None:
         db = self._session()
         try:
-            row = db.get(ProviderEvidenceProfileModel, profile.profile_id)
+            row = (
+                db.query(ProviderEvidenceProfileModel)
+                .filter(
+                    ProviderEvidenceProfileModel.profile_id == profile.profile_id,
+                    ProviderEvidenceProfileModel.workspace_id == int(profile.workspace_id),
+                )
+                .first()
+            )
             values = dict(
                 profile_id=profile.profile_id,
                 workspace_id=profile.workspace_id,

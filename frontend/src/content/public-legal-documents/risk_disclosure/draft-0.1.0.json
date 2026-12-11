@@ -1,0 +1,103 @@
+{
+  "documentKey": "risk_disclosure",
+  "title": "Risk Disclosure",
+  "version": "0.1.0",
+  "locale": "en",
+  "jurisdictionScope": "UNCONFIRMED",
+  "routePath": "/risk",
+  "lifecycleStatus": "DRAFT",
+  "publishedAt": null,
+  "effectiveAt": null,
+  "lastUpdatedAt": null,
+  "draftPreparedOn": "2026-11-17",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": null,
+  "approvalReference": null,
+  "sourceDisposition": "LEGACY_COPY_PRESERVED_NO_SUBSTANTIVE_LEGAL_REVISION",
+  "summary": "The current published Risk Disclosure copy, migrated into a controlled and reviewable document structure.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "Users are responsible for evaluating the suitability, legality, and operational use of the platform within their jurisdiction and infrastructure environment."
+    },
+    {
+      "type": "paragraph",
+      "text": "Trading Truth Layer is an infrastructure and verification platform designed for operational auditability, canonical record generation, evidence workflows, and dispute-ready proof systems."
+    },
+    {
+      "type": "paragraph",
+      "text": "Trading Truth Layer operates exclusively as infrastructure software and does not provide:"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Brokerage infrastructure",
+        "Custodial account services",
+        "Fund management operations",
+        "Asset custody infrastructure",
+        "Financial transaction execution",
+        "Regulated investment operations"
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "user-responsibility",
+      "title": "User Responsibility",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users are solely responsible for uploaded records, imported operational data, regulatory compliance, connected infrastructure usage, and platform-related operational activities."
+        }
+      ]
+    },
+    {
+      "id": "verification-infrastructure",
+      "title": "Verification Infrastructure",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer generates structured operational evidence, verification routes, canonical ledgers, and auditability outputs based on uploaded and imported records provided by users."
+        },
+        {
+          "type": "paragraph",
+          "text": "Platform outputs depend on the integrity, completeness, and accuracy of user-provided data and connected infrastructure sources."
+        }
+      ]
+    },
+    {
+      "id": "limitation-of-liability",
+      "title": "Limitation of Liability",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Trading Truth Layer and Aurum Hybrid are not liable for operational interruptions, infrastructure misuse, user-provided data inaccuracies, indirect damages, third-party service failures, or disputes arising from platform usage."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Aurum Hybrid"
+        },
+        {
+          "type": "paragraph",
+          "text": "Tanzania"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

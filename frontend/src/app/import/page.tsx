@@ -4,6 +4,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useMemo } from "react";
 import { useAuth } from "../../components/AuthProvider";
+import LogoutButton from "../../components/LogoutButton";
 
 const ImportForm = dynamic(() => import("../../components/ImportForm"), {
   ssr: false,
@@ -93,7 +94,7 @@ function ReadinessCard({
 }
 
 export default function ImportPage() {
-  const { user, workspaces, loading, logout } = useAuth();
+  const { user, workspaces, loading } = useAuth();
 
   const firstWorkspace = workspaces[0] ?? null;
   const workspaceHref = firstWorkspace
@@ -139,12 +140,10 @@ export default function ImportPage() {
                   Open Workspace
                 </Link>
 
-                <button
-                  onClick={() => logout()}
+                <LogoutButton
+                  label="Sign Out"
                   className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 transition hover:bg-slate-50"
-                >
-                  Sign Out
-                </button>
+                />
               </>
             ) : (
               <Link

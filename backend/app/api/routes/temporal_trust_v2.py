@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,9 +14,34 @@ from app.core.db import get_db
 from app.models.user import User
 from app.api.routes.claim_operations_v2 import get_current_user
 from app.services.temporal_trust_v2 import TemporalTrustService, TemporalTrustError
+from app.services.temporal_trust_v2.notifications import publish_temporal_revalidation_notification
 
 
 router = APIRouter(tags=["Temporal Trust V2"])
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _publish_temporal_notification_best_effort(db, *, workspace_id: int, actor_user_id: int, result: Any) -> None:
+    """Keep a notification failure from reversing a persisted temporal event."""
+    try:
+        published = publish_temporal_revalidation_notification(
+            db, workspace_id=workspace_id, result=result, actor_user_id=actor_user_id,
+        )
+        if published is None:
+            return
+        db.commit()
+        _LOGGER.info(
+            "Temporal Trust notification processed: workspace_id=%s event_id=%s affected_versions=%s",
+            int(workspace_id), str(result.event.event_id), published.affected_claim_version_count,
+        )
+    except Exception as exc:
+        db.rollback()
+        _LOGGER.warning(
+            "Temporal Trust event persisted but Notifications V2 publication failed: "
+            "workspace_id=%s event_id=%s error_type=%s",
+            int(workspace_id), str(getattr(getattr(result, "event", None), "event_id", "unknown")), type(exc).__name__,
+        )
 
 
 class TemporalChangeEventRequest(BaseModel):
@@ -64,6 +90,10 @@ def record_temporal_change_event(
         )
     except TemporalTrustError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    _publish_temporal_notification_best_effort(
+        db, workspace_id=workspace_id, actor_user_id=current_user.id, result=result,
+    )
 
     return {
         "event": {

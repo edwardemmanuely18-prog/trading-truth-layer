@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { SectionCard } from "./TrustIntelligencePrimitives";
-import { asRecord, formatTimestamp, recordArray, stringValue } from "./TrustIntelligenceUtils";
+import { asRecord, recordArray, stringValue } from "./TrustIntelligenceUtils";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 type Props = {
   graphs: Record<string, unknown>;
@@ -251,6 +252,8 @@ export default function TrustIntelligenceInstitutionalMonitoringGraphs({
   coverage,
   dependencyHealth,
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
+  const { formatTimestamp } = presentation;
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [showUnplaced, setShowUnplaced] = useState(false);

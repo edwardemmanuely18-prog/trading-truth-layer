@@ -11,7 +11,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
-from app.models.institutional_evidence_connectivity import IECInstitutionalSystemConnectionModel
+from app.models.institutional_evidence_connectivity import (
+    IECInstitutionalAcquisitionCheckpointModel,
+    IECInstitutionalProfileModel,
+    IECInstitutionalSystemConnectionModel,
+)
+from .contracts.common import ContractValidationError
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -47,6 +52,10 @@ def institutional_system_to_dict(row: IECInstitutionalSystemConnectionModel) -> 
         "declared_source_metric_keys": list(row.declared_source_metric_keys_json or []),
         "discovered_capabilities": dict(row.discovered_capabilities_json or {}),
         "state": row.state,
+        "lifecycle_status": str(row.lifecycle_status or "ACTIVE"),
+        "decommissioned_at": _utc(row.decommissioned_at).isoformat() if row.decommissioned_at else None,
+        "decommissioned_by": row.decommissioned_by,
+        "decommission_reason": row.decommission_reason,
         "last_test_at": _utc(row.last_test_at).isoformat() if row.last_test_at else None,
         "last_discovery_at": _utc(row.last_discovery_at).isoformat() if row.last_discovery_at else None,
         "last_http_status": row.last_http_status,
@@ -62,19 +71,32 @@ class IECInstitutionalSystemRepository:
     def __init__(self, session_factory=SessionLocal) -> None:
         self.session_factory = session_factory
 
-    def create(self, values: dict[str, Any]) -> dict[str, Any]:
-        db: Session = self.session_factory()
+    def create(self, values: dict[str, Any], *, db: Session | None = None) -> dict[str, Any]:
+        owns_session = db is None
+        db = db or self.session_factory()
         try:
+            parent = db.query(IECInstitutionalProfileModel).filter(
+                IECInstitutionalProfileModel.workspace_id == int(values["workspace_id"]),
+                IECInstitutionalProfileModel.institutional_profile_id == str(values["institutional_profile_id"]),
+            ).first()
+            if parent is None:
+                raise ContractValidationError("institutional profile not found in requested workspace")
+            if parent.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("internal systems cannot be registered under a retired institution")
             row = IECInstitutionalSystemConnectionModel(**values)
             db.add(row)
-            db.commit()
-            db.refresh(row)
+            db.flush()
+            if owns_session:
+                db.commit()
+                db.refresh(row)
             return institutional_system_to_dict(row)
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def get(self, workspace_id: int, profile_id: str, system_connection_id: str) -> dict[str, Any] | None:
         db: Session = self.session_factory()
@@ -125,6 +147,10 @@ class IECInstitutionalSystemRepository:
                 declared_source_metric_keys_json=list(row.declared_source_metric_keys_json or []),
                 discovered_capabilities_json=dict(row.discovered_capabilities_json or {}),
                 state=row.state,
+                lifecycle_status=row.lifecycle_status,
+                decommissioned_at=row.decommissioned_at,
+                decommissioned_by=row.decommissioned_by,
+                decommission_reason=row.decommission_reason,
                 last_test_at=row.last_test_at,
                 last_discovery_at=row.last_discovery_at,
                 last_http_status=row.last_http_status,
@@ -144,6 +170,66 @@ class IECInstitutionalSystemRepository:
                 IECInstitutionalSystemConnectionModel.institutional_profile_id == profile_id,
             ).order_by(IECInstitutionalSystemConnectionModel.created_at.asc()).all()
             return [institutional_system_to_dict(row) for row in rows]
+        finally:
+            db.close()
+
+    def decommission(
+        self,
+        workspace_id: int,
+        profile_id: str,
+        connection_id: str,
+        *,
+        actor_id: str,
+        reason: str,
+        decommissioned_at: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Record a terminal, non-destructive system decommission transition."""
+        actor = str(actor_id or "").strip()
+        detail = str(reason or "").strip()
+        if not actor or len(detail) < 3:
+            raise ContractValidationError("system decommission requires an authenticated actor and reason")
+        transitioned_at = decommissioned_at or datetime.now(timezone.utc)
+        db: Session = self.session_factory()
+        try:
+            row = db.query(IECInstitutionalSystemConnectionModel).filter(
+                IECInstitutionalSystemConnectionModel.workspace_id == int(workspace_id),
+                IECInstitutionalSystemConnectionModel.institutional_profile_id == str(profile_id),
+                IECInstitutionalSystemConnectionModel.system_connection_id == str(connection_id),
+            ).with_for_update().first()
+            if row is None:
+                return None
+            if row.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("institutional system is already decommissioned")
+            active_checkpoints = db.query(IECInstitutionalAcquisitionCheckpointModel).filter(
+                IECInstitutionalAcquisitionCheckpointModel.workspace_id == int(workspace_id),
+                IECInstitutionalAcquisitionCheckpointModel.institutional_profile_id == str(profile_id),
+                IECInstitutionalAcquisitionCheckpointModel.connection_id == str(connection_id),
+                IECInstitutionalAcquisitionCheckpointModel.state.in_(("IN_PROGRESS", "PARTIAL")),
+                IECInstitutionalAcquisitionCheckpointModel.expires_at > transitioned_at,
+            ).count()
+            if active_checkpoints:
+                raise ContractValidationError("resolve resumable acquisition checkpoints before decommissioning this system")
+            row.lifecycle_status = "DECOMMISSIONED"
+            row.decommissioned_at = transitioned_at
+            row.decommissioned_by = actor
+            row.decommission_reason = detail
+            row.updated_at = transitioned_at
+            try:
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                original = getattr(exc, "orig", None)
+                sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+                if sqlstate in {"55000", "23514"}:
+                    raise ContractValidationError(
+                        "system decommission was rejected by lifecycle safeguards; resolve active acquisition checkpoints first"
+                    ) from exc
+                raise
+            db.refresh(row)
+            return institutional_system_to_dict(row)
+        except Exception:
+            db.rollback()
+            raise
         finally:
             db.close()
 
@@ -172,6 +258,8 @@ class IECInstitutionalSystemRepository:
             ).first()
             if row is None:
                 return None
+            if row.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("decommissioned institutional systems are immutable")
             for key, value in values.items():
                 setattr(row, key, value)
             # A config change invalidates both prior liveness and the API-declared
@@ -202,6 +290,8 @@ class IECInstitutionalSystemRepository:
             ).first()
             if row is None:
                 return None
+            if row.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("decommissioned institutional systems are immutable")
             
             current_state = str(row.state or "").upper()
             requested_state = str(state or "").upper()
@@ -257,6 +347,8 @@ class IECInstitutionalSystemRepository:
             ).first()
             if row is None:
                 return None
+            if row.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("decommissioned institutional systems are immutable")
             row.state = "DISCOVERY_FAILED"
             row.last_discovery_at = discovered_at
             row.last_error_code = error_code
@@ -280,6 +372,8 @@ class IECInstitutionalSystemRepository:
             ).first()
             if row is None:
                 return None
+            if row.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("decommissioned institutional systems are immutable")
             row.discovered_capabilities_json = capabilities
             row.expected_schema_version = schema_version
             row.last_discovery_at = discovered_at

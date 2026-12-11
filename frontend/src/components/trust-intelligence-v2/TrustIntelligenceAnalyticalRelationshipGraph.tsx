@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { asRecord, isRecord, stringValue, titleCase } from "./TrustIntelligenceUtils";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import type { DomainPayload } from "./TrustIntelligenceDataBoundary";
 
 type Edge = Record<string, unknown>;
@@ -61,7 +62,7 @@ function displayNode(value: unknown): string {
   return titleCase(raw.replace(/^PILLAR:/, "").replaceAll("_", " "));
 }
 
-function formatRelationshipTime(value: unknown): string {
+function formatRelationshipTime(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   if (value === null || value === undefined || value === "") return "Not supplied";
   const raw = String(value).trim();
   const parsed = typeof value === "number"
@@ -69,29 +70,33 @@ function formatRelationshipTime(value: unknown): string {
     : new Date(raw);
   if (!Number.isFinite(parsed.getTime())) return raw;
   const includesTime = typeof value === "number" || /T|\d{1,2}:\d{2}/.test(raw);
-  return new Intl.DateTimeFormat(undefined, {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    ...(includesTime ? { hour: "2-digit", minute: "2-digit", timeZoneName: "short" as const } : {}),
-  }).format(parsed);
+  return includesTime
+    ? presentation.formatDateTime(value, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }, raw)
+    : presentation.formatDate(value, raw);
 }
 
-function periodLabel(value: unknown): { display: string; exact: string } {
+function periodLabel(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): { display: string; exact: string } {
   if (typeof value === "string" || typeof value === "number") {
     const exact = String(value);
-    return { display: formatRelationshipTime(value), exact };
+    return { display: formatRelationshipTime(value, presentation), exact };
   }
   const period = asRecord(value);
   const start = period.period_start ?? period.start ?? period.from;
   const end = period.period_end ?? period.end ?? period.to;
   if (start || end) {
     const exact = `${text(start, "?")} → ${text(end, "?")}`;
-    return { display: `${formatRelationshipTime(start)} → ${formatRelationshipTime(end)}`, exact };
+    return { display: `${formatRelationshipTime(start, presentation)} → ${formatRelationshipTime(end, presentation)}`, exact };
   }
   const observed = period.observed_at ?? period.generated_at ?? period.as_of ?? period.timestamp;
   if (observed !== undefined && observed !== null) {
-    return { display: formatRelationshipTime(observed), exact: String(observed) };
+    return { display: formatRelationshipTime(observed, presentation), exact: String(observed) };
   }
   return { display: "No explicit period", exact: "No explicit period" };
 }
@@ -192,7 +197,7 @@ function sourceEdges(data: DomainPayload): Edge[] {
   return result;
 }
 
-function normalizeEdges(data: DomainPayload): RelationshipRow[] {
+function normalizeEdges(data: DomainPayload, presentation: ReturnType<typeof useTIWorkspacePresentation>): RelationshipRow[] {
   const rows: RelationshipRow[] = [];
   const seen = new Set<string>();
   for (const edge of sourceEdges(data)) {
@@ -201,7 +206,7 @@ function normalizeEdges(data: DomainPayload): RelationshipRow[] {
     const target = text(edge.target ?? edge.to, "Unknown target");
     const basis = text(edge.basis ?? edge.analytics_basis ?? edge.verification_basis, "Canonical relationship projection");
     const periodValue = edge.timeframe ?? edge.period ?? edge;
-    const formattedPeriod = periodLabel(periodValue);
+    const formattedPeriod = periodLabel(periodValue, presentation);
     const period = formattedPeriod.display;
     const periodExact = formattedPeriod.exact;
     const causalInference = String(edge.causal_inference ?? edge.causalInference ?? "").trim() || "NOT_PERFORMED";
@@ -233,13 +238,14 @@ function normalizeEdges(data: DomainPayload): RelationshipRow[] {
 }
 
 export default function TrustIntelligenceAnalyticalRelationshipGraph({ data }: { data: DomainPayload }) {
+  const presentation = useTIWorkspacePresentation();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [relationFilter, setRelationFilter] = useState("ALL");
   const [ownerFilter, setOwnerFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const rows = useMemo(() => normalizeEdges(data), [data]);
+  const rows = useMemo(() => normalizeEdges(data, presentation), [data, presentation]);
   const iecSummary = asRecord(asRecord(data.analytical_intelligence).iec_source_metrics);
   const iecItemsTruncated = iecSummary.items_truncated === true;
   const iecItemsTotal = Number(iecSummary.items_total ?? 0);

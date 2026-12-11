@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any, Callable, Iterable, Mapping
 from uuid import uuid4
 
@@ -1859,9 +1860,14 @@ class TemporalTrustService:
         conflicts are ignored. This method never assigns materiality or requests
         revalidation.
         """
+        method_started = perf_counter()
+        preparation_started = perf_counter()
         prepared_rows: list[dict[str, Any]] = []
         written_ids: list[str] = []
         seen_event_ids: set[str] = set()
+        event_id_hash_seconds = 0.0
+        json_serialization_seconds = 0.0
+        payload_hash_seconds = 0.0
 
         for observation in observations:
             if not isinstance(observation, Mapping):
@@ -1873,9 +1879,11 @@ class TemporalTrustService:
             if not observation_key or not event_type.startswith("ANALYTICAL_") or source_type not in {"TPS", "DAS"} or not dependency_key:
                 continue
 
+            event_id_hash_started = perf_counter()
             event_id = "tevt:obs:" + hashlib.sha256(
                 f"{int(workspace_id)}|{observation_key}".encode("utf-8")
             ).hexdigest()[:48]
+            event_id_hash_seconds += perf_counter() - event_id_hash_started
             if event_id in seen_event_ids:
                 continue
             seen_event_ids.add(event_id)
@@ -1914,6 +1922,19 @@ class TemporalTrustService:
                 "after_state": after_state,
                 "metadata": metadata,
             }
+            json_started = perf_counter()
+            before_state_json = json.dumps(_jsonable(before_state))
+            after_state_json = json.dumps(_jsonable(after_state))
+            json_serialization_seconds += perf_counter() - json_started
+
+            payload_hash_started = perf_counter()
+            observation_payload_hash = _payload_hash(payload)
+            payload_hash_seconds += perf_counter() - payload_hash_started
+
+            metadata_json_started = perf_counter()
+            metadata_json = json.dumps(_jsonable(metadata))
+            json_serialization_seconds += perf_counter() - metadata_json_started
+
             prepared_rows.append({
                 "event_id": event_id,
                 "workspace_id": int(workspace_id),
@@ -1924,16 +1945,32 @@ class TemporalTrustService:
                 "effective_at": effective,
                 "observed_at": observed_at,
                 "actor_id": actor_id,
-                "before_state": json.dumps(_jsonable(before_state)),
-                "after_state": json.dumps(_jsonable(after_state)),
-                "payload_hash": _payload_hash(payload),
-                "metadata": json.dumps(_jsonable(metadata)),
+                "before_state": before_state_json,
+                "after_state": after_state_json,
+                "payload_hash": observation_payload_hash,
+                "metadata": metadata_json,
             })
             written_ids.append(event_id)
 
+        preparation_seconds = perf_counter() - preparation_started
         if not prepared_rows:
+            print(
+                "[UCS DEBUG][TEMPORAL_TRUST][PERSISTENCE_TIMING]",
+                {
+                    "workspace_id": int(workspace_id),
+                    "prepared_row_count": 0,
+                    "batch_count": 0,
+                    "preparation_seconds": round(preparation_seconds, 6),
+                    "event_id_hash_seconds": round(event_id_hash_seconds, 6),
+                    "json_serialization_seconds": round(json_serialization_seconds, 6),
+                    "payload_hash_seconds": round(payload_hash_seconds, 6),
+                    "total_seconds": round(perf_counter() - method_started, 6),
+                },
+                flush=True,
+            )
             return ()
 
+        statement_build_started = perf_counter()
         statement = text(
             """
             INSERT INTO ttl_temporal_change_event (
@@ -1951,13 +1988,42 @@ class TemporalTrustService:
             ON CONFLICT (event_id) DO NOTHING
             """
         )
+        statement_build_seconds = perf_counter() - statement_build_started
         batch_size = 250
+        batch_execute_seconds_total = 0.0
+        batch_commit_seconds_total = 0.0
+        batch_count = 0
         for offset in range(0, len(prepared_rows), batch_size):
             rows = prepared_rows[offset:offset + batch_size]
+            execute_started = perf_counter()
             self.db.execute(statement, rows)
+            batch_execute_seconds_total += perf_counter() - execute_started
             # A later failed batch can safely retry; prior commits are idempotent.
+            commit_started = perf_counter()
             self.db.commit()
+            batch_commit_seconds_total += perf_counter() - commit_started
+            batch_count += 1
 
+        total_seconds = perf_counter() - method_started
+        print(
+            "[UCS DEBUG][TEMPORAL_TRUST][PERSISTENCE_TIMING]",
+            {
+                "workspace_id": int(workspace_id),
+                "prepared_row_count": len(prepared_rows),
+                "batch_count": batch_count,
+                "batch_size_limit": batch_size,
+                "preparation_seconds": round(preparation_seconds, 6),
+                "event_id_hash_seconds": round(event_id_hash_seconds, 6),
+                "json_serialization_seconds": round(json_serialization_seconds, 6),
+                "payload_hash_seconds": round(payload_hash_seconds, 6),
+                "row_assembly_seconds": round(max(0.0, preparation_seconds - event_id_hash_seconds - json_serialization_seconds - payload_hash_seconds), 6),
+                "statement_build_seconds": round(statement_build_seconds, 6),
+                "batch_execute_seconds_total": round(batch_execute_seconds_total, 6),
+                "batch_commit_seconds_total": round(batch_commit_seconds_total, 6),
+                "total_seconds": round(total_seconds, 6),
+            },
+            flush=True,
+        )
         return tuple(written_ids)
 
     def record_trust_intelligence_state_observation(

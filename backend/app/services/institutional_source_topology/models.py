@@ -13,17 +13,103 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
+import re
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_INVALID_IDENTITY_TOKENS = frozenset({
+    "",
+    "-",
+    "--",
+    "na",
+    "n_a",
+    "n/a",
+    "none",
+    "null",
+    "not_available",
+    "undefined",
+    "unknown",
+})
+
+_PROVIDER_ID_ALIASES = {
+    # Interactive Brokers is exposed under several connection/provider labels.
+    "ibkr": "interactive_brokers",
+    "ibkr_gateway": "interactive_brokers",
+    "interactive_brokers_gateway": "interactive_brokers",
+    "interactive_brokers_desktop": "interactive_brokers",
+    # Desktop platform aliases.
+    "mt4": "metatrader_4",
+    "mt_4": "metatrader_4",
+    "mt5": "metatrader_5",
+    "mt_5": "metatrader_5",
+    "sierrachart": "sierra_chart",
+    "c_trader": "ctrader",
+    "motive_wave": "motivewave",
+    "ninja_trader": "ninjatrader",
+}
+
+
+def _identity_token(value: Any) -> str | None:
+    if value is None:
+        return None
+    rendered = str(value).strip().casefold()
+    if not rendered:
+        return None
+    token = re.sub(r"[^a-z0-9]+", "_", rendered).strip("_")
+    return token or None
+
+
+def normalize_provider_id(value: Any) -> str | None:
+    """Return the stable provider-family identifier used in account keys.
+
+    The display/source label is retained separately on ``WorkspaceAccount``.
+    Only explicit provider aliases are collapsed; unknown labels are converted
+    to stable slugs rather than guessed to be another provider.
+    """
+    token = _identity_token(value)
+    if token is None or token in _INVALID_IDENTITY_TOKENS:
+        return None
+    return _PROVIDER_ID_ALIASES.get(token, token)
+
+
+def normalize_environment(value: Any) -> str:
+    """Normalize only recognized TTL environments; preserve paper separately.
+
+    The provider connection is the authoritative source for environment. Known
+    simulation labels map to DEMO; unknown labels are not promoted into a new
+    billable identity class. PAPER remains distinct from DEMO by contract.
+    """
+    token = _identity_token(value)
+    if token is None or token in _INVALID_IDENTITY_TOKENS:
+        return "unknown"
+    aliases = {
+        "sandbox": "demo",
+        "development": "demo",
+        "simulator": "demo",
+        "simulation": "demo",
+    }
+    token = aliases.get(token, token)
+    return token if token in {"live", "demo", "paper"} else "unknown"
+
+
 def normalize_account_id(value: Any) -> str | None:
+    """Normalize a provider-native account ID without inventing placeholders.
+
+    Native IDs remain case-preserving because providers may define them as
+    case-sensitive. Explicit empty/unknown sentinel values are not identities.
+    """
     if value is None:
         return None
     rendered = str(value).strip()
-    return rendered or None
+    if not rendered:
+        return None
+    token = _identity_token(rendered)
+    if token in _INVALID_IDENTITY_TOKENS:
+        return None
+    return rendered
 
 
 def build_account_key(
@@ -39,12 +125,22 @@ def build_account_key(
     ClaimScope.account_ids so existing evidence eligibility semantics remain
     compatible.
     """
+    normalized_workspace_id = int(workspace_id)
+    if normalized_workspace_id <= 0:
+        raise ValueError("workspace_id must be a positive integer")
+    normalized_provider_id = normalize_provider_id(provider_id)
+    if normalized_provider_id is None:
+        raise ValueError("provider_id is required for a canonical workspace account")
+    normalized_account_id = normalize_account_id(provider_account_id)
+    if normalized_account_id is None:
+        raise ValueError("provider_account_id is required for a canonical workspace account")
+
     return "|".join(
         (
-            str(int(workspace_id)),
-            str(provider_id).strip().lower(),
-            str(environment).strip().lower(),
-            normalize_account_id(provider_account_id) or "",
+            str(normalized_workspace_id),
+            normalized_provider_id,
+            normalize_environment(environment),
+            normalized_account_id,
         )
     )
 
@@ -177,5 +273,7 @@ __all__ = [
     "build_account_key",
     "build_workspace_account_id",
     "normalize_account_id",
+    "normalize_environment",
+    "normalize_provider_id",
     "utcnow",
 ]

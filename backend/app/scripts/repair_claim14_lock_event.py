@@ -57,6 +57,7 @@ def run():
                 workspace_id=str(
                     claim.workspace_id
                 ),
+                provenance_scope="WORKSPACE",
                 actor_id=None,
                 old_state=None,
                 new_state=None,

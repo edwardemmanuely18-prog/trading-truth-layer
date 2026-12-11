@@ -43,8 +43,12 @@ class ReportNormalizer:
         if isinstance(value, list):
             return [self._normalize_value(item, key=key) for item in value]
         if isinstance(value, datetime):
-            dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-            return dt.isoformat()
+            # Preserve an unknown wall-clock basis. Only aware instants may be
+            # normalized to UTC; attaching UTC to naive provider data invents
+            # source-time provenance.
+            if value.tzinfo is None or value.utcoffset() is None:
+                return value.isoformat()
+            return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         if isinstance(value, Decimal):
             return float(value)
         if isinstance(value, str):

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { formatClaimOperationsDateTime, useClaimOperationsRegionalTime, type ClaimOperationsRegionalTime } from "./claimOperationsRegionalTime";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -223,41 +224,28 @@ function readableLabel(value: unknown, fallback: string): string {
   return fallback;
 }
 
-function formatChartTimestamp(value: string, timeZone = "Africa/Dar_es_Salaam"): string {
+function formatChartTimestamp(value: string, presentation: ClaimOperationsRegionalTime): string {
   const trimmed = value.trim();
   if (!trimmed) return value;
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    const [year, month, day] = trimmed.split("-").map(Number);
-    return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
-      .format(new Date(Date.UTC(year, month - 1, day))) + " (date only)";
+    return formatClaimOperationsDateTime(trimmed, presentation);
   }
   const normalized = trimmed
     .replace(/\s+EAT(?:\s*\(UTC\+03:00\))?$/i, "+03:00")
-    .replace(/\s+GMT([+-])(\d{1,2})(?::?(\d{2}))?(?:\s*\(UTC\))?$/i,
+    .replace(/\s+GMT\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?(?:\s*\(UTC\))?$/i,
       (_match, sign: string, hours: string, minutes?: string) => `${sign}${hours.padStart(2, "0")}:${(minutes ?? "00").padStart(2, "0")}`)
     .replace(/\s+UTC$/i, "Z");
   if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
     return `${trimmed} · Timezone not provided by source`;
   }
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return `${trimmed} · Source timezone could not be normalized`;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone, day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
-    hourCycle: "h23", timeZoneName: "short",
-  }).formatToParts(parsed);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  const offsetParts = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(parsed);
-  const rawOffset = offsetParts.find((item) => item.type === "timeZoneName")?.value ?? "";
-  const offset = rawOffset.startsWith("GMT") ? rawOffset.replace(/^GMT/i, "UTC") : rawOffset;
-  const zone = part("timeZoneName");
-  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")}:${part("second")}${zone ? ` ${zone}` : ""}${offset && (zone === "GMT" || !zone.includes(offset)) ? ` (${offset})` : ""}`;
+  return formatClaimOperationsDateTime(normalized, presentation, "EXPLICIT_TIMEZONE");
 }
 
-function formatChartLabel(value: string, timeZone = "Africa/Dar_es_Salaam"): string {
-  if (/^\d{4}-\d{2}-\d{2}T/.test(value) || /^\d{10,13}$/.test(value)) {
+function formatChartLabel(value: string, presentation: ClaimOperationsRegionalTime): string {
+  if (/^\d{4}-\d{2}-\d{2}(?:T|\s+\d{2}:\d{2})/.test(value) || /^\d{4}-\d{2}-\d{2}$/.test(value) || /^\d{10,13}$/.test(value)) {
     return /^\d{10,13}$/.test(value)
-      ? formatChartTimestamp(new Date(Number(value.length === 10 ? Number(value) * 1000 : Number(value))).toISOString(), timeZone)
-      : formatChartTimestamp(value, timeZone);
+      ? formatChartTimestamp(new Date(Number(value.length === 10 ? Number(value) * 1000 : Number(value))).toISOString(), presentation)
+      : formatChartTimestamp(value, presentation);
   }
   return readableOutputLabel(value);
 }
@@ -295,50 +283,55 @@ function readableOutputLabel(value: string): string {
   return mapped[lower] ?? (cleaned.replace(/\b\w/g, (match) => match.toUpperCase()) || "Institutional analytical output");
 }
 
-function chartTimeframe(points: NumericPoint[]): { start: string; end: string } | null {
+function chartTimeframe(points: NumericPoint[], presentation: ClaimOperationsRegionalTime): { start: string; end: string } | null {
   const temporal = points
     .map((point) => point.label)
     .filter((label) => /^\d{4}-\d{2}-\d{2}T/.test(label) || /^\d{10,13}$/.test(label) || /^\d{4}-\d{2}-\d{2}$/.test(label));
   if (temporal.length < 2) return null;
   return {
-    start: formatChartLabel(temporal[0]),
-    end: formatChartLabel(temporal[temporal.length - 1]),
+    start: formatChartLabel(temporal[0], presentation),
+    end: formatChartLabel(temporal[temporal.length - 1], presentation),
   };
 }
 
-function chartObservationLabel(output: V2AnalyticalOutput, points: NumericPoint[]): string {
-  const frame = chartTimeframe(points);
+function chartObservationLabel(output: V2AnalyticalOutput, points: NumericPoint[], presentation: ClaimOperationsRegionalTime): string {
+  const frame = chartTimeframe(points, presentation);
   if (frame) return `${formatCount(points.length)} observations · ${frame.start} → ${frame.end}`;
   return `${formatCount(points.length)} plotted observations`;
 }
 
-function formatVisualizationText(value: unknown): string {
+function formatVisualizationText(value: unknown, presentation: ClaimOperationsRegionalTime): string {
   if (value == null) return "";
   if (Array.isArray(value)) {
     return value
       .slice(0, 8)
-      .map((item) => formatVisualizationText(item))
+      .map((item) => formatVisualizationText(item, presentation))
       .filter(Boolean)
       .join(" · ");
   }
   if (typeof value === "object") {
     return Object.entries(value as Record<string, unknown>)
       .slice(0, 8)
-      .map(([key, item]) => `${readableOutputLabel(key)}: ${formatVisualizationText(item)}`)
+      .map(([key, item]) => `${readableOutputLabel(key)}: ${formatVisualizationText(item, presentation)}`)
       .join(" · ");
   }
   let text = String(value).replace(/\s+/g, " ").trim();
   if (!text) return "";
 
   text = text.replace(
-    /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?\b/g,
-    (match) => formatChartTimestamp(match),
+    /\b\d{4}-\d{2}-\d{2}(?:T|\s+)\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}|\s+EAT|\s+UTC(?:[+-]\d{1,2}(?::?\d{2})?)?|\s+GMT[+-]\d{1,2})?\b/g,
+    (match) => formatChartTimestamp(match, presentation),
+  );
+  text = text.replace(
+    /\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}(?:,|·)?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s+(?:EAT|UTC|GMT(?:[+-]\d{1,2}(?::?\d{2})?)))?/gi,
+    (match) => formatClaimOperationsDateTime(match, presentation),
   );
   text = text.replace(
     /\{\s*['"]timestamp['"]\s*:\s*['"]([^'"]+)['"]\s*,\s*['"]value['"]\s*:\s*([^,}]+)[^}]*\}/g,
     (_m, timestamp, itemValue) =>
-      `Observation ${formatChartTimestamp(String(timestamp))} · value ${String(itemValue).trim()}`,
+      `Observation ${formatChartTimestamp(String(timestamp), presentation)} · value ${String(itemValue).trim()}`,
   );
+  text = text.replace(/(?<![0-9T])\b\d{4}-\d{2}-\d{2}\b(?![T\s]\d{2}:\d{2})/g, (match) => formatChartTimestamp(match, presentation));
   text = text.replace(
     /\{\s*['"]([^'"]+)['"]\s*:\s*['"]([^'"]*)['"]\s*\}/g,
     (_m, key, itemValue) =>
@@ -364,10 +357,10 @@ function firstNumeric(record: UnknownRecord, keys: string[]): number | null {
   return null;
 }
 
-function firstLabel(record: UnknownRecord, keys: string[], fallback: string, timeZone = "Africa/Dar_es_Salaam"): string {
+function firstLabel(record: UnknownRecord, keys: string[], fallback: string, presentation: ClaimOperationsRegionalTime): string {
   for (const key of keys) {
     const candidate = record[key];
-    if (typeof candidate === "string" && candidate.trim()) return formatChartLabel(candidate.trim(), timeZone);
+    if (typeof candidate === "string" && candidate.trim()) return formatChartLabel(candidate.trim(), presentation);
     if (typeof candidate === "number" || typeof candidate === "boolean") return String(candidate);
   }
   return fallback;
@@ -376,7 +369,7 @@ function firstLabel(record: UnknownRecord, keys: string[], fallback: string, tim
 function extractPoints(
   value: unknown,
   descriptor: V2VisualizationDescriptor,
-  timeZone = "Africa/Dar_es_Salaam",
+  presentation: ClaimOperationsRegionalTime,
 ): NumericPoint[] {
   const kind = descriptor.kind;
   let raw: unknown[] = [];
@@ -456,9 +449,9 @@ function extractPoints(
     if (valueNumber === null) return [];
 
     return [{
-      label: firstLabel(item, labelCandidates, fallbackLabel, timeZone),
+      label: firstLabel(item, labelCandidates, fallbackLabel, presentation),
       value: valueNumber,
-      secondary: firstLabel(item, ["description", "category", "unit", "state"], "", timeZone) || null,
+      secondary: firstLabel(item, ["description", "category", "unit", "state"], "", presentation) || null,
     }];
   });
 }
@@ -526,7 +519,7 @@ function chartTimestampMs(value: unknown): number | null {
 function stateTimelinePoints(
   value: unknown,
   descriptor: V2VisualizationDescriptor,
-  timeZone = "Africa/Dar_es_Salaam",
+  presentation: ClaimOperationsRegionalTime,
 ): StateTimelinePoint[] {
   const raw = timelineSeries(value);
 
@@ -538,7 +531,7 @@ function stateTimelinePoints(
     const state = item[stateKey] ?? item.state ?? item.status ?? item.value;
     if (timestamp == null || state == null) return [];
     const label = typeof timestamp === "string" || typeof timestamp === "number"
-      ? formatChartLabel(String(timestamp), timeZone)
+      ? formatChartLabel(String(timestamp), presentation)
       : String(index + 1);
     return [{
       label,
@@ -699,12 +692,14 @@ function Tooltip({
   interactive = false,
   valueFormatter,
   percentagePoints,
+  presentation,
 }: {
   hover: HoverContext | null;
   className?: string;
   interactive?: boolean;
   valueFormatter?: (value: number) => string;
   percentagePoints?: NumericPoint[];
+  presentation: ClaimOperationsRegionalTime;
 }) {
   if (!hover) return null;
   const measurement = hover.output.measurement ?? {};
@@ -754,7 +749,7 @@ function Tooltip({
             Interpretive context
           </div>
           {typeof insight.interpretation === "string" && insight.interpretation ? (
-            <div className="mt-1 text-xs leading-5 text-slate-200">{formatVisualizationText(insight.interpretation)}</div>
+            <div className="mt-1 text-xs leading-5 text-slate-200">{formatVisualizationText(insight.interpretation, presentation)}</div>
           ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
             {typeof insight.materiality === "string" ? <span className="rounded-full border border-slate-600 px-2 py-1 text-[10px] text-slate-300">Materiality · {insight.materiality}</span> : null}
@@ -792,9 +787,11 @@ function formatPlotValue(output: V2AnalyticalOutput, value: number): string {
 function AnalyticalDetailStrip({
   output,
   points,
+  presentation,
 }: {
   output: V2AnalyticalOutput;
   points: NumericPoint[];
+  presentation: ClaimOperationsRegionalTime;
 }) {
   if (!points.length) return null;
   const first = points[0];
@@ -812,12 +809,12 @@ function AnalyticalDetailStrip({
       <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
         <div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-500">First</div>
         <div className="mt-1 text-xs font-semibold text-slate-100">{valueFormatter(first.value)}</div>
-        <div className="mt-0.5 truncate text-[9px] text-slate-500">{formatChartLabel(first.label)}</div>
+        <div className="mt-0.5 truncate text-[9px] text-slate-500">{formatChartLabel(first.label, presentation)}</div>
       </div>
       <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
         <div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-500">Latest</div>
         <div className="mt-1 text-xs font-semibold text-slate-100">{valueFormatter(latest.value)}</div>
-        <div className="mt-0.5 truncate text-[9px] text-slate-500">{formatChartLabel(latest.label)}</div>
+        <div className="mt-0.5 truncate text-[9px] text-slate-500">{formatChartLabel(latest.label, presentation)}</div>
       </div>
       <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
         <div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-500">Unit · Source</div>
@@ -834,12 +831,14 @@ function LineSeriesChart({
   intelligence,
   onExpand,
   expanded = false,
+  presentation,
 }: {
   points: NumericPoint[];
   output: V2AnalyticalOutput;
   intelligence?: V2IntelligenceContext | null;
   onExpand?: () => void;
   expanded?: boolean;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -899,6 +898,7 @@ function LineSeriesChart({
     >
       <Tooltip
         interactive={selected !== null}
+        presentation={presentation}
         hover={
           displayedHoverIndex === null || !points[displayedHoverIndex]
             ? null
@@ -914,8 +914,8 @@ function LineSeriesChart({
         <div>
           <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Interactive analytical series</div>
           <div className="mt-1 text-sm font-semibold text-white">{readableOutputLabel(output.label || output.key)}</div>
-          <div className={`${isReputationTemporal ? "mt-1 text-[11px] leading-5 text-slate-400" : "mt-1 text-[10px] leading-5 text-slate-500"}`}>{chartObservationLabel(output, points)}</div>
-          <AnalyticalDetailStrip output={output} points={points} />
+          <div className={`${isReputationTemporal ? "mt-1 text-[11px] leading-5 text-slate-400" : "mt-1 text-[10px] leading-5 text-slate-500"}`}>{chartObservationLabel(output, points, presentation)}</div>
+          <AnalyticalDetailStrip output={output} points={points} presentation={presentation} />
         </div>
         <div className="flex items-center gap-2">
           <div className={`${isReputationTemporal ? "text-[11px]" : "text-[10px]"} text-right uppercase tracking-[0.16em] text-slate-500`}>{expanded ? "Expanded view · hover points for context · click point to pin" : "Hover for context · click point to pin"}</div>
@@ -988,13 +988,13 @@ function LineSeriesChart({
               </g>
             );
           })}
-          {chartTimeframe(points) ? (
+          {chartTimeframe(points, presentation) ? (
             <>
               {[0, Math.floor((points.length - 1) / 2), points.length - 1]
                 .filter((index, position, values) => values.indexOf(index) === position)
                 .map((index) => (
                   <text key={`x-label-${index}`} x={xFor(index)} y={height - 18} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"} fill={isReputationTemporal ? "#94a3b8" : "#64748b"} fontSize={isReputationTemporal ? 12 : 10} fontWeight={isReputationTemporal ? 500 : 400}>
-                    {formatChartLabel(points[index].label)}
+                    {formatChartLabel(points[index].label, presentation)}
                   </text>
                 ))}
             </>
@@ -1042,12 +1042,14 @@ function ZeroBarChart({
   intelligence,
   onExpand,
   expanded = false,
+  presentation,
 }: {
   points: NumericPoint[];
   output: V2AnalyticalOutput;
   intelligence?: V2IntelligenceContext | null;
   onExpand?: () => void;
   expanded?: boolean;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -1090,6 +1092,7 @@ function ZeroBarChart({
     >
       <Tooltip
         interactive={selected !== null}
+        presentation={presentation}
         hover={
           activeIndex === null
             ? null
@@ -1111,7 +1114,7 @@ function ZeroBarChart({
           <ExpandVisualizationButton onExpand={onExpand} expanded={expanded} />
         </div>
       </div>
-      <AnalyticalDetailStrip output={output} points={points} />
+      <AnalyticalDetailStrip output={output} points={points} presentation={presentation} />
       <div className={`${expanded ? "h-[520px]" : "h-[260px]"} w-full overflow-hidden rounded-2xl`}>
         <svg viewBox={`0 0 ${width} ${height}`} className="block h-full w-full" role="img" aria-label={`${readableOutputLabel(output.label || output.key)} return series`} onClick={(event) => { if (event.target === event.currentTarget) { event.stopPropagation(); setSelected(null); setHovered(null); } }}>
           {ticks.map((tick) => {
@@ -1161,12 +1164,14 @@ function CategoryBarChart({
   intelligence,
   onExpand,
   expanded = false,
+  presentation,
 }: {
   points: NumericPoint[];
   output: V2AnalyticalOutput;
   intelligence?: V2IntelligenceContext | null;
   onExpand?: () => void;
   expanded?: boolean;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -1178,10 +1183,10 @@ function CategoryBarChart({
     points.every((point) => !isTemporalChartLabel(point.label));
   const coverageInsight = isCategoricalCoverageProfile ? findInsight(intelligence, output.key) : null;
   const coverageInterpretation = coverageInsight
-    ? formatVisualizationText(coverageInsight.interpretation ?? coverageInsight.state_reason ?? coverageInsight.rationale ?? "")
+    ? formatVisualizationText(coverageInsight.interpretation ?? coverageInsight.state_reason ?? coverageInsight.rationale ?? "", presentation)
     : "The owning analytics output is displayed by evidence class. Category values are shown as emitted; a coverage view alone does not establish that required evidence is eligible or sufficient.";
   const coverageLimitations = coverageInsight
-    ? formatVisualizationText(coverageInsight.limitations ?? "")
+    ? formatVisualizationText(coverageInsight.limitations ?? "", presentation)
     : "Confirm class-level eligibility, denominator, declared period and exact Registry lineage before relying on the coverage result.";
   const isIntegritySeverityProfile =
     normalizedOutputKey === "integrity_alert_severity_profile";
@@ -1250,6 +1255,7 @@ function CategoryBarChart({
         interactive={(isComplianceInteractiveProfile || isReputationInteractiveProfile) && selected !== null}
         valueFormatter={formatCategoryValue}
         percentagePoints={points}
+        presentation={presentation}
         hover={
           displayedHoverIndex === null || !sorted[displayedHoverIndex]
             ? null
@@ -1405,7 +1411,7 @@ function CategoryBarChart({
       ) : (
         <>
           {!isComplianceInteractiveProfile ? (
-            <AnalyticalDetailStrip output={output} points={points} />
+            <AnalyticalDetailStrip output={output} points={points} presentation={presentation} />
           ) : null}
           {isCategoricalCoverageProfile ? (
             <div className="mt-2 grid gap-2 rounded-xl border border-sky-900/70 bg-slate-950/70 p-3 sm:grid-cols-2">
@@ -1545,12 +1551,14 @@ function DistributionChart({
   intelligence,
   onExpand,
   expanded = false,
+  presentation,
 }: {
   points: NumericPoint[];
   output: V2AnalyticalOutput;
   intelligence?: V2IntelligenceContext | null;
   onExpand?: () => void;
   expanded?: boolean;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -1576,6 +1584,7 @@ function DistributionChart({
       <Tooltip
         interactive={selected !== null}
         percentagePoints={displayed}
+        presentation={presentation}
         hover={
           activeIndex === null || !displayed[activeIndex]
             ? null
@@ -1597,7 +1606,7 @@ function DistributionChart({
           <ExpandVisualizationButton onExpand={onExpand} expanded={expanded} />
         </div>
       </div>
-      <AnalyticalDetailStrip output={output} points={points} />
+      <AnalyticalDetailStrip output={output} points={points} presentation={presentation} />
       <div className={`${expanded ? "h-[520px]" : "h-[260px]"} w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/50 px-3 py-4`} onClick={(event) => { if (event.target === event.currentTarget) { event.stopPropagation(); setSelected(null); setHovered(null); } }}>
         <div className="flex h-full items-end gap-1" onClick={(event) => { if (event.target === event.currentTarget) { event.stopPropagation(); setSelected(null); setHovered(null); } }}>
           {displayed.map((point, index) => (
@@ -1959,10 +1968,12 @@ function RelationshipGraphVisualization({
   output,
   onExpand,
   expanded = false,
+  presentation,
 }: {
   output: V2AnalyticalOutput;
   onExpand?: () => void;
   expanded?: boolean;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const { nodes, edges } = relationshipGraphData(output.value);
   const normalizedOutputKey = normalizedKey(output.key);
@@ -2876,7 +2887,7 @@ function RelationshipGraphVisualization({
                           </div>
                           <div className={`${isReputationRelationshipGraph ? "text-[13px]" : "text-[12px]"} mt-1 break-words leading-5 text-slate-100`}>
 
-                            {formatVisualizationText(value) || "Not supplied"}
+                            {formatVisualizationText(value, presentation) || "Not supplied"}
                           </div>
                         </div>
                       ))}
@@ -2923,7 +2934,7 @@ function RelationshipGraphVisualization({
                             <div className="mt-1 break-words text-[9px] leading-4 text-slate-400">
                               {Object.entries(edge.details)
                                 .map(([key, value]) =>
-                                  `${readableOutputLabel(key)}: ${formatVisualizationText(value)}`,
+                                  `${readableOutputLabel(key)}: ${formatVisualizationText(value, presentation)}`,
                                 )
                                 .join(" · ")}
                             </div>
@@ -2988,7 +2999,7 @@ function RelationshipGraphVisualization({
                                   <span className="text-slate-500">
                                     {readableOutputLabel(key)}:
                                   </span>{" "}
-                                  {formatVisualizationText(value)}
+                                  {formatVisualizationText(value, presentation)}
                                 </div>
                               ))}
                             </div>
@@ -3280,7 +3291,7 @@ function RelationshipGraphVisualization({
                   {nodeDetailEntries.slice(0, 4).map(([key, value]) => (
                     <div key={key} className="min-w-0">
                       <div className="truncate text-[7px] uppercase tracking-[0.1em] text-slate-500">{readableOutputLabel(key)}</div>
-                      <div className="break-words text-[8px] leading-3 text-slate-200">{formatVisualizationText(value)}</div>
+                      <div className="break-words text-[8px] leading-3 text-slate-200">{formatVisualizationText(value, presentation)}</div>
                     </div>
                   ))}
                 </div>
@@ -3297,16 +3308,18 @@ function StateTimelineTooltip({
   output,
   point,
   insight,
+  presentation,
 }: {
   output: V2AnalyticalOutput;
   point: StateTimelinePoint | null;
   insight?: UnknownRecord | null;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   if (!point) return null;
 
   const interpretation =
     typeof insight?.interpretation === "string"
-      ? formatVisualizationText(insight.interpretation)
+      ? formatVisualizationText(insight.interpretation, presentation)
       : "";
 
   return (
@@ -3330,7 +3343,7 @@ function StateTimelineTooltip({
           <div className="mt-0.5 truncate text-sm font-semibold text-white">{readableOutputLabel(point.state)}</div>
         </div>
         <div className="shrink-0 text-right text-[9px] leading-4 text-slate-400">
-          {formatChartLabel(point.label)}
+          {formatChartLabel(point.label, presentation)}
         </div>
       </div>
 
@@ -3403,12 +3416,14 @@ function StateTimelineChart({
   intelligence,
   onExpand,
   expanded = false,
+  presentation,
 }: {
   output: V2AnalyticalOutput;
   points: StateTimelinePoint[];
   intelligence?: V2IntelligenceContext | null;
   onExpand?: () => void;
   expanded?: boolean;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -3447,6 +3462,7 @@ function StateTimelineChart({
       aria-label={onExpand ? `Expand ${readableOutputLabel(output.label || output.key)} state timeline` : undefined}
     >
       <StateTimelineTooltip
+        presentation={presentation}
         output={output}
         point={activeIndex === null ? null : visiblePoints[activeIndex] ?? null}
         insight={findInsight(intelligence, output.key)}
@@ -3495,7 +3511,7 @@ function StateTimelineChart({
               <g key={`event-${eventIndex}-${event.timestamp}`}>
                 <line x1={x} x2={x} y1={top - 10} y2={height - bottom + 4} stroke={event.revalidationRequired ? "#fbbf24" : "#22d3ee"} strokeWidth="1.5" strokeDasharray="5 5" opacity="0.72" />
                 <circle cx={x} cy={top - 8} r="4" fill={event.revalidationRequired ? "#fbbf24" : "#22d3ee"} stroke="#e2e8f0" strokeWidth="1" />
-                <title>{`${event.label}${event.materiality ? ` · ${event.materiality}` : ""}${event.revalidationRequired ? " · Revalidation required" : ""} · ${formatChartLabel(event.timestamp)}`}</title>
+                <title>{`${event.label}${event.materiality ? ` · ${event.materiality}` : ""}${event.revalidationRequired ? " · Revalidation required" : ""} · ${formatChartLabel(event.timestamp, presentation)}`}</title>
               </g>,
             ];
           })}
@@ -3521,10 +3537,10 @@ function StateTimelineChart({
                   stroke={activeIndex === index ? "#ffffff" : "#e2e8f0"}
                   strokeWidth={activeIndex === index ? 2 : 1.5}
                 />
-                <title>{`${formatChartLabel(point.label)} · ${readableOutputLabel(point.state)}${point.source ? ` · ${point.source}` : ""}`}</title>
+                <title>{`${formatChartLabel(point.label, presentation)} · ${readableOutputLabel(point.state)}${point.source ? ` · ${point.source}` : ""}`}</title>
                 {(visiblePoints.length <= 12 || index === 0 || index === visiblePoints.length - 1) ? (
                   <text x={x} y={height - 14} textAnchor={index === 0 ? "start" : index === visiblePoints.length - 1 ? "end" : "middle"} fill="#64748b" fontSize={expanded ? 9 : 8}>
-                    {formatChartLabel(point.label)}
+                    {formatChartLabel(point.label, presentation)}
                   </text>
                 ) : null}
               </g>
@@ -3550,11 +3566,11 @@ type IdentityEvidenceCoverageRow = {
   conflict: boolean;
 };
 
-function normalizeCoverageNarrative(value: unknown): string {
+function normalizeCoverageNarrative(value: unknown, presentation: ClaimOperationsRegionalTime): string {
   // Some persisted claim-intelligence prose can arrive with character-level
   // separators. Repair only runs of individually separated letters; normal
   // sentences and canonical identifiers remain untouched.
-  return formatVisualizationText(value).replace(
+  return formatVisualizationText(value, presentation).replace(
     /\b[A-Za-z](?:(?:\s*[·•]\s*|\s+)[A-Za-z]){3,}\b/g,
     (match) => match.replace(/[·•\s]/g, ""),
   );
@@ -3576,7 +3592,7 @@ function identityCoveragePayload(value: unknown): UnknownRecord {
 function identityCoverageRows(
   output: V2AnalyticalOutput,
   payload: UnknownRecord,
-  workspaceTimezone: string,
+  presentation: ClaimOperationsRegionalTime,
 ): IdentityEvidenceCoverageRow[] {
   const directValue = output.value;
   const nestedRows = [payload.observations, payload.rows, payload.points, payload.series].find(Array.isArray);
@@ -3629,7 +3645,7 @@ function identityCoverageRows(
   // Fallback preserves the owner's plotted values without inventing the
   // required/supporting role or observed-record count if those were not sent.
   const fallbackDescriptor = descriptorFor(output) ?? { kind: "COVERAGE_SERIES" as const };
-  return extractPoints(output.value, fallbackDescriptor, workspaceTimezone).map((point, index) => ({
+  return extractPoints(output.value, fallbackDescriptor, presentation).map((point, index) => ({
     id: `${point.label}-${index}`,
     label: readableOutputLabel(point.label),
     coverage: point.value,
@@ -3651,18 +3667,18 @@ function IdentityEvidenceCoverageVisualization({
   intelligence,
   onExpand,
   expanded = false,
-  workspaceTimezone,
+  presentation,
 }: {
   output: V2AnalyticalOutput;
   intelligence?: V2IntelligenceContext | null;
   onExpand?: () => void;
   expanded?: boolean;
-  workspaceTimezone: string;
+  presentation: ClaimOperationsRegionalTime;
 }) {
   const [hoveredClass, setHoveredClass] = useState<string | null>(null);
   const [selectedClass, setSelectedClass] = useState<string | null>(null);
   const payload = identityCoveragePayload(output.value);
-  const rows = identityCoverageRows(output, payload, workspaceTimezone);
+  const rows = identityCoverageRows(output, payload, presentation);
   const ratio = firstNumeric(payload, ["coverage_ratio", "required_coverage_ratio"]);
   const requiredCount = firstNumeric(payload, ["required_evidence_count"]);
   const coveredRequiredCount = firstNumeric(payload, ["covered_required_evidence_count"]);
@@ -3670,10 +3686,11 @@ function IdentityEvidenceCoverageVisualization({
     ? payload.missing_required_evidence_classes.map((item) => readableOutputLabel(String(item))).filter(Boolean)
     : [];
   const insight = findInsight(intelligence, output.key);
-  const interpretation = normalizeCoverageNarrative(insight?.interpretation ?? "");
+  const interpretation = normalizeCoverageNarrative(insight?.interpretation ?? "", presentation);
   const limitation = normalizeCoverageNarrative(
     insight?.limitations ?? payload.limitations ??
       "Coverage indicates observed evidence-class presence in the claim-scoped evidence universe. It does not establish authenticity, ownership, authority, completeness or verification sufficiency.",
+    presentation,
   );
   const selected = rows.find((row) => row.id === (selectedClass ?? hoveredClass)) ?? null;
   const rawSource = String(output.source_system || output.domain || "DAS").trim();
@@ -3831,7 +3848,7 @@ export function V2AnalyticalVisualization({
   className = "",
   onExpand,
   expanded = false,
-  workspaceTimezone = "Africa/Dar_es_Salaam",
+  workspaceTimezone,
 }: {
   output: V2AnalyticalOutput;
   intelligence?: V2IntelligenceContext | null;
@@ -3840,6 +3857,11 @@ export function V2AnalyticalVisualization({
   expanded?: boolean;
   workspaceTimezone?: string;
 }) {
+  const sharedPresentation = useClaimOperationsRegionalTime(workspaceTimezone);
+  const presentation: ClaimOperationsRegionalTime = {
+    ...sharedPresentation,
+    timezone: sharedPresentation.timezone || workspaceTimezone?.trim() || "UTC",
+  };
   const descriptor = descriptorFor(output);
   if (!descriptor) return null;
 
@@ -3854,7 +3876,7 @@ export function V2AnalyticalVisualization({
           intelligence={intelligence}
           onExpand={onExpand}
           expanded={expanded}
-          workspaceTimezone={workspaceTimezone}
+          presentation={presentation}
         />
       </div>
     );
@@ -3865,13 +3887,13 @@ export function V2AnalyticalVisualization({
     if (!graph.edges.length) return null;
     return (
       <div className={`h-full min-w-0 ${className}`}>
-        <RelationshipGraphVisualization output={output} onExpand={onExpand} expanded={expanded} />
+        <RelationshipGraphVisualization output={output} onExpand={onExpand} expanded={expanded} presentation={presentation} />
       </div>
     );
   }
 
   if (descriptor.kind === "STATE_TIMELINE") {
-    const statePoints = stateTimelinePoints(output.value, descriptor, workspaceTimezone);
+    const statePoints = stateTimelinePoints(output.value, descriptor, presentation);
     const normalizedOutputKey = normalizedKey(output.key);
     const allowSinglePointTrustState =
       normalizedOutputKey === "trust_intelligence_current_trust_state_timeline" ||
@@ -3893,22 +3915,22 @@ export function V2AnalyticalVisualization({
     }
     return (
       <div className={`h-full min-w-0 ${className}`}>
-        <StateTimelineChart output={output} points={statePoints} intelligence={intelligence} onExpand={onExpand} expanded={expanded} />
+        <StateTimelineChart output={output} points={statePoints} intelligence={intelligence} onExpand={onExpand} expanded={expanded} presentation={presentation} />
       </div>
     );
   }
 
-  const points = extractPoints(output.value, descriptor, workspaceTimezone);
+  const points = extractPoints(output.value, descriptor, presentation);
   if (points.length < 2) return null;
   const categoricalCoverage = descriptor.kind === "COVERAGE_SERIES" && points.every((point) => !isTemporalChartLabel(point.label));
 
   const content =
     descriptor.kind === "TIME_SERIES" || descriptor.kind === "RETURN_SERIES" || (descriptor.kind === "COVERAGE_SERIES" && !categoricalCoverage) ? (
-      <LineSeriesChart points={points} output={output} intelligence={intelligence} onExpand={onExpand} expanded={expanded} />
+      <LineSeriesChart points={points} output={output} intelligence={intelligence} onExpand={onExpand} expanded={expanded} presentation={presentation} />
     ) : descriptor.kind === "DISTRIBUTION" ? (
-      <DistributionChart points={points} output={output} intelligence={intelligence} onExpand={onExpand} expanded={expanded} />
+      <DistributionChart points={points} output={output} intelligence={intelligence} onExpand={onExpand} expanded={expanded} presentation={presentation} />
     ) : descriptor.kind === "CATEGORY_VALUE" || descriptor.kind === "COMPOSITION" || categoricalCoverage ? (
-      <CategoryBarChart points={points} output={output} intelligence={intelligence} onExpand={onExpand} expanded={expanded} />
+      <CategoryBarChart points={points} output={output} intelligence={intelligence} onExpand={onExpand} expanded={expanded} presentation={presentation} />
     ) : null;
 
   return content ? <div className={`h-full min-w-0 ${className}`}>{content}</div> : null;
@@ -3923,7 +3945,7 @@ export function V2AnalyticalVisualizationGallery({
   description = "Canonical analytical series are visualized without recalculation. Hover a point to inspect value, source, methodology and available claim-intelligence context. Click a graph to open an expanded analytical view.",
   className = "",
   layout = "standard",
-  workspaceTimezone = "Africa/Dar_es_Salaam",
+  workspaceTimezone,
 }: {
   outputs: V2AnalyticalOutput[];
   intelligence?: V2IntelligenceContext | null;
@@ -3933,6 +3955,11 @@ export function V2AnalyticalVisualizationGallery({
   layout?: V2AnalyticalVisualizationGalleryLayout;
   workspaceTimezone?: string;
 }) {
+  const sharedPresentation = useClaimOperationsRegionalTime(workspaceTimezone);
+  const presentation: ClaimOperationsRegionalTime = {
+    ...sharedPresentation,
+    timezone: sharedPresentation.timezone || workspaceTimezone?.trim() || "UTC",
+  };
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const seenSemanticFamilies = new Set<string>();
   const renderable = outputs
@@ -3944,7 +3971,7 @@ export function V2AnalyticalVisualizationGallery({
       }
       if (descriptor.kind === "STATE_TIMELINE") {
         const normalizedOutputKey = normalizedKey(output.key);
-        const count = stateTimelinePoints(output.value, descriptor).length;
+        const count = stateTimelinePoints(output.value, descriptor, presentation).length;
         return count >= 2 ||
           count === 1 && (
             normalizedOutputKey === "trust_intelligence_current_trust_state_timeline" ||
@@ -3952,7 +3979,7 @@ export function V2AnalyticalVisualizationGallery({
           ) ||
           normalizedOutputKey === "trust_intelligence_historical_trust_state_timeline";
       }
-      const pointCount = extractPoints(output.value, descriptor).length;
+      const pointCount = extractPoints(output.value, descriptor, presentation).length;
       return pointCount >= 2 || output.source_system === "IEC_SOURCE_REPORTED" && pointCount === 1;
     })
     .filter((output) => {

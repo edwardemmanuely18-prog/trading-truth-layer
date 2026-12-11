@@ -1,10 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, RefreshCw, ChevronRight } from "lucide-react";
 import { useParams } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
+import {
+  resolveEvidenceRegistryPageFailure,
+  type EvidenceRegistryPageFailure,
+} from "../../../../components/evidence-registry/evidenceRegistryPageState";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 import { api } from "../../../../lib/api";
 
 type RegistryRecord = {
@@ -55,6 +62,10 @@ type RegistryPagination = {
   has_next: boolean;
 };
 
+type RegistryFailedRead =
+  | { kind: "registry"; workspaceId: number; page: number }
+  | { kind: "search"; workspaceId: number; query: string; page: number };
+
 const GATEWAY_EVIDENCE_TYPES = [
   "GATEWAY",
   "SESSION",
@@ -104,9 +115,9 @@ const EVIDENCE_CLASS_OPTIONS = [
 
 function evidenceClass(record: RegistryRecord): string {
   const metadataClass = record.metadata?.evidence_class;
-  return metadataClass === null || metadataClass === undefined || metadataClass === ""
+  return metadataClass === null || metadataClass === undefined || String(metadataClass).trim() === ""
     ? "UNCLASSIFIED"
-    : String(metadataClass).toUpperCase();
+    : String(metadataClass).trim().toUpperCase();
 }
 
 
@@ -134,7 +145,7 @@ function formatUtcDate(value: string | null) {
   }).format(date);
 }
 
-function formatLocalDate(value: string | null) {
+function formatLocalDate(value: string | null, timezone: string, locale: string, dateFormat: string) {
   if (!value) {
     return "—";
   }
@@ -145,20 +156,15 @@ function formatLocalDate(value: string | null) {
     return value;
   }
 
-  return new Intl.DateTimeFormat("en-GB", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    timeZoneName: "short",
-  }).format(date);
+  return formatWorkspaceDateTime(date, timezone, {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hour12: false, timeZoneName: "short",
+  }, locale, dateFormat);
 }
 
-function localTimezoneLabel() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+function localTimezoneLabel(timezone: string) {
+  return timezone || "UTC";
 }
 
 function displayValue(value: unknown) {
@@ -232,7 +238,70 @@ function evidenceEnvironmentLabel(record: RegistryRecord): string {
   return humanizeEnumLabel(record.provider.account_state);
 }
 
+function RegistryDistributionPanel({
+  title,
+  description,
+  counts,
+  totalRecords,
+  maxEntries = 5,
+}: {
+  title: string;
+  description: string;
+  counts: Record<string, number> | null;
+  totalRecords: number | null;
+  maxEntries?: number;
+}) {
+  const entries = Object.entries(counts ?? {}).sort(
+    (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
+  );
+  const visibleEntries = entries.slice(0, maxEntries);
+  const maximum = visibleEntries.reduce((value, [, count]) => Math.max(value, count), 0);
+
+  return (
+    <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-950">{title}</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>
+        </div>
+        <span className="shrink-0 rounded-md bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-500">
+          {totalRecords === null ? "Not reported" : `${totalRecords.toLocaleString()} records`}
+        </span>
+      </div>
+      {counts === null ? (
+        <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-500">No canonical distribution was returned.</p>
+      ) : entries.length === 0 ? (
+        <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-500">The canonical registry returned no categories for this workspace.</p>
+      ) : (
+        <div className="mt-4 space-y-3">
+          {visibleEntries.map(([name, count]) => (
+            <div key={name}>
+              <div className="mb-1 flex items-center justify-between gap-3">
+                <span className="truncate text-xs font-medium text-slate-700">{humanizeEnumLabel(name)}</span>
+                <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-slate-900">{count.toLocaleString()}</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-slate-700 to-blue-600"
+                  style={{ width: `${maximum > 0 ? Math.max(1, (count / maximum) * 100) : 0}%` }}
+                  aria-hidden="true"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {entries.length > visibleEntries.length && (
+        <p className="mt-3 border-t border-slate-100 pt-3 text-[10px] text-slate-400">
+          Showing {visibleEntries.length} of {entries.length} categories in the canonical summary.
+        </p>
+      )}
+    </article>
+  );
+}
+
 export default function EvidenceExplorerPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{
     workspaceId: string;
   }>();
@@ -252,7 +321,11 @@ export default function EvidenceExplorerPage() {
 
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [pageFailure, setPageFailure] = useState<EvidenceRegistryPageFailure | null>(null);
+  const [failedRead, setFailedRead] = useState<RegistryFailedRead | null>(null);
+  const [recordsWorkspaceId, setRecordsWorkspaceId] = useState<number | null>(null);
+  const [summaryWorkspaceId, setSummaryWorkspaceId] = useState<number | null>(null);
+  const readSequence = useRef(0);
 
   const [selectedProvider, setSelectedProvider] = useState("ALL");
   const [selectedLifecycle, setSelectedLifecycle] = useState("ALL");
@@ -262,90 +335,153 @@ export default function EvidenceExplorerPage() {
   async function loadRegistry(
     requestedPage: number = page,
   ) {
+    const requestId = ++readSequence.current;
+    const requestWorkspaceId = workspaceId;
+
     try {
       setLoading(true);
-      setError(null);
+      setSearching(false);
 
       const [registryResponse, summaryResponse] =
         await Promise.all([
           api.getV2EvidenceRegistryPage(
-            workspaceId,
+            requestWorkspaceId,
             requestedPage,
             pageSize,
+            selectedEvidenceType === "ALL" ? undefined : selectedEvidenceType,
+            undefined,
+            {
+              providerName: selectedProvider === "ALL" ? undefined : selectedProvider,
+              lifecycle: selectedLifecycle === "ALL" ? undefined : selectedLifecycle,
+              evidenceClass: selectedEvidenceClass === "ALL" ? undefined : selectedEvidenceClass,
+            },
           ),
           api.getV2EvidenceRegistrySummary(
-            workspaceId,
+            requestWorkspaceId,
           ),
         ]);
 
-      setRecords(
-        registryResponse.records
-      );
+      if (requestId !== readSequence.current) return;
 
-      setPagination(
-        registryResponse.pagination
-      );
-
+      setRecords(registryResponse.records);
+      setRecordsWorkspaceId(requestWorkspaceId);
+      setPagination(registryResponse.pagination);
       setSummary(summaryResponse);
+      setSummaryWorkspaceId(requestWorkspaceId);
       setSubmittedQuery("");
+      setPageFailure(null);
+      setFailedRead(null);
     } catch (err) {
+      if (requestId !== readSequence.current) return;
       console.error(err);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load the Evidence Registry."
-      );
+      setPageFailure(resolveEvidenceRegistryPageFailure(err));
+      setFailedRead({
+        kind: "registry",
+        workspaceId: requestWorkspaceId,
+        page: requestedPage,
+      });
     } finally {
-      setLoading(false);
+      if (requestId === readSequence.current) {
+        setLoading(false);
+      }
     }
   }
 
-  async function executeSearch() {
-    const trimmed = query.trim();
+  async function executeSearch(
+    searchValue: string = query.trim(),
+    requestedPage: number = 1,
+  ) {
+    const trimmed = searchValue.trim();
 
     if (!trimmed) {
-      setPage(1);
-      await loadRegistry(1);
+      if (page !== 1) {
+        setPage(1);
+      } else {
+        void loadRegistry(1);
+      }
       return;
     }
 
+    const requestId = ++readSequence.current;
+    const requestWorkspaceId = workspaceId;
+
     try {
       setSearching(true);
-      setError(null);
+      setLoading(false);
 
       const response = await api.searchV2EvidenceRegistry(
-        workspaceId,
-        trimmed
+        requestWorkspaceId,
+        trimmed,
+        requestedPage,
+        pageSize,
+        {
+          evidenceType: selectedEvidenceType === "ALL" ? undefined : selectedEvidenceType,
+          providerName: selectedProvider === "ALL" ? undefined : selectedProvider,
+          lifecycle: selectedLifecycle === "ALL" ? undefined : selectedLifecycle,
+          evidenceClass: selectedEvidenceClass === "ALL" ? undefined : selectedEvidenceClass,
+        },
       );
 
-      setPage(1);
-      setPagination(null);
+      if (requestId !== readSequence.current) return;
 
+      setPagination(response.pagination);
       setRecords(response.results);
+      setRecordsWorkspaceId(requestWorkspaceId);
       setSubmittedQuery(trimmed);
+      setPageFailure(null);
+      setFailedRead(null);
     } catch (err) {
+      if (requestId !== readSequence.current) return;
       console.error(err);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Evidence search failed."
-      );
+      setPageFailure(resolveEvidenceRegistryPageFailure(err));
+      setFailedRead({
+        kind: "search",
+        workspaceId: requestWorkspaceId,
+        query: trimmed,
+        page: requestedPage,
+      });
     } finally {
-      setSearching(false);
+      if (requestId === readSequence.current) {
+        setSearching(false);
+      }
     }
   }
 
+  function retryFailedRead() {
+    const retry = failedRead;
+    if (!retry || retry.workspaceId !== workspaceId || loading || searching) return;
+
+    if (retry.kind === "registry") {
+      void loadRegistry(retry.page);
+      return;
+    }
+
+    void executeSearch(retry.query, retry.page);
+  }
+
   useEffect(() => {
-    if (!Number.isFinite(workspaceId)) {
-      setError("Invalid workspace ID.");
+    // A prior workspace/page failure must never carry into a new request scope.
+    setPageFailure(null);
+    setFailedRead(null);
+
+    if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+      setPageFailure({
+        kind: "neutral",
+        context: "A valid workspace context could not be resolved. Return to the workspace selector and reopen Evidence Explorer.",
+      });
+      setFailedRead(null);
       setLoading(false);
+      setSearching(false);
       return;
     }
 
     void loadRegistry(page);
-  }, [workspaceId, page]);
+
+    return () => {
+      // Ignore any read response belonging to a previous page/workspace render.
+      readSequence.current += 1;
+    };
+  }, [workspaceId, page, selectedProvider, selectedLifecycle, selectedEvidenceType, selectedEvidenceClass]);
 
   const providers = useMemo(() => {
     return Object.keys(summary?.provider_counts ?? {}).sort();
@@ -393,6 +529,13 @@ export default function EvidenceExplorerPage() {
         return false;
       }
 
+      if (
+        selectedEvidenceClass !== "ALL" &&
+        evidenceClass(record) !== selectedEvidenceClass
+      ) {
+        return false;
+      }
+
       return true;
     });
   }, [
@@ -402,6 +545,13 @@ export default function EvidenceExplorerPage() {
     selectedEvidenceType,
     selectedEvidenceClass,
   ]);
+
+  // Retain an old snapshot only during a recognized transient service failure.
+  // Authorization, entitlement, configuration and unclassified failures hide
+  // prior data so a revoked or unverified read is never shown as current.
+  const retainSameWorkspaceSnapshot = pageFailure === null || pageFailure.kind === "service";
+  const hasCurrentRecords = recordsWorkspaceId === workspaceId && retainSameWorkspaceSnapshot;
+  const hasCurrentSummary = summaryWorkspaceId === workspaceId && retainSameWorkspaceSnapshot;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -417,23 +567,27 @@ export default function EvidenceExplorerPage() {
           <div className="mt-2 flex items-center justify-between gap-6">
             <div>
               <h1 className="text-4xl font-bold text-slate-950">
-                Evidence Explorer
+                Evidence Registry Dashboard
               </h1>
 
               <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
-                Universal evidence discovery workspace for searching,
-                filtering, and inspecting canonical evidence across the
-                Trading Truth Layer.
+                Workspace-scoped oversight of canonical registered evidence, lifecycle composition, provider labels, evidence types and record-level discovery.
+                Canonical payloads and advanced lineage remain protected by the owning Registry access controls.
               </p>
             </div>
 
             <button
               type="button"
               onClick={() => {
-                setPage(1);
-                void loadRegistry(1);
+                if (submittedQuery) {
+                  void executeSearch(submittedQuery, pagination?.page ?? 1);
+                } else if (page === 1) {
+                  void loadRegistry(1);
+                } else {
+                  setPage(1);
+                }
               }}
-              disabled={loading}
+              disabled={loading || searching}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw
@@ -476,7 +630,7 @@ export default function EvidenceExplorerPage() {
             </button>
           </div>
 
-          {submittedQuery && (
+          {submittedQuery && hasCurrentRecords && (
             <div className="mt-3 text-xs text-slate-500">
               Search results for{" "}
               <span className="font-semibold text-slate-700">
@@ -486,24 +640,63 @@ export default function EvidenceExplorerPage() {
           )}
         </section>
 
-        {/* Error */}
-        {error && (
-          <section className="mt-5 rounded-2xl border border-red-200 bg-red-50 px-5 py-4">
-            <div className="text-sm font-semibold text-red-800">
-              Evidence Registry unavailable
-            </div>
+        {/* Verified access and read state */}
+        {pageFailure?.kind === "authorization" && (
+          <div className="mt-5">
+            <WorkspacePageStateBanner
+              state={{ state: "authorization_restricted" }}
+              context={pageFailure.context}
+            />
+          </div>
+        )}
 
-            <div className="mt-1 text-sm text-red-700">
-              {error}
+        {pageFailure?.kind === "plan" && (
+          <div className="mt-5">
+            <WorkspacePageStateBanner
+              state={{ state: "plan_unavailable" }}
+              context={pageFailure.context}
+            />
+          </div>
+        )}
+
+        {pageFailure?.kind === "service" && (
+          <div className="mt-5">
+            <WorkspacePageStateBanner
+              state={{
+                state: "service_unavailable",
+                onRetry: retryFailedRead,
+                nextStep: "Retry the registry read. The requested workspace, page and search term are preserved.",
+              }}
+              context={pageFailure.context}
+            />
+          </div>
+        )}
+
+        {(pageFailure?.kind === "configuration" || pageFailure?.kind === "neutral") && (
+          <section
+            className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4"
+            role="status"
+            aria-live="polite"
+            data-evidence-registry-state={pageFailure.kind}
+          >
+            <div className="text-sm font-semibold text-slate-900">
+              {pageFailure.kind === "configuration"
+                ? "Evidence Registry access is not configured"
+                : "Evidence Registry response could not be verified"}
             </div>
+            <p className="mt-1 text-sm leading-6 text-slate-700">{pageFailure.context}</p>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Next step: Contact your workspace administrator to review the registry state.
+            </p>
           </section>
         )}
 
-        {/* Summary */}
+        {hasCurrentSummary && (
+          <>
         <section className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Total Evidence
+              Registered Evidence Records
             </div>
 
             <div className="mt-2 text-3xl font-bold text-slate-950">
@@ -513,7 +706,7 @@ export default function EvidenceExplorerPage() {
 
           <div className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Providers
+              Provider Labels
             </div>
 
             <div className="mt-2 text-3xl font-bold text-slate-950">
@@ -527,28 +720,62 @@ export default function EvidenceExplorerPage() {
             </div>
 
             <div className="mt-2 text-3xl font-bold text-slate-950">
-              {evidenceTypes.length}
+              {Object.keys(summary?.evidence_type_counts ?? {}).length}
             </div>
           </div>
 
           <div className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Verified
+              Verified Lifecycle Records
             </div>
 
             <div className="mt-2 text-3xl font-bold text-slate-950">
               {summary?.lifecycle_counts?.VERIFIED ?? 0}
             </div>
+            <p className="mt-2 text-[10px] leading-4 text-slate-500">VERIFIED is a Registry lifecycle state; it does not establish claim sufficiency or substitute for a separate integrity verification proof.</p>
           </div>
         </section>
+        <section className="mt-6" aria-label="Canonical Registry composition">
+          <div className="mb-3">
+            <h2 className="text-sm font-semibold text-slate-950">Canonical Registry composition</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Workspace-scoped counts from the canonical Evidence Registry V2 summary. Provider values are labels, not unique provider identities; evidence-type totals count values actually present in registered records.</p>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-3">
+            <RegistryDistributionPanel
+              title="Lifecycle distribution"
+              description="Canonical Registry lifecycle counts. Lifecycle state is separate from claim sufficiency and publication authorization."
+              counts={summary?.lifecycle_counts ?? null}
+              totalRecords={summary?.total_records ?? null}
+              maxEntries={5}
+            />
+            <RegistryDistributionPanel
+              title="Provider-label distribution"
+              description="Top provider-name labels represented in workspace Registry records."
+              counts={summary?.provider_counts ?? null}
+              totalRecords={summary?.total_records ?? null}
+              maxEntries={5}
+            />
+            <RegistryDistributionPanel
+              title="Evidence-type distribution"
+              description="Top evidence types present in canonical registered records. Static filter options are not included in this count."
+              counts={summary?.evidence_type_counts ?? null}
+              totalRecords={summary?.total_records ?? null}
+              maxEntries={5}
+            />
+          </div>
+        </section>
+          </>
+        )}
 
-        {/* Filters */}
+        {hasCurrentSummary && (
+          <>
         <section className="mt-6 rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
           <div className="mb-4 text-sm font-semibold text-slate-950">
-            Filters
+            Registry filters
           </div>
+          <p className="mb-4 text-xs leading-5 text-slate-500">Filters are applied by the canonical workspace-scoped Registry page query before pagination. Changing a filter resets the record list to page one.</p>
 
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <label className="block">
               <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Provider
@@ -557,6 +784,7 @@ export default function EvidenceExplorerPage() {
               <select
                 value={selectedProvider}
                 onChange={(event) => {
+                  setQuery("");
                   setPage(1);
                   setSelectedProvider(event.target.value);
                 }}
@@ -580,6 +808,7 @@ export default function EvidenceExplorerPage() {
               <select
                 value={selectedLifecycle}
                 onChange={(event) => {
+                  setQuery("");
                   setPage(1);
                   setSelectedLifecycle(event.target.value);
                 }}
@@ -603,6 +832,7 @@ export default function EvidenceExplorerPage() {
               <select
                 value={selectedEvidenceType}
                 onChange={(event) => {
+                  setQuery("");
                   setPage(1);
                   setSelectedEvidenceType(event.target.value);
                 }}
@@ -651,6 +881,7 @@ export default function EvidenceExplorerPage() {
               <select
                 value={selectedEvidenceClass}
                 onChange={(event) => {
+                  setQuery("");
                   setPage(1);
                   setSelectedEvidenceClass(event.target.value);
                 }}
@@ -666,6 +897,8 @@ export default function EvidenceExplorerPage() {
             </label>
           </div>
         </section>
+          </>
+        )}
 
         {/* Results */}
         <section className="mt-6 overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
@@ -674,20 +907,36 @@ export default function EvidenceExplorerPage() {
               <div className="text-sm font-semibold text-slate-950">
                 Registered Evidence
               </div>
+              {loading && hasCurrentRecords && (
+                <div className="mt-1 text-xs text-slate-500">
+                  Refreshing registry data. The last successfully retrieved snapshot remains visible.
+                </div>
+              )}
 
               <div className="mt-1 text-xs text-slate-500">
-                {pagination
-                  ? `${pagination.total_records.toLocaleString()} total records`
-                  : `${filteredRecords.length.toLocaleString()} search result${
-                      filteredRecords.length === 1 ? "" : "s"
-                    }`}
+                {hasCurrentRecords
+                  ? pagination
+                    ? submittedQuery
+                      ? `${pagination.total_records.toLocaleString()} matching records`
+                      : `${pagination.total_records.toLocaleString()} records matching the current Registry filters`
+                    : `${filteredRecords.length.toLocaleString()} search result${filteredRecords.length === 1 ? "" : "s"}`
+                  : "Registry totals appear after a successful read"}
               </div>
             </div>
           </div>
 
-          {loading ? (
+          {(!hasCurrentRecords && (loading || searching)) ? (
             <div className="px-5 py-16 text-center text-sm text-slate-500">
               Loading canonical evidence...
+            </div>
+          ) : !hasCurrentRecords ? (
+            <div className="px-5 py-16 text-center">
+              <div className="text-sm font-semibold text-slate-800">
+                Registry records are not currently available
+              </div>
+              <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-500">
+                No verified registry snapshot is available for this workspace. Records and summary metrics will appear after a successful read.
+              </p>
             </div>
           ) : filteredRecords.length === 0 ? (
             <div className="px-5 py-16 text-center">
@@ -828,12 +1077,12 @@ export default function EvidenceExplorerPage() {
                         <td className="min-w-0 px-2.5 py-3 align-top">
                           <div
                             className="break-words text-[10px] font-semibold leading-4 text-slate-700"
-                            title={formatLocalDate(record.registered_at_utc)}
+                            title={formatLocalDate(record.registered_at_utc, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                           >
-                            {formatLocalDate(record.registered_at_utc)}
+                            {formatLocalDate(record.registered_at_utc, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                           </div>
                           <div className="mt-1 break-words text-[10px] leading-4 text-slate-500">
-                            Local · {localTimezoneLabel()}
+                            Local · {localTimezoneLabel(workspaceTimezone)}
                           </div>
                           <div
                             className="mt-1 break-words text-[10px] leading-4 text-slate-400"
@@ -908,8 +1157,8 @@ export default function EvidenceExplorerPage() {
                     </div>
                     <div className="mt-3 border-t border-slate-100 pt-3">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Registered at</div>
-                      <div className="mt-1 break-words text-xs font-semibold text-slate-700">{formatLocalDate(record.registered_at_utc)}</div>
-                      <div className="mt-1 break-words text-[10px] text-slate-500">Local · {localTimezoneLabel()}</div>
+                      <div className="mt-1 break-words text-xs font-semibold text-slate-700">{formatLocalDate(record.registered_at_utc, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+                      <div className="mt-1 break-words text-[10px] text-slate-500">Local · {localTimezoneLabel(workspaceTimezone)}</div>
                       <div className="mt-1 break-words text-[10px] text-slate-400">UTC · {formatUtcDate(record.registered_at_utc)}</div>
                     </div>
                   </article>
@@ -919,7 +1168,7 @@ export default function EvidenceExplorerPage() {
           )}
         </section>
 
-        {pagination && pagination.total_pages > 0 && (
+        {hasCurrentRecords && pagination && pagination.total_pages > 0 && (
           <div className="flex items-center justify-between border-t border-slate-200 px-5 py-4">
             <div className="text-xs text-slate-500">
               Page{" "}
@@ -931,7 +1180,7 @@ export default function EvidenceExplorerPage() {
                 {pagination.total_pages.toLocaleString()}
               </span>
               {" · "}
-              {pagination.total_records.toLocaleString()} total records
+              {pagination.total_records.toLocaleString()} {submittedQuery ? "matching records" : "records matching the current filters"}
             </div>
 
             <div className="flex gap-2">
@@ -939,18 +1188,17 @@ export default function EvidenceExplorerPage() {
                 type="button"
                 disabled={
                   loading ||
+                  searching ||
                   !pagination.has_previous
                 }
                 onClick={() => {
-                  const previousPage =
-                    pagination.page - 1;
-
-                  setPage(previousPage);
-
-                  window.scrollTo({
-                    top: 0,
-                    behavior: "smooth",
-                  });
+                  const previousPage = pagination.page - 1;
+                  if (submittedQuery) {
+                    void executeSearch(submittedQuery, previousPage);
+                  } else {
+                    setPage(previousPage);
+                  }
+                  window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -961,18 +1209,17 @@ export default function EvidenceExplorerPage() {
                 type="button"
                 disabled={
                   loading ||
+                  searching ||
                   !pagination.has_next
                 }
                 onClick={() => {
-                  const nextPage =
-                    pagination.page + 1;
-
-                  setPage(nextPage);
-
-                  window.scrollTo({
-                    top: 0,
-                    behavior: "smooth",
-                  });
+                  const nextPage = pagination.page + 1;
+                  if (submittedQuery) {
+                    void executeSearch(submittedQuery, nextPage);
+                  } else {
+                    setPage(nextPage);
+                  }
+                  window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
               >

@@ -1,5 +1,7 @@
 "use client";
 
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
+
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
@@ -10,6 +12,9 @@ import {
   type IEANParticipantStatus,
   type IEANParticipantType,
 } from "@/lib/api";
+import WorkspaceAccessNotice from "@/components/WorkspaceAccessNotice";
+import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
+import { resolveWorkspaceAccessError, type WorkspaceAccessError } from "@/lib/workspace-access-messaging";
 import IEANControlShell from "@/components/administration-v2/IEANControlShell";
 import IEANMetricCard from "@/components/administration-v2/IEANMetricCard";
 import IEANStatusBadge from "@/components/administration-v2/IEANStatusBadge";
@@ -71,7 +76,7 @@ function assuranceTone(value: IEANIdentityAssuranceState) {
   }
 }
 
-export default function IEANParticipantsPage() {
+function IEANParticipantsPageContent() {
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
 
@@ -82,6 +87,9 @@ export default function IEANParticipantsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [requestFailure, setRequestFailure] = useState<unknown | null>(null);
+  const [requestFailureFallback, setRequestFailureFallback] = useState("Unable to load the external participant registry.");
+  const [accessFailure, setAccessFailure] = useState<WorkspaceAccessError | null>(null);
   const [form, setForm] = useState({
     participant_type: "REVIEWER" as IEANParticipantType,
     display_name: "",
@@ -89,19 +97,25 @@ export default function IEANParticipantsPage() {
     email: "",
   });
 
+  function applyFailure(failure: unknown, fallback: string) {
+    const access = resolveWorkspaceAccessError(failure);
+    setAccessFailure(access);
+    setError(null);
+    setRequestFailure(access ? null : failure);
+    setRequestFailureFallback(fallback);
+  }
+
   async function refresh() {
     if (!Number.isInteger(workspaceId) || workspaceId <= 0) return;
 
     try {
       setLoading(true);
       setError(null);
+      setRequestFailure(null);
+      setAccessFailure(null);
       setRows(await api.listIEANParticipants(workspaceId, includeDisabled));
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load the external participant registry.",
-      );
+      applyFailure(err, "Unable to load the external participant registry.");
     } finally {
       setLoading(false);
     }
@@ -158,6 +172,8 @@ export default function IEANParticipantsPage() {
     try {
       setBusy("create");
       setError(null);
+      setRequestFailure(null);
+      setAccessFailure(null);
       setMessage(null);
 
       const row = await api.createIEANParticipant(workspaceId, {
@@ -176,11 +192,7 @@ export default function IEANParticipantsPage() {
       });
       await refresh();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to register the external participant.",
-      );
+      applyFailure(err, "Unable to register the external participant.");
     } finally {
       setBusy(null);
     }
@@ -202,6 +214,8 @@ export default function IEANParticipantsPage() {
     try {
       setBusy(`status:${row.participant_id}`);
       setError(null);
+      setRequestFailure(null);
+      setAccessFailure(null);
       setMessage(null);
 
       await api.updateIEANParticipantStatus(
@@ -213,11 +227,7 @@ export default function IEANParticipantsPage() {
       setMessage(`${row.name} is now ${status.toLowerCase()}.`);
       await refresh();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update participant status.",
-      );
+      applyFailure(err, "Unable to update participant status.");
     } finally {
       setBusy(null);
     }
@@ -232,6 +242,8 @@ export default function IEANParticipantsPage() {
     try {
       setBusy(`assurance:${row.participant_id}`);
       setError(null);
+      setRequestFailure(null);
+      setAccessFailure(null);
       setMessage(null);
 
       await api.updateIEANParticipantAssurance(
@@ -243,11 +255,7 @@ export default function IEANParticipantsPage() {
       setMessage(`Identity assurance updated for ${row.name}.`);
       await refresh();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update identity assurance.",
-      );
+      applyFailure(err, "Unable to update identity assurance.");
     } finally {
       setBusy(null);
     }
@@ -285,6 +293,15 @@ export default function IEANParticipantsPage() {
         title="External Participant Registry"
         subtitle="Govern external participant identity and availability without granting workspace membership or conflating identity assurance with evidence verification."
       >
+        {accessFailure ? <WorkspaceAccessNotice failure={accessFailure} title="Participant access is restricted" compact /> : null}
+        {requestFailure ? (
+          <WorkspaceRequestFailureNotice
+            error={requestFailure}
+            areaLabel="external participant registry"
+            fallbackMessage={requestFailureFallback}
+            onRetry={() => void refresh()}
+          />
+        ) : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
         {message ? <Notice tone="success">{message}</Notice> : null}
 
@@ -686,5 +703,17 @@ function Notice({
     >
       {children}
     </div>
+  );
+}
+
+
+export default function IEANParticipantsPage() {
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.administration.iean.access"
+      featureLabel="IEAN participants"
+    >
+      <IEANParticipantsPageContent />
+    </EntitlementPageGate>
   );
 }

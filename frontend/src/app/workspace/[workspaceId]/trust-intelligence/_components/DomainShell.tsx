@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
 import { TI_NAVIGATION } from "./config";
 import { formatTimestamp, stringValue, tone } from "./data";
 import type { TrustIntelligenceSubdomainSlug } from "@/lib/api";
@@ -34,6 +35,8 @@ export default function DomainShell({
   generatedAt,
   children,
 }: Props) {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const workspacePreferences = { timezone, locale, dateFormat };
   const base = `/workspace/${workspaceId}/trust-intelligence`;
 
   return (
@@ -60,7 +63,7 @@ export default function DomainShell({
               </span>
               {generatedAt ? (
                 <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-500">
-                  As of {formatTimestamp(generatedAt)}
+                  As of {formatTimestamp(generatedAt, workspacePreferences)}
                 </span>
               ) : null}
             </div>

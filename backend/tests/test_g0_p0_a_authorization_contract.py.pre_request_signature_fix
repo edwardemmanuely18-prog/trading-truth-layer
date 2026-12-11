@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.authorization_v2_deps import get_v2_workspace_authorization
+from app.services.authorization_v2.capabilities import (
+    ALL_CAPABILITIES,
+    EVIDENCE_ACQUISITION_READ,
+    EVIDENCE_ACQUISITION_MANAGE,
+    PROVIDER_REPORTING_READ,
+    PROVIDER_REPORTING_MANAGE,
+    INVESTIGATION_REPORT_READ,
+    INVESTIGATION_REPORT_MANAGE,
+    INVESTIGATION_REPORT_REVIEW,
+    INVESTIGATION_REPORT_APPROVE,
+)
+from app.services.authorization_v2.policies import (
+    ROLE_CAPABILITIES,
+    POLICY_REGISTRY,
+    LEGACY_ROLE_TO_V2_RESPONSIBILITIES,
+    V2_ROLE_INSTITUTIONAL_GOVERNOR,
+    V2_ROLE_EVIDENCE_OFFICER,
+    V2_ROLE_CLAIM_OPERATIONS_OFFICER,
+    V2_ROLE_VERIFICATION_OFFICER,
+    V2_ROLE_INTELLIGENCE_ANALYST,
+    V2_ROLE_INDEPENDENT_REVIEWER,
+    V2_ROLE_OBSERVER,
+    EXTERNAL_ROLE_REVIEWER,
+    EXTERNAL_ROLE_REFERENCE_PROVIDER,
+    EXTERNAL_ROLE_COUNTERPARTY_REPRESENTATIVE,
+    EXTERNAL_ROLE_VALIDATOR,
+)
+
+
+class _FakeQuery:
+    def __init__(self, result):
+        self.result = result
+        self.filters = []
+
+    def filter(self, *args, **kwargs):
+        self.filters.append((args, kwargs))
+        return self
+
+    def first(self):
+        return self.result
+
+
+class _FakeDB:
+    def __init__(self, membership):
+        self.membership = membership
+        self.queries = []
+
+    def query(self, model):
+        query = _FakeQuery(self.membership)
+        self.queries.append((model, query))
+        return query
+
+
+def _member(workspace_id=91, user_id=7, role="owner"):
+    return SimpleNamespace(
+        id=15,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        role=role,
+    )
+
+
+def test_v2_workspace_authorization_rejects_unverified_user_before_membership_query():
+    db = _FakeDB(_member())
+    user = SimpleNamespace(
+        id=7,
+        email="user@example.test",
+        email_verified=False,
+        role="member",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        get_v2_workspace_authorization(91, db=db, current_user=user)
+
+    assert error.value.status_code == 403
+    assert db.queries == []
+
+
+def test_v2_workspace_authorization_rejects_non_member():
+    db = _FakeDB(None)
+    user = SimpleNamespace(
+        id=7,
+        email="user@example.test",
+        email_verified=True,
+        role="member",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        get_v2_workspace_authorization(91, db=db, current_user=user)
+
+    assert error.value.status_code == 403
+
+
+def test_v2_workspace_authorization_builds_workspace_bound_context_without_email_pii():
+    db = _FakeDB(_member())
+    user = SimpleNamespace(
+        id=7,
+        email="user@example.test",
+        email_verified=True,
+        role="member",
+    )
+
+    access = get_v2_workspace_authorization(91, db=db, current_user=user)
+
+    assert access.workspace_id == 91
+    assert access.user_id == 7
+    assert access.membership.workspace_id == 91
+    assert access.context.principal.workspace_id == 91
+    assert access.context.principal.principal_id == "7"
+    assert "email" not in access.context.attributes
+    assert access.context.attributes["workspace_membership_id"] == 15
+
+
+def test_acquisition_and_provider_capabilities_are_registered_and_have_policies():
+    expected = {
+        "evidence.acquisition.read": EVIDENCE_ACQUISITION_READ,
+        "evidence.acquisition.manage": EVIDENCE_ACQUISITION_MANAGE,
+        "provider.reporting.read": PROVIDER_REPORTING_READ,
+        "provider.reporting.manage": PROVIDER_REPORTING_MANAGE,
+    }
+
+    for policy_name, capability in expected.items():
+        assert capability in ALL_CAPABILITIES
+        assert policy_name in POLICY_REGISTRY
+        assert POLICY_REGISTRY[policy_name].required_capabilities == frozenset({capability})
+
+
+def test_acquisition_and_provider_management_is_restricted_to_governor_and_evidence_officer():
+    read_caps = {
+        EVIDENCE_ACQUISITION_READ,
+        PROVIDER_REPORTING_READ,
+    }
+    manage_caps = {
+        EVIDENCE_ACQUISITION_MANAGE,
+        PROVIDER_REPORTING_MANAGE,
+    }
+
+    for role in (V2_ROLE_INSTITUTIONAL_GOVERNOR, V2_ROLE_EVIDENCE_OFFICER):
+        assert read_caps <= ROLE_CAPABILITIES[role]
+        assert manage_caps <= ROLE_CAPABILITIES[role]
+
+
+def test_claim_operations_receives_read_only_access_not_management():
+    read_caps = {
+        EVIDENCE_ACQUISITION_READ,
+        PROVIDER_REPORTING_READ,
+    }
+    manage_caps = {
+        EVIDENCE_ACQUISITION_MANAGE,
+        PROVIDER_REPORTING_MANAGE,
+    }
+    role_caps = ROLE_CAPABILITIES[V2_ROLE_CLAIM_OPERATIONS_OFFICER]
+    assert read_caps <= role_caps
+    assert not (manage_caps & role_caps)
+
+
+def test_acquisition_and_provider_capabilities_are_not_implicitly_granted_to_review_or_external_roles():
+    restricted_roles = (
+        V2_ROLE_VERIFICATION_OFFICER,
+        V2_ROLE_INTELLIGENCE_ANALYST,
+        V2_ROLE_INDEPENDENT_REVIEWER,
+        V2_ROLE_OBSERVER,
+        EXTERNAL_ROLE_REVIEWER,
+        EXTERNAL_ROLE_REFERENCE_PROVIDER,
+        EXTERNAL_ROLE_COUNTERPARTY_REPRESENTATIVE,
+        EXTERNAL_ROLE_VALIDATOR,
+    )
+    protected_caps = {
+        EVIDENCE_ACQUISITION_READ,
+        EVIDENCE_ACQUISITION_MANAGE,
+        PROVIDER_REPORTING_READ,
+        PROVIDER_REPORTING_MANAGE,
+    }
+
+    for role in restricted_roles:
+        assert not (protected_caps & ROLE_CAPABILITIES[role])
+
+
+def test_legacy_role_bridge_does_not_expand_operational_capabilities():
+    assert LEGACY_ROLE_TO_V2_RESPONSIBILITIES["owner"] == frozenset({
+        V2_ROLE_INSTITUTIONAL_GOVERNOR,
+    })
+    assert LEGACY_ROLE_TO_V2_RESPONSIBILITIES["operator"] == frozenset({
+        V2_ROLE_CLAIM_OPERATIONS_OFFICER,
+    })
+    assert LEGACY_ROLE_TO_V2_RESPONSIBILITIES["auditor"] == frozenset({
+        V2_ROLE_INDEPENDENT_REVIEWER,
+    })
+    assert LEGACY_ROLE_TO_V2_RESPONSIBILITIES["member"] == frozenset({
+        V2_ROLE_OBSERVER,
+    })
+
+    assert EVIDENCE_ACQUISITION_READ in ROLE_CAPABILITIES[V2_ROLE_CLAIM_OPERATIONS_OFFICER]
+    assert PROVIDER_REPORTING_READ in ROLE_CAPABILITIES[V2_ROLE_CLAIM_OPERATIONS_OFFICER]
+    assert EVIDENCE_ACQUISITION_MANAGE not in ROLE_CAPABILITIES[V2_ROLE_CLAIM_OPERATIONS_OFFICER]
+    assert PROVIDER_REPORTING_MANAGE not in ROLE_CAPABILITIES[V2_ROLE_CLAIM_OPERATIONS_OFFICER]
+    assert PROVIDER_REPORTING_MANAGE not in ROLE_CAPABILITIES[V2_ROLE_INDEPENDENT_REVIEWER]
+
+
+def test_new_capability_merge_preserves_iis_report_capabilities():
+    report_caps = {
+        INVESTIGATION_REPORT_READ,
+        INVESTIGATION_REPORT_MANAGE,
+        INVESTIGATION_REPORT_REVIEW,
+        INVESTIGATION_REPORT_APPROVE,
+    }
+    assert report_caps <= ALL_CAPABILITIES
+
+    for policy_name, capability in (
+        ("investigation.report.read", INVESTIGATION_REPORT_READ),
+        ("investigation.report.manage", INVESTIGATION_REPORT_MANAGE),
+        ("investigation.report.review", INVESTIGATION_REPORT_REVIEW),
+        ("investigation.report.approve", INVESTIGATION_REPORT_APPROVE),
+    ):
+        assert POLICY_REGISTRY[policy_name].required_capabilities == frozenset({capability})

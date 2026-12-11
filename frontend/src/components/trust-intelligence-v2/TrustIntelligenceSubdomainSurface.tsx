@@ -1,4 +1,5 @@
 "use client";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import type { ReactNode } from "react";
 import type { TrustIntelligenceSubdomainSlug } from "@/lib/api";
 import TrustIntelligenceGraphGallery from "./TrustIntelligenceGraphGallery";
@@ -12,7 +13,7 @@ import TrustIntelligenceTI06MaterialChange from "./TrustIntelligenceTI06Material
 import TrustIntelligenceTI07Revalidation from "./TrustIntelligenceTI07Revalidation";
 import TrustIntelligenceTI08DecisionContext from "./TrustIntelligenceTI08DecisionContext";
 import { Field, KeyValueTable, Limitations, MetricCard, SectionCard, StateBadge, TagList } from "./TrustIntelligencePrimitives";
-import { asRecord, arrayStrings, formatTimestamp, titleCase } from "./TrustIntelligenceUtils";
+import { asRecord, arrayStrings, titleCase } from "./TrustIntelligenceUtils";
 import type { SubdomainPayload } from "./TrustIntelligenceDataBoundary";
 type LimitationDetail = { text: string; owner?: string; sourceReference?: string; scope?: string };
 
@@ -64,7 +65,7 @@ function subdomainData(payload: SubdomainPayload): Record<string, unknown> {
   if (Object.keys(data).length) return data;
   return payload;
 }
-function stabilityTrend(data: Record<string, unknown>) {
+function stabilityTrend(data: Record<string, unknown>, formatTimestamp: (value: unknown, fallback?: string) => string) {
   const stability = asRecord(data.stability);
   const trend = asRecord(data.trend);
   const transition = asRecord(data.state_transition ?? data.transition);
@@ -265,6 +266,7 @@ export default function TrustIntelligenceSubdomainSurface({
   revalidationPageIndex?: number;
   onRevalidationPageChange?: (nextPage: number) => void;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const data = subdomainData(payload);
   const graphs = {
     ...asRecord(data.graphs),
@@ -320,7 +322,7 @@ export default function TrustIntelligenceSubdomainSurface({
     case "stability-trend":
       content = (
         <>
-          {stabilityTrend(data)}
+          {stabilityTrend(data, presentation.formatTimestamp)}
           <TrustIntelligenceInstitutionalStabilityTrendGraph graph={asRecord(graphs.trust_stability_timeline)} />
           <TrustIntelligenceTI05PillarAnalyticsTrendExplorer workspaceId={requireWorkspaceId(workspaceId)} />
         </>

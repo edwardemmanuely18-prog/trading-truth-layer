@@ -1,4 +1,5 @@
 "use client";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { useMemo } from "react";
 import TrustIntelligenceGraphGallery from "./TrustIntelligenceGraphGallery";
 import TrustIntelligencePillarIntelligence from "./TrustIntelligencePillarIntelligence";
@@ -16,7 +17,6 @@ import {
 } from "./TrustIntelligencePrimitives";
 import {
   asRecord,
-  formatTimestamp,
   isRecord,
   pick,
   recordArray,
@@ -71,7 +71,7 @@ function temporalStateSummary(value: unknown): Array<[string, number]> {
   const distribution = asRecord(asRecord(value).temporal_state_distribution);
   return Object.entries(asRecord(distribution.state_distribution)).filter(([, count]) => Number(count) > 0).map(([state, count]) => [state, Number(count)] as [string, number]).sort((a,b) => b[1]-a[1]);
 }
-function temporalLatestEvent(value: unknown): string {
+function temporalLatestEvent(value: unknown, formatTs: (value: unknown, fallback?: string) => string): string {
   if (!isRecord(value)) return "Not supplied";
   const events = Array.isArray(value.trigger_events) ? value.trigger_events.filter(isRecord) : [];
   const latest = [...events].sort((a, b) => {
@@ -82,7 +82,7 @@ function temporalLatestEvent(value: unknown): string {
   if (!latest) return "No formal events recorded";
   const label = titleCase(latest.event_type ?? latest.event_id, "Temporal event");
   const stamp = latest.effective_at ?? latest.observed_at;
-  return stamp ? `${label} · ${formatTimestamp(stamp, "Timestamp not supplied")}` : label;
+  return stamp ? `${label} · ${formatTs(stamp, "Timestamp not supplied")}` : label;
 }
 
 type PillarRow = Record<string, unknown>;
@@ -383,6 +383,7 @@ export default function TrustIntelligenceOverview({
 }: {
   data: DomainPayload;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const state = asRecord(data.state);
   const canonicalState = asRecord(
     data.canonical_state,
@@ -401,25 +402,31 @@ export default function TrustIntelligenceOverview({
   };
   const workspaceClaimMonitoring = asRecord(data.workspace_claim_monitoring);
   const workspaceTemporalMonitoring = asRecord(data.workspace_temporal_monitoring);
-  // The canonical workspace monitoring envelope is preferred. When an older
-  // materialized response does not carry that envelope, the already-canonical
-  // pillar population can still drive the institutional state timeline without
-  // recalculating or inventing any trust state in the browser.
+  const requestedWorkspaceId = Number(data.workspace_id);
+  const populationWorkspaceId = Number(workspaceClaimMonitoring.workspace_id);
+  const workspaceHistoryComplete =
+    Number.isInteger(requestedWorkspaceId) &&
+    requestedWorkspaceId > 0 &&
+    populationWorkspaceId === requestedWorkspaceId &&
+    workspaceClaimMonitoring.owner === "CLAIM_OPERATIONS" &&
+    workspaceClaimMonitoring.population_scope === "WORKSPACE_CANONICAL_CLAIM_POPULATION" &&
+    (
+      workspaceClaimMonitoring.projection_population_complete === true ||
+      String(workspaceClaimMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE"
+    );
+
+  // The API carries the complete workspace pillar population once. The graph
+  // timeline consumes that same population through this local wrapper rather
+  // than requiring a second copy in workspace_claim_monitoring.
   const workspaceClaimMonitoringForGraphs = useMemo(() => {
-    if (Object.keys(workspaceClaimMonitoring).length > 0) {
-      return workspaceClaimMonitoring;
-    }
-    const canonicalPillarIntelligence = asRecord(data.pillar_intelligence);
-    if (!Object.keys(canonicalPillarIntelligence).length) return {};
+    if (!workspaceHistoryComplete) return {};
+    const pillarIntelligence = asRecord(data.pillar_intelligence);
+    if (!Object.keys(pillarIntelligence).length) return {};
     return {
-      source: "CANONICAL_UCS_PILLAR_INTELLIGENCE_FALLBACK",
-      resolution_mode: "CANONICAL_PILLAR_READ_MODEL_FALLBACK",
-      pillar_intelligence: canonicalPillarIntelligence,
-      limitations: [
-        "Workspace monitoring metadata was not supplied in the domain envelope; the timeline uses the canonical pillar population already delivered by Institutional Trust.",
-      ],
+      ...workspaceClaimMonitoring,
+      pillar_intelligence: pillarIntelligence,
     };
-  }, [data.pillar_intelligence, workspaceClaimMonitoring]);
+  }, [workspaceHistoryComplete, workspaceClaimMonitoring, data.pillar_intelligence]);
   const crossPillarData = resolveCrossPillarData(
     subdomains,
     data,
@@ -570,13 +577,24 @@ export default function TrustIntelligenceOverview({
       </SectionCard>
       </section>
       <section id="overview-analytical" className="scroll-mt-24">
-        <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={data} />
+        {workspaceHistoryComplete ? (
+          <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={data} />
+        ) : (
+          <SectionCard
+            title="Workspace analytical intelligence"
+            description="Workspace-wide analytical and verification coverage requires a complete live canonical claim-series population."
+          >
+            <p className="text-xs leading-5 text-slate-600">
+              {stringValue(workspaceClaimMonitoring.error, "The complete workspace population is not currently available. No partial history is presented as complete.")}
+            </p>
+          </SectionCard>
+        )}
       </section>
       <section id="overview-monitoring" className="scroll-mt-24 space-y-5">
       <TrustIntelligenceGraphGallery
         graphs={graphs}
         workspaceClaimMonitoring={workspaceClaimMonitoringForGraphs}
-        analytical={analyticalIntelligence}
+        analytical={workspaceHistoryComplete && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
         data={data}
         overviewMode
         title="Institutional monitoring"
@@ -630,7 +648,7 @@ export default function TrustIntelligenceOverview({
           />
           <Field
             label="Latest formal event"
-            value={temporalLatestEvent(workspaceTemporalMonitoring)}
+            value={temporalLatestEvent(workspaceTemporalMonitoring, presentation.formatTimestamp)}
           />
           <Field
             label="Projection refreshed at"
@@ -869,8 +887,16 @@ export default function TrustIntelligenceOverview({
           <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2.5 text-[12px] font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">Expand dependency-health evidence and exceptions</summary><div className="border-t border-slate-100 p-3"><KeyValueTable value={dependencyHealth} /></div></details>
         </SectionCard>
       </div>
-      <TrustIntelligencePillarIntelligence data={data} />
-      <TrustIntelligenceWorkspaceClaimMonitoring data={data} />
+      {workspaceHistoryComplete ? <TrustIntelligencePillarIntelligence data={data} /> : null}
+      <TrustIntelligenceWorkspaceClaimMonitoring
+        data={data}
+        historyLoaded={workspaceHistoryComplete}
+        historyComplete={workspaceHistoryComplete}
+        historyHasMore={false}
+        historyPageSeriesCount={Number(workspaceClaimMonitoring.claim_series_count ?? 0)}
+        historyError={workspaceHistoryComplete ? null : (stringValue(workspaceClaimMonitoring.error, "") || null)}
+      />
+
       </section>
       <section id="overview-context" className="scroll-mt-24 space-y-5">
       <SectionCard

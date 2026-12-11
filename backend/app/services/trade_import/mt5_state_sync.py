@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.models.open_position import OpenPosition
 from app.models.account_snapshot import (
@@ -8,6 +8,7 @@ from app.models.account_snapshot import (
 from app.services.broker_connectors.mt5_connector import (
     MT5Connector,
 )
+from app.core.temporal_values import parse_epoch_timestamp
 
 
 def sync_mt5_positions(
@@ -44,6 +45,12 @@ def sync_mt5_positions(
         ) == 1:
             side = "sell"
 
+        opened_temporal = parse_epoch_timestamp(
+            position.time,
+            epoch_unit="seconds",
+            source_system="MT5",
+            field_name="MT5 position open time",
+        )
         record = OpenPosition(
             workspace_id=
                 connection.workspace_id,
@@ -72,10 +79,13 @@ def sync_mt5_positions(
             floating_pnl=
                 float(position.profit),
 
-            opened_at=
-                datetime.utcfromtimestamp(
-                    position.time
-                ),
+            opened_at=opened_temporal.storage_utc_naive,
+            temporal_provenance={
+                "schema_version": 1,
+                "source_system": "MT5",
+                "events": {"opened_at": opened_temporal.to_provenance()},
+                "ingested_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            },
         )
 
         db.add(record)

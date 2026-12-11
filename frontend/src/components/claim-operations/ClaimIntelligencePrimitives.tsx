@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { formatClaimOperationsDateTime, useClaimOperationsRegionalTime, type ClaimOperationsRegionalTime } from "./claimOperationsRegionalTime";
 import { Badge, Metric, MiniTag } from "./ClaimOperationsShell";
 import type { RelationshipGraphEdge, RelationshipGraphNode, RelationshipGraphRecord, TimelineEventRecord } from "./claimEvidenceIntelligenceContracts";
 import { canonicalizeGraphNodeInventory } from "./relationshipGraphIdentity";
@@ -14,106 +15,16 @@ function humanize(value: unknown): string {
     .trim();
 }
 
-function formatUiDateTime(value: string, workspaceTimezone?: string, suppliedQuality?: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return value;
-  const quality = String(suppliedQuality ?? "").toUpperCase();
-  const displayZone = workspaceTimezone?.trim() || "Africa/Dar_es_Salaam";
-  const dateOnly = trimmed.match(/^(\d{4}-\d{2}-\d{2})$/);
-  if (dateOnly || quality === "DATE_ONLY_NO_INSTANT") {
-    const datePart = dateOnly?.[1] ?? trimmed.slice(0, 10);
-    const date = new Date(`${datePart}T00:00:00Z`);
-    if (!Number.isNaN(date.getTime())) {
-      return `${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "2-digit", month: "short", year: "numeric" }).format(date)} · date only`;
-    }
-  }
-
-  const formatInstant = (instant: Date): string => {
-    const formatted = new Intl.DateTimeFormat("en-GB", {
-      timeZone: displayZone, day: "2-digit", month: "short", year: "numeric",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).format(instant);
-    const offsetLabel = new Intl.DateTimeFormat("en-GB", {
-      timeZone: displayZone, timeZoneName: "longOffset",
-    }).formatToParts(instant).find((part) => part.type === "timeZoneName")?.value ?? "GMT";
-    const offset = offsetLabel === "GMT" || offsetLabel === "GMT+00:00" || offsetLabel === "GMT-00:00"
-      ? "UTC+00:00" : offsetLabel.replace(/^GMT/, "UTC");
-    const zoneKey = displayZone.toLowerCase();
-    const zoneLabel = ["africa/dar_es_salaam", "africa/nairobi", "africa/kampala"].includes(zoneKey)
-      ? "EAT" : offset === "UTC+00:00" ? "UTC" : displayZone;
-    return `${formatted} ${zoneLabel} (${offset})`;
-  };
-
-  const unknownTimezone = quality === "TIMEZONE_NOT_PROVIDED_BY_SOURCE";
-  // Some older projection values are human-formatted strings such as
-  // "21 Oct 2026, 04:28:00 GMT+0 (UTC)" rather than ISO-8601. Parse only when
-  // the source representation itself carries a recognizable timezone.
-  const natural = trimmed.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})(?:\s*[,·]\s*|\s+)(\d{1,2}):\s*(\d{2})(?::\s*(\d{2}))?(?:\s+(.+?))?$/);
-  if (natural) {
-    const months: Record<string, number> = {
-      jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
-      may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7,
-      sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10,
-      dec: 11, december: 11,
-    };
-    const month = months[natural[2].toLowerCase()];
-    if (month !== undefined) {
-      const day = Number(natural[1]);
-      const year = Number(natural[3]);
-      const hour = Number(natural[4]);
-      const minute = Number(natural[5]);
-      const second = Number(natural[6] ?? 0);
-      const zoneText = String(natural[7] ?? "").trim();
-      let offsetMinutes: number | null = null;
-      const gmt = zoneText.match(/\bGMT\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?\b/i);
-      const utcOffset = zoneText.match(/\bUTC\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?\b/i);
-      const numericOffset = zoneText.match(/(?:^|\s)([+-])(\d{2}):?(\d{2})(?:\s|$)/);
-      if (/\bEAT\b/i.test(zoneText)) offsetMinutes = 180;
-      else if (gmt || utcOffset) {
-        const match = gmt ?? utcOffset!;
-        const magnitude = Number(match[2]) * 60 + Number(match[3] ?? 0);
-        offsetMinutes = (match[1] === "-" ? -1 : 1) * magnitude;
-      } else if (numericOffset) {
-        const magnitude = Number(numericOffset[2]) * 60 + Number(numericOffset[3]);
-        offsetMinutes = (numericOffset[1] === "-" ? -1 : 1) * magnitude;
-      } else if (/\b(?:UTC|GMT)\b/i.test(zoneText)) offsetMinutes = 0;
-
-      const wallClock = `${String(day).padStart(2, "0")} ${natural[2]} ${year}, ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}`;
-      const wallClockUtc = new Date(Date.UTC(year, month, day, hour, minute, second));
-      if (wallClockUtc.getUTCFullYear() !== year || wallClockUtc.getUTCMonth() !== month || wallClockUtc.getUTCDate() !== day
-          || hour > 23 || minute > 59 || second > 59) return `${wallClock} · Invalid source timestamp; review required`;
-      if (unknownTimezone || offsetMinutes === null) return `${wallClock} · Timezone not provided by source`;
-      const instant = new Date(wallClockUtc.getTime() - offsetMinutes * 60_000);
-      if (!Number.isNaN(instant.getTime())) {
-        try { return formatInstant(instant); }
-        catch { return `${wallClock} · configured workspace timezone unavailable`; }
-      }
-    }
-  }
-
-  // Normalize familiar explicit zone suffixes only. An unqualified timestamp
-  // remains unqualified instead of being silently interpreted as UTC or EAT.
-  if (!/^\d{4}-\d{2}-\d{2}(?:$|[T\s])/.test(trimmed)) return humanize(trimmed);
-  const normalized = trimmed
-    .replace(/\s+\((?:UTC|GMT(?:\s*[+-]\s*\d{1,2}(?::?\d{2})?)?)\)$/i, "")
-    .replace(/\s+EAT$/i, "+03:00")
-    .replace(/\s+UTC$/i, "+00:00")
-    .replace(/\s+GMT\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?$/i, (_m, sign: string, hour: string, minute: string | undefined) =>
-      `${sign}${hour.padStart(2, "0")}:${(minute ?? "00").padStart(2, "0")}`);
-  const hasExplicitTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
-  if (!hasExplicitTimezone || unknownTimezone) {
-    return `${normalized.replace("T", " ").replace(/\s+/g, " ")} · Timezone not provided by source`;
-  }
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return humanize(trimmed);
-  try { return formatInstant(parsed); }
-  catch {
-    const utc = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "UTC", day: "2-digit", month: "short", year: "numeric",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).format(parsed);
-    return `${utc} UTC (UTC+00:00) · configured workspace timezone unavailable`;
-  }
+function formatUiDateTime(
+  value: string,
+  workspaceTimezone?: string,
+  suppliedQuality?: string,
+  regionalPresentation?: ClaimOperationsRegionalTime,
+): string {
+  const presentation: ClaimOperationsRegionalTime = regionalPresentation
+    ? { ...regionalPresentation, timezone: workspaceTimezone?.trim() || regionalPresentation.timezone }
+    : { timezone: workspaceTimezone?.trim() || "UTC", locale: "en-US", dateFormat: "YYYY-MM-DD" };
+  return formatClaimOperationsDateTime(value, presentation, suppliedQuality);
 }
 
 function relationshipTypeLabel(value: unknown): string {
@@ -201,15 +112,15 @@ function sameTimestampBoundary(leftValue: unknown, rightValue: unknown): boolean
   return Number.isFinite(leftInstant) && Number.isFinite(rightInstant) && leftInstant === rightInstant;
 }
 
-function displayText(value: unknown): string {
+function displayText(value: unknown, regionalPresentation?: ClaimOperationsRegionalTime): string {
   if (value == null) return "Not supplied";
   if (Array.isArray(value)) {
-    return value.map((item) => displayText(item)).filter(Boolean).join(" · ");
+    return value.map((item) => displayText(item, regionalPresentation)).filter(Boolean).join(" · ");
   }
   if (typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>).slice(0, 12);
     return entries
-      .map(([key, item]) => `${labelize(key)}: ${displayText(item)}`)
+      .map(([key, item]) => `${labelize(key)}: ${displayText(item, regionalPresentation)}`)
       .join(" · ");
   }
   if (typeof value !== "string") return String(value);
@@ -221,22 +132,23 @@ function displayText(value: unknown): string {
   if (observationMatches.length >= 2) {
     const first = observationMatches[0];
     const last = observationMatches[observationMatches.length - 1];
-    return normalizeNarrativeCasing(`${observationMatches.length} observations · first ${formatUiDateTime(String(first[1]))} = ${humanize(first[2])} · latest ${formatUiDateTime(String(last[1]))} = ${humanize(last[2])}`);
+    return normalizeNarrativeCasing(`${observationMatches.length} observations · first ${formatUiDateTime(String(first[1]), undefined, undefined, regionalPresentation)} = ${humanize(first[2])} · latest ${formatUiDateTime(String(last[1]), undefined, undefined, regionalPresentation)} = ${humanize(last[2])}`);
   }
 
   const pairMatches = Array.from(text.matchAll(/(?:^|[,;]\s*)["']?([A-Za-z][A-Za-z0-9_ -]*)["']?\s*:\s*(?:(['"])(.*?)\2|([^,;}]+))/g));
   if (pairMatches.length >= 2 && text.includes(":")) {
     text = pairMatches
-      .map((match) => `${labelize(match[1].trim())}: ${displayText((match[3] ?? match[4] ?? "").trim())}`)
+      .map((match) => `${labelize(match[1].trim())}: ${displayText((match[3] ?? match[4] ?? "").trim(), regionalPresentation)}`)
       .join(" · ");
   } else {
     const zoneSuffix = String.raw`(?:\s+(?:GMT\s*[+-]\s*\d{1,2}(?::?\d{2})?|UTC(?:[+-]\d{2}:?\d{2})?|EAT)(?:\s+\([^)]*\))?)?`;
     const naturalTimestampPattern = new RegExp(String.raw`\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}(?:,|·)?\s+\d{1,2}:\d{2}(?::\d{2})?${zoneSuffix}`, "gi");
-    const isoTimestampPattern = new RegExp(String.raw`\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?${zoneSuffix}(?=$|[\s,;.)])`, "g");
+    const isoTimestampPattern = new RegExp(String.raw`\b\d{4}-\d{2}-\d{2}(?:T|\s+)\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?${zoneSuffix}(?=$|[\s,;.)])`, "g");
+    const dateOnlyPattern = /\b\d{4}-\d{2}-\d{2}\b(?![T\s]\d{2}:\d{2})/g;
     text = text
-      .replace(naturalTimestampPattern, (match) => formatUiDateTime(match))
-      .replace(isoTimestampPattern, (match) => formatUiDateTime(match))
-      .replace(/\b\d{4}-\d{2}-\d{2}\b/g, (match) => formatUiDateTime(match))
+      .replace(naturalTimestampPattern, (match) => formatUiDateTime(match, undefined, undefined, regionalPresentation))
+      .replace(isoTimestampPattern, (match) => formatUiDateTime(match, undefined, undefined, regionalPresentation))
+      .replace(dateOnlyPattern, (match) => formatUiDateTime(match, undefined, undefined, regionalPresentation))
       .replace(/[{}\[\]]/g, "")
 
       .replace(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/gi, (match) => labelize(match));
@@ -270,8 +182,8 @@ function stripImplementationVersionFromProse(value: string): string {
     .trim();
 }
 
-function assessmentNarrative(value: unknown): string {
-  const rendered = displayText(value);
+function assessmentNarrative(value: unknown, regionalPresentation?: ClaimOperationsRegionalTime): string {
+  const rendered = displayText(value, regionalPresentation);
   if (!rendered || ["Not supplied", "None supplied", "No details supplied", "Not established"].includes(rendered)) return rendered || "Not supplied";
   let text = rendered.toLocaleLowerCase();
   // Restore common institutional acronyms and known source-name capitalization after sentence-casing generated prose.
@@ -335,23 +247,23 @@ function normalizeNarrativeCasing(value: string): string {
   return stripImplementationVersionFromProse(text);
 }
 
-function displayList(value: unknown): string[] {
-  return Array.isArray(value) ? value.map((item) => typeof item === "string" ? displayText(item) : humanize(item)).filter(Boolean) : [];
+function displayList(value: unknown, regionalPresentation?: ClaimOperationsRegionalTime): string[] {
+  return Array.isArray(value) ? value.map((item) => typeof item === "string" ? displayText(item, regionalPresentation) : humanize(item)).filter(Boolean) : [];
 }
 
-function technicalValue(label: string, value: unknown): string {
+function technicalValue(label: string, value: unknown, regionalPresentation?: ClaimOperationsRegionalTime): string {
   if (value == null || String(value).trim() === "") return "Not supplied";
   const normalizedLabel = humanize(label).toLowerCase();
   if (normalizedLabel.includes("at") || normalizedLabel.includes("timestamp") || normalizedLabel.includes("effective")) {
     const raw = String(value);
     if (/^\d{4}-\d{2}-\d{2}/.test(raw) || /^\d{10,13}$/.test(raw)) {
-      return formatUiDateTime(raw);
+      return formatUiDateTime(raw, undefined, undefined, regionalPresentation);
     }
   }
-  return displayText(value);
+  return displayText(value, regionalPresentation);
 }
 
-function graphEndpointFacts(node: RelationshipGraphNode | undefined, displayTimezone?: string): string[] {
+function graphEndpointFacts(node: RelationshipGraphNode | undefined, displayTimezone?: string, regionalPresentation?: ClaimOperationsRegionalTime): string[] {
   if (!node) return [];
   const rawDetail = node.detail && typeof node.detail === "object" ? node.detail as Record<string, unknown> : {};
   const facts: string[] = [];
@@ -365,8 +277,8 @@ function graphEndpointFacts(node: RelationshipGraphNode | undefined, displayTime
       facts.push("Value not disclosed by the metric source");
     }
     if (rawDetail.period_start || rawDetail.period_end) {
-      const start = rawDetail.period_start ? formatUiDateTime(String(rawDetail.period_start), displayTimezone) : "Start not supplied";
-      const end = rawDetail.period_end ? formatUiDateTime(String(rawDetail.period_end), displayTimezone) : "End not supplied";
+      const start = rawDetail.period_start ? formatUiDateTime(String(rawDetail.period_start), displayTimezone, undefined, regionalPresentation) : "Start not supplied";
+      const end = rawDetail.period_end ? formatUiDateTime(String(rawDetail.period_end), displayTimezone, undefined, regionalPresentation) : "End not supplied";
       facts.push(`Reporting period: ${start} – ${end}`);
     }
     if (rawDetail.metric_definition_id) facts.push(`Metric definition: ${String(rawDetail.metric_definition_id)}`);
@@ -376,10 +288,10 @@ function graphEndpointFacts(node: RelationshipGraphNode | undefined, displayTime
   } else {
     if (rawDetail.evidence_type) facts.push(`Evidence class: ${labelize(String(rawDetail.evidence_type).replace(/[-_]+/g, " "))}`);
     const eventTime = rawDetail.source_event_time ?? rawDetail.event_time ?? rawDetail.observed_at ?? rawDetail.reported_at;
-    if (eventTime) facts.push(`Time: ${formatUiDateTime(String(eventTime), displayTimezone, String(rawDetail.timezone_state ?? ""))}`);
+    if (eventTime) facts.push(`Time: ${formatUiDateTime(String(eventTime), displayTimezone, String(rawDetail.timezone_state ?? ""), regionalPresentation)}`);
     const periodStart = rawDetail.period_start ?? rawDetail.evidence_period_start;
     const periodEnd = rawDetail.period_end ?? rawDetail.evidence_period_end;
-    if (periodStart || periodEnd) facts.push(`Evidence period: ${periodStart ? formatUiDateTime(String(periodStart), displayTimezone) : "Start not supplied"} – ${periodEnd ? formatUiDateTime(String(periodEnd), displayTimezone) : "End not supplied"}`);
+    if (periodStart || periodEnd) facts.push(`Evidence period: ${periodStart ? formatUiDateTime(String(periodStart), displayTimezone, undefined, regionalPresentation) : "Start not supplied"} – ${periodEnd ? formatUiDateTime(String(periodEnd), displayTimezone, undefined, regionalPresentation) : "End not supplied"}`);
   }
   return facts;
 }
@@ -390,13 +302,13 @@ export function InstitutionalMetricCard({ label, value, detail }: { label: strin
 
 const TECHNICAL_DETAIL_KEY = /(?:^|_)(?:question_refs?|effective_question_ref|claim_ref(?:erence)?|claim_id|composite_snapshot_id|snapshot_context|snapshot_id|registry_object_ids?|matched_registry_object_ids|provided_reference_tokens|source_node_id|target_node_id|edge_id|node_id|(?:contract|schema|profile|methodology|mapping|engine)_version|version_number)(?:_|$)/i;
 
-function StructuredDetailValue({ value, depth = 0, showTechnical = false, assessmentMode = false }: { value: unknown; depth?: number; showTechnical?: boolean; assessmentMode?: boolean }) {
+function StructuredDetailValue({ value, depth = 0, showTechnical = false, assessmentMode = false, regionalPresentation }: { value: unknown; depth?: number; showTechnical?: boolean; assessmentMode?: boolean; regionalPresentation?: ClaimOperationsRegionalTime }) {
   if (Array.isArray(value)) {
     if (!value.length) return <span className="text-sm text-slate-500">None supplied</span>;
     return <div className={`space-y-1 ${depth > 0 ? "mt-1" : ""}`}>
       {value.map((item, index) => (
         <div key={`${index}-${typeof item === "string" ? item : "entry"}`} className="min-w-0 rounded-md border border-slate-200 bg-white px-2.5 py-2">
-          <StructuredDetailValue value={item} depth={depth + 1} showTechnical={showTechnical} assessmentMode={assessmentMode} />
+          <StructuredDetailValue value={item} depth={depth + 1} showTechnical={showTechnical} assessmentMode={assessmentMode} regionalPresentation={regionalPresentation} />
         </div>
       ))}
     </div>;
@@ -411,19 +323,19 @@ function StructuredDetailValue({ value, depth = 0, showTechnical = false, assess
         {visibleEntries.map(([key, item]) => (
           <div key={key} className="grid min-w-0 gap-1 py-2 sm:grid-cols-[minmax(8rem,0.42fr)_minmax(0,1fr)] sm:gap-3">
             <dt className="break-words text-xs font-semibold text-slate-600">{assessmentMode ? assessmentFieldLabel(key) : labelize(key)}</dt>
-            <dd className="min-w-0 break-words text-sm leading-5 text-slate-800"><StructuredDetailValue value={item} depth={depth + 1} showTechnical={showTechnical} assessmentMode={assessmentMode} /></dd>
+            <dd className="min-w-0 break-words text-sm leading-5 text-slate-800"><StructuredDetailValue value={item} depth={depth + 1} showTechnical={showTechnical} assessmentMode={assessmentMode} regionalPresentation={regionalPresentation} /></dd>
           </div>
         ))}
       </dl> : <span className="text-sm text-slate-500">No narrative fields supplied.</span>}
       {technicalEntries.length ? <details className="mt-2 rounded-md border border-slate-200 bg-slate-50">
         <summary className="cursor-pointer px-2.5 py-2 text-xs font-semibold text-slate-600">Technical references ({technicalEntries.length})</summary>
         <div className="border-t border-slate-200 px-3 py-2"><dl className="divide-y divide-slate-200">
-          {technicalEntries.map(([key, item]) => <div key={key} className="grid gap-1 py-2 sm:grid-cols-[minmax(8rem,0.42fr)_minmax(0,1fr)] sm:gap-3"><dt className="break-words text-xs font-semibold text-slate-600">{labelize(key)}</dt><dd className="min-w-0 break-words text-xs leading-5 text-slate-700"><StructuredDetailValue value={item} depth={depth + 1} showTechnical /></dd></div>)}
+          {technicalEntries.map(([key, item]) => <div key={key} className="grid gap-1 py-2 sm:grid-cols-[minmax(8rem,0.42fr)_minmax(0,1fr)] sm:gap-3"><dt className="break-words text-xs font-semibold text-slate-600">{labelize(key)}</dt><dd className="min-w-0 break-words text-xs leading-5 text-slate-700"><StructuredDetailValue value={item} depth={depth + 1} showTechnical regionalPresentation={regionalPresentation} /></dd></div>)}
         </dl></div>
       </details> : null}
     </div>;
   }
-  return <span className="break-words">{assessmentMode && !showTechnical ? assessmentNarrative(value) : displayText(value)}</span>;
+  return <span className="break-words">{assessmentMode && !showTechnical ? assessmentNarrative(value, regionalPresentation) : displayText(value, regionalPresentation)}</span>;
 }
 
 function RequirementDispositionsPanel({
@@ -511,19 +423,22 @@ function RequirementDispositionsPanel({
 }
 
 export function TechnicalIdentifier({ label, value }: { label: string; value: unknown }) {
+  const regionalPresentation = useClaimOperationsRegionalTime();
   const structured = value != null && typeof value === "object";
-  const text = technicalValue(label, value);
+  const text = technicalValue(label, value, regionalPresentation);
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3">
       <div className="break-words text-xs font-semibold text-slate-600">{labelize(label)}</div>
       <div className="mt-2 min-w-0 break-words text-sm leading-5 text-slate-800">
-        {structured ? <div className="max-h-64 overflow-y-auto overscroll-contain"><StructuredDetailValue value={value} showTechnical /></div> : text}
+        {structured ? <div className="max-h-64 overflow-y-auto overscroll-contain"><StructuredDetailValue value={value} showTechnical regionalPresentation={regionalPresentation} /></div> : text}
       </div>
     </div>
   );
 }
 
 export function FindingRecordCard({ record, index }: { record: Record<string, unknown>; index: number }) {
+  const regionalPresentation = useClaimOperationsRegionalTime();
+  const regionalText = (candidate: unknown) => displayText(candidate, regionalPresentation);
   const materiality = humanize(record.materiality ?? "NOT_STATED").toUpperCase();
   const tone = materiality === "HIGH" || materiality === "CRITICAL" ? "warning" : "neutral";
   const title = humanize(record.title ?? record.finding_type ?? "Finding");
@@ -534,8 +449,8 @@ export function FindingRecordCard({ record, index }: { record: Record<string, un
     ["Verification Impact", record.verification_impact],
     ["Trust Impact", record.trust_impact],
     ["Revalidation Impact", record.revalidation_impact],
-    ["Affected Metrics", displayList(record.affected_metrics).join(", ")],
-    ["Affected Evidence", displayList(record.affected_evidence).join(", ")],
+    ["Affected Metrics", displayList(record.affected_metrics, regionalPresentation).join(", ")],
+    ["Affected Evidence", displayList(record.affected_evidence, regionalPresentation).join(", ")],
     ["Recommendation", record.recommendation],
   ].filter(([, value]) => value != null && String(value).trim() !== "") as Array<[string, unknown]>;
   const rawLineage = record.lineage && typeof record.lineage === "object"
@@ -555,15 +470,15 @@ export function FindingRecordCard({ record, index }: { record: Record<string, un
         <div className="min-w-0 break-words text-sm font-semibold text-slate-900">{title}</div>
         <Badge value={materiality} tone={tone} />
       </div>
-      {record.observation != null ? <div className="mt-2 break-words text-sm leading-6 text-slate-700">{displayText(record.observation)}</div> : null}
-      {record.analytical_signal != null ? <div className="mt-2 break-words text-sm leading-6 text-slate-700"><span className="font-semibold">Analytical signal:</span> {displayText(record.analytical_signal)}</div> : null}
+      {record.observation != null ? <div className="mt-2 break-words text-sm leading-6 text-slate-700">{regionalText(record.observation)}</div> : null}
+      {record.analytical_signal != null ? <div className="mt-2 break-words text-sm leading-6 text-slate-700"><span className="font-semibold">Analytical signal:</span> {regionalText(record.analytical_signal)}</div> : null}
       {record.decision_dimension != null ? (
         <div className="mt-2 flex flex-wrap gap-2">
-          <MiniTag value={`Decision dimension · ${displayText(record.decision_dimension)}`} tone="info" />
+          <MiniTag value={`Decision dimension · ${regionalText(record.decision_dimension)}`} tone="info" />
         </div>
       ) : null}
       {record.generated_at != null ? (
-        <div className="mt-2 text-[11px] text-slate-500">Observed/generated · {displayText(record.generated_at)}</div>
+        <div className="mt-2 text-[11px] text-slate-500">Observed/generated · {regionalText(record.generated_at)}</div>
       ) : null}
       {record.status != null || record.confidence != null ? (
         <div className="mt-2 flex flex-wrap gap-2">
@@ -579,7 +494,7 @@ export function FindingRecordCard({ record, index }: { record: Record<string, un
             {findingLines.map(([label, value]) => (
               <div key={label} className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white p-3">
                 <div className="break-words text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">{label}</div>
-                <div className="mt-1 break-words text-xs leading-5 text-slate-700">{displayText(value)}</div>
+                <div className="mt-1 break-words text-xs leading-5 text-slate-700">{regionalText(value)}</div>
               </div>
             ))}
           </div>
@@ -624,14 +539,15 @@ export function RelationshipEdgeCard({ edge }: { edge: Record<string, unknown> }
 }
 
 export function TrustContributionPanel({ value, children }: { value: Record<string, unknown>; children?: ReactNode }) {
-  const drivers = displayList(value.drivers);
+  const regionalPresentation = useClaimOperationsRegionalTime();
+  const drivers = displayList(value.drivers, regionalPresentation);
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-blue-200 bg-blue-50 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="break-words text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-900">Bounded trust contribution</div>
         <Badge value={humanize(value.scope ?? "CLAIM LEVEL CONTRIBUTION")} tone="info" />
       </div>
-      {value.interpretation ? <div className="mt-2 break-words text-sm leading-6 text-blue-950">{String(value.interpretation)}</div> : null}
+      {value.interpretation ? <div className="mt-2 break-words text-sm leading-6 text-blue-950">{displayText(value.interpretation, regionalPresentation)}</div> : null}
       {drivers.length ? <div className="mt-3 flex flex-wrap gap-2">{drivers.map((driver) => <MiniTag key={driver} value={driver} tone="info" />)}</div> : null}
       {children}
     </div>
@@ -639,9 +555,10 @@ export function TrustContributionPanel({ value, children }: { value: Record<stri
 }
 
 export function PublicDisclosurePanel({ value }: { value: Record<string, unknown> }) {
-  const blocked = displayList(value.blocked_fields);
-  const conditions = displayList(value.blocking_conditions);
-  const permitted = displayList(value.permitted_fields);
+  const regionalPresentation = useClaimOperationsRegionalTime();
+  const blocked = displayList(value.blocked_fields, regionalPresentation);
+  const conditions = displayList(value.blocking_conditions, regionalPresentation);
+  const permitted = displayList(value.permitted_fields, regionalPresentation);
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -682,7 +599,8 @@ export function PublicDisclosurePanel({ value }: { value: Record<string, unknown
 }
 
 export function RevalidationPanel({ value }: { value: Record<string, unknown> }) {
-  const triggers = displayList(value.revalidation_triggers);
+  const regionalPresentation = useClaimOperationsRegionalTime();
+  const triggers = displayList(value.revalidation_triggers, regionalPresentation);
   const suppliedImpact = value.revalidation_impact ?? value.revalidation_trigger;
   const impact = suppliedImpact != null && String(suppliedImpact).trim()
     ? humanize(suppliedImpact)
@@ -739,6 +657,8 @@ function TimelineSection({
   items,
   summary,
   displayTimezone,
+  regionalPresentation,
+  snapshotRecordedTimezone,
   declaredPeriod,
   requirementLabels,
   selectedRegistryObjectId,
@@ -750,6 +670,8 @@ function TimelineSection({
   items: TimelineEventRecord[];
   summary: Record<string, unknown>;
   displayTimezone?: string;
+  regionalPresentation: ClaimOperationsRegionalTime;
+  snapshotRecordedTimezone?: string;
   declaredPeriod?: Record<string, unknown>;
   requirementLabels: Record<string, string>;
   selectedRegistryObjectId: string | null;
@@ -769,7 +691,7 @@ function TimelineSection({
   const pageSize = 50;
   const timelineListRef = useRef<HTMLDivElement | null>(null);
   const hasCustomWindow = Boolean(fromDateFilter || toDateFilter);
-  const timeZone = displayTimezone?.trim() || "Africa/Dar_es_Salaam";
+  const timeZone = regionalPresentation.timezone || displayTimezone?.trim() || "UTC";
   const timelineWindow = useMemo(
     () => buildTimelineWindow(declaredPeriod, fromDateFilter, toDateFilter, timeZone),
     [declaredPeriod, fromDateFilter, toDateFilter, timeZone],
@@ -849,8 +771,8 @@ function TimelineSection({
     : undefined;
   const selected = selectedByEntry?.item ?? selectedByRegistry?.item ?? selectedByEvent?.item;
   const displayWindowBoundary = (boundary: TimelineWindow["start"]) => {
-    if (boundary.kind === "INSTANT") return formatUiDateTime(new Date(boundary.value).toISOString(), timeZone, "EXPLICIT_TIMEZONE");
-    if (boundary.kind === "DATE_ONLY") return `${boundary.value} · date only`;
+    if (boundary.kind === "INSTANT") return formatUiDateTime(new Date(boundary.value).toISOString(), timeZone, "EXPLICIT_TIMEZONE", regionalPresentation);
+    if (boundary.kind === "DATE_ONLY") return formatUiDateTime(boundary.value, timeZone, "DATE_ONLY_NO_INSTANT", regionalPresentation);
     if (boundary.kind === "UNRESOLVED") return "Not reliably comparable";
     return "Not supplied";
   };
@@ -864,7 +786,7 @@ function TimelineSection({
     if (raw == null || raw === "") return "Not supplied";
     const temporalQuality = typeof normalizedUtc === "string" && normalizedUtc.trim()
       ? "EXPLICIT_TIMEZONE" : String(item[qualityField] ?? "");
-    return formatUiDateTime(String(raw), displayTimezone, temporalQuality);
+    return formatUiDateTime(String(raw), displayTimezone, temporalQuality, regionalPresentation);
   };
   const primaryTime = (item: Record<string, unknown>) => {
     if (item.source_event_time) return { label: "Source event time", value: formatTime(item, "source_event_time", "source_event_timezone_state") };
@@ -886,7 +808,7 @@ function TimelineSection({
 
   return (
     <div className="border-t border-slate-200 p-4" data-testid="cil-evidence-timeline">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="text-xs font-semibold text-slate-800">Workspace display time</div><div className="text-xs text-slate-600">{displayTimezone && ["Africa/Dar_es_Salaam", "Africa/Nairobi", "Africa/Kampala"].includes(displayTimezone) ? "East Africa Time · EAT (UTC+03:00)" : displayTimezone === "UTC" ? "UTC (UTC+00:00)" : labelize(displayTimezone ?? "Africa/Dar_es_Salaam")}</div></div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="text-xs font-semibold text-slate-800">Workspace display time</div><div className="text-xs text-slate-600">{timeZone && ["Africa/Dar_es_Salaam", "Africa/Nairobi", "Africa/Kampala"].includes(timeZone) ? "East Africa Time · EAT (UTC+03:00)" : timeZone === "UTC" ? "UTC (UTC+00:00)" : labelize(timeZone)}</div>{snapshotRecordedTimezone ? <div className="w-full text-[10px] text-slate-500">Snapshot recorded timezone metadata: {labelize(snapshotRecordedTimezone)}</div> : null}</div>
       <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
         {[
           ["Timeline entries in snapshot", items.length],
@@ -977,11 +899,11 @@ function TimelineSection({
                         <div className="min-w-0">
                           <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">{time.label}</div>
                           <div className="mt-1 break-words text-xs font-semibold leading-5 text-slate-800">{time.value}</div>
-                          <h5 className="mt-2 break-words text-sm font-semibold text-slate-950">{displayText(item.title ?? "Evidence observation")}</h5>
+                          <h5 className="mt-2 break-words text-sm font-semibold text-slate-950">{displayText(item.title ?? "Evidence observation", regionalPresentation)}</h5>
                         </div>
                         <Badge value={friendlyEvidenceStatus(item.status)} tone={statusTone(item.status)} />
                       </div>
-                      {item.display_summary ? <p className="mt-2 break-words text-xs leading-5 text-slate-600">{displayText(item.display_summary)}</p> : null}
+                      {item.display_summary ? <p className="mt-2 break-words text-xs leading-5 text-slate-600">{displayText(item.display_summary, regionalPresentation)}</p> : null}
                       <div className="mt-2 flex flex-wrap gap-2">
                         {item.evidence_type ? <MiniTag value={labelize(String(item.evidence_type).replace(/[-_]+/g, " "))} /> : null}
                         {source ? <MiniTag value={labelize(source.replace(/[-_]+/g, " "))} /> : null}
@@ -1001,8 +923,8 @@ function TimelineSection({
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Selected evidence detail</div>
           {selected ? (
             <div className="mt-2 space-y-3">
-              <h5 className="break-words text-sm font-semibold text-slate-950">{displayText(selected.title ?? "Evidence observation")}</h5>
-              <p className="text-xs leading-5 text-slate-700">{displayText(selected.qualification ?? selected.text ?? "No additional rationale supplied.")}</p>
+              <h5 className="break-words text-sm font-semibold text-slate-950">{displayText(selected.title ?? "Evidence observation", regionalPresentation)}</h5>
+              <p className="text-xs leading-5 text-slate-700">{displayText(selected.qualification ?? selected.text ?? "No additional rationale supplied.", regionalPresentation)}</p>
               <div className="space-y-2 text-xs">
                 <div><span className="font-semibold text-slate-500">Event time:</span><div className="mt-0.5 break-words text-slate-800">{formatTime(selected, "source_event_time", "source_event_timezone_state")}</div></div>
                 <div><span className="font-semibold text-slate-500">Source observation:</span><div className="mt-0.5 break-words text-slate-800">{formatTime(selected, "source_observed_at", "source_observation_timezone_state")}</div></div>
@@ -1069,6 +991,7 @@ function relationshipMatchesLens(
 function RelationshipGraphSection({
   graph,
   displayTimezone,
+  regionalPresentation,
   selectedRegistryObjectId,
   selectedTimelineEventId,
   selectedGraphNodeId,
@@ -1078,6 +1001,7 @@ function RelationshipGraphSection({
 }: {
   graph: RelationshipGraphRecord;
   displayTimezone?: string;
+  regionalPresentation: ClaimOperationsRegionalTime;
   selectedRegistryObjectId: string | null;
   selectedTimelineEventId: string | null;
   selectedGraphNodeId: string | null;
@@ -1327,7 +1251,7 @@ function RelationshipGraphSection({
           <label className="block"><span className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Relationship view</span><select value={relationshipLens} onChange={(event) => { setRelationshipLens(event.target.value); setVisibleEdgeCount(12); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"><option value="DECISION_PATH">Decision path</option><option value="EVIDENCE_LINEAGE">Evidence lineage</option><option value="METRIC_LINEAGE">Metric lineage</option><option value="REVALIDATION">Revalidation dependencies</option><option value="UNRESOLVED">Unresolved / conflicted links</option><option value="ALL">All relationships</option></select></label>
           <div className="flex flex-wrap items-end justify-between gap-2"><div className="text-xs leading-5 text-slate-600">The overview prioritizes connected decision paths. Use the ledger below to inspect every relationship returned for this snapshot.</div><button type="button" onClick={() => setExpandedGraph((current) => !current)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">{expandedGraph ? "Use compact overview" : "Expand dependency graph"}</button></div>
         </div>
-        {selectedNode ? <div className={`mt-3 rounded-lg border px-3 py-2 ${graphFallbackMessage ? "border-amber-200 bg-amber-50" : "border-blue-200 bg-blue-50"}`}><div className="flex flex-wrap items-center gap-2"><span className="text-xs font-semibold text-slate-900">Focused item</span><span className="text-xs text-slate-800">{displayText(selectedNode.label)} · {nodeTypeLabel(selectedNode.node_type)}</span><button type="button" onClick={() => { onSelectGraphNode(null); onSelectRegistryObject(null); onSelectTimelineEvent(null); }} className="ml-auto text-xs font-semibold text-blue-800 underline">Clear focus</button></div><div className="mt-1 text-[11px] leading-4 text-slate-700">{graphFallbackMessage ?? "Showing explicit relationships connected to this item. Use the relationship ledger to inspect the full filtered set."}</div></div> : graphFallbackMessage ? <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">{graphFallbackMessage}</div> : null}
+        {selectedNode ? <div className={`mt-3 rounded-lg border px-3 py-2 ${graphFallbackMessage ? "border-amber-200 bg-amber-50" : "border-blue-200 bg-blue-50"}`}><div className="flex flex-wrap items-center gap-2"><span className="text-xs font-semibold text-slate-900">Focused item</span><span className="text-xs text-slate-800">{displayText(selectedNode.label, regionalPresentation)} · {nodeTypeLabel(selectedNode.node_type)}</span><button type="button" onClick={() => { onSelectGraphNode(null); onSelectRegistryObject(null); onSelectTimelineEvent(null); }} className="ml-auto text-xs font-semibold text-blue-800 underline">Clear focus</button></div><div className="mt-1 text-[11px] leading-4 text-slate-700">{graphFallbackMessage ?? "Showing explicit relationships connected to this item. Use the relationship ledger to inspect the full filtered set."}</div></div> : graphFallbackMessage ? <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">{graphFallbackMessage}</div> : null}
         <div className="mt-3 overflow-x-auto rounded-lg border border-slate-100 bg-slate-50 p-2">
           {graphData.edges.length ? <svg viewBox={`0 0 ${graphData.width} ${graphData.height}`} role="img" aria-label="Relationship dependency graph arranged by decision, requirements, metrics and evidence" className="min-w-[1000px] w-full">
             <defs><marker id={markerId} markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#64748b" /></marker></defs>
@@ -1354,7 +1278,7 @@ function RelationshipGraphSection({
               const selected = nodeId === focusNodeId || Boolean(registryId && registryId === selectedRegistryObjectId) || Boolean(eventId && eventId === selectedTimelineEventId);
               const rawId = registryId || nodeId;
               const shortId = rawId.length > 18 ? `${rawId.slice(0, 8)}…${rawId.slice(-5)}` : rawId;
-              const primaryLabel = displayText(node.label).length > 27 ? `${displayText(node.label).slice(0, 26)}…` : displayText(node.label);
+              const primaryLabel = displayText(node.label, regionalPresentation).length > 27 ? `${displayText(node.label, regionalPresentation).slice(0, 26)}…` : displayText(node.label, regionalPresentation);
               return <g key={nodeId} role="button" tabIndex={0} onClick={() => {
                 onSelectGraphNode(nodeId);
                 if (node.node_type === "TIMELINE_EVENT" && eventId) onSelectTimelineEvent(eventId);
@@ -1368,7 +1292,7 @@ function RelationshipGraphSection({
                   const linkedEventDetail = linkedEvent?.detail && typeof linkedEvent.detail === "object" ? linkedEvent.detail as Record<string, unknown> : {};
                   onSelectTimelineEvent(linkedEvent ? String(linkedEventDetail.event_id ?? String(linkedEvent.node_id ?? "").replace(/^EVENT:/, "")) : null);
                 }
-              }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectGraphNode(nodeId); if (registryId) onSelectRegistryObject(registryId); else onSelectRegistryObject(null); if (node.node_type === "TIMELINE_EVENT" && eventId) onSelectTimelineEvent(eventId); else onSelectTimelineEvent(null); } }} className="cursor-pointer" aria-label={`Inspect ${displayText(node.label)} (${nodeTypeLabel(node.node_type)})`}>
+              }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectGraphNode(nodeId); if (registryId) onSelectRegistryObject(registryId); else onSelectRegistryObject(null); if (node.node_type === "TIMELINE_EVENT" && eventId) onSelectTimelineEvent(eventId); else onSelectTimelineEvent(null); } }} className="cursor-pointer" aria-label={`Inspect ${displayText(node.label, regionalPresentation)} (${nodeTypeLabel(node.node_type)})`}>
                 <rect x={node.x} y={node.y} width={graphData.nodeWidth} height={graphData.nodeHeight} rx="8" fill={nodeFill(node.node_type)} stroke={selected ? "#1d4ed8" : "#cbd5e1"} strokeWidth={selected ? "2.5" : "1"} />
                 <text x={node.x + 9} y={node.y + 17} className="fill-slate-900 text-[10px] font-semibold">{primaryLabel}</text>
                 <text x={node.x + 9} y={node.y + 32} className="fill-slate-600 text-[9px]">{nodeTypeLabel(node.node_type)} · {shortId}</text>
@@ -1390,15 +1314,15 @@ function RelationshipGraphSection({
         <div className="mb-3 grid min-w-0 gap-3 xl:grid-cols-3" aria-label="Claim question and assessment context">
           <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Claim</div>
-            <p className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{displayText(ledgerClaimNode?.label ?? "Claim context not supplied")}</p>
+            <p className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{displayText(ledgerClaimNode?.label ?? "Claim context not supplied", regionalPresentation)}</p>
           </div>
           <div className="min-w-0 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-800">Effective decision question</div>
-            <p className="mt-1 break-words text-sm leading-5 text-slate-900">{displayText(ledgerQuestionNode?.label ?? "Question node not supplied in this graph")}</p>
+            <p className="mt-1 break-words text-sm leading-5 text-slate-900">{displayText(ledgerQuestionNode?.label ?? "Question node not supplied in this graph", regionalPresentation)}</p>
           </div>
           <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">Assessment snapshot</div>
-            <p className="mt-1 break-words text-sm leading-5 text-slate-800">{displayText(ledgerSnapshotNode?.label ?? "Materialized assessment snapshot")}</p>
+            <p className="mt-1 break-words text-sm leading-5 text-slate-800">{displayText(ledgerSnapshotNode?.label ?? "Materialized assessment snapshot", regionalPresentation)}</p>
             <details className="mt-2">
               <summary className="cursor-pointer text-xs font-semibold text-blue-800">View snapshot identifier</summary>
               <div className="mt-2 break-all rounded-md border border-slate-200 bg-white p-2 font-mono text-[11px] leading-5 text-slate-700">{graph.composite_snapshot_id ?? ledgerSnapshotNode?.composite_snapshot_id ?? graph.snapshot_context ?? "Not supplied"}</div>
@@ -1435,7 +1359,7 @@ function RelationshipGraphSection({
                 const edgeRecord = edge as unknown as Record<string, unknown>;
                 const temporalContext = edge.temporal_validity ?? edge.validity_period ?? edge.evidence_period ?? edge.period_start ?? edge.valid_from ?? edge.valid_to;
                 const endpointSummary = (node: RelationshipGraphNode | undefined, fallback: string) => ({
-                  label: displayText(node?.label ?? fallback),
+                  label: displayText(node?.label ?? fallback, regionalPresentation),
                   kind: nodeTypeLabel(node?.node_type),
                 });
                 const sourceSummary = endpointSummary(source, edge.source_node_id);
@@ -1454,7 +1378,7 @@ function RelationshipGraphSection({
                 const endpointContexts = [
                   { label: "Source context", node: source },
                   { label: "Target context", node: target },
-                ].map(({ label, node }) => ({ label, facts: graphEndpointFacts(node, displayTimezone) })).filter((item) => item.facts.length > 0);
+                ].map(({ label, node }) => ({ label, facts: graphEndpointFacts(node, displayTimezone, regionalPresentation) })).filter((item) => item.facts.length > 0);
                 return <article key={String(edge.edge_id)} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition-colors hover:border-slate-300">
                   <div className="grid grid-cols-1 gap-2 border-b border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1fr)_minmax(100px,auto)_minmax(0,1fr)] md:items-stretch">
                     <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -1486,7 +1410,7 @@ function RelationshipGraphSection({
                     <section className="rounded-lg border border-slate-200 bg-white p-3" aria-label="What this relationship establishes">
                       <h6 className="text-xs font-semibold text-slate-800">What this relationship establishes</h6>
                       <p className="mt-1 break-words text-sm leading-6 text-slate-700">{relationshipMeaning(edgeRecord)}</p>
-                      {edge.qualification ? <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3"><div className="text-[11px] font-semibold text-slate-600">Qualification and limits</div><p className="mt-1 break-words text-sm leading-5 text-slate-700">{displayText(edge.qualification)}</p></div> : null}
+                      {edge.qualification ? <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3"><div className="text-[11px] font-semibold text-slate-600">Qualification and limits</div><p className="mt-1 break-words text-sm leading-5 text-slate-700">{displayText(edge.qualification, regionalPresentation)}</p></div> : null}
                     </section>
 
                     <section className="rounded-lg border border-slate-200 bg-white p-3" aria-label="Evidence and relationship basis">
@@ -1499,15 +1423,15 @@ function RelationshipGraphSection({
                       </div>
                       {matchedRegistryObjectIds.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{matchedRegistryObjectIds.map((id) => <div key={id} className="min-w-0 rounded-md border border-emerald-200 bg-emerald-50/50 p-2.5"><div className="break-all font-mono text-[11px] leading-4 text-slate-800">{id}</div><button type="button" onClick={() => { onSelectRegistryObject(id); onSelectTimelineEvent(null); onSelectGraphNode(null); }} className="mt-2 rounded-md border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100">Inspect Registry record</button></div>)}</div>
                         : <p className={`mt-3 rounded-md border p-3 text-sm leading-5 ${unresolved || conflicted ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-slate-50 text-slate-700"}`}>{structural ? "No Registry evidence is required for this structural link; it describes assessment structure only." : unresolved ? "No exact Registry object match is established for this candidate." : conflicted ? "Registry reference or relationship conflict requires investigation." : "No matched Registry object is attached to this edge. Review the recorded basis before treating it as evidence lineage."}</p>}
-                      {edge.basis ? <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3"><div className="text-[11px] font-semibold text-slate-600">Relationship basis</div><p className="mt-1 break-words text-sm leading-5 text-slate-700">{displayText(edge.basis)}</p></div> : null}
+                      {edge.basis ? <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3"><div className="text-[11px] font-semibold text-slate-600">Relationship basis</div><p className="mt-1 break-words text-sm leading-5 text-slate-700">{displayText(edge.basis, regionalPresentation)}</p></div> : null}
                     </section>
 
                     {questionEndpoint || decisionEndpoint ? <section className="grid gap-3 md:grid-cols-2" aria-label="Decision context">
-                      {questionEndpoint ? <div className="min-w-0 rounded-lg border border-blue-200 bg-blue-50/60 p-3"><div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-blue-800">Related decision question</div><p className="mt-1 break-words text-sm leading-5 text-slate-800">{displayText(questionEndpoint.label)}</p></div> : null}
-                      {decisionEndpoint ? <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-600">Related decision or requirement</div><p className="mt-1 break-words text-sm leading-5 text-slate-800">{displayText(decisionEndpoint.label)}</p></div> : null}
+                      {questionEndpoint ? <div className="min-w-0 rounded-lg border border-blue-200 bg-blue-50/60 p-3"><div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-blue-800">Related decision question</div><p className="mt-1 break-words text-sm leading-5 text-slate-800">{displayText(questionEndpoint.label, regionalPresentation)}</p></div> : null}
+                      {decisionEndpoint ? <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-600">Related decision or requirement</div><p className="mt-1 break-words text-sm leading-5 text-slate-800">{displayText(decisionEndpoint.label, regionalPresentation)}</p></div> : null}
                     </section> : null}
 
-                    {endpointContexts.length ? <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-700">Endpoint context and temporal facts</summary><div className="grid gap-3 border-t border-slate-200 bg-slate-50 p-3 md:grid-cols-2">{endpointContexts.map(({ label, facts }) => <div key={label} className="min-w-0 rounded-md border border-slate-200 bg-white p-3"><div className="text-[11px] font-semibold text-slate-700">{label}</div><ul className="mt-2 space-y-1.5">{facts.map((fact) => <li key={fact} className="break-words text-xs leading-5 text-slate-600">{displayText(fact)}</li>)}</ul></div>)}</div></details> : null}
+                    {endpointContexts.length ? <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-700">Endpoint context and temporal facts</summary><div className="grid gap-3 border-t border-slate-200 bg-slate-50 p-3 md:grid-cols-2">{endpointContexts.map(({ label, facts }) => <div key={label} className="min-w-0 rounded-md border border-slate-200 bg-white p-3"><div className="text-[11px] font-semibold text-slate-700">{label}</div><ul className="mt-2 space-y-1.5">{facts.map((fact) => <li key={fact} className="break-words text-xs leading-5 text-slate-600">{displayText(fact, regionalPresentation)}</li>)}</ul></div>)}</div></details> : null}
 
                     <details className="rounded-lg border border-slate-200 bg-white">
                       <summary className="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-700">Technical identifiers and lineage</summary>
@@ -1537,6 +1461,8 @@ function RelationshipGraphSection({
 
 /** Canonical question-linked intelligence view shared by all claim types. */
 export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { value: Record<string, unknown>; workspaceTimezone?: string }) {
+  const regionalPresentation = useClaimOperationsRegionalTime();
+  const regionalText = (candidate: unknown) => displayText(candidate, regionalPresentation);
   const questions = value.questions && typeof value.questions === "object"
     ? value.questions as Record<string, unknown> : {};
   const scope = value.scope && typeof value.scope === "object"
@@ -1559,9 +1485,9 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
     ? sections.evidence_timeline as Record<string, unknown> : {};
   const payloadDisplayTimezone = typeof evidenceTimelineSection.display_timezone === "string" && evidenceTimelineSection.display_timezone.trim()
     ? evidenceTimelineSection.display_timezone.trim() : undefined;
-  // The V2 materialized timeline contract is authoritative. The optional
-  // prop is only a same-snapshot fallback; it is no longer populated from V1.
-  const timelineDisplayTimezone = payloadDisplayTimezone || workspaceTimezone?.trim() || "Africa/Dar_es_Salaam";
+  // Live workspace preferences govern presentation. The recorded snapshot
+  // timezone is retained separately as historical provenance metadata.
+  const timelineDisplayTimezone = regionalPresentation.timezone || workspaceTimezone?.trim() || "UTC";
   const [selectedRegistryObjectId, setSelectedRegistryObjectId] = useState<string | null>(null);
   const [selectedTimelineEventId, setSelectedTimelineEventId] = useState<string | null>(null);
   const [selectedGraphNodeId, setSelectedGraphNodeId] = useState<string | null>(null);
@@ -1583,7 +1509,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
     const raw = String(candidate ?? "NOT_DETERMINED").trim();
     const label = friendlyEvidenceStatus(raw);
     if (!label) return "Not determined";
-    const cased = assessmentNarrative(label);
+    const cased = assessmentNarrative(label, regionalPresentation);
     return cased.charAt(0).toUpperCase() + cased.slice(1);
   };
   const evidenceClassLabel = (candidate: unknown) => labelize(String(candidate ?? "").replace(/[-_]+/g, " "));
@@ -1602,7 +1528,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
     if (/^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[A-Z]{2,5})?$/i.test(raw)) {
       return `${raw} (date not supplied)`;
     }
-    return formatUiDateTime(raw, timelineDisplayTimezone, typeof timezoneState === "string" ? timezoneState : undefined);
+    return formatUiDateTime(raw, timelineDisplayTimezone, typeof timezoneState === "string" ? timezoneState : undefined, regionalPresentation);
   };
   const periodDetails = (period: unknown) => {
     if (!period || typeof period !== "object") {
@@ -1679,7 +1605,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
               <div className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs text-slate-500">Registry population observed</div><div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{Number(decisionSummary.observed_registry_object_count ?? scope.observed_registry_object_count ?? 0)}</div><div className="mt-1 text-[11px] leading-4 text-slate-500">Population context only; not a sufficiency score.</div></div>
             </div>
             <p className="mt-3 rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-[11px] leading-5 text-blue-900">The two denominators answer different questions. Applicable coverage measures the claim-and-scope assessment; profile coverage includes every declared profile dimension. Neither number indicates that the supporting evidence is eligible or sufficient.</p>
-            <details className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Read the assessment rationale</summary><p className="mt-2 max-w-5xl text-sm leading-6 text-slate-700">{displayText(textValue(decisionSummary.summary, "No claim-level synthesis was supplied by the backend projection."))}</p></details>
+            <details className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Read the assessment rationale</summary><p className="mt-2 max-w-5xl text-sm leading-6 text-slate-700">{regionalText(textValue(decisionSummary.summary, "No claim-level synthesis was supplied by the backend projection."))}</p></details>
             <p className="mt-3 text-[11px] leading-5 text-slate-500">The synthesis summarizes this profile evaluation only. It does not replace TVS, TPS, DAS or Temporal Trust outputs, and does not certify the entire claim.</p>
           </div>
         </section>
@@ -1715,10 +1641,10 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
             <TechnicalIdentifier label="Alignment state" value={alignmentState} />
             <TechnicalIdentifier label="Authoring contract status" value={questions.authoring_contract_status ?? "NOT_SUPPLIED"} />
             {alignmentLimitation ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{displayText(alignmentLimitation)}</div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{regionalText(alignmentLimitation)}</div>
             ) : null}
             {(alignmentPending || alignmentUnavailable) ? (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700">{displayText(evaluationBoundary)}</div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700">{regionalText(evaluationBoundary)}</div>
             ) : null}
           </div>
         </div>
@@ -1797,21 +1723,21 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                 const lineageLabel = lineageState === "EXACT_OBJECT_LINEAGE_MATCHED" ? "Exact object lineage" : lineageState === "EXPLICIT_OBJECT_REFERENCE_UNRESOLVED" ? "Object reference unresolved" : lineageState === "CLASS_LEVEL_OR_ANALYTICAL_LINEAGE_ONLY" ? "Class / analytical lineage only" : "No explicit lineage";
                 return (
                   <tr key={String(item.requirement_id ?? index)} className="border-t border-slate-200 align-top even:bg-slate-50/50">
-                    <td className="px-4 py-4"><div className="font-semibold text-slate-950">{displayText(item.title ?? item.dimension_key)}</div><div className="mt-1 text-xs leading-5 text-slate-600">{displayText(item.description ?? "")}</div><div className="mt-2 flex flex-wrap gap-1.5"><Badge value={friendlyEvidenceStatus(item.applicability_state ?? "NOT_EVALUATED")} tone={item.applicability_state === "APPLICABLE" ? "info" : "neutral"} /><Badge value={lineageLabel} tone={lineageState === "EXACT_OBJECT_LINEAGE_MATCHED" ? "success" : lineageState === "EXPLICIT_OBJECT_REFERENCE_UNRESOLVED" ? "warning" : "neutral"} /></div><details className="mt-2"><summary className="cursor-pointer text-[11px] font-semibold text-slate-500">Technical requirement ID</summary><code className="mt-1 block break-all text-[11px] text-slate-600">{String(item.requirement_id ?? "ID not supplied")}</code></details></td>
-                    <td className="px-4 py-4"><div className="font-semibold text-slate-900">{assessmentStatus(item.assessment_state)}</div><div className="mt-1 text-xs text-slate-600">Evidence state: {assessmentStatus(item.evidence_state)}</div>{item.evidence_state_qualification || item.evidence_state_basis ? <p className="mt-2 text-xs leading-5 text-slate-600">{displayText(item.evidence_state_qualification ?? item.evidence_state_basis)}</p> : null}{item.interpretation && typeof item.interpretation === "object" && (item.interpretation as Record<string, unknown>).conclusion ? <p className="mt-2 text-xs leading-5 text-slate-700">{displayText((item.interpretation as Record<string, unknown>).conclusion)}</p> : null}
+                    <td className="px-4 py-4"><div className="font-semibold text-slate-950">{regionalText(item.title ?? item.dimension_key)}</div><div className="mt-1 text-xs leading-5 text-slate-600">{regionalText(item.description ?? "")}</div><div className="mt-2 flex flex-wrap gap-1.5"><Badge value={friendlyEvidenceStatus(item.applicability_state ?? "NOT_EVALUATED")} tone={item.applicability_state === "APPLICABLE" ? "info" : "neutral"} /><Badge value={lineageLabel} tone={lineageState === "EXACT_OBJECT_LINEAGE_MATCHED" ? "success" : lineageState === "EXPLICIT_OBJECT_REFERENCE_UNRESOLVED" ? "warning" : "neutral"} /></div><details className="mt-2"><summary className="cursor-pointer text-[11px] font-semibold text-slate-500">Technical requirement ID</summary><code className="mt-1 block break-all text-[11px] text-slate-600">{String(item.requirement_id ?? "ID not supplied")}</code></details></td>
+                    <td className="px-4 py-4"><div className="font-semibold text-slate-900">{assessmentStatus(item.assessment_state)}</div><div className="mt-1 text-xs text-slate-600">Evidence state: {assessmentStatus(item.evidence_state)}</div>{item.evidence_state_qualification || item.evidence_state_basis ? <p className="mt-2 text-xs leading-5 text-slate-600">{regionalText(item.evidence_state_qualification ?? item.evidence_state_basis)}</p> : null}{item.interpretation && typeof item.interpretation === "object" && (item.interpretation as Record<string, unknown>).conclusion ? <p className="mt-2 text-xs leading-5 text-slate-700">{regionalText((item.interpretation as Record<string, unknown>).conclusion)}</p> : null}
                       <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                         <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-slate-700">Why this result?</summary>
                         <div className="mt-2 space-y-2 text-xs leading-5 text-slate-700">
                           {item.assessment_result && typeof item.assessment_result === "object" ? <>
-                            <div><span className="font-semibold">Outcome: </span>{displayText((item.assessment_result as Record<string, unknown>).outcome ?? "NOT_SUPPLIED")}</div>
-                            <div><span className="font-semibold">Conclusion: </span>{displayText((item.assessment_result as Record<string, unknown>).conclusion ?? "No requirement-level conclusion supplied by the current projection.")}</div>
-                            <div><span className="font-semibold">Evidence boundary: </span>{displayText((item.assessment_result as Record<string, unknown>).evidence_boundary ?? "Not supplied")}</div>
-                            <div><span className="font-semibold">Next step: </span>{displayText((item.assessment_result as Record<string, unknown>).next_step ?? "No requirement-specific next step supplied.")}</div>
+                            <div><span className="font-semibold">Outcome: </span>{regionalText((item.assessment_result as Record<string, unknown>).outcome ?? "NOT_SUPPLIED")}</div>
+                            <div><span className="font-semibold">Conclusion: </span>{regionalText((item.assessment_result as Record<string, unknown>).conclusion ?? "No requirement-level conclusion supplied by the current projection.")}</div>
+                            <div><span className="font-semibold">Evidence boundary: </span>{regionalText((item.assessment_result as Record<string, unknown>).evidence_boundary ?? "Not supplied")}</div>
+                            <div><span className="font-semibold">Next step: </span>{regionalText((item.assessment_result as Record<string, unknown>).next_step ?? "No requirement-specific next step supplied.")}</div>
                           </> : <div>Structured requirement conclusion was not exposed by the current projection.</div>}
-                          <div><span className="font-semibold">Mapping state: </span>{displayText(disposition.mapping_state ?? "NOT_EXPOSED_BY_CURRENT_PROJECTION")}</div>
-                          <div><span className="font-semibold">Eligibility state: </span>{displayText(disposition.eligibility_state ?? eligibilityState)}</div>
+                          <div><span className="font-semibold">Mapping state: </span>{regionalText(disposition.mapping_state ?? "NOT_EXPOSED_BY_CURRENT_PROJECTION")}</div>
+                          <div><span className="font-semibold">Eligibility state: </span>{regionalText(disposition.eligibility_state ?? eligibilityState)}</div>
                           {dispositionRows.map(([label, values]) => <div key={label}><span className="font-semibold">{label}: </span>{listValue(values).map(evidenceClassLabel).join(", ")}</div>)}
-                          {disposition.source_basis ? <div className="text-[11px] text-slate-500">Disposition source: {displayText(disposition.source_basis)}</div> : null}
+                          {disposition.source_basis ? <div className="text-[11px] text-slate-500">Disposition source: {regionalText(disposition.source_basis)}</div> : null}
                           <div><span className="font-semibold">Matched Registry object IDs: </span>{listValue(item.matched_registry_object_ids).join(", ") || "No exact object-level reference supplied."}</div>
                           {listValue(item.unresolved_registry_object_reference_tokens).length ? <div className="text-amber-800"><span className="font-semibold">Unresolved object references: </span>{listValue(item.unresolved_registry_object_reference_tokens).join(", ")}</div> : null}
                         </div>
@@ -1823,7 +1749,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                       {missingObserved.length ? <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">Not represented in this mapped population: {missingObserved.map(evidenceClassLabel).join(", ")}. This does not establish that those source records do not exist elsewhere.</p> : null}
                       {eligibilityKnown && missingEligible && missingEligible.length ? <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">No eligible support is established for: {missingEligible.map(evidenceClassLabel).join(", ")}.</p> : !eligibilityKnown && expectedCount > 0 ? <p className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-700">Eligibility cannot be determined from the current projection. Counts are not assumed to be zero.</p> : null}
                     </td>
-                    <td className="px-4 py-4">{item.recommendation ? <p className="text-sm leading-6 text-slate-700">{displayText(item.recommendation)}</p> : <p className="text-xs leading-5 text-slate-500">No requirement-specific next action was supplied.</p>}</td>
+                    <td className="px-4 py-4">{item.recommendation ? <p className="text-sm leading-6 text-slate-700">{regionalText(item.recommendation)}</p> : <p className="text-xs leading-5 text-slate-500">No requirement-specific next action was supplied.</p>}</td>
                   </tr>
                 );
               })}</tbody>
@@ -1843,13 +1769,13 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Assessment criteria</div><div className="mt-1 text-sm font-semibold text-slate-900">{textValue(assessmentCriteria.profile_version, textValue(assessmentContract.contract_version, "Not versioned"))}</div><div className="mt-1 text-[11px] text-slate-500">Review context, not a pass/fail result.</div></div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Evidence requirements</div><div className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{Number(evidenceContract.requirement_count ?? requirements.length)}</div><div className="mt-1 text-[11px] text-slate-500">Requirement and mapping states remain separate.</div></div>
           </div>
-          {profileLens.assessment_focus ? <p className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-3 text-sm leading-6 text-indigo-950">{displayText(profileLens.assessment_focus)}</p> : null}
-          {Array.isArray(profileLens.assessment_questions) && profileLens.assessment_questions.length ? <div><div className="text-xs font-semibold text-slate-800">Claim-specific review questions</div><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 text-slate-700">{profileLens.assessment_questions.map((entry, lensIndex) => <li key={`${String(entry)}-${lensIndex}`}>{displayText(entry)}</li>)}</ol></div> : null}
+          {profileLens.assessment_focus ? <p className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-3 text-sm leading-6 text-indigo-950">{regionalText(profileLens.assessment_focus)}</p> : null}
+          {Array.isArray(profileLens.assessment_questions) && profileLens.assessment_questions.length ? <div><div className="text-xs font-semibold text-slate-800">Claim-specific review questions</div><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 text-slate-700">{profileLens.assessment_questions.map((entry, lensIndex) => <li key={`${String(entry)}-${lensIndex}`}>{regionalText(entry)}</li>)}</ol></div> : null}
           <div className="grid gap-3 lg:grid-cols-3">
-            {([["Evidence review axes", profileLens.evidence_review_axes], ["Control review axes", profileLens.control_review_axes], ["Risk review axes", profileLens.risk_review_axes], ["Change review axes", profileLens.change_review_axes]] as Array<[string, unknown]>).map(([label, values]) => <div key={label} className="rounded-lg border border-slate-200 p-3"><div className="text-xs font-semibold text-slate-800">{label}</div><div className="mt-2 flex flex-wrap gap-1.5">{Array.isArray(values) && values.length ? values.map((entry, lensIndex) => <span key={`${String(entry)}-${lensIndex}`} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700">{displayText(entry)}</span>) : <span className="text-xs text-slate-500">Not supplied by lens.</span>}</div></div>)}
+            {([["Evidence review axes", profileLens.evidence_review_axes], ["Control review axes", profileLens.control_review_axes], ["Risk review axes", profileLens.risk_review_axes], ["Change review axes", profileLens.change_review_axes]] as Array<[string, unknown]>).map(([label, values]) => <div key={label} className="rounded-lg border border-slate-200 p-3"><div className="text-xs font-semibold text-slate-800">{label}</div><div className="mt-2 flex flex-wrap gap-1.5">{Array.isArray(values) && values.length ? values.map((entry, lensIndex) => <span key={`${String(entry)}-${lensIndex}`} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700">{regionalText(entry)}</span>) : <span className="text-xs text-slate-500">Not supplied by lens.</span>}</div></div>)}
           </div>
           <p className="text-[11px] leading-5 text-slate-500">{textValue(profileLens.boundary, "A profile lens supplies claim-specific review guidance only. It is not a finding, evidence item or verification result.")}</p>
-          {Array.isArray(assessmentContract.boundaries) && assessmentContract.boundaries.length ? <details className="rounded-lg border border-slate-200 bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Assessment and reliance boundaries</summary><ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-600">{assessmentContract.boundaries.map((entry, boundIndex) => <li key={`${String(entry)}-${boundIndex}`}>{displayText(entry)}</li>)}</ul></details> : null}
+          {Array.isArray(assessmentContract.boundaries) && assessmentContract.boundaries.length ? <details className="rounded-lg border border-slate-200 bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Assessment and reliance boundaries</summary><ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-600">{assessmentContract.boundaries.map((entry, boundIndex) => <li key={`${String(entry)}-${boundIndex}`}>{regionalText(entry)}</li>)}</ul></details> : null}
         </div>
       </details>
 
@@ -1868,8 +1794,8 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
           const section = sections[sectionKey] && typeof sections[sectionKey] === "object" ? sections[sectionKey] as Record<string, unknown> : {};
           const sectionItemsSource = sectionKey === "follow_up_actions" ? value.follow_up_actions : section.items;
           const items = Array.isArray(sectionItemsSource) ? sectionItemsSource.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object")) : [];
-          const title = displayText(section.title ?? fallbackTitle);
-          const description = displayText(textValue(section.purpose ?? section.description, sectionKey === "follow_up_actions" ? "Finding-linked follow-up guidance. Assignment, priority, closure and lifecycle authorization are only represented when supplied by an authorized workflow." : "Question-linked results from the current profile evaluation."));
+          const title = regionalText(section.title ?? fallbackTitle);
+          const description = regionalText(textValue(section.purpose ?? section.description, sectionKey === "follow_up_actions" ? "Finding-linked follow-up guidance. Assignment, priority, closure and lifecycle authorization are only represented when supplied by an authorized workflow." : "Question-linked results from the current profile evaluation."));
           const openByDefault = sectionKey === "key_findings" || sectionKey === "evidence_timeline";
           const candidateCount = Number(section.unresolved_candidate_edge_count ?? 0);
           return (
@@ -1879,7 +1805,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                   <h4 className="text-sm font-semibold uppercase tracking-[0.045em] text-slate-900">{title}</h4>
                   <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">{description}</p>
                   {sectionKey === "relationship_dependencies" && candidateCount > 0 ? <p className="mt-1 text-xs leading-5 text-amber-800">{candidateCount} unresolved relationship candidate(s) are excluded from established relationships because object-level lineage did not match.</p> : null}
-                  {items.length === 0 && (typeof section.empty_state_explanation === "string" && section.empty_state_explanation.trim() ? <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">{displayText(section.empty_state_explanation)}</p> : sectionKey === "follow_up_actions" ? <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">No structured next action was supplied by the current projection. CEI does not invent an owner, deadline, completion status or action outcome.</p> : sectionKey === "revalidation_impact" ? <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">Revalidation impact was not evaluated or no impact record was supplied. This is not evidence that no material change occurred.</p> : null)}
+                  {items.length === 0 && (typeof section.empty_state_explanation === "string" && section.empty_state_explanation.trim() ? <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">{regionalText(section.empty_state_explanation)}</p> : sectionKey === "follow_up_actions" ? <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">No structured next action was supplied by the current projection. CEI does not invent an owner, deadline, completion status or action outcome.</p> : sectionKey === "revalidation_impact" ? <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">Revalidation impact was not evaluated or no impact record was supplied. This is not evidence that no material change occurred.</p> : null)}
                 </div>
                 <Badge value={`${items.length} ${items.length === 1 ? "item" : "items"}`} tone={items.length ? "info" : "neutral"} />
               </summary>
@@ -1888,6 +1814,8 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                   items={items as TimelineEventRecord[]}
                   summary={section.timeline_summary && typeof section.timeline_summary === "object" ? section.timeline_summary as Record<string, unknown> : {}}
                   displayTimezone={timelineDisplayTimezone}
+                  regionalPresentation={regionalPresentation}
+                  snapshotRecordedTimezone={payloadDisplayTimezone}
                   declaredPeriod={scope.declared_period && typeof scope.declared_period === "object" ? scope.declared_period as Record<string, unknown> : undefined}
                   requirementLabels={requirementLabels}
                   selectedRegistryObjectId={selectedRegistryObjectId}
@@ -1900,6 +1828,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                 <RelationshipGraphSection
                   graph={section.graph && typeof section.graph === "object" ? section.graph as RelationshipGraphRecord : { nodes: [], edges: [], summary: {} }}
                   displayTimezone={timelineDisplayTimezone}
+                  regionalPresentation={regionalPresentation}
                   selectedRegistryObjectId={selectedRegistryObjectId}
                   selectedTimelineEventId={selectedTimelineEventId}
                   selectedGraphNodeId={selectedGraphNodeId}
@@ -1912,7 +1841,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                   {items.map((item, index) => {
                     const inTraceability = sectionKey === "relationship_dependencies" || sectionKey === "evidence_timeline";
                     const titleRaw = textValue(item.display_title ?? item.title ?? item.trigger ?? item.relationship_family ?? item.finding_type, fallbackTitle);
-                    const titleText = inTraceability ? displayText(titleRaw) : assessmentNarrative(titleRaw);
+                    const titleText = inTraceability ? regionalText(titleRaw) : assessmentNarrative(titleRaw, regionalPresentation);
                     // A section's own observation is the primary narrative. The broad requirement evaluation stays in details only.
                     const body = item.display_summary ?? item.summary ?? item.text ?? item.observation ?? item.meaning ?? item.claim_question_evaluation ?? item.evaluation;
                     const requirementIds = listValue(item.requirement_ids);
@@ -2063,11 +1992,11 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <h5 className="break-words text-sm font-semibold text-slate-900">{titleText}</h5>
-                            {sectionKey === "relationship_dependencies" && item.source && item.relationship && item.target ? <p className="mt-1 break-words text-xs font-medium text-slate-500">{displayText(item.source)} <span aria-hidden="true">→</span> {relationshipTypeLabel(item.relationship)} <span aria-hidden="true">→</span> {displayText(item.target)}</p> : null}
+                            {sectionKey === "relationship_dependencies" && item.source && item.relationship && item.target ? <p className="mt-1 break-words text-xs font-medium text-slate-500">{regionalText(item.source)} <span aria-hidden="true">→</span> {relationshipTypeLabel(item.relationship)} <span aria-hidden="true">→</span> {regionalText(item.target)}</p> : null}
                           </div>
                           <Badge value={inTraceability ? friendlyEvidenceStatus(item.status ?? item.evidence_state ?? "NOT_DETERMINED") : assessmentStatus(item.status ?? item.evidence_state ?? "NOT_DETERMINED")} tone={tone} />
                         </div>
-                        {body != null ? <p className="mt-2 max-w-5xl whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{inTraceability ? displayText(body) : assessmentNarrative(body)}</p> : null}
+                        {body != null ? <p className="mt-2 max-w-5xl whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{inTraceability ? regionalText(body) : assessmentNarrative(body, regionalPresentation)}</p> : null}
                         {sectionKey === "key_findings" && item.finding_scope === "SINGLE_PROFILE_REQUIREMENT" ? <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
                           <div className="flex flex-wrap items-center gap-2"><MiniTag value={`Requirement outcome · ${assessmentStatus(contractEvaluation.outcome ?? item.status)}`} tone={String(contractEvaluation.outcome ?? "").includes("SUPPORTED") ? "success" : String(contractEvaluation.outcome ?? "").includes("CONFLICT") || String(contractEvaluation.outcome ?? "").includes("CONTRADICT") ? "warning" : "neutral"} /><MiniTag value="Single requirement scope" /></div>
                           <p className="mt-2 text-xs leading-5 text-slate-700">This finding assesses only the named profile requirement. It is not an aggregate verdict on the entire claim, the institution or the underlying assertion outside the declared evidence scope.</p>
@@ -2085,7 +2014,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                         </div> : null}
                         {sectionKey === "weaknesses_limitations" && Array.isArray(item.affected_requirements) && item.affected_requirements.length > 1 ? <div className="mt-3 flex flex-wrap gap-2">{item.affected_requirements.map((affected) => affected && typeof affected === "object" ? <MiniTag key={String((affected as Record<string, unknown>).requirement_id)} value={textValue((affected as Record<string, unknown>).title, String((affected as Record<string, unknown>).requirement_id ?? "Affected requirement"))} tone="warning" /> : null)}</div> : null}
                         {compactCoverage && sectionKey !== "relationship_dependencies" && sectionKey !== "evidence_timeline" ? <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h6 className="text-xs font-semibold text-slate-800">Evidence coverage</h6><span className="text-[11px] text-slate-500">Eligibility state: {assessmentStatus(compactCoverage.eligibility_state ?? item.evidence_eligibility_state)}</span></div><div className="mt-2 grid gap-2 sm:grid-cols-3"><div className="rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="text-[10px] uppercase tracking-wide text-slate-500">Required classes</div><div className="mt-1 font-semibold text-slate-900">{Number(compactCoverage.expected_class_count ?? 0)}</div></div><div className="rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="text-[10px] uppercase tracking-wide text-slate-500">Observed</div><div className="mt-1 font-semibold text-slate-900">{Number(compactCoverage.represented_class_count ?? 0)} of {Number(compactCoverage.expected_class_count ?? 0)}</div></div><div className="rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="text-[10px] uppercase tracking-wide text-slate-500">Eligible</div><div className="mt-1 font-semibold text-slate-900">{compactCoverage.eligible_class_count === null || compactCoverage.eligible_class_count === undefined ? "Not established" : `${Number(compactCoverage.eligible_class_count)} of ${Number(compactCoverage.expected_class_count ?? 0)}`}</div></div></div>{Array.isArray(compactCoverage.class_details) && compactCoverage.class_details.length ? <div className="mt-2 flex flex-wrap gap-2">{compactCoverage.class_details.map((detail) => detail && typeof detail === "object" ? <MiniTag key={String((detail as Record<string, unknown>).class_name)} value={`${evidenceClassLabel((detail as Record<string, unknown>).class_name)} · ${assessmentStatus((detail as Record<string, unknown>).state)}`} tone={(detail as Record<string, unknown>).state === "ELIGIBLE" ? "success" : "warning"} /> : null)}</div> : null}</div> : null}
-                        {lineageNote && sectionKey !== "weaknesses_limitations" ? <p className="mt-2 rounded-md border border-amber-100 bg-amber-50/60 px-3 py-2 text-xs leading-5 text-amber-900">{inTraceability ? displayText(lineageNote) : assessmentNarrative(lineageNote)}</p> : null}
+                        {lineageNote && sectionKey !== "weaknesses_limitations" ? <p className="mt-2 rounded-md border border-amber-100 bg-amber-50/60 px-3 py-2 text-xs leading-5 text-amber-900">{inTraceability ? regionalText(lineageNote) : assessmentNarrative(lineageNote, regionalPresentation)}</p> : null}
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           {requirementIds.map((id) => {
                             const match = requirements.find((requirement) => String(requirement.requirement_id ?? "") === id);
@@ -2108,13 +2037,13 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                                 <div className="mb-2 text-xs font-semibold text-slate-700">Assessment reasoning</div>
                                 {inTraceability ? (
                                   <div className="grid gap-3 md:grid-cols-2">
-                                    {detailEntries.map(([label, detail]) => <div key={label} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3"><div className="mb-2 break-words text-xs font-semibold text-slate-600">{labelize(label)}</div><div className="min-w-0 break-words text-sm leading-6 text-slate-700"><StructuredDetailValue value={detail} /></div></div>)}
+                                    {detailEntries.map(([label, detail]) => <div key={label} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3"><div className="mb-2 break-words text-xs font-semibold text-slate-600">{labelize(label)}</div><div className="min-w-0 break-words text-sm leading-6 text-slate-700"><StructuredDetailValue value={detail} regionalPresentation={regionalPresentation} /></div></div>)}
                                   </div>
                                 ) : (
                                   <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
                                     {detailEntries.map(([label, detail]) => <div key={label} className={`min-w-0 rounded-xl border border-slate-200 bg-white p-3 ${label === "Requirement dispositions" ? "md:col-span-2" : ""}`}>
                                       <div className="mb-2 break-words text-xs font-semibold text-slate-600">{assessmentFieldLabel(label)}</div>
-                                      <div className="min-w-0 break-words text-sm leading-6 text-slate-700">{label === "Requirement dispositions" ? <RequirementDispositionsPanel value={detail} requirementLabels={requirementLabels} formatStatus={assessmentStatus} /> : <StructuredDetailValue value={detail} assessmentMode />}</div>
+                                      <div className="min-w-0 break-words text-sm leading-6 text-slate-700">{label === "Requirement dispositions" ? <RequirementDispositionsPanel value={detail} requirementLabels={requirementLabels} formatStatus={assessmentStatus} /> : <StructuredDetailValue value={detail} assessmentMode regionalPresentation={regionalPresentation} />}</div>
                                     </div>)}
                                   </div>
                                 )}
@@ -2127,7 +2056,7 @@ export function ClaimEvidenceIntelligencePanel({ value, workspaceTimezone }: { v
                               {(item.evidence_basis_detail || item.question_refs || item.methodology_version || item.mapping_versions || item.claim_ref || item.claim_id || item.composite_snapshot_id || matchedIds.length || item.source_metric || (item.source_observation && !inTraceability)) ? <details className="rounded-xl border border-slate-200 bg-white">
                                 <summary className="cursor-pointer px-3 py-2.5 text-xs font-semibold text-slate-700">Technical lineage and identifiers</summary>
                                 <div className="grid gap-2 border-t border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
-                                  {item.source_observation && !inTraceability ? <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 md:col-span-2"><div className="text-xs font-semibold text-slate-600">Original source observation</div><p className="mt-2 break-words text-sm leading-6 text-slate-700">{assessmentNarrative(item.source_observation)}</p><p className="mt-1 text-[11px] leading-5 text-slate-500">Preserved for audit. The decision summary above uses the governed requirement interpretation.</p></div> : null}
+                                  {item.source_observation && !inTraceability ? <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 md:col-span-2"><div className="text-xs font-semibold text-slate-600">Original source observation</div><p className="mt-2 break-words text-sm leading-6 text-slate-700">{assessmentNarrative(item.source_observation, regionalPresentation)}</p><p className="mt-1 text-[11px] leading-5 text-slate-500">Preserved for audit. The decision summary above uses the governed requirement interpretation.</p></div> : null}
                                   {item.evidence_basis_detail ? <TechnicalIdentifier label="Evidence reference resolution" value={{
                                     reference_granularity: evidenceBasis.reference_granularity,
                                     reference_note: evidenceBasis.reference_note,

@@ -4,6 +4,13 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 import Navbar from "../../../../../components/Navbar";
+import WorkspacePageStateBanner from "../../../../../components/WorkspacePageStateBanner";
+import {
+    getWorkspaceAccessErrorMessage,
+    resolveWorkspaceAccessError,
+} from "../../../../../lib/workspace-access-messaging";
+import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 
 import {
     getProviderConnection,
@@ -12,18 +19,34 @@ import {
     type ProviderConnectionDetail,
 } from "../../../../../lib/api";
 
-function formatDate(value: string | null) {
-    if (!value) {
-        return "Not available";
+type ProviderConnectionLoadFailure = "authorization_restricted" | "service_unavailable";
+
+function isNetworkOrServiceFailure(error: unknown): boolean {
+    if (!error || typeof error !== "object") return false;
+
+    const record = error as Record<string, unknown>;
+    const payload = record.payload && typeof record.payload === "object"
+        ? record.payload as Record<string, unknown>
+        : {};
+    const status = Number(record.status ?? record.status_code ?? payload.status ?? payload.status_code);
+    if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
+
+    const code = String(payload.code ?? record.code ?? "").trim().toLowerCase();
+    if (["upstream_service_error", "service_unavailable", "internal_server_error", "bad_gateway", "gateway_timeout"].includes(code)) {
+        return true;
     }
 
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-        return value;
+    const message = String(record.message ?? "").trim();
+    if (error instanceof TypeError && /failed to fetch|network request failed|load failed|fetch failed/i.test(message)) {
+        return true;
     }
 
-    return date.toLocaleString();
+    return /failed to fetch|network request failed|network error|load failed|fetch failed/i.test(message);
+}
+
+function formatDate(value: string | null, timezone: string, locale: string, dateFormat: string) {
+    if (!value) return "Not available";
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
 }
 
 function formatLabel(value: string) {
@@ -114,6 +137,7 @@ function DetailRow({
 }
 
 export default function ProviderConnectionDetailPage() {
+    const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
     const params = useParams();
     const router = useRouter();
 
@@ -127,6 +151,8 @@ export default function ProviderConnectionDetailPage() {
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [loadFailureState, setLoadFailureState] = useState<ProviderConnectionLoadFailure | null>(null);
+    const [accessFailureContext, setAccessFailureContext] = useState<string | null>(null);
     const [refreshing, setRefreshing] = useState(false);
     const [action, setAction] = useState<
         "idle" | "synchronizing" | "verifying"
@@ -145,6 +171,8 @@ export default function ProviderConnectionDetailPage() {
             }
 
             setError(null);
+            setLoadFailureState(null);
+            setAccessFailureContext(null);
 
             const result = await getProviderConnection(
                 workspaceId,
@@ -155,11 +183,20 @@ export default function ProviderConnectionDetailPage() {
         } catch (err) {
             console.error(err);
 
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : "Failed to load provider connection.",
-            );
+            const accessFailure = resolveWorkspaceAccessError(err);
+            if (accessFailure) {
+                setLoadFailureState("authorization_restricted");
+                setAccessFailureContext(getWorkspaceAccessErrorMessage(accessFailure).description);
+                setError(null);
+            } else if (isNetworkOrServiceFailure(err)) {
+                setLoadFailureState("service_unavailable");
+                setAccessFailureContext(null);
+                setError(null);
+            } else {
+                setLoadFailureState(null);
+                setAccessFailureContext(null);
+                setError("Provider connection details could not be loaded. Confirm the connection identifier and retry.");
+            }
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -220,6 +257,10 @@ export default function ProviderConnectionDetailPage() {
         }
     }
 
+    function retryLoad() {
+        void loadConnection(true);
+    }
+
     useEffect(() => {
         if (
             !Number.isFinite(workspaceId) ||
@@ -249,30 +290,51 @@ export default function ProviderConnectionDetailPage() {
         );
     }
 
-    if (error || !connection) {
+    if (error || loadFailureState === "authorization_restricted" || !connection) {
         return (
             <div className="min-h-screen bg-slate-50">
                 <Navbar />
 
                 <main className="mx-auto max-w-7xl px-6 py-10">
-                    <div className="rounded-3xl border border-red-200 bg-white p-10 shadow-sm">
-                        <h1 className="text-xl font-semibold text-slate-900">
-                            Provider Connection Unavailable
-                        </h1>
-
-                        <p className="mt-3 text-sm text-red-600">
-                            {error ??
-                                "The provider connection could not be loaded."}
-                        </p>
-
-                        <button
-                            type="button"
-                            onClick={() => router.back()}
-                            className="mt-6 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    {loadFailureState ? (
+                        <WorkspacePageStateBanner
+                            state={loadFailureState === "authorization_restricted"
+                                ? { state: "authorization_restricted" }
+                                : { state: "service_unavailable", onRetry: retryLoad }}
+                            context={loadFailureState === "authorization_restricted" ? accessFailureContext ?? undefined : undefined}
+                        />
+                    ) : (
+                        <section
+                            role="status"
+                            aria-live="polite"
+                            className="rounded-3xl border border-slate-200 bg-white p-10 shadow-sm"
                         >
-                            Back
-                        </button>
-                    </div>
+                            <h1 className="text-xl font-semibold text-slate-900">
+                                Provider Connection Unavailable
+                            </h1>
+                            <p className="mt-3 text-sm leading-6 text-slate-600">
+                                {error ?? "Provider connection details could not be loaded."}
+                            </p>
+                            <p className="mt-2 text-sm text-slate-500">
+                                Check the connection address and try loading the details again.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={retryLoad}
+                                className="mt-6 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                                Retry loading
+                            </button>
+                        </section>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={() => router.back()}
+                        className="mt-6 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                        Back
+                    </button>
                 </main>
             </div>
         );
@@ -285,6 +347,14 @@ export default function ProviderConnectionDetailPage() {
             <Navbar />
 
             <main className="mx-auto max-w-7xl px-6 py-10">
+                {loadFailureState === "service_unavailable" ? (
+                    <div className="mb-6">
+                        <WorkspacePageStateBanner
+                            state={{ state: "service_unavailable", onRetry: retryLoad }}
+                        />
+                    </div>
+                ) : null}
+
                 {/* Header */}
                 <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
                     <div>
@@ -547,6 +617,9 @@ export default function ProviderConnectionDetailPage() {
                                 label="Last Synchronization"
                                 value={formatDate(
                                     statistics.last_synchronization,
+                                    workspaceTimezone,
+                                    workspaceLocale,
+                                    workspaceDateFormat,
                                 )}
                             />
                         </div>
@@ -565,6 +638,9 @@ export default function ProviderConnectionDetailPage() {
                                 label="Created"
                                 value={formatDate(
                                     connection.created_at,
+                                    workspaceTimezone,
+                                    workspaceLocale,
+                                    workspaceDateFormat,
                                 )}
                             />
 
@@ -572,6 +648,9 @@ export default function ProviderConnectionDetailPage() {
                                 label="Last Updated"
                                 value={formatDate(
                                     connection.updated_at,
+                                    workspaceTimezone,
+                                    workspaceLocale,
+                                    workspaceDateFormat,
                                 )}
                             />
                         </div>

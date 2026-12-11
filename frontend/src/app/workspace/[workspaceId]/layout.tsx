@@ -3,6 +3,9 @@
 import { ReactNode, useEffect, useMemo } from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useAuth } from "../../../components/AuthProvider";
+import { WorkspaceTimeProvider } from "../../../components/WorkspaceTimeProvider";
+import NotificationRuntimeProvider from "../../../components/notifications-v2/NotificationRuntimeProvider";
+import { getStoredActiveWorkspaceId, setStoredActiveWorkspaceId } from "../../../lib/api";
 
 export default function WorkspaceRouteLayout({
   children,
@@ -41,14 +44,24 @@ export default function WorkspaceRouteLayout({
       return;
     }
 
-    if (!workspaceMembership) {
-      const firstWorkspace = workspaces[0];
-      if (firstWorkspace) {
-        router.replace(`/workspace/${firstWorkspace.workspace_id}/dashboard`);
-      } else {
-        router.replace("/");
+    if (workspaceMembership) {
+      // The URL is the visible workspace context; storage is only a last-used UI preference.
+      if (getStoredActiveWorkspaceId() !== workspaceMembership.workspace_id) {
+        setStoredActiveWorkspaceId(workspaceMembership.workspace_id);
       }
+      return;
     }
+
+    if (workspaces.length === 1) {
+      setStoredActiveWorkspaceId(workspaces[0].workspace_id);
+      router.replace(`/workspace/${workspaces[0].workspace_id}/dashboard`);
+      return;
+    }
+    if (workspaces.length > 1) {
+      router.replace("/workspaces/select");
+      return;
+    }
+    router.replace("/");
   }, [loading, user, workspaceId, workspaceMembership, workspaces, pathname, router]);
 
   if (loading) {
@@ -112,7 +125,7 @@ export default function WorkspaceRouteLayout({
           >
             Skip to workspace content
           </a>
-          <div id="workspace-content">{children}</div>
+          <div id="workspace-content"><NotificationRuntimeProvider workspaceId={workspaceId}><WorkspaceTimeProvider workspaceId={workspaceId}>{children}</WorkspaceTimeProvider></NotificationRuntimeProvider></div>
         </div>
       </div>
     </div>

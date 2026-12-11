@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 
 import {
   getSyncJobs,
@@ -27,6 +29,7 @@ type SyncJob = {
 };
 
 export default function SyncJobsPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
 
   const workspaceId = Number(
@@ -373,9 +376,7 @@ export default function SyncJobsPage() {
                       </td>
 
                       <td className="px-6 py-4">
-                        {new Date(
-                          job.created_at
-                        ).toLocaleString()}
+                        {formatWorkspaceDateTime(job.created_at, workspaceTimezone, { dateStyle: "medium", timeStyle: "short" }, workspaceLocale, workspaceDateFormat)}
                       </td>
 
                       <td className="px-6 py-4">

@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { SectionCard } from "./TrustIntelligencePrimitives";
 import { titleCase } from "./TrustIntelligenceUtils";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 type RecordValue = Record<string, unknown>;
 type Owner = "TPS" | "DAS" | "TVS" | "IEC" | "OTHER";
@@ -154,55 +155,42 @@ function displayLabel(value: unknown): string {
     .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-function formatDate(value: unknown): string {
-  const parsed = epoch(value);
-  if (parsed == null) return "Not established";
-  return new Date(parsed).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+function formatDate(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  if (value === null || value === undefined || value === "") return "Not established";
+  return presentation.formatDate(value, "Not established");
 }
 
-function formatDateTime(value: unknown): string {
-  const parsed = epoch(value);
-  if (parsed == null) return "Timestamp not supplied";
-  return new Intl.DateTimeFormat(undefined, {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(parsed));
+function formatDateTime(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  if (value === null || value === undefined || value === "") return "Timestamp not supplied";
+  return presentation.formatTimestamp(value, "Timestamp not supplied");
 }
 
-function formatEventPeriod(start: number, end: number, granularity: EventGranularity): string {
+function formatEventPeriod(start: number, end: number, granularity: EventGranularity, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   const startDate = new Date(start);
   const endDate = new Date(end);
   if (granularity === "DAY") {
-    return startDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    return presentation.formatDate(start);
   }
   if (granularity === "WEEK") {
-    return `${startDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${endDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+    return `${presentation.formatAxisDate(start, { month: "short", day: "numeric" })} – ${presentation.formatDate(end)}`;
   }
   if (granularity === "MONTH") {
-    return startDate.toLocaleDateString(undefined, { month: "short", year: "numeric" });
+    return presentation.formatAxisDate(start, { month: "short", year: "numeric" });
   }
   const quarter = Math.floor(startDate.getUTCMonth() / 3) + 1;
   return `Q${quarter} ${startDate.getUTCFullYear()}`;
 }
 
-function eventLabel(start: number, granularity: EventGranularity): string {
+function eventLabel(start: number, granularity: EventGranularity, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   const date = new Date(start);
   if (granularity === "DAY") {
-    return date.toLocaleDateString(undefined, { month: "short", day: "2-digit" });
+    return presentation.formatAxisDate(start, { month: "short", day: "2-digit" });
   }
   if (granularity === "WEEK") {
-    return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return presentation.formatAxisDate(start, { month: "short", day: "numeric" });
   }
   if (granularity === "MONTH") {
-    return date.toLocaleDateString(undefined, { month: "short" });
+    return presentation.formatAxisDate(start, { month: "short" });
   }
   return `Q${Math.floor(date.getUTCMonth() / 3) + 1}`;
 }
@@ -354,9 +342,9 @@ function buildEventBuckets(
   return columns.map((column) => byKey.get(column.key)!).filter(Boolean);
 }
 
-function windowLabel(start: number | null, end: number | null): string {
+function windowLabel(start: number | null, end: number | null, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   if (start == null || end == null) return "Observation window not established";
-  return `${formatDate(start)} → ${formatDate(end)}`;
+  return `${formatDate(start, presentation)} → ${formatDate(end, presentation)}`;
 }
 
 function segmentCount(bucket: EventBucket, owner: Owner): number {
@@ -371,6 +359,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
 }: {
   analytical: RecordValue;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>("ALL");
   const [windowFilter, setWindowFilter] = useState<WindowFilter>("ALL");
   const [hovered, setHovered] = useState<Inspection | null>(null);
@@ -593,7 +582,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
     >
       <div className="mb-4 grid gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-4">
         {[
-          ["Window", windowLabel(start, end)],
+          ["Window", windowLabel(start, end, presentation)],
           ["Pillars", `${visiblePillars.length} / 11 observed`],
           ["Specialist observations", String(specialistVisibleCount)],
           ["IEC source records", String(iecVisibleCount)],
@@ -624,7 +613,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
                   <div className="flex min-w-0" style={{ display: "grid", gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
                     {columns.map((column, index) => (
                       <span key={column.key} className={`min-w-0 text-center text-[9px] ${index % axisLabelStep === 0 ? "text-slate-500" : "text-transparent"}`}>
-                        {index % axisLabelStep === 0 ? eventLabel(column.start, granularity) : "·"}
+                        {index % axisLabelStep === 0 ? eventLabel(column.start, granularity, presentation) : "·"}
                       </span>
                     ))}
                   </div>
@@ -656,7 +645,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
                             <button
                               key={column.key}
                               type="button"
-                              aria-label={`${pillar.label}, ${formatEventPeriod(bucket.start, bucket.end, granularity)}, ${count} observations`}
+                              aria-label={`${pillar.label}, ${formatEventPeriod(bucket.start, bucket.end, granularity, presentation)}, ${count} observations`}
                               className={`relative min-w-0 rounded-md border px-0.5 py-1.5 text-left transition ${
                                 isActive
                                   ? "border-cyan-300/70 bg-cyan-300/[0.10] shadow-[0_0_0_1px_rgba(34,211,238,0.12)]"
@@ -709,7 +698,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
                           <>
                             <div className={`text-[9px] font-semibold uppercase tracking-[0.12em] ${OWNER_META[latest.owner].accent}`}>{latest.owner}</div>
                             <div className="mt-0.5 truncate text-[9px] text-slate-500">{latest.label}</div>
-                            <div className="mt-0.5 text-[9px] text-slate-600">{formatDate(latest.timestamp)}</div>
+                            <div className="mt-0.5 text-[9px] text-slate-600">{formatDate(latest.timestamp, presentation)}</div>
                           </>
                         ) : <div className="text-[9px] uppercase tracking-[0.14em] text-slate-700">No observation</div>}
                       </div>
@@ -733,7 +722,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-cyan-300">{pinned ? "Pinned event bucket" : "Event bucket"}</div>
-                      <div className="mt-1 text-xs font-semibold text-white">{active.pillarLabel} · {formatEventPeriod(active.bucket.start, active.bucket.end, granularity)}</div>
+                      <div className="mt-1 text-xs font-semibold text-white">{active.pillarLabel} · {formatEventPeriod(active.bucket.start, active.bucket.end, granularity, presentation)}</div>
                       <div className="mt-1 text-[9px] text-slate-500">{titleCase(densityLabel)} · {active.bucket.observationRefs.length < active.bucket.total ? `showing ${active.bucket.observationRefs.length} of ${active.bucket.total}` : `${active.bucket.total} observations`}</div>
                     </div>
                     <div className="text-right">
@@ -774,7 +763,7 @@ export default function TrustIntelligenceAnalyticalMonitoringTimeline({
                             </div>
                             <div className="mt-2 grid min-w-0 grid-cols-2 gap-x-3 gap-y-1.5 border-t border-white/[0.06] pt-2 text-[9px]">
                               <div className="min-w-0"><div className="text-slate-500">Value</div><div className="break-words text-slate-200">{ref.owner === "IEC" && ref.valueDisclosed !== true ? "Value not disclosed" : ref.value == null ? "Not supplied" : String(ref.value)}{ref.unit ? ` ${ref.unit}` : ""}</div></div>
-                              <div className="min-w-0"><div className="text-slate-500">Observed at</div><div className="break-words text-slate-200">{formatDateTime(ref.timestamp)}</div></div>
+                              <div className="min-w-0"><div className="text-slate-500">Observed at</div><div className="break-words text-slate-200">{formatDateTime(ref.timestamp, presentation)}</div></div>
                               <div className="min-w-0"><div className="text-slate-500">Source system</div><div className="break-all text-slate-200">{ref.sourceSystemId ?? "Not supplied"}</div></div>
                               <div className="min-w-0"><div className="text-slate-500">Method / change</div><div className="break-words text-slate-200">{ref.methodology ?? ref.changeStatus ?? "Not supplied"}</div></div>
                               {ref.owner === "IEC" ? <>

@@ -11,6 +11,7 @@ import {
 } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
 
 import {
   DueDiligenceResponse,
@@ -45,8 +46,12 @@ export default function Page(
   const [loading, setLoading] =
     useState(true);
 
+  const [requestFailure, setRequestFailure] = useState<unknown>(null);
+
   useEffect(() => {
     async function load() {
+
+      setRequestFailure(null);
 
       try {
 
@@ -61,27 +66,15 @@ export default function Page(
 
       } catch (err: any) {
 
-          console.error(err);
-
           if (
-
-              err?.payload?.code ===
-                  "page_locked" ||
-
-              err?.payload?.upgrade_required ===
-                  true
-
+              err?.payload?.code === "page_locked" ||
+              err?.payload?.upgrade_required === true
           ) {
-
-              router.replace(
-                  `/workspace/${workspaceId}/billing?upgrade=true`
-              );
-
+              router.replace(`/workspace/${workspaceId}/billing?upgrade=true`);
               return;
-
           }
 
-          throw err;
+          setRequestFailure(err);
 
       } finally {
 
@@ -109,6 +102,17 @@ export default function Page(
     return (
       <div className="p-8">
         Loading...
+      </div>
+    );
+  }
+
+  if (requestFailure) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-7xl px-6 py-10">
+          <WorkspaceRequestFailureNotice error={requestFailure} areaLabel="Due Diligence" />
+        </main>
       </div>
     );
   }

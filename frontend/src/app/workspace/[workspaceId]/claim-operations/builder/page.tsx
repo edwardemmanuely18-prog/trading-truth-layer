@@ -6,10 +6,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api, institutionalEvidenceConnectivityApi, institutionalSystemConnectivityApi, type UCSCreateDraftClaimPayload, type UCSUpdateDraftClaimPayload } from "@/lib/api";
 import ClaimOperationsPageShell, { Badge, Panel } from "@/components/claim-operations/ClaimOperationsShell";
+import { resolveClaimOperationsReadFailure } from "@/components/claim-operations/claimOperationsPageState";
 import { CLAIM_PROFILES, type UcsClaimType } from "../../../../../components/claim-operations/ucsV2Model";
 
 type TemporalScopeMode = "PERIOD" | "AS_OF" | "LOOKBACK" | "ONGOING";
 type InstitutionalParentScopeMode = "ALL" | "SELECTED";
+type BuilderReadResource = "accounts" | "parentConnections" | "draft" | "template";
+type BuilderReadFailure = NonNullable<ReturnType<typeof resolveClaimOperationsReadFailure>>;
 
 type IECParentConnectionOption = {
   id: string;
@@ -150,6 +153,12 @@ export default function ClaimBuilderV2Page() {
   const [creating, setCreating] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(isEditMode);
   const [loadingTemplate, setLoadingTemplate] = useState(hasTemplate && !isEditMode);
+  const [editLoadFailed, setEditLoadFailed] = useState(false);
+  const [templateLoadFailed, setTemplateLoadFailed] = useState(false);
+  const [editLoadAttempt, setEditLoadAttempt] = useState(0);
+  const [templateLoadAttempt, setTemplateLoadAttempt] = useState(0);
+  const [pageReadFailures, setPageReadFailures] = useState<Partial<Record<BuilderReadResource, BuilderReadFailure>>>({});
+  const [operationAccessFailure, setOperationAccessFailure] = useState<BuilderReadFailure | null>(null);
   const [templateApplied, setTemplateApplied] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [accountLoading, setAccountLoading] = useState(true);
@@ -163,6 +172,26 @@ export default function ClaimBuilderV2Page() {
   const [parentConnectionLoading, setParentConnectionLoading] = useState(true);
   const [parentConnectionError, setParentConnectionError] = useState<string | null>(null);
   const [parentConnectionSearch, setParentConnectionSearch] = useState("");
+
+  const recordPageReadFailure = useCallback((resource: BuilderReadResource, error: unknown, label: string) => {
+    const failure = resolveClaimOperationsReadFailure(error, label);
+    setPageReadFailures((current) => {
+      const next = { ...current };
+      if (failure) next[resource] = failure;
+      else delete next[resource];
+      return next;
+    });
+    return failure;
+  }, []);
+
+  const clearPageReadFailure = useCallback((resource: BuilderReadResource) => {
+    setPageReadFailures((current) => {
+      if (!current[resource]) return current;
+      const next = { ...current };
+      delete next[resource];
+      return next;
+    });
+  }, []);
 
   function splitList(value: string | null | undefined): string[] {
     if (!value) return [];
@@ -277,10 +306,13 @@ export default function ClaimBuilderV2Page() {
         );
 
         setAvailableAccounts(rows);
+        clearPageReadFailure("accounts");
       } catch (error) {
+        const failure = recordPageReadFailure("accounts", error, "Institutional account registry");
         setAvailableAccounts((current) => current);
-        setAccountError(
-          error instanceof Error
+        setAccountError(failure
+          ? null
+          : error instanceof Error
             ? error.message
             : "Unable to load the institutional account registry."
         );
@@ -289,7 +321,7 @@ export default function ClaimBuilderV2Page() {
         setAccountRefreshing(false);
       }
     },
-    [workspaceId]
+    [workspaceId, recordPageReadFailure, clearPageReadFailure]
   );
 
   useEffect(() => {
@@ -384,17 +416,21 @@ export default function ClaimBuilderV2Page() {
         );
 
       setAvailableParentConnections(options);
+      clearPageReadFailure("parentConnections");
     } catch (error) {
+      const failure = recordPageReadFailure("parentConnections", error, "IEC parent connection topology");
       setAvailableParentConnections([]);
       setParentConnectionError(
-        error instanceof Error
-          ? error.message
-          : "Unable to load IEC parent connections for this workspace.",
+        failure
+          ? null
+          : error instanceof Error
+            ? error.message
+            : "Unable to load IEC parent connections for this workspace.",
       );
     } finally {
       setParentConnectionLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, recordPageReadFailure, clearPageReadFailure]);
 
   useEffect(() => {
     void loadInstitutionalParentConnections();
@@ -439,6 +475,7 @@ export default function ClaimBuilderV2Page() {
     (async () => {
       try {
         setLoadingEdit(true);
+        setEditLoadFailed(false);
         const response = await api.getUcsV2Claim(
           workspaceId,
           editClaimId,
@@ -447,8 +484,10 @@ export default function ClaimBuilderV2Page() {
           false,
         );
         if (cancelled) return;
+        clearPageReadFailure("draft");
         if (response.claim.lifecycle !== "DRAFT" || response.claim.mutable === false) {
           setCreateError("Only DRAFT claims can be edited.");
+          setEditLoadFailed(true);
           setLoadingEdit(false);
           return;
         }
@@ -516,7 +555,9 @@ export default function ClaimBuilderV2Page() {
         setLoadingEdit(false);
       } catch (error) {
         if (!cancelled) {
-          setCreateError(error instanceof Error ? error.message : "Unable to load the draft claim for editing.");
+          const failure = recordPageReadFailure("draft", error, "Draft claim");
+          setCreateError(failure ? null : error instanceof Error ? error.message : "Unable to load the draft claim for editing.");
+          setEditLoadFailed(true);
           setLoadingEdit(false);
         }
       }
@@ -525,12 +566,14 @@ export default function ClaimBuilderV2Page() {
     return () => { cancelled = true; };
     // Edit state is keyed by the explicit claim id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, editClaimId, isEditMode]);
+  }, [workspaceId, editClaimId, isEditMode, editLoadAttempt, recordPageReadFailure, clearPageReadFailure]);
 
 
   useEffect(() => {
     if (isEditMode || templateId == null || !Number.isInteger(templateId) || templateId < 1) {
       setLoadingTemplate(false);
+      setTemplateLoadFailed(false);
+      clearPageReadFailure("template");
       return;
     }
 
@@ -604,6 +647,7 @@ export default function ClaimBuilderV2Page() {
     (async () => {
       try {
         setLoadingTemplate(true);
+        setTemplateLoadFailed(false);
 
         try {
           const template = await api.getClaimTemplate(
@@ -619,9 +663,12 @@ export default function ClaimBuilderV2Page() {
           if (!match) throw primaryError;
           applyTemplate(match);
         }
+        if (!cancelled) clearPageReadFailure("template");
       } catch (error) {
         if (!cancelled) {
-          setCreateError(error instanceof Error ? error.message : "Unable to load the selected institutional template.");
+          const failure = recordPageReadFailure("template", error, "Selected institutional template");
+          setCreateError(failure ? null : error instanceof Error ? error.message : "Unable to load the selected institutional template.");
+          setTemplateLoadFailed(true);
         }
       } finally {
         if (!cancelled) setLoadingTemplate(false);
@@ -631,7 +678,7 @@ export default function ClaimBuilderV2Page() {
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, templateId, isEditMode]);
+  }, [workspaceId, templateId, isEditMode, templateLoadAttempt, recordPageReadFailure, clearPageReadFailure]);
 
   const filteredAccounts = useMemo(() => {
     const query = accountSearch.trim().toLowerCase();
@@ -723,6 +770,37 @@ export default function ClaimBuilderV2Page() {
     selectedParentConnectionIds, availableParentConnections,
   ]);
 
+  const pageReadFailureValues = Object.values(pageReadFailures).filter(Boolean) as BuilderReadFailure[];
+  const pageFailureValues = operationAccessFailure
+    ? [...pageReadFailureValues, operationAccessFailure]
+    : pageReadFailureValues;
+  const primaryPageFailure = pageFailureValues.find((failure) => failure.state === "authorization_restricted")
+    ?? pageFailureValues.find((failure) => failure.state === "service_unavailable")
+    ?? null;
+  const pageState = primaryPageFailure
+    ? primaryPageFailure.state === "authorization_restricted"
+      ? { state: "authorization_restricted" as const }
+      : { state: "service_unavailable" as const }
+    : null;
+  const pageStateContext = pageFailureValues.map((failure) => failure.context).filter(Boolean).join(" ");
+  const accountReadFailed = Boolean(pageReadFailures.accounts);
+  const parentConnectionReadFailed = Boolean(pageReadFailures.parentConnections);
+
+  const retryFailedPageReads = useCallback(() => {
+    if (pageReadFailures.accounts?.state === "service_unavailable") {
+      void loadInstitutionalAccounts(false);
+    }
+    if (pageReadFailures.parentConnections?.state === "service_unavailable") {
+      void loadInstitutionalParentConnections();
+    }
+    if (pageReadFailures.draft?.state === "service_unavailable") {
+      setEditLoadAttempt((current) => current + 1);
+    }
+    if (pageReadFailures.template?.state === "service_unavailable") {
+      setTemplateLoadAttempt((current) => current + 1);
+    }
+  }, [pageReadFailures, loadInstitutionalAccounts, loadInstitutionalParentConnections]);
+
   const selectedParentScopeConnectionCount = useMemo(() => {
     const selectedRoots = new Set(selectedParentConnectionIds);
     return new Set(availableParentConnections
@@ -770,6 +848,7 @@ export default function ClaimBuilderV2Page() {
   async function handleSubmitDraftClaim() {
     if (creating) return;
     setCreateError(null);
+    setOperationAccessFailure(null);
 
     const missing: string[] = [];
     if (!name.trim()) missing.push("Claim Name");
@@ -777,8 +856,11 @@ export default function ClaimBuilderV2Page() {
     if (!decisionSupported.trim()) missing.push("Decision Supported");
     if (!isTemporalReady) missing.push("Evidence Observation Window");
     if (accountScopeMode === "SELECTED" && selectedAccountIds.length === 0) missing.push("Selected Accounts");
+    if (accountScopeMode === "SELECTED" && (accountLoading || accountError || accountReadFailed)) {
+      missing.push("Verified institutional account registry");
+    }
     if (parentConnectionScopeMode === "SELECTED" && selectedParentConnectionIds.length === 0) missing.push("Selected IEC Parent Connections");
-    if (parentConnectionLoading || parentConnectionError) {
+    if (parentConnectionLoading || parentConnectionError || parentConnectionReadFailed) {
       missing.push("Loaded IEC Parent API Topology");
     }
     if (parentConnectionScopeMode === "SELECTED" && selectedParentScopeConnectionCount === 0) {
@@ -855,7 +937,15 @@ export default function ClaimBuilderV2Page() {
         `/workspace/${workspaceId}/ucs/${claimId}?claim_type=${encodeURIComponent(payload.claim_type)}&version_number=${response.navigation.version_number}`,
       );
     } catch (error) {
-      setCreateError(error instanceof Error ? error.message : "Unable to save the UCS draft claim.");
+      const failure = resolveClaimOperationsReadFailure(error, "Draft claim operation");
+      if (failure?.state === "authorization_restricted") {
+        setOperationAccessFailure(failure);
+        setCreateError(null);
+      } else {
+        // Do not expose a retry action for create/update: a lost response may
+        // follow a committed mutation, so automatic replay could duplicate work.
+        setCreateError(error instanceof Error ? error.message : "Unable to save the UCS draft claim.");
+      }
     } finally {
       setCreating(false);
     }
@@ -868,8 +958,31 @@ export default function ClaimBuilderV2Page() {
       eyebrow="Institutional Claim Authoring"
       title={isEditMode ? "Edit Draft Claim" : "Claim Builder"}
       description={isEditMode ? "Update the user-authored fields of this DRAFT. System-managed evidence, authority, verification, sufficiency, materiality and freshness policies remain canonical." : "Answer the few questions that are unique to this claim. TTL derives the formal evidence, authority, verification, sufficiency, materiality and freshness contract from the selected claim type."}
+      pageState={pageState}
+      pageStateContext={pageStateContext || undefined}
+      onPageStateRetry={pageState?.state === "service_unavailable" ? retryFailedPageReads : undefined}
     >
-      {((isEditMode && loadingEdit) || (!isEditMode && loadingTemplate)) ? (
+      {isEditMode && editLoadFailed ? (
+        <div role="alert" className="mt-6 rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
+          <h2 className="text-base font-semibold text-slate-950">Draft details unavailable</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">The requested claim could not be retrieved or did not satisfy the existing DRAFT and mutable checks. Editing is paused so that an incomplete or non-editable record is not overwritten.</p>
+          {createError ? <p className="mt-3 text-sm leading-6 text-slate-700">{createError}</p> : null}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button type="button" onClick={() => setEditLoadAttempt((current) => current + 1)} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50">Retry draft retrieval</button>
+            <Link href={`/workspace/${workspaceId}/claim-operations/library`} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Return to Claim Library</Link>
+          </div>
+        </div>
+      ) : (!isEditMode && hasTemplate && templateLoadFailed) ? (
+        <div role="alert" className="mt-6 rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
+          <h2 className="text-base font-semibold text-slate-950">Institutional template unavailable</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">The selected template could not be retrieved. No template values were applied, and draft creation is paused until the template is verified.</p>
+          {createError ? <p className="mt-3 text-sm leading-6 text-slate-700">{createError}</p> : null}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button type="button" onClick={() => setTemplateLoadAttempt((current) => current + 1)} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50">Retry template retrieval</button>
+            <Link href={`/workspace/${workspaceId}/claim-operations/templates`} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Return to Templates</Link>
+          </div>
+        </div>
+      ) : ((isEditMode && loadingEdit) || (!isEditMode && loadingTemplate)) ? (
         <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
           <div className="flex items-center gap-3">
             <div
@@ -1068,7 +1181,9 @@ export default function ClaimBuilderV2Page() {
                     <span>
                       {accountLoading
                         ? "Loading canonical accounts…"
-                        : `${filteredAccounts.length} shown · ${availableAccounts.length} registered`}
+                        : accountReadFailed || accountError
+                          ? "Account registry could not be verified"
+                          : `${filteredAccounts.length} shown · ${availableAccounts.length} registered`}
                     </span>
                     <span className="uppercase tracking-[0.12em] text-slate-400">
                       Canonical workspace registry
@@ -1087,6 +1202,8 @@ export default function ClaimBuilderV2Page() {
                         <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-700" />
                         Loading institutional account registry…
                       </div>
+                    ) : accountReadFailed || accountError ? (
+                      <div className="px-4 py-12 text-center text-sm text-slate-500">Institutional account availability could not be verified. Retry the read before selecting accounts.</div>
                     ) : filteredAccounts.length ? (
                       <div className="space-y-2">
                         {filteredAccounts.map((account) => {
@@ -1186,7 +1303,7 @@ export default function ClaimBuilderV2Page() {
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>{parentConnectionLoading ? "Loading IEC parent API hierarchies…" : `${filteredParentConnections.length} shown · ${availableParentConnections.length} parent APIs with registered child hierarchies`}</span>
+                    <span>{parentConnectionLoading ? "Loading IEC parent API hierarchies…" : parentConnectionReadFailed || parentConnectionError ? "IEC parent API topology could not be verified" : `${filteredParentConnections.length} shown · ${availableParentConnections.length} parent APIs with registered child hierarchies`}</span>
                     <span className="uppercase tracking-[0.12em] text-slate-400">IEC connection topology</span>
                   </div>
 
@@ -1237,8 +1354,8 @@ export default function ClaimBuilderV2Page() {
                           );
                         })}
                       </div>
-                    ) : parentConnectionError ? (
-                      <div className="px-4 py-12 text-center text-sm text-slate-500">IEC parent connections could not be loaded. Refresh the list before using a selected parent scope.</div>
+                    ) : parentConnectionReadFailed || parentConnectionError ? (
+                      <div className="px-4 py-12 text-center text-sm text-slate-500">IEC parent connections could not be verified. Refresh the read before using a selected parent scope.</div>
                     ) : availableParentConnections.length ? (
                       <div className="px-4 py-12 text-center text-sm text-slate-500">No parent APIs match “{parentConnectionSearch}”.</div>
                     ) : (

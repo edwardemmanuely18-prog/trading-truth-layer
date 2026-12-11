@@ -9,6 +9,7 @@ SQLAlchemy-backed durable persistence.
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from contextlib import contextmanager
@@ -16,16 +17,17 @@ from contextvars import ContextVar
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterable
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
-from sqlalchemy import and_, cast, func, or_, String
+from sqlalchemy import and_, cast, func, or_, tuple_, Text, select, union_all, literal
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.db import SessionLocal
+from app.services.entitlements_v2.canonical_record_capacity import record_new_canonical_records
 from app.services.institutional_evidence_connectivity.performance_diagnostics import get_performance_logger
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
@@ -44,6 +46,76 @@ from .base import (
     BaseEvidenceRegistryPersistence,
     EvidenceRegistryPersistenceItem,
 )
+from .search_expressions import registry_discovery_normalized_search_predicate
+from app.services.data_governance_v2.registration_context import (
+    attach_registered_evidence_context,
+    resolve_registered_evidence_context,
+)
+
+
+def _evidence_type_filter_expression(normalized_types: list[str]):
+    """Match the normalized evidence-type functional index expression."""
+    return func.upper(EvidenceRegistryModel.evidence_type).in_(normalized_types)
+
+
+def _apply_workspace_registry_filters(
+    query,
+    *,
+    evidence_type: str | None = None,
+    evidence_types: list[str] | None = None,
+    provider_name: str | None = None,
+    lifecycle: str | None = None,
+    evidence_class: str | None = None,
+):
+    """Apply canonical Registry filters without changing workspace scope."""
+    normalized_types = sorted(
+        {str(value).strip().upper() for value in (evidence_types or ()) if str(value).strip()}
+    )
+    if normalized_types:
+        query = query.filter(_evidence_type_filter_expression(normalized_types))
+    elif evidence_type and str(evidence_type).strip():
+        query = query.filter(
+            func.upper(EvidenceRegistryModel.evidence_type) == str(evidence_type).strip().upper()
+        )
+
+    if provider_name and str(provider_name).strip():
+        query = query.filter(
+            func.lower(func.trim(EvidenceRegistryModel.provider_name)) == str(provider_name).strip().lower()
+        )
+    if lifecycle and str(lifecycle).strip():
+        query = query.filter(
+            func.upper(func.trim(EvidenceRegistryModel.lifecycle)) == str(lifecycle).strip().upper()
+        )
+    if evidence_class and str(evidence_class).strip():
+        metadata_class = EvidenceRegistryModel.metadata_payload["evidence_class"].as_string()
+        normalized_class = str(evidence_class).strip().upper()
+        if normalized_class == "UNCLASSIFIED":
+            query = query.filter(
+                or_(
+                    metadata_class.is_(None),
+                    func.trim(metadata_class) == "",
+                    func.upper(func.trim(metadata_class)) == "UNCLASSIFIED",
+                )
+            )
+        else:
+            query = query.filter(func.upper(func.trim(metadata_class)) == normalized_class)
+    return query
+
+
+def _registry_keyset_cursor_expression(
+    cursor_registered_at: datetime,
+    cursor_evidence_id: str,
+):
+    """Return a lexicographic cursor predicate matching the DESC registry order.
+
+    Both cursor columns are NOT NULL in the durable model. The row comparison
+    is equivalent to the former expanded OR predicate and aligns with the
+    composite (registered_at, canonical_evidence_id) index suffix.
+    """
+    return tuple_(
+        EvidenceRegistryModel.registered_at,
+        EvidenceRegistryModel.canonical_evidence_id,
+    ) < tuple_(cursor_registered_at, cursor_evidence_id)
 
 
 class DatabaseEvidenceRegistryPersistence(
@@ -58,8 +130,13 @@ class DatabaseEvidenceRegistryPersistence(
     def __init__(
         self,
         session_factory=SessionLocal,
+        *,
+        governance_resolver: Callable[..., Mapping[str, Any]] | None = None,
     ) -> None:
         self.session_factory = session_factory
+        # Optional injection exists for deterministic persistence tests. The
+        # production singleton uses the canonical DG V2 record-path resolver.
+        self._governance_resolver = governance_resolver
         # A ContextVar scopes reuse to one synchronous UEA batch/task. It avoids
         # a shared mutable Session on the persistence singleton, so concurrent
         # requests never borrow each other's transaction/session.
@@ -71,6 +148,24 @@ class DatabaseEvidenceRegistryPersistence(
     # ========================================================
     # Session
     # ========================================================
+
+    def _registered_evidence_context(self, db: Session, *, workspace_id: int) -> dict[str, Any] | None:
+        """Resolve classification on the same DB Session/transaction as the write."""
+        return resolve_registered_evidence_context(
+            db,
+            workspace_id=workspace_id,
+            resolver=self._governance_resolver,
+        )
+
+    @staticmethod
+    def _attach_registered_evidence_context(
+        model: EvidenceRegistryModel,
+        context: dict[str, Any] | None,
+    ) -> None:
+        model.metadata_payload = attach_registered_evidence_context(
+            model.metadata_payload,
+            context,
+        )
 
     def _session(self) -> Session:
         active = self._active_batch_session.get()
@@ -483,16 +578,34 @@ class DatabaseEvidenceRegistryPersistence(
                     "already exists."
                 )
 
-            db.add(
-                self._to_model(
-                    record,
-                    canonical_payload=canonical_payload,
-                    provenance_payload=provenance_payload,
-                    payload_hash=payload_hash,
-                    evidence_payload_size=evidence_payload_size,
-                )
+            if record.workspace_id is None:
+                raise ValueError("REGISTERED_EVIDENCE persistence requires a workspace_id.")
+            governance_context = self._registered_evidence_context(
+                db,
+                workspace_id=record.workspace_id,
             )
-
+            model = self._to_model(
+                record,
+                canonical_payload=canonical_payload,
+                provenance_payload=provenance_payload,
+                payload_hash=payload_hash,
+                evidence_payload_size=evidence_payload_size,
+            )
+            self._attach_registered_evidence_context(model, governance_context)
+            db.add(model)
+            # Flush proves the durable source row is insertable. Metering runs
+            # after that boundary and before the owning transaction commits.
+            db.flush()
+            record_new_canonical_records(
+                db,
+                workspace_id=int(model.workspace_id),
+                records=[{
+                    "canonical_evidence_id": model.canonical_evidence_id,
+                    "workspace_id": model.workspace_id,
+                    "evidence_hash": model.evidence_hash,
+                    "registered_at": model.registered_at,
+                }],
+            )
             db.commit()
 
         except Exception:
@@ -669,6 +782,12 @@ class DatabaseEvidenceRegistryPersistence(
                     eligible_items.append(item)
 
             eligible_item_count = len(eligible_items)
+            governance_context = None
+            if eligible_items:
+                governance_context = self._registered_evidence_context(
+                    db,
+                    workspace_id=batch_workspace_id,
+                )
             models: list[EvidenceRegistryModel] = []
             pending_receipts: list[dict[str, Any]] = []
             for item in eligible_items:
@@ -679,6 +798,7 @@ class DatabaseEvidenceRegistryPersistence(
                     payload_hash=item.payload_hash,
                     evidence_payload_size=item.evidence_payload_size,
                 )
+                self._attach_registered_evidence_context(model, governance_context)
                 models.append(model)
                 evidence_hash = str(model.evidence_hash or "").strip()
                 if evidence_hash:
@@ -700,14 +820,24 @@ class DatabaseEvidenceRegistryPersistence(
                 for start in range(0, len(models), insert_chunk_size):
                     model_chunk = models[start:start + insert_chunk_size]
                     values = []
+                    # Build Core INSERT values by physical table-column keys.
+                    # ORM attribute names can differ from physical SQL names;
+                    # for example, the SQL column ``metadata`` is mapped to
+                    # ``metadata_payload`` because DeclarativeBase reserves
+                    # ``metadata`` for the class-level MetaData object. Using
+                    # the mapped ORM entity in ``insert_builder`` would treat
+                    # the physical key ``metadata`` as that reserved attribute.
+                    mapper = EvidenceRegistryModel.__mapper__
+                    column_attributes = {
+                        column.key: mapper.get_property_by_column(column).key
+                        for column in EvidenceRegistryModel.__table__.columns
+                    }
                     for model in model_chunk:
-                        state = model.__dict__
                         values.append({
-                            column.key: state[column.key]
-                            for column in EvidenceRegistryModel.__table__.columns
-                            if column.key in state
+                            column_key: getattr(model, attribute_key)
+                            for column_key, attribute_key in column_attributes.items()
                         })
-                    statement = insert_builder(EvidenceRegistryModel).values(values)
+                    statement = insert_builder(EvidenceRegistryModel.__table__).values(values)
                     statement = statement.on_conflict_do_nothing().returning(
                         EvidenceRegistryModel.canonical_evidence_id,
                         EvidenceRegistryModel.workspace_id,
@@ -727,6 +857,18 @@ class DatabaseEvidenceRegistryPersistence(
                             "evidence_type": evidence_type,
                             "registered_at": registered_at,
                         })
+                # Only INSERT .. RETURNING rows are newly accepted records.
+                # Every returned row must carry complete meter identity; never
+                # silently undercount if a future schema change alters that shape.
+                if inserted_row_count != len(returned_receipts):
+                    raise RuntimeError("evidence_registry_insert_returning_incomplete_meter_identity")
+                # Conflict-only retries and duplicate receipts are not charged.
+                if returned_receipts:
+                    record_new_canonical_records(
+                        db,
+                        workspace_id=int(batch_workspace_id),
+                        records=list(returned_receipts.values()),
+                    )
                 # Expose none of the RETURNING projections until commit succeeds.
                 db.commit()
                 receipts.update(returned_receipts)
@@ -769,6 +911,20 @@ class DatabaseEvidenceRegistryPersistence(
             else:
                 if models:
                     db.add_all(models)
+                    db.flush()
+                    # Use every successfully flushed ORM row, not the receipt
+                    # projection (which intentionally omits malformed hashes).
+                    # The meter then fails closed rather than undercounting.
+                    record_new_canonical_records(
+                        db,
+                        workspace_id=int(batch_workspace_id),
+                        records=[{
+                            "canonical_evidence_id": model.canonical_evidence_id,
+                            "workspace_id": model.workspace_id,
+                            "evidence_hash": model.evidence_hash,
+                            "registered_at": model.registered_at,
+                        } for model in models],
+                    )
                 db.commit()
                 inserted_row_count = len(models)
                 for receipt in pending_receipts:
@@ -1464,12 +1620,7 @@ class DatabaseEvidenceRegistryPersistence(
 
             if normalized_types:
                 query = query.filter(
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
-                        )
-                    ).in_(normalized_types)
+                    _evidence_type_filter_expression(normalized_types)
                 )
             elif evidence_type:
                 query = query.filter(
@@ -1501,6 +1652,11 @@ class DatabaseEvidenceRegistryPersistence(
                     cursor_registered_at = None
                     cursor_evidence_id = None
                     batch_index = 0
+                    claim_query_seconds = 0.0
+                    claim_domain_conversion_seconds = 0.0
+                    claim_batch_query_count = 0
+                    claim_records_converted = 0
+                    claim_fetch_started = time.perf_counter()
 
                     while True:
                         batch_query = build_query(db).order_by(
@@ -1510,24 +1666,16 @@ class DatabaseEvidenceRegistryPersistence(
 
                         if cursor_registered_at is not None:
                             batch_query = batch_query.filter(
-                                (
-                                    EvidenceRegistryModel.registered_at
-                                    < cursor_registered_at
-                                )
-                                | (
-                                    (
-                                        EvidenceRegistryModel.registered_at
-                                        == cursor_registered_at
-                                    )
-                                    & (
-                                        EvidenceRegistryModel.canonical_evidence_id
-                                        < cursor_evidence_id
-                                    )
+                                _registry_keyset_cursor_expression(
+                                    cursor_registered_at,
+                                    cursor_evidence_id,
                                 )
                             )
 
+                        batch_query_started = time.perf_counter()
                         try:
                             batch = batch_query.limit(batch_size).all()
+                            batch_query_elapsed = time.perf_counter() - batch_query_started
 
                         except OperationalError as error:
                             if not self._is_closed_connection_error(error):
@@ -1551,23 +1699,18 @@ class DatabaseEvidenceRegistryPersistence(
 
                             if cursor_registered_at is not None:
                                 batch_query = batch_query.filter(
-                                    (
-                                        EvidenceRegistryModel.registered_at
-                                        < cursor_registered_at
-                                    )
-                                    | (
-                                        (
-                                            EvidenceRegistryModel.registered_at
-                                            == cursor_registered_at
-                                        )
-                                        & (
-                                            EvidenceRegistryModel.canonical_evidence_id
-                                            < cursor_evidence_id
-                                        )
+                                    _registry_keyset_cursor_expression(
+                                        cursor_registered_at,
+                                        cursor_evidence_id,
                                     )
                                 )
 
+                            retry_query_started = time.perf_counter()
                             batch = batch_query.limit(batch_size).all()
+                            batch_query_elapsed = time.perf_counter() - retry_query_started
+
+                        claim_query_seconds += batch_query_elapsed
+                        claim_batch_query_count += 1
 
                         if not batch:
                             break
@@ -1588,6 +1731,7 @@ class DatabaseEvidenceRegistryPersistence(
                         # objects and is independent of SQLAlchemy Session
                         # lifetime.
                         # ----------------------------------------------------
+                        domain_conversion_started = time.perf_counter()
                         batch_records = [
                             self._to_domain(
                                 model,
@@ -1595,10 +1739,26 @@ class DatabaseEvidenceRegistryPersistence(
                             )
                             for model in batch
                         ]
+                        domain_conversion_elapsed = (
+                            time.perf_counter() - domain_conversion_started
+                        )
+                        claim_domain_conversion_seconds += domain_conversion_elapsed
+                        claim_records_converted += len(batch_records)
 
                         records.extend(batch_records)
 
                         batch_index += 1
+
+                        logger.info(
+                            "TTL_PERF event=registry_claim_batch "
+                            "workspace_id=%s batch_index=%s row_count=%s "
+                            "query_ms=%.3f domain_conversion_ms=%.3f",
+                            workspace_id,
+                            batch_index,
+                            len(batch_records),
+                            batch_query_elapsed * 1000.0,
+                            domain_conversion_elapsed * 1000.0,
+                        )
 
                         logger.debug(
                             "Registry claim batch hydrated",
@@ -1616,6 +1776,22 @@ class DatabaseEvidenceRegistryPersistence(
                         if len(batch_records) < batch_size:
                             break
 
+                    claim_fetch_elapsed = time.perf_counter() - claim_fetch_started
+                    logger.info(
+                        "TTL_PERF event=registry_claim_fetch_complete "
+                        "workspace_id=%s record_count=%s batch_query_count=%s data_batch_count=%s "
+                        "query_ms=%.3f domain_conversion_ms=%.3f total_ms=%.3f "
+                        "batch_size=%s include_payload=%s",
+                        workspace_id,
+                        claim_records_converted,
+                        claim_batch_query_count,
+                        batch_index,
+                        claim_query_seconds * 1000.0,
+                        claim_domain_conversion_seconds * 1000.0,
+                        claim_fetch_elapsed * 1000.0,
+                        batch_size,
+                        include_payload,
+                    )
                     return records
 
                 # ------------------------------------------------------------
@@ -1655,6 +1831,256 @@ class DatabaseEvidenceRegistryPersistence(
         finally:
             self._close_session_safely(db)
 
+    def workspace_discovery_records_page(
+        self,
+        workspace_id: int,
+        *,
+        limit: int = 200,
+        cursor_registered_at: datetime | None = None,
+        cursor_evidence_id: str | None = None,
+        direction: str = "next",
+        evidence_type: str | None = None,
+        exclude_evidence_type: str | None = None,
+        source_category: str = "ALL",
+        search_query: str = "",
+        parent_match_values: list[str] | tuple[str, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return a lightweight, filtered keyset page for IIS Registry discovery.
+
+        Only Registry identity, safe provider descriptors and the metadata
+        sections needed by IIS matching are selected. The method never calls
+        ``workspace_records()`` and never hydrates the full workspace into
+        application memory. The caller applies the authoritative Python
+        lineage/relevance predicates to this database-filtered superset.
+
+        RLS remains enforced by the request-propagated SessionLocal context and
+        the explicit workspace predicate below.
+        """
+        if isinstance(limit, bool) or not 1 <= int(limit) <= 500:
+            raise ValueError("Registry discovery batch limit must be between 1 and 500")
+        if direction not in {"next", "previous"}:
+            raise ValueError("Registry discovery direction must be next or previous")
+        if (cursor_registered_at is None) != (cursor_evidence_id is None):
+            raise ValueError("Registry discovery cursor requires both timestamp and evidence ID")
+
+        db = self._session()
+        started = time.perf_counter()
+        try:
+            metadata_text = cast(EvidenceRegistryModel.metadata_payload, Text)
+            canonical_text = cast(EvidenceRegistryModel.canonical_payload, Text)
+            provenance_text = cast(EvidenceRegistryModel.provenance_payload, Text)
+
+            query = db.query(
+                EvidenceRegistryModel.canonical_evidence_id,
+                EvidenceRegistryModel.workspace_id,
+                EvidenceRegistryModel.provider_id,
+                EvidenceRegistryModel.evidence_type,
+                EvidenceRegistryModel.evidence_hash,
+                EvidenceRegistryModel.evidence_version,
+                EvidenceRegistryModel.lifecycle,
+                EvidenceRegistryModel.registered_at,
+                EvidenceRegistryModel.provider_name,
+                EvidenceRegistryModel.provider_platform,
+                EvidenceRegistryModel.broker_server,
+                EvidenceRegistryModel.broker_account_id,
+                EvidenceRegistryModel.broker_account_name,
+                EvidenceRegistryModel.metadata_payload,
+                EvidenceRegistryModel.canonical_payload,
+                EvidenceRegistryModel.provenance_payload,
+            ).filter(
+                EvidenceRegistryModel.workspace_id == int(workspace_id),
+                EvidenceRegistryModel.canonical_evidence_id.isnot(None),
+                func.length(func.trim(EvidenceRegistryModel.canonical_evidence_id)) > 0,
+                EvidenceRegistryModel.evidence_version >= 1,
+                EvidenceRegistryModel.evidence_hash.op("~")(r"^[A-Fa-f0-9]{64}$"),
+                func.upper(EvidenceRegistryModel.lifecycle) != "ARCHIVED",
+            )
+
+            normalized_type = str(evidence_type or "").strip().upper()
+            excluded_type = str(exclude_evidence_type or "").strip().upper()
+            if normalized_type:
+                query = query.filter(func.upper(EvidenceRegistryModel.evidence_type) == normalized_type)
+            if excluded_type:
+                query = query.filter(func.upper(EvidenceRegistryModel.evidence_type) != excluded_type)
+
+            category = str(source_category or "ALL").strip().upper()
+            parent_values = list(dict.fromkeys(
+                str(value).strip()
+                for value in (parent_match_values or ())
+                if isinstance(value, str) and str(value).strip()
+            ))
+
+            # When an authoritative parent is selected, its identity predicates
+            # below are the narrower and more reliable candidate filter. Do not
+            # stack a category heuristic ahead of them: a valid record can carry
+            # only a source-context / connection / account descriptor and still
+            # satisfy IIS's exact parent matcher without containing a generic
+            # category marker such as "broker_account_id" or "institutional".
+            # The final source-category and parent-lineage checks remain in IIS.
+            if not parent_values and category == "BROKER_ACCOUNTS":
+                query = query.filter(or_(
+                    EvidenceRegistryModel.broker_account_id.isnot(None),
+                    EvidenceRegistryModel.broker_account_name.isnot(None),
+                    EvidenceRegistryModel.broker_server.isnot(None),
+                ))
+            elif not parent_values and category == "BROKER_REPORTS":
+                query = query.filter(or_(
+                    metadata_text.ilike("%report%"),
+                    canonical_text.ilike("%report%"),
+                    provenance_text.ilike("%report%"),
+                ))
+            elif not parent_values and category == "IEC":
+                query = query.filter(or_(
+                    metadata_text.ilike("%institutional%"),
+                    metadata_text.ilike("%system_connection_id%"),
+                    metadata_text.ilike("%psc_id%"),
+                    metadata_text.ilike("%iec_profile_id%"),
+                    canonical_text.ilike("%institutional%"),
+                    canonical_text.ilike("%system_connection_id%"),
+                    canonical_text.ilike("%psc_id%"),
+                    provenance_text.ilike("%institutional%"),
+                    provenance_text.ilike("%system_connection_id%"),
+                    provenance_text.ilike("%psc_id%"),
+                ))
+
+            # Search predicates are deliberately a superset of the current IIS
+            # recursive descriptor matcher. Final admission still calls
+            # _matches_registry_query() so metadata-depth semantics do not drift.
+            normalized_query = str(search_query or "").strip()
+            search_token_count = 0
+            if normalized_query:
+                raw_columns = [
+                    EvidenceRegistryModel.canonical_evidence_id,
+                    EvidenceRegistryModel.evidence_type,
+                    EvidenceRegistryModel.evidence_hash,
+                    EvidenceRegistryModel.provider_id,
+                    EvidenceRegistryModel.provider_name,
+                    EvidenceRegistryModel.provider_platform,
+                    EvidenceRegistryModel.broker_server,
+                    EvidenceRegistryModel.broker_account_id,
+                    EvidenceRegistryModel.broker_account_name,
+                    metadata_text,
+                    provenance_text,
+                ]
+                tokens = [token for token in re.findall(r"[A-Za-z0-9]+", normalized_query) if token]
+                search_token_count = len(tokens)
+                if tokens:
+                    token_predicates = []
+                    for token in tokens:
+                        escaped = token.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+                        token_predicates.append(or_(*[
+                            cast(column, Text).ilike(f"%{escaped}%", escape="\\")
+                            for column in raw_columns
+                        ]))
+                    raw_superset = and_(*token_predicates)
+                else:
+                    raw_superset = None
+
+                # The legacy matcher also removes punctuation across its
+                # concatenated descriptor values. Retain that behavior as a
+                # conservative SQL branch; the exact Python matcher remains
+                # authoritative after this query-level reduction.
+                normalized_columns = [
+                    EvidenceRegistryModel.canonical_evidence_id,
+                    EvidenceRegistryModel.evidence_type,
+                    EvidenceRegistryModel.evidence_hash,
+                    EvidenceRegistryModel.provider_id,
+                    EvidenceRegistryModel.provider_name,
+                    EvidenceRegistryModel.provider_platform,
+                    EvidenceRegistryModel.broker_server,
+                    EvidenceRegistryModel.broker_account_id,
+                    EvidenceRegistryModel.broker_account_name,
+                    EvidenceRegistryModel.metadata_payload,
+                    EvidenceRegistryModel.provenance_payload,
+                ]
+                normalized_token = "".join(character for character in normalized_query.lower() if character.isalnum())
+                normalized_superset = registry_discovery_normalized_search_predicate(
+                    normalized_columns, normalized_token
+                )
+                search_predicates = [item for item in (raw_superset, normalized_superset) if item is not None]
+                if search_predicates:
+                    query = query.filter(or_(*search_predicates))
+
+            if parent_values:
+                parent_clauses = []
+                parent_text_columns = [metadata_text, canonical_text, provenance_text]
+                parent_scalar_columns = [
+                    EvidenceRegistryModel.provider_id,
+                    EvidenceRegistryModel.provider_name,
+                    EvidenceRegistryModel.provider_platform,
+                    EvidenceRegistryModel.broker_server,
+                    EvidenceRegistryModel.broker_account_id,
+                    EvidenceRegistryModel.broker_account_name,
+                ]
+                for value in parent_values:
+                    escaped = value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+                    pattern = f"%{escaped}%"
+                    parent_clauses.extend(column.ilike(pattern, escape="\\") for column in parent_text_columns)
+                    parent_clauses.extend(column.ilike(pattern, escape="\\") for column in parent_scalar_columns)
+                query = query.filter(or_(*parent_clauses))
+
+            if cursor_registered_at is not None and cursor_evidence_id:
+                anchor = tuple_(cursor_registered_at, cursor_evidence_id)
+                row_key = tuple_(
+                    EvidenceRegistryModel.registered_at,
+                    EvidenceRegistryModel.canonical_evidence_id,
+                )
+                query = query.filter(row_key < anchor if direction == "next" else row_key > anchor)
+
+            # Keep visible ordering newest-first. Previous-page queries use
+            # ascending key order so LIMIT selects the closest newer records.
+            if direction == "previous":
+                ordering = (
+                    EvidenceRegistryModel.registered_at.asc(),
+                    EvidenceRegistryModel.canonical_evidence_id.asc(),
+                )
+            else:
+                ordering = (
+                    EvidenceRegistryModel.registered_at.desc(),
+                    EvidenceRegistryModel.canonical_evidence_id.desc(),
+                )
+            query_started = time.perf_counter()
+            rows = query.order_by(*ordering).limit(int(limit)).all()
+            query_elapsed_ms = (time.perf_counter() - query_started) * 1000.0
+
+            projection_started = time.perf_counter()
+            result = []
+            for row in rows:
+                result.append({
+                    "canonical_evidence_id": row.canonical_evidence_id,
+                    "workspace_id": row.workspace_id,
+                    "provider_id": row.provider_id,
+                    "evidence_type": row.evidence_type,
+                    "evidence_hash": row.evidence_hash,
+                    "evidence_version": row.evidence_version,
+                    "lifecycle": row.lifecycle,
+                    "registered_at": row.registered_at,
+                    "provider": {
+                        "provider_name": row.provider_name,
+                        "provider_platform": row.provider_platform,
+                        "broker_server": row.broker_server,
+                        "broker_account_id": row.broker_account_id,
+                        "broker_account_name": row.broker_account_name,
+                    },
+                    "metadata": dict(row.metadata_payload or {}) if isinstance(row.metadata_payload, dict) else {},
+                    "canonical_payload": dict(row.canonical_payload or {}) if isinstance(row.canonical_payload, dict) else {},
+                    "provenance_payload": dict(row.provenance_payload or {}) if isinstance(row.provenance_payload, dict) else {},
+                })
+            projection_elapsed_ms = (time.perf_counter() - projection_started) * 1000.0
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+
+            logger.info(
+                "TTL_PERF event=registry_iis_discovery_db_page workspace_id=%s category=%s "
+                "rows=%d limit=%d direction=%s search_token_count=%d parent_filter_count=%d "
+                "query_ms=%.3f projection_ms=%.3f elapsed_ms=%.3f",
+                workspace_id, category, len(result), int(limit), direction,
+                search_token_count, len(parent_values), query_elapsed_ms,
+                projection_elapsed_ms, elapsed_ms,
+            )
+            return result
+        finally:
+            self._close_operation_session(db)
+
     def workspace_records_page(
         self,
         workspace_id: int,
@@ -1663,48 +2089,37 @@ class DatabaseEvidenceRegistryPersistence(
         limit: int,
         evidence_type: str | None = None,
         evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
     ) -> list[EvidenceRegistryRecord]:
 
         db = self._session()
 
         try:
-            query = db.query(
-                EvidenceRegistryModel
-            ).filter(
-                EvidenceRegistryModel.workspace_id
-                == workspace_id
+            query = db.query(EvidenceRegistryModel).filter(
+                EvidenceRegistryModel.workspace_id == workspace_id
+            )
+            query = _apply_workspace_registry_filters(
+                query,
+                evidence_type=evidence_type,
+                evidence_types=evidence_types,
+                provider_name=provider_name,
+                lifecycle=lifecycle,
+                evidence_class=evidence_class,
             )
 
-            normalized_types = sorted(
-                {
-                    str(value).strip().upper()
-                    for value in (evidence_types or ())
-                    if str(value).strip()
-                }
-            )
-
-            if normalized_types:
-                query = query.filter(
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
-                        )
-                    ).in_(normalized_types)
-                )
-            elif evidence_type:
-                query = query.filter(
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
-                        )
-                    )
-                    == str(evidence_type).strip().upper()
-                )
-
+            # List rows do not expose canonical/provenance payloads or payload
+            # integrity sidecars. Defer these potentially large columns instead
+            # of hydrating them for every 50-row Explorer page.
             models = (
                 query
+                .options(
+                    defer(EvidenceRegistryModel.canonical_payload),
+                    defer(EvidenceRegistryModel.provenance_payload),
+                    defer(EvidenceRegistryModel.payload_hash),
+                    defer(EvidenceRegistryModel.evidence_payload_size),
+                )
                 .order_by(
                     EvidenceRegistryModel.registered_at.desc(),
                     EvidenceRegistryModel.canonical_evidence_id.desc(),
@@ -1722,12 +2137,98 @@ class DatabaseEvidenceRegistryPersistence(
         finally:
             db.close()
 
+    def workspace_search_candidates(
+        self,
+        workspace_id: int,
+        query: str,
+        *,
+        evidence_type: str | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
+    ) -> Iterator[EvidenceRegistryRecord]:
+        """Stream text-search candidates for one workspace without large payloads."""
+        normalized = str(query or "").strip()
+        if not normalized:
+            return
+
+        escaped = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        searchable_columns = (
+            EvidenceRegistryModel.canonical_evidence_id,
+            EvidenceRegistryModel.evidence_type,
+            EvidenceRegistryModel.evidence_hash,
+            EvidenceRegistryModel.provider_id,
+            EvidenceRegistryModel.synchronization_batch,
+            EvidenceRegistryModel.synchronization_session,
+            EvidenceRegistryModel.provider_name,
+            EvidenceRegistryModel.provider_platform,
+            EvidenceRegistryModel.broker_server,
+            EvidenceRegistryModel.broker_account_id,
+            EvidenceRegistryModel.broker_account_name,
+            EvidenceRegistryModel.account_state,
+            EvidenceRegistryModel.account_currency,
+            EvidenceRegistryModel.original_ticket_id,
+            EvidenceRegistryModel.original_deal_id,
+            EvidenceRegistryModel.original_order_id,
+            EvidenceRegistryModel.original_position_id,
+            EvidenceRegistryModel.original_execution_id,
+        )
+        search_predicates = [column.ilike(pattern, escape="\\") for column in searchable_columns]
+        search_predicates.append(
+            cast(EvidenceRegistryModel.metadata_payload, Text).ilike(pattern, escape="\\")
+        )
+
+        db = self._session()
+        search_started = time.perf_counter()
+        candidate_count = 0
+        try:
+            query_builder = db.query(EvidenceRegistryModel).filter(
+                EvidenceRegistryModel.workspace_id == workspace_id,
+                or_(*search_predicates),
+            )
+            query_builder = _apply_workspace_registry_filters(
+                query_builder,
+                evidence_type=evidence_type,
+                provider_name=provider_name,
+                lifecycle=lifecycle,
+                evidence_class=evidence_class,
+            )
+            streamed = (
+                query_builder
+                .options(
+                    defer(EvidenceRegistryModel.canonical_payload),
+                    defer(EvidenceRegistryModel.provenance_payload),
+                    defer(EvidenceRegistryModel.payload_hash),
+                    defer(EvidenceRegistryModel.evidence_payload_size),
+                )
+                .order_by(
+                    EvidenceRegistryModel.registered_at.desc(),
+                    EvidenceRegistryModel.canonical_evidence_id.desc(),
+                )
+                .yield_per(250)
+            )
+            for model in streamed:
+                candidate_count += 1
+                yield self._to_domain(model)
+        finally:
+            perf_logger.info(
+                "TTL_PERF event=registry_workspace_search_candidates workspace_id=%s "
+                "query_chars=%d candidate_rows=%d elapsed_ms=%.3f",
+                workspace_id, len(normalized), candidate_count,
+                (time.perf_counter() - search_started) * 1000.0,
+            )
+            self._close_operation_session(db)
+
     def workspace_count(
         self,
         workspace_id: int,
         *,
         evidence_type: str | None = None,
         evidence_types: list[str] | None = None,
+        provider_name: str | None = None,
+        lifecycle: str | None = None,
+        evidence_class: str | None = None,
     ) -> int:
 
         db = self._session()
@@ -1740,34 +2241,14 @@ class DatabaseEvidenceRegistryPersistence(
                 == workspace_id
             )
 
-            normalized_types = sorted(
-                {
-                    str(value).strip().upper()
-                    for value in (evidence_types or ())
-                    if str(value).strip()
-                }
+            query = _apply_workspace_registry_filters(
+                query,
+                evidence_type=evidence_type,
+                evidence_types=evidence_types,
+                provider_name=provider_name,
+                lifecycle=lifecycle,
+                evidence_class=evidence_class,
             )
-
-            if normalized_types:
-                query = query.filter(
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
-                        )
-                    ).in_(normalized_types)
-                )
-            elif evidence_type:
-                query = query.filter(
-                    func.upper(
-                        cast(
-                            EvidenceRegistryModel.evidence_type,
-                            String,
-                        )
-                    )
-                    == str(evidence_type).strip().upper()
-                )
-
             return query.count()
 
         finally:
@@ -1900,92 +2381,52 @@ class DatabaseEvidenceRegistryPersistence(
         db = self._session()
 
         try:
-            total_records = (
-                db.query(
-                    func.count(
-                        EvidenceRegistryModel.canonical_evidence_id
-                    )
-                )
-                .filter(
-                    EvidenceRegistryModel.workspace_id
-                    == workspace_id
-                )
-                .scalar()
-                or 0
-            )
+            workspace_filter = EvidenceRegistryModel.workspace_id == workspace_id
+            count_column = func.count(EvidenceRegistryModel.canonical_evidence_id)
 
-            lifecycle_rows = (
-                db.query(
-                    EvidenceRegistryModel.lifecycle,
-                    func.count(
-                        EvidenceRegistryModel.canonical_evidence_id
-                    ),
-                )
-                .filter(
-                    EvidenceRegistryModel.workspace_id
-                    == workspace_id
-                )
-                .group_by(
-                    EvidenceRegistryModel.lifecycle
-                )
-                .all()
+            # One SQL statement gives all distributions the same PostgreSQL
+            # statement snapshot and avoids four separate round trips.
+            statement = union_all(
+                select(
+                    literal("total").label("metric"),
+                    literal("").label("category"),
+                    count_column.label("record_count"),
+                ).where(workspace_filter),
+                select(
+                    literal("lifecycle").label("metric"),
+                    EvidenceRegistryModel.lifecycle.label("category"),
+                    count_column.label("record_count"),
+                ).where(workspace_filter).group_by(EvidenceRegistryModel.lifecycle),
+                select(
+                    literal("provider").label("metric"),
+                    EvidenceRegistryModel.provider_name.label("category"),
+                    count_column.label("record_count"),
+                ).where(workspace_filter).group_by(EvidenceRegistryModel.provider_name),
+                select(
+                    literal("evidence_type").label("metric"),
+                    EvidenceRegistryModel.evidence_type.label("category"),
+                    count_column.label("record_count"),
+                ).where(workspace_filter).group_by(EvidenceRegistryModel.evidence_type),
             )
+            rows = db.execute(statement).all()
 
-            provider_rows = (
-                db.query(
-                    EvidenceRegistryModel.provider_name,
-                    func.count(
-                        EvidenceRegistryModel.canonical_evidence_id
-                    ),
-                )
-                .filter(
-                    EvidenceRegistryModel.workspace_id
-                    == workspace_id
-                )
-                .group_by(
-                    EvidenceRegistryModel.provider_name
-                )
-                .all()
-            )
-
-            evidence_type_rows = (
-                db.query(
-                    EvidenceRegistryModel.evidence_type,
-                    func.count(
-                        EvidenceRegistryModel.canonical_evidence_id
-                    ),
-                )
-                .filter(
-                    EvidenceRegistryModel.workspace_id
-                    == workspace_id
-                )
-                .group_by(
-                    EvidenceRegistryModel.evidence_type
-                )
-                .all()
-            )
-
-            return {
-                "total_records": int(
-                    total_records
-                ),
-                "lifecycle_counts": {
-                    str(lifecycle): int(count)
-                    for lifecycle, count
-                    in lifecycle_rows
-                },
-                "provider_counts": {
-                    str(provider): int(count)
-                    for provider, count
-                    in provider_rows
-                },
-                "evidence_type_counts": {
-                    str(evidence_type): int(count)
-                    for evidence_type, count
-                    in evidence_type_rows
-                },
+            result: dict[str, Any] = {
+                "total_records": 0,
+                "lifecycle_counts": {},
+                "provider_counts": {},
+                "evidence_type_counts": {},
             }
-
+            destinations = {
+                "lifecycle": "lifecycle_counts",
+                "provider": "provider_counts",
+                "evidence_type": "evidence_type_counts",
+            }
+            for metric, category, record_count in rows:
+                if metric == "total":
+                    result["total_records"] = int(record_count or 0)
+                else:
+                    result[destinations[metric]][str(category)] = int(record_count or 0)
+            return result
         finally:
             db.close()
 

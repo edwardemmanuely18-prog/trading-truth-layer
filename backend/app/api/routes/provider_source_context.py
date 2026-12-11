@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+
+from app.api.workspace_rls_scope import with_workspace_rls_context
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,9 +27,63 @@ from app.services.provider_source_context import (
     provider_source_context_service,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
+
+def _record_provider_source_context_notification(
+    db: Session,
+    *,
+    workspace_id: int,
+    context: Any,
+    allowed_event_types: tuple[str, ...],
+) -> None:
+    """Best-effort publication of the exact persisted PSC lifecycle event."""
+    try:
+        from app.services.provider_source_context.notifications import (
+            publish_provider_source_context_event_notification,
+        )
+
+        published = publish_provider_source_context_event_notification(
+            db,
+            workspace_id=int(workspace_id),
+            context=context,
+            allowed_event_types=allowed_event_types,
+        )
+        if published is None:
+            _LOGGER.warning(
+                "Provider Source Context action persisted without a matching notification source event: workspace_id=%s psc_id=%s",
+                int(workspace_id),
+                str(getattr(context, "psc_id", "unknown")),
+            )
+            return
+        db.commit()
+        _LOGGER.info(
+            "Provider Source Context notification processed: workspace_id=%s event_type=%s result=%s",
+            int(workspace_id),
+            published.source_event_type,
+            published.publication.enqueue_result.result_code,
+        )
+    except Exception:
+        db.rollback()
+        _LOGGER.exception(
+            "Provider Source Context action persisted but Notifications V2 publication failed: workspace_id=%s psc_id=%s",
+            int(workspace_id),
+            str(getattr(context, "psc_id", "unknown")),
+        )
+
+
+def _require_workspace_member_scope(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    require_workspace_member(workspace_id, current_user, db)
+
+
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/provider-source-contexts",
     tags=["Provider Source Context"],
+    dependencies=[Depends(_require_workspace_member_scope)],
 )
 
 
@@ -71,6 +128,7 @@ def _serialize(context: Any) -> dict[str, Any]:
 
 
 @router.get("")
+@with_workspace_rls_context
 def list_pscs(
     workspace_id: int,
     db: Session = Depends(get_db),
@@ -84,6 +142,7 @@ def list_pscs(
 
 
 @router.get("/{psc_id}")
+@with_workspace_rls_context
 def get_psc(
     workspace_id: int,
     psc_id: str,
@@ -98,6 +157,7 @@ def get_psc(
 
 
 @router.post("", status_code=201)
+@with_workspace_rls_context
 def create_psc(
     workspace_id: int,
     request: CreatePSCRequest,
@@ -117,12 +177,19 @@ def create_psc(
             provider_connection_id=request.provider_connection_id,
             created_by=str(current_user.id),
         )
+        _record_provider_source_context_notification(
+            db,
+            workspace_id=workspace_id,
+            context=context,
+            allowed_event_types=("PSC_CREATED",),
+        )
         return _serialize(context)
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/{psc_id}/discover")
+@with_workspace_rls_context
 def discover_psc(
     workspace_id: int,
     psc_id: str,
@@ -132,25 +199,31 @@ def discover_psc(
 ):
     _operator(workspace_id, db, current_user)
     try:
-        return _serialize(
-            provider_source_context_service.discover_from_connection(
-                workspace_id=workspace_id,
-                psc_id=psc_id,
-                actor_id=str(current_user.id),
-                reason=request.reason,
-                scope=(ScopeDefinition(**request.scope.model_dump()) if request.scope else None),
-                representation=(RepresentationContext(**request.representation.model_dump()) if request.representation else None),
-                authority=(AuthorityPosture(**request.authority.model_dump()) if request.authority else None),
-                provider_version=request.provider_version,
-                schema_identity=request.schema_identity,
-                external_source_reference=request.external_source_reference,
-            )
+        context = provider_source_context_service.discover_from_connection(
+            workspace_id=workspace_id,
+            psc_id=psc_id,
+            actor_id=str(current_user.id),
+            reason=request.reason,
+            scope=(ScopeDefinition(**request.scope.model_dump()) if request.scope else None),
+            representation=(RepresentationContext(**request.representation.model_dump()) if request.representation else None),
+            authority=(AuthorityPosture(**request.authority.model_dump()) if request.authority else None),
+            provider_version=request.provider_version,
+            schema_identity=request.schema_identity,
+            external_source_reference=request.external_source_reference,
         )
+        _record_provider_source_context_notification(
+            db,
+            workspace_id=workspace_id,
+            context=context,
+            allowed_event_types=("PSC_STATE_CHANGED", "PSC_DISCOVERY_CONTEXT_UPDATED"),
+        )
+        return _serialize(context)
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{psc_id}/capabilities")
+@with_workspace_rls_context
 def list_capabilities(
     workspace_id: int,
     psc_id: str,
@@ -189,6 +262,7 @@ def list_capabilities(
 
 
 @router.get("/{psc_id}/evidence-profiles")
+@with_workspace_rls_context
 def list_evidence_profiles(
     workspace_id: int,
     psc_id: str,
@@ -227,6 +301,7 @@ def list_evidence_profiles(
 
 
 @router.post("/{psc_id}/transition")
+@with_workspace_rls_context
 def transition_psc(
     workspace_id: int,
     psc_id: str,
@@ -236,22 +311,28 @@ def transition_psc(
 ):
     _operator(workspace_id, db, current_user)
     try:
-        return _serialize(
-            provider_source_context_service.transition(
-                workspace_id=workspace_id,
-                psc_id=psc_id,
-                target=request.target_state,
-                actor_type=request.actor_type,
-                actor_id=str(current_user.id),
-                reason=request.reason,
-                metadata=request.metadata,
-            )
+        context = provider_source_context_service.transition(
+            workspace_id=workspace_id,
+            psc_id=psc_id,
+            target=request.target_state,
+            actor_type=request.actor_type,
+            actor_id=str(current_user.id),
+            reason=request.reason,
+            metadata=request.metadata,
         )
+        _record_provider_source_context_notification(
+            db,
+            workspace_id=workspace_id,
+            context=context,
+            allowed_event_types=("PSC_STATE_CHANGED",),
+        )
+        return _serialize(context)
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/{psc_id}/capabilities")
+@with_workspace_rls_context
 def register_capability(
     workspace_id: int,
     psc_id: str,
@@ -290,6 +371,7 @@ def register_capability(
 
 
 @router.post("/{psc_id}/evidence-profiles")
+@with_workspace_rls_context
 def register_evidence_profile(
     workspace_id: int,
     psc_id: str,

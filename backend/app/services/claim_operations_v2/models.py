@@ -2823,6 +2823,7 @@ CLAIM_EVIDENCE_MATRIX = {
         _requirement(
             "authentication", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
+            lifecycle_required=True,
         ),
         _requirement(
             "account", level=_REQ, role=_PRIMARY, origin=_ACQ,
@@ -2831,6 +2832,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "GATEWAY_ENGINE",
                 "PROVIDER_REPORTING_ENGINE",
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "broker", level=_SUP, role=_SUPPORT, origin=_ACQ,
@@ -2882,24 +2884,28 @@ CLAIM_EVIDENCE_MATRIX = {
             source_engines=("GATEWAY_ENGINE",),
             authority=AuthorityRequirement.NOT_REQUIRED,
             min_independent_sources=0,
+            lifecycle_required=True,
         ),
         _requirement(
             "session", level=_REQ, role=_SUPPORT, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
             authority=AuthorityRequirement.NOT_REQUIRED,
             min_independent_sources=0,
+            lifecycle_required=True,
         ),
         _requirement(
             "authentication", level=_REQ, role=_SUPPORT, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
             authority=AuthorityRequirement.NOT_REQUIRED,
             min_independent_sources=0,
+            lifecycle_required=True,
         ),
         _requirement(
             "connection", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("GATEWAY_ENGINE",),
             authority=AuthorityRequirement.NOT_REQUIRED,
             min_independent_sources=0,
+            lifecycle_required=True,
         ),
         _requirement(
             "endpoint", level=_SUP, role=_SUPPORT, origin=_ACQ,
@@ -2915,6 +2921,7 @@ CLAIM_EVIDENCE_MATRIX = {
             source_engines=("FINANCIAL_ENGINE",),
             freshness_required=True,
             reconciliation_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "cash_transfer", level=_SUP, role=_SUPPORT, origin=_ACQ,
@@ -2967,11 +2974,13 @@ CLAIM_EVIDENCE_MATRIX = {
             source_engines=("FINANCIAL_ENGINE",),
             freshness_required=True,
             reconciliation_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "custody_holding", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("FINANCIAL_ENGINE",),
             freshness_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "funding_event", level=_SUP, role=_SUPPORT, origin=_ACQ,
@@ -3019,6 +3028,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "execution", level=_REQ, role=_PRIMARY, origin=_ACQ,
@@ -3026,6 +3036,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "position", level=_REQ, role=_SUPPORT, origin=_ACQ,
@@ -3033,6 +3044,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "trade", level=_REQ, role=_PRIMARY, origin=_ACQ,
@@ -3040,6 +3052,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "price", level=_SUP, role=_CORR, origin=_ACQ,
@@ -3106,6 +3119,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "DESKTOP_TRADING_ENGINE",
                 "GATEWAY_ENGINE",
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "margin", level=_REQ, role=_PRIMARY, origin=_ACQ,
@@ -3115,11 +3129,13 @@ CLAIM_EVIDENCE_MATRIX = {
                 "FINANCIAL_ENGINE",
             ),
             freshness_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "equity", level=_REQ, role=_PRIMARY, origin=_ACQ,
             source_engines=("DESKTOP_TRADING_ENGINE",),
             freshness_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "balance", level=_SUP, role=_SUPPORT, origin=_ACQ,
@@ -3215,6 +3231,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "are explicitly verified. Application-generated audit events do not "
                 "satisfy this source-originated requirement."
             ),
+            lifecycle_required=True,
         ),
         _requirement(
             "authentication", level=_SUP, role=_SUPPORT, origin=_ACQ,
@@ -3399,6 +3416,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "PROVIDER_REPORTING_ENGINE",
             ),
             coverage_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "authentication", level=_REQ, role=_PRIMARY, origin=_ACQ,
@@ -3407,6 +3425,7 @@ CLAIM_EVIDENCE_MATRIX = {
                 "GATEWAY_ENGINE",
             ),
             coverage_required=True,
+            lifecycle_required=True,
         ),
         _requirement(
             "broker", level=_SUP, role=_CORR, origin=_ACQ,

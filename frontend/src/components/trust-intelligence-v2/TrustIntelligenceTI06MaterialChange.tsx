@@ -1,5 +1,7 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
+
 import { useEffect, useMemo, useState } from "react";
 import {
   api,
@@ -200,21 +202,7 @@ function timestampOf(value: Row): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function formatDate(value: unknown, includeTime = true): string {
-  const parsed = typeof value === "number" ? value : Date.parse(String(value ?? ""));
-  if (!Number.isFinite(parsed)) return "Timestamp not supplied";
-  return (
-    new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      ...(includeTime
-        ? { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" as const }
-        : {}),
-      timeZone: "Africa/Nairobi",
-    }).format(new Date(parsed)) + (includeTime ? " GMT+3" : "")
-  );
-}
+
 
 function formatElapsed(milliseconds: number): string {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return "Elapsed time not established";
@@ -646,6 +634,10 @@ export default function TrustIntelligenceTI06MaterialChange({
   workspaceId: number;
   payload: Row;
 }) {
+  const presentation = useTIWorkspacePresentation();
+  const formatDate = (value: unknown, includeTime = true) => includeTime
+    ? presentation.formatDateTime(value, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "short" }, "Timestamp not supplied")
+    : presentation.formatDate(value, "Timestamp not supplied");
   const subdomain = record(payload.subdomain ?? payload.data ?? payload);
   const materializedEvents = useMemo(() => normalizeEvents(subdomain.observations), [subdomain.observations]);
 

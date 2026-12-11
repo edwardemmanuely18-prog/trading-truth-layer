@@ -1,8 +1,12 @@
 """Security and contract helpers for IEC institutional HTTP(S) JSON sources.
 
 This module owns the bounded HTTP(S) JSON transport and response validation for an
-institution-specific adapter. It does not canonicalize evidence, persist metrics,
-register evidence, map claims or issue verification conclusions.
+institution-specific adapter. Tenant-scoped persisted connections may use legitimate
+public HTTPS endpoints without a per-customer deployment hostname entry. Every
+connection still undergoes DNS/IP, TLS, redirect, credential and lifecycle checks.
+The only HTTP exception is a server-recognized synthetic loopback fixture scoped to
+one local development UI request. This module does not canonicalize evidence, persist
+metrics, register evidence, map claims or issue verification conclusions.
 """
 from __future__ import annotations
 
@@ -15,11 +19,13 @@ from datetime import datetime, timezone
 import os
 import re
 import socket
+import ssl
 from dataclasses import dataclass, field, replace
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import unquote, urlsplit
 
 import httpx
+import httpcore
 from ..contracts.common import ContractValidationError, assert_no_secret_material
 from ..contracts.metrics import SourceInputReference
 from ..contracts.scope import PLURAL_SCOPE_KEYS, SCOPE_DIMENSIONS_VERSION, validate_source_scope
@@ -62,12 +68,12 @@ def local_ui_fixture_request_scope(*, enabled: bool) -> Iterator[None]:
 
 @contextmanager
 def local_ui_http_api_request_scope(*, enabled: bool) -> Iterator[None]:
-    """Permit an operator-approved HTTP loopback API only for one local UI request.
+    """Permit only the exact server-recognized synthetic HTTP fixture for one request.
 
-    The scope is not an endpoint allowlist: normalize_base_url and ensure_host_allowed
-    still require the deployment's exact host:port allowlist and the HTTP feature flag.
-    The route enabling this scope must independently verify that the caller/API are
-    loopback, the source environment is TEST, and credentials are not configured.
+    The route must independently verify a local caller/API, TEST environment,
+    NONE authentication, no credential reference, and the persisted synthetic source
+    identity. URL validation further restricts this scope to 127.0.0.1 ports 8877/8878.
+    It does not authorize any customer-supplied loopback or private-network URL.
     """
     if not enabled:
         yield
@@ -80,7 +86,68 @@ def local_ui_http_api_request_scope(*, enabled: bool) -> Iterator[None]:
 
 
 def _test_fixture_env(environ: Mapping[str, str] | None = None) -> Mapping[str, str]:
-    return os.environ if environ is None else environ
+    if environ is not None:
+        return environ
+
+    # Settings are intentionally cached by the FastAPI application, but security
+    # policy helpers are also exercised by isolated service tests that use
+    # monkeypatch.setenv after module import. Preserve the typed application
+    # defaults while allowing the *current process environment* to override them.
+    # These variables are process configuration only; no request payload is read.
+    app_settings = None
+    try:
+        from app.core.config import get_iec_runtime_environment, settings as app_settings
+        resolved = dict(get_iec_runtime_environment())
+    except Exception:
+        resolved = {}
+
+    runtime_keys = (
+        "ENVIRONMENT",
+        "APP_ENV",
+        "TTL_IEC_GENERAL_ACQUISITION_ENABLED",
+        "TTL_IEC_GENERAL_ACQUISITION_ALLOW_TEST_ENV",
+        "TTL_IEC_CONNECTION_TEST_MAX_AGE_SECONDS",
+        _HTTP_ENABLE_VARIABLE,
+        _HTTP_ENDPOINTS_VARIABLE,
+        _ENV_HOSTS_VARIABLE,
+        _TEST_HTTP_ENABLE_VARIABLE,
+        _TEST_LOOPBACK_ENABLE_VARIABLE,
+        "TTL_IEC_LOCAL_UI_LOOPBACK_REQUEST",
+    )
+    for key in runtime_keys:
+        if key in os.environ:
+            resolved[key] = os.environ[key]
+
+    # Match Settings' precedence: the legacy ENVIRONMENT override wins when it
+    # is explicitly present; otherwise a process-level APP_ENV change is visible.
+    if "ENVIRONMENT" not in os.environ and "APP_ENV" in os.environ:
+        configured_legacy_environment = getattr(app_settings, "ENVIRONMENT", None)
+        if not str(configured_legacy_environment or "").strip():
+            resolved["ENVIRONMENT"] = os.environ["APP_ENV"]
+    return resolved if resolved else os.environ
+
+
+def _is_request_scoped_mcc_http_fixture(parsed: Any, *, environ: Mapping[str, str] | None = None) -> bool:
+    """Allow only the two exact synthetic loopback fixtures for one local TEST request.
+
+    The route may set this ContextVar only after validating the persisted synthetic
+    source identity, TEST environment, NONE authentication and loopback caller. This
+    helper additionally pins the target to exact loopback IP and fixture port.
+    """
+    env = _test_fixture_env(environ)
+    runtime = str(env.get("ENVIRONMENT", "")).strip().lower()
+    return bool(
+        _LOCAL_UI_HTTP_API_REQUEST.get()
+        and runtime in {"local", "development"}
+        and str(parsed.scheme or "").lower() == "http"
+        and str(parsed.hostname or "").lower() == "127.0.0.1"
+        and parsed.port in {8877, 8878}
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in {"", "/"}
+        and not parsed.query
+        and not parsed.fragment
+    )
 
 
 def _is_test_fixture_loopback_url(value: str, *, environ: Mapping[str, str] | None = None) -> bool:
@@ -238,7 +305,7 @@ def _is_loopback_hostname(hostname: str) -> bool:
 
 def allowed_http_endpoint_set(environ: Mapping[str, str] | None = None) -> set[str]:
     """Return exact host:port allowlist entries; wildcards and scheme entries are unsupported."""
-    source = os.environ if environ is None else environ
+    source = _test_fixture_env(environ)
     raw = str(source.get(_HTTP_ENDPOINTS_VARIABLE, "") or "")
     result: set[str] = set()
     for item in raw.split(","):
@@ -259,20 +326,22 @@ def allowed_http_endpoint_set(environ: Mapping[str, str] | None = None) -> set[s
 def _http_loopback_scope_allowed(environ: Mapping[str, str] | None = None) -> bool:
     env = _test_fixture_env(environ)
     runtime = str(env.get("ENVIRONMENT", "") or "").strip().lower()
-    request_scoped = bool(
-        _LOCAL_UI_HTTP_API_REQUEST.get()
-        and runtime not in {"staging", "production", "test"}
-    )
-    explicit_test = bool(
+    # Request-scoped synthetic fixtures are handled by the exact URL check in
+    # _validate_http_endpoint_policy. This branch is only the explicit isolated-test
+    # path for other loopback HTTP URLs.
+    return bool(
         runtime == "test"
         and str(env.get(_TEST_HTTP_ENABLE_VARIABLE, "")).strip().lower() == "true"
         and str(env.get("TTL_IEC_GENERAL_ACQUISITION_ALLOW_TEST_ENV", "")).strip().lower() == "true"
     )
-    return request_scoped or explicit_test
 
 
 def _validate_http_endpoint_policy(parsed: Any, *, environ: Mapping[str, str] | None = None) -> None:
     env = _test_fixture_env(environ)
+    # This is not a deployment-wide HTTP enablement: only a server-created
+    # request ContextVar, exact 127.0.0.1 fixture port, and local runtime qualify.
+    if _is_request_scoped_mcc_http_fixture(parsed, environ=env):
+        return
     if str(env.get(_HTTP_ENABLE_VARIABLE, "")).strip().lower() != "true":
         raise InstitutionalApiContractError(
             f"Institutional API endpoints must use HTTPS unless HTTP is explicitly enabled with {_HTTP_ENABLE_VARIABLE}=true and the exact endpoint is allowed in {_HTTP_ENDPOINTS_VARIABLE}; HTTP API transport is disabled by default."
@@ -387,7 +456,13 @@ def validate_relative_path(value: str, *, field_name: str) -> str:
 
 
 def allowed_host_set(environ: Mapping[str, str] | None = None) -> set[str]:
-    source = os.environ if environ is None else environ
+    """Return an optional operator-imposed HTTPS host restriction.
+
+    An empty set means tenant-scoped connection onboarding is enabled; it does
+    not mean endpoints are trusted. DNS/IP, TLS, URL and connection lifecycle
+    checks still apply to every request.
+    """
+    source = _test_fixture_env(environ)
     raw = source.get(_ENV_HOSTS_VARIABLE, "")
     return {item.strip().lower().rstrip(".") for item in raw.split(",") if item.strip()}
 
@@ -431,39 +506,40 @@ def ensure_host_allowed(base_url: str, *, environ: Mapping[str, str] | None = No
         raise InstitutionalApiContractError("Only explicitly approved HTTP or HTTPS endpoints are supported.")
 
     hosts = allowed_host_set(environ)
-    if not hosts:
-        raise InstitutionalApiContractError(
-            f"Institutional API outbound access is disabled until {_ENV_HOSTS_VARIABLE} is configured by the deployment operator."
-        )
-    # Allow exact hostname entries only. No wildcard matching, URL suffix tricks
-    # or caller-controlled allowlist values.
-    if hostname not in hosts:
-        raise InstitutionalApiContractError("Endpoint hostname is not on the deployment allowlist.")
+    # A configured deployment allowlist remains an optional additional restriction.
+    # By default, legitimate customer HTTPS hosts are admitted through their own
+    # workspace-scoped persisted connection after URL, DNS/IP, TLS, health,
+    # capability-discovery and source-grant checks. This removes per-customer
+    # deployment edits without treating arbitrary endpoint strings as trusted.
+    if hosts and hostname not in hosts:
+        raise InstitutionalApiContractError("Endpoint hostname is outside the optional deployment host restriction.")
+
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
         address = None
-    if address is not None and not address.is_global:
-        raise InstitutionalApiContractError("Endpoint resolves to a prohibited private or reserved address.")
+    if address is not None:
+        if not address.is_global:
+            raise InstitutionalApiContractError("Endpoint resolves to a prohibited private or reserved address.")
+        return
 
-    # A hostname allowlist alone is not enough if an approved name resolves to a
-    # private/local address. Private institutional networks require a separately
-    # secured edge route.
-    if address is None:
+    # Resolve every candidate now and reject mixed public/private DNS answers.
+    # The guarded HTTP transport repeats this check and connects to a pinned IP
+    # literal, preventing a DNS change between policy validation and TCP connect.
+    try:
+        records = socket.getaddrinfo(hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise InstitutionalApiContractError("Institutional API hostname did not resolve.") from exc
+    resolved = {record[4][0] for record in records if record and record[4]}
+    if not resolved:
+        raise InstitutionalApiContractError("Institutional API hostname did not resolve to an address.")
+    for resolved_host in resolved:
         try:
-            records = socket.getaddrinfo(hostname, parsed.port or 443, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise InstitutionalApiContractError("Allowlisted institutional API hostname did not resolve.") from exc
-        resolved = {record[4][0] for record in records if record and record[4]}
-        if not resolved:
-            raise InstitutionalApiContractError("Allowlisted institutional API hostname did not resolve to an address.")
-        for resolved_host in resolved:
-            try:
-                resolved_ip = ipaddress.ip_address(resolved_host)
-            except ValueError as exc:
-                raise InstitutionalApiContractError("Institutional API DNS returned an invalid address.") from exc
-            if not resolved_ip.is_global:
-                raise InstitutionalApiContractError("Institutional API hostname resolves to a private or reserved address; use an approved edge route for private systems.")
+            resolved_ip = ipaddress.ip_address(str(resolved_host).split("%", 1)[0])
+        except ValueError as exc:
+            raise InstitutionalApiContractError("Institutional API DNS returned an invalid address.") from exc
+        if not resolved_ip.is_global:
+            raise InstitutionalApiContractError("Institutional API hostname resolves to a private or reserved address; use an approved edge route for private systems.")
 
 
 def ensure_http_authentication_safe(
@@ -552,12 +628,130 @@ def _read_bounded_error_code(response: httpx.Response, *, max_bytes: int = 16 * 
     return _safe_source_error_code_from_bytes(body)
 
 
+def _allowed_fixture_loopback_ports(environ: Mapping[str, str] | None = None) -> frozenset[int]:
+    """Return the exact loopback ports authorized by the active server-side scope.
+
+    Local development UI requests can use the two server-owned synthetic source
+    fixtures after the route has validated their persisted identities. Isolated
+    test processes have a separate explicit gate for the original Risk fixture
+    only; they never gain the additional MCC 8878 exception.
+    """
+    env = _test_fixture_env(environ)
+    runtime = str(env.get("ENVIRONMENT", "")).strip().lower()
+    if _LOCAL_UI_HTTP_API_REQUEST.get() and runtime in {"local", "development"}:
+        return frozenset({8877, 8878})
+    if (
+        runtime == "test"
+        and str(env.get(_TEST_LOOPBACK_ENABLE_VARIABLE, "")).strip().lower() == "true"
+        and str(env.get("TTL_IEC_GENERAL_ACQUISITION_ALLOW_TEST_ENV", "")).strip().lower() == "true"
+    ):
+        return frozenset({8877})
+    return frozenset()
+
+
+class _PinnedPublicAddressBackend(httpcore.SyncBackend):
+    """Resolve each connection, reject private answers, and connect to a pinned IP.
+
+    TLS SNI and certificate hostname verification still use the original URL host
+    in httpcore; only the TCP destination is pinned to the validated IP literal.
+    """
+
+    def __init__(self, *, allowed_fixture_ports: frozenset[int] = frozenset()) -> None:
+        # Keep the transport's exceptional destination set narrower than the
+        # general private-address policy, even if a caller supplies bad values.
+        self._allowed_fixture_ports = frozenset(
+            port for port in allowed_fixture_ports if port in {8877, 8878}
+        )
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> Any:
+        try:
+            records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError("Institutional API hostname did not resolve.") from exc
+
+        addresses: list[str] = []
+        for record in records:
+            if not record or len(record) < 5 or not record[4]:
+                continue
+            raw_ip = str(record[4][0]).split("%", 1)[0]
+            try:
+                address = ipaddress.ip_address(raw_ip)
+            except ValueError as exc:
+                raise httpcore.ConnectError("Institutional API DNS returned an invalid address.") from exc
+            allowed_fixture_loopback = (
+                address == ipaddress.ip_address("127.0.0.1")
+                and host == "127.0.0.1"
+                and port in self._allowed_fixture_ports
+            )
+            if not address.is_global and not allowed_fixture_loopback:
+                raise httpcore.ConnectError(
+                    "Institutional API hostname resolved to a prohibited private or reserved address."
+                )
+            if raw_ip not in addresses:
+                addresses.append(raw_ip)
+
+        if not addresses:
+            raise httpcore.ConnectError("Institutional API hostname did not resolve to a connectable address.")
+
+        last_error: Exception | None = None
+        for pinned_ip in addresses:
+            try:
+                # Pass an IP literal to the default backend. It cannot perform a
+                # second hostname lookup, so the validated destination is pinned.
+                return super().connect_tcp(
+                    pinned_ip, port, timeout=timeout,
+                    local_address=local_address, socket_options=socket_options,
+                )
+            except Exception as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise httpcore.ConnectError("No validated institutional API address was connectable.")
+
+
+class _SSRFGuardedHTTPTransport(httpx.HTTPTransport):
+    """HTTPX transport with DNS validation at the actual TCP connection boundary."""
+
+    def __init__(self, *, allowed_fixture_ports: frozenset[int] = frozenset()) -> None:
+        ssl_context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=ssl_context,
+            max_connections=10,
+            max_keepalive_connections=5,
+            keepalive_expiry=5.0,
+            http1=True,
+            http2=False,
+            retries=0,
+            network_backend=_PinnedPublicAddressBackend(
+                allowed_fixture_ports=allowed_fixture_ports,
+            ),
+        )
+
+
+def _new_institutional_http_client(*, timeout: httpx.Timeout) -> httpx.Client:
+    return httpx.Client(
+        transport=_SSRFGuardedHTTPTransport(
+            allowed_fixture_ports=_allowed_fixture_loopback_ports(),
+        ),
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
 def _read_bounded_response(url: str, *, token: str | None, limit: int, expect_json: bool) -> tuple[int, dict[str, Any] | None]:
     headers = {"Accept": "application/json" if expect_json else "*/*", "User-Agent": "TTL-IEC-Institutional-Connector/1.0"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), follow_redirects=False, trust_env=False) as client:
+        with _new_institutional_http_client(timeout=httpx.Timeout(8.0, connect=4.0)) as client:
             with client.stream("GET", url, headers=headers) as response:
                 status = response.status_code
                 if 300 <= status < 400:
@@ -1662,6 +1856,26 @@ def validate_acquisition_document(
     )
 
 
+def acquisition_request_sha256(request_payload: Mapping[str, Any]) -> str:
+    """Return the exact SHA-256 of the validated JSON bytes sent by acquisition."""
+    try:
+        if not isinstance(request_payload, Mapping):
+            raise InstitutionalApiContractError("Institutional acquisition request is not a JSON object.")
+        assert_no_secret_material(dict(request_payload), field_name="institutional_acquisition_request")
+        request_bytes = json.dumps(
+            dict(request_payload), separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except ContractValidationError as exc:
+        raise InstitutionalApiContractError(
+            "Institutional acquisition request contains prohibited credential-bearing fields."
+        ) from exc
+    except (TypeError, ValueError) as exc:
+        raise InstitutionalApiContractError("Institutional acquisition request is not valid JSON.") from exc
+    if len(request_bytes) > MAX_ACQUISITION_REQUEST_BYTES:
+        raise InstitutionalApiContractError("Institutional acquisition request exceeds the allowed request-size limit.")
+    return hashlib.sha256(request_bytes).hexdigest()
+
+
 def acquire_institutional_evidence(
     base_url: str,
     acquisition_path: str,
@@ -1677,6 +1891,8 @@ def acquire_institutional_evidence(
     idempotency_key: str,
     required_fields: tuple[str, ...] = (),
     environ: Mapping[str, str] | None = None,
+    on_dispatch_started: Callable[[], None] | None = None,
+    on_response_received: Callable[[int], None] | None = None,
 ) -> ValidatedInstitutionalAcquisition:
     """POST one bounded authorized request to an institution-owned JSON API.
 
@@ -1711,9 +1927,17 @@ def acquire_institutional_evidence(
         headers["Authorization"] = f"Bearer {token}"
     url = build_endpoint_url(normalized, path)
     try:
-        with httpx.Client(timeout=httpx.Timeout(20.0, connect=5.0), follow_redirects=False, trust_env=False) as client:
+        with _new_institutional_http_client(timeout=httpx.Timeout(20.0, connect=5.0)) as client:
+            # The durable attempt is committed immediately before entering the one
+            # actual acquisition POST. Health and capability GETs never reach here.
+            if on_dispatch_started is not None:
+                on_dispatch_started()
             with client.stream("POST", url, headers=headers, content=request_bytes) as response:
                 status = response.status_code
+                # Any HTTP response proves that this distinct request was sent,
+                # including non-2xx and redirect responses. Settle before parsing.
+                if on_response_received is not None:
+                    on_response_received(int(status))
                 if 300 <= status < 400:
                     raise InstitutionalApiContractError("Institutional acquisition endpoint returned a redirect; redirects are disabled.", http_status=status)
                 if status < 200 or status >= 300:
@@ -1762,5 +1986,5 @@ __all__ = [
     "ensure_http_authentication_safe",
     "resolve_bearer_token", "check_health", "validate_capability_document",
     "discover_capabilities", "ValidatedInstitutionalAcquisition",
-    "validate_acquisition_document", "acquire_institutional_evidence",
+    "validate_acquisition_document", "acquisition_request_sha256", "acquire_institutional_evidence",
 ]

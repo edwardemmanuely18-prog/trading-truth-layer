@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useMemo } from "react";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
+import { formatWorkspaceDateOnly } from "@/lib/workspace-time";
 import { SectionCard, MetricCard } from "./TrustIntelligencePrimitives";
 import TrustIntelligenceAnalyticalCommandGraphs from "./TrustIntelligenceAnalyticalCommandGraphs";
 import { asRecord, isRecord, stringValue, titleCase } from "./TrustIntelligenceUtils";
@@ -65,40 +67,6 @@ function observationEpoch(value: unknown): number | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function formatTimestampForDisplay(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "Not supplied";
-  const date = typeof value === "number"
-    ? new Date(value < 10_000_000_000 ? value * 1000 : value)
-    : new Date(String(value));
-  if (!Number.isFinite(date.getTime())) return "Timestamp unavailable";
-
-  // Use explicit date/time fields. Combining dateStyle/timeStyle with
-  // timeZoneName is rejected by Intl implementations and crashes the page.
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZoneName: "short",
-    }).format(date);
-  } catch {
-    // Preserve a readable local timestamp on runtimes with limited ICU support.
-    try {
-      return new Intl.DateTimeFormat(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(date);
-    } catch {
-      return date.toISOString();
-    }
-  }
 }
 
 function timeframeText(value: unknown): string {
@@ -250,7 +218,8 @@ function activityEpoch(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function analyticalActivity(data: DomainPayload): ActivityBucket[] {
+function analyticalActivity(data: DomainPayload, preferences: { locale?: string; dateFormat?: string }): ActivityBucket[] {
+  const locale = preferences.locale || "en-US";
   const analytical = record(data.analytical_intelligence);
   const timeline = record(
     analytical.monitoring_timeline
@@ -289,13 +258,16 @@ function analyticalActivity(data: DomainPayload): ActivityBucket[] {
     let key = "";
     let label = "";
     try {
-      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: requestedTimezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+      const parts = new Intl.DateTimeFormat(preferences.locale || locale, { timeZone: requestedTimezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
       const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "00";
       key = `${part("year")}-${part("month")}-${part("day")}`;
-      label = new Intl.DateTimeFormat(undefined, { timeZone: requestedTimezone, month: "short", day: "numeric" }).format(date);
+      // The day bucket remains source-timezone based; only its label follows
+      // workspace locale/date-format preferences. UTC here preserves that
+      // already-resolved calendar date without another timezone conversion.
+      label = formatWorkspaceDateOnly(key, "UTC", preferences.locale, preferences.dateFormat);
     } catch {
       key = date.toISOString().slice(0, 10);
-      label = new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" }).format(date);
+      label = formatWorkspaceDateOnly(key, "UTC", preferences.locale, preferences.dateFormat);
     }
     const bucket = byDay.get(key) ?? {
       key,
@@ -662,6 +634,7 @@ export default function TrustIntelligenceAnalyticalOverview({
   analytical: RecordValue;
   data: DomainPayload;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const owners = record(analytical.analytics_owners);
   const ownersComplete = analytical.analytics_owners_population_complete !== false
     && isRecord(analytical.analytics_owners);
@@ -734,7 +707,7 @@ export default function TrustIntelligenceAnalyticalOverview({
         className="mt-5"
       >
         {(() => {
-          const activity = analyticalActivity(data);
+          const activity = analyticalActivity(data, presentation.preferences);
           const visibleActivity = activity.slice(-7);
           const timeline = record(analytical.monitoring_timeline ?? record(data.graphs).institutional_analytical_monitoring_timeline);
           const timelineTimezone = text(timeline.source_timezone ?? timeline.timezone ?? timeline.time_zone, "UTC display fallback; source timezone not supplied");
@@ -804,7 +777,7 @@ export default function TrustIntelligenceAnalyticalOverview({
                         </div>
                         <div className="mt-2 border-t border-slate-100 pt-2 text-[9px] text-slate-500">
                           <div className="flex flex-wrap items-center justify-between gap-2"><span>{titleCase(signal.state)}</span><span>{signal.owner} · {signal.source}</span></div>
-                          <div className="mt-1 text-[10px] text-slate-500">Observed at {signal.observedAt ? `${signal.timestampBasis}: ${new Date(signal.observedAtEpoch as number).toLocaleString()}` : "timestamp not supplied"}{signal.claimId ? ` · Claim ${signal.claimId}` : ""}{signal.versionNumber ? ` · Version ${signal.versionNumber}` : ""}{signal.snapshotId ? ` · Snapshot ${signal.snapshotId}` : ""}</div>
+                          <div className="mt-1 text-[10px] text-slate-500">Observed at {signal.observedAt ? `${signal.timestampBasis}: ${presentation.formatTimestamp(signal.observedAt)}` : "timestamp not supplied"}{signal.claimId ? ` · Claim ${signal.claimId}` : ""}{signal.versionNumber ? ` · Version ${signal.versionNumber}` : ""}{signal.snapshotId ? ` · Snapshot ${signal.snapshotId}` : ""}</div>
                         </div>
                       </div>
                     ))}
@@ -843,7 +816,7 @@ export default function TrustIntelligenceAnalyticalOverview({
               <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
                 <h3 className="text-[12px] font-semibold text-slate-900">TVS verification-component activity</h3>
                 <p className="mt-1 text-[11px] text-slate-600">This is verification activity, not a latest analytical metric.</p>
-                {latestTvs.length ? <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4">{latestTvs.map((signal) => <div key={`${signal.pillar}:${signal.key}:${signal.claimId}:${signal.versionNumber}`} className="rounded-lg border border-amber-100 bg-white p-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{titleCase(signal.pillar)}</div><div className="mt-1 text-[13px] font-semibold text-slate-950">{signal.label}</div><div className="mt-2 text-[12px] font-semibold text-slate-800">{titleCase(signal.state)}</div><div className="mt-1 text-[10px] text-slate-500">{signal.observedAt ? new Date(signal.observedAtEpoch as number).toLocaleString() : "Timestamp not supplied"} · Claim {signal.claimId || "Not supplied"} · v{signal.versionNumber || "?"}</div></div>)}</div> : <div className="mt-3 text-[11px] text-slate-600">No timestamped TVS component activity records are available in this projection.</div>}
+                {latestTvs.length ? <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4">{latestTvs.map((signal) => <div key={`${signal.pillar}:${signal.key}:${signal.claimId}:${signal.versionNumber}`} className="rounded-lg border border-amber-100 bg-white p-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{titleCase(signal.pillar)}</div><div className="mt-1 text-[13px] font-semibold text-slate-950">{signal.label}</div><div className="mt-2 text-[12px] font-semibold text-slate-800">{titleCase(signal.state)}</div><div className="mt-1 text-[10px] text-slate-500">{signal.observedAt ? presentation.formatTimestamp(signal.observedAt) : "Timestamp not supplied"} · Claim {signal.claimId || "Not supplied"} · v{signal.versionNumber || "?"}</div></div>)}</div> : <div className="mt-3 text-[11px] text-slate-600">No timestamped TVS component activity records are available in this projection.</div>}
               </div>
             </>
           );
@@ -970,7 +943,7 @@ export default function TrustIntelligenceAnalyticalOverview({
         <div className="mt-4 grid gap-3 md:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-[11px] leading-5 text-slate-700">
             <span className="text-[12px] font-semibold text-slate-900">Latest source / projection timestamp</span>
-            <div className="mt-1 text-[13px] font-semibold text-slate-900">{formatTimestampForDisplay(materialization.latest)}</div>
+            <div className="mt-1 text-[13px] font-semibold text-slate-900">{presentation.formatTimestamp(materialization.latest)}</div>
             <div className="mt-1 text-[11px] text-slate-600">Basis: {materialization.latestBasis}</div>
             <div className="mt-1 text-[10px] text-slate-500">Exact source timestamp: {materialization.latest ?? "Not supplied"}</div>
           </div>

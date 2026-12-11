@@ -1,9 +1,16 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import text
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.authorization_v2_deps import (
+    require_v2_capability_and_optional_entitlement,
+    require_v2_optional_mapped_entitlement,
+)
+from app.api.acquisition_entitlement import available_acquisition_providers, entitlements_v2_enabled, normalize_provider_code
+from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ
 from app.models.import_job import ImportJob
 from app.models.sync_job import SyncJob
 
@@ -19,18 +26,41 @@ from app.models.workspace_preferences import (
 from app.models.broker_connection import BrokerConnection
 from app.models.broker_adapter import BrokerAdapter
 from app.models.workspace_membership import WorkspaceMembership
-from app.services.audit_service import log_audit_event
+from app.services.administration_v2.workspace_provisioning import provision_workspace_with_owner
+from app.services.administration_v2.shared_workspace_provisioning import (
+    provision_additional_workspace_with_owner,
+)
+from app.services.entitlements_v2.contracts import EntitlementError
 from app.services.entitlements import (
     normalize_plan_code,
     normalize_billing_status,
     resolve_workspace_plan_code,
     build_entitlement_snapshot,
     get_workspace_plan_limits,
-    get_workspace_usage_counts,
 )
 from app.services.metrics_service import (
     get_workspace_trade_metrics,
 )
+
+from app.services.workspace_lifecycle_v2.read_service import (
+    read_workspace_lifecycle_events,
+    read_workspace_lifecycle_status,
+)
+from app.services.workspace_lifecycle_v2.operations_service import (
+    assess_lifecycle_request,
+    create_lifecycle_request,
+    decide_lifecycle_request,
+    execute_lifecycle_request,
+    list_lifecycle_requests,
+    read_lifecycle_request,
+)
+from app.schemas.workspace_lifecycle_v2 import (
+    WorkspaceLifecycleAssessmentRequest,
+    WorkspaceLifecycleDecisionRequest,
+    WorkspaceLifecycleExecuteRequest,
+    WorkspaceLifecycleRequestCreate,
+)
+from app.api.authorization_v2_deps import assert_v2_elevated_permission
 
 from app.models.broker_credential import (
     BrokerCredential,
@@ -42,43 +72,78 @@ from app.services.broker_verification_service import (
 
 from app.models.broker_account import (
     BrokerAccount,
+    BrokerAccountConnectionLinkV2,
+)
+from app.services.broker_account_identity_v2 import (
+    BrokerAccountIdentityError,
+    broker_account_quota_metering_state,
+    canonical_broker_account_identity,
+)
+from app.services.entitlements_v2.usage import (
+    commit_quota_reservation,
+    reserve_quota,
+)
+from app.services.entitlements_v2.contracts import (
+    EntitlementIntegrityError,
+    QuotaAdapterUnavailable,
+    QuotaExceeded,
+    UsageReservationError,
 )
 
 from app.services.plan_simulation import (
     PlanSimulationService,
 )
 
-from app.services.authorization.registry.capability_catalog import (
-    SETTINGS_UPDATE,
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
 )
-
-from app.api.authorization_deps import (
-    require_workspace_context,
-)
-
-from app.services.authorization.engine.authorization_service import (
-    AuthorizationService,
-)
-
-from app.services.authorization.registry.capability_catalog import (
-    BROKER_CONNECTION_READ,
-    BROKER_CONNECTION_WRITE,
-    EVIDENCE_IMPORT,
-)
-
-from app.services.entitlements import (
-    enforce_workspace_page_access,
+from app.api.route_policy_dependencies import require_route_policy
+from app.services.authorization_v2.member_access_resolver import (
+    MemberDomainAccessError,
+    require_domain_level,
 )
 
 
-from secrets import token_urlsafe
-
-from app.models.workspace_invite import WorkspaceInvite
 
 from fastapi import UploadFile, File, Form
 
 
 router = APIRouter()
+
+_WORKSPACE_MANAGE_ENTITLEMENT = require_v2_optional_mapped_entitlement(
+    "feature.administration.workspace.manage",
+    "operation",
+    "workspace.billing_account.additional_workspace.create",
+)
+
+
+def enforce_internal_workspace_admin_access(
+    workspace: Workspace,
+    access: V2WorkspaceAuthorization,
+) -> None:
+    """Require explicit Administration Operating access for internal workspaces.
+
+    Internal-workspace authorization is based on the effective V2 assignment,
+    never the legacy WorkspaceMembership.role field.
+    """
+    if not getattr(workspace, "is_internal_workspace", False):
+        return
+    try:
+        require_domain_level(
+            access.effective_access,
+            "administration",
+            "operating",
+        )
+    except MemberDomainAccessError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": exc.code,
+                "domain": exc.domain,
+                "required_level": exc.required_level,
+                "actual_level": exc.actual_level,
+            },
+        ) from exc
 
 
 
@@ -104,12 +169,12 @@ class VerifyBrokerConnectionRequest(
     flex_token: str | None = None
 
 
-class ExecuteSyncRequest(BaseModel):
-    sync_job_id: int
-
-
 class CreateWorkspacePayload(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class CreateAdditionalWorkspacePayload(BaseModel):
+    name: str = Field(min_length=3, max_length=200)
 
 
 class UpdateWorkspaceSettingsPayload(BaseModel):
@@ -141,85 +206,6 @@ class UpdateWorkspaceSettingsPayload(BaseModel):
     auto_save: bool = True
 
 
-class UpdateWorkspaceMemberRolePayload(BaseModel):
-    role: str = Field(min_length=1, max_length=50)
-
-
-
-
-def require_workspace_member(workspace_id: int, current_user: User, db: Session):
-    membership = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.workspace_id == workspace_id,
-            WorkspaceMembership.user_id == current_user.id,
-        )
-        .first()
-    )
-
-    if not membership:
-        raise HTTPException(status_code=403, detail="User is not a member of this workspace")
-
-    return membership
-
-
-def require_workspace_owner(workspace_id: int, current_user: User, db: Session):
-    membership = require_workspace_member(workspace_id, current_user, db)
-    if membership.role != "owner":
-        raise HTTPException(status_code=403, detail="Owner role required for this workspace")
-    return membership
-
-
-def enforce_internal_workspace_access(
-    workspace: Workspace,
-    current_user: User,
-    db: Session,
-):
-    """
-    Internal workspaces are restricted to owners only.
-    Prevents non-owner access even if user knows the URL.
-    """
-
-    if not getattr(workspace, "is_internal_workspace", False):
-        return
-
-    membership = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.workspace_id == workspace.id,
-            WorkspaceMembership.user_id == current_user.id,
-            WorkspaceMembership.role.in_(
-                [
-                    "owner",
-                    "auditor",
-                ]
-            ),
-        )
-        .first()
-    )
-
-    if not membership:
-        raise HTTPException(
-            status_code=403,
-            detail="Internal workspace restricted to owners only",
-        )
-
-
-def serialize_workspace_member(membership: WorkspaceMembership, user: User):
-    return {
-        "workspace_id": membership.workspace_id,
-        "user_id": user.id,
-        "email": user.email,
-        "name": user.name,
-        "global_role": user.role,
-        "workspace_role": membership.role,
-    }
-
-
-def normalize_workspace_role(value: str | None) -> str:
-    normalized = str(value or "").strip().lower()
-    allowed_roles = {"owner", "operator", "member", "auditor"}
-    return normalized if normalized in allowed_roles else "member"
 
 
 def serialize_workspace_settings(workspace: Workspace):
@@ -539,27 +525,25 @@ def list_my_workspaces(
     rows = (
         db.query(WorkspaceMembership, Workspace)
         .join(Workspace, Workspace.id == WorkspaceMembership.workspace_id)
-        .filter(WorkspaceMembership.user_id == current_user.id)
+        .filter(
+            WorkspaceMembership.user_id == current_user.id,
+            WorkspaceMembership.membership_status == "active",
+        )
         .order_by(Workspace.id.asc())
         .all()
     )
 
-    visible_rows = []
-
-    for membership, workspace in rows:
-
-        if getattr(workspace, "is_internal_workspace", False):
-            if membership.role != "owner":
-                continue
-
-        visible_rows.append({
+    # This is a membership-scoped workspace selector, not an authorization
+    # decision. All workspace data and operations are guarded independently by
+    # the canonical V2 authorization dependency.
+    return [
+        {
             "workspace_id": workspace.id,
             "workspace_name": workspace.name,
-            "workspace_role": membership.role,
-        })
-
-    return visible_rows
-
+            "workspace_role": membership.role,  # display compatibility only
+        }
+        for membership, workspace in rows
+    ]
 
 @router.post("/workspaces")
 def create_workspace(
@@ -567,24 +551,24 @@ def create_workspace(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    workspace = Workspace(
-        name=payload.name.strip(),
-        plan_code="sandbox",
-        billing_status="inactive",
-        claim_limit=5,
-        trade_limit=1000,
-        member_limit=3,
-        storage_limit_mb=100,
-    )
-    db.add(workspace)
-    db.flush()
-
-    membership = WorkspaceMembership(
-        workspace_id=workspace.id,
+    # Workspace and owner-membership root rows are created by the existing
+    # SECURITY DEFINER function; runtime credentials do not INSERT either row.
+    # Keep this route's established sandbox/quota defaults while the shared
+    # provisioner creates the customer pre-subscription V2 baseline.
+    workspace, membership = provision_workspace_with_owner(
+        db,
         user_id=current_user.id,
-        role="owner",
+        workspace_name=payload.name,
+        workspace_overrides={
+            "plan_code": "sandbox",
+            "billing_status": "inactive",
+            "claim_limit": 5,
+            "trade_limit": 1000,
+            "member_limit": 3,
+            "storage_limit_mb": 100,
+        },
+        baseline_reason="Initial customer pre-subscription access baseline.",
     )
-    db.add(membership)
 
     db.commit()
     db.refresh(workspace)
@@ -592,23 +576,61 @@ def create_workspace(
     return {
         "workspace_id": workspace.id,
         "workspace_name": workspace.name,
-        "workspace_role": "owner",
+        "workspace_role": membership.role,
     }
+
+
+@router.post("/workspaces/{workspace_id}/additional-workspaces")
+def create_additional_workspace_under_billing_account(
+    workspace_id: int,
+    payload: CreateAdditionalWorkspacePayload,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy("workspace.billing_account.additional_workspace.create")
+    ),
+    _commercial_workspace_manage: V2WorkspaceAuthorization = Depends(
+        _WORKSPACE_MANAGE_ENTITLEMENT
+    ),
+):
+    """Create a sibling workspace under the source workspace's billing account.
+
+    The source account is never accepted from the request body. Authorization
+    binds this operation to ``workspace_id`` and the protected database helper
+    derives the active billing account from the verified source workspace.
+    """
+    try:
+        result = provision_additional_workspace_with_owner(
+            db,
+            source_workspace_id=workspace_id,
+            user_id=access.user_id,
+            workspace_name=payload.name,
+            idempotency_key=idempotency_key,
+        )
+        db.commit()
+        return result
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/workspaces/{workspace_id}/dashboard")
 def get_workspace_dashboard(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-
-    context = Depends(
-        require_workspace_context(
-            "dashboard",
-        )
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.dashboard.read')
     ),
 ):
-    workspace = context.workspace
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     member_count = db.query(WorkspaceMembership).filter(
         WorkspaceMembership.workspace_id == workspace_id
@@ -624,46 +646,25 @@ def get_workspace_dashboard(
         "claim_count": claim_count,
     }
 
-
 @router.get(
     "/workspaces/{workspace_id}/snapshot"
 )
 def get_workspace_snapshot(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-
-    context = Depends(
-        require_workspace_context(
-            "dashboard",
-        )
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.snapshot.read')
     ),
 ):
-    workspace = context.workspace
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
-    trade_count = (
-        db.query(Trade)
-        .filter(
-            Trade.workspace_id == workspace_id
-        )
-        .count()
-    )
-
-    claim_count = (
-        db.query(ClaimSchema)
-        .filter(
-            ClaimSchema.workspace_id == workspace_id
-        )
-        .count()
-    )
-
-    member_count = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.workspace_id == workspace_id
-        )
-        .count()
-    )
+    trade_count = db.query(Trade).filter(Trade.workspace_id == workspace_id).count()
+    claim_count = db.query(ClaimSchema).filter(ClaimSchema.workspace_id == workspace_id).count()
+    member_count = db.query(WorkspaceMembership).filter(
+        WorkspaceMembership.workspace_id == workspace_id
+    ).count()
 
     return {
         "workspace_id": workspace.id,
@@ -674,105 +675,53 @@ def get_workspace_snapshot(
         "generated_at": datetime.utcnow().isoformat(),
     }
 
-
 @router.get("/workspaces/{workspace_id}/settings")
 def get_workspace_settings(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-
-    context = Depends(
-        require_workspace_context(
-            "settings",
-        )
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.settings.read')
     ),
 ):
-    workspace = context.workspace
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     settings = serialize_workspace_settings(workspace)
-
     preferences = (
         db.query(WorkspacePreferences)
-        .filter(
-            WorkspacePreferences.workspace_id == workspace.id
-        )
+        .filter(WorkspacePreferences.workspace_id == workspace.id)
         .first()
     )
 
-    if preferences:
-
-        settings["preferences"] = {
-
-            "timezone": preferences.timezone,
-
-            "language": preferences.language,
-
-            "currency": preferences.currency,
-
-            "date_format": preferences.date_format,
-
-            "auto_refresh": preferences.auto_refresh,
-
-            "auto_save": preferences.auto_save,
-
-        }
-
-    else:
-
-        settings["preferences"] = {
-
-            "timezone": "UTC",
-
-            "language": "English",
-
-            "currency": "USD",
-
-            "date_format": "YYYY-MM-DD",
-
-            "auto_refresh": True,
-
-            "auto_save": True,
-
-        }
-
-    settings["billing"] = {
-        "provider": (
-            workspace.billing_provider
-            or "manual"
-        ),
-        "status": normalize_billing_status(
-            workspace.billing_status
-        ),
-        "configured_plan": normalize_plan_code(
-            workspace.plan_code
-        ),
-        "effective_plan": resolve_workspace_plan_code(
-            workspace
-        ),
+    settings["preferences"] = {
+        "timezone": preferences.timezone if preferences else "UTC",
+        "language": preferences.language if preferences else "English",
+        "currency": preferences.currency if preferences else "USD",
+        "date_format": preferences.date_format if preferences else "YYYY-MM-DD",
+        "auto_refresh": preferences.auto_refresh if preferences else True,
+        "auto_save": preferences.auto_save if preferences else True,
     }
-
+    settings["billing"] = {
+        "provider": workspace.billing_provider or "manual",
+        "status": normalize_billing_status(workspace.billing_status),
+        "configured_plan": normalize_plan_code(workspace.plan_code),
+        "effective_plan": resolve_workspace_plan_code(workspace),
+    }
     return settings
-
 
 @router.patch("/workspaces/{workspace_id}/settings")
 def update_workspace_settings(
     workspace_id: int,
     payload: UpdateWorkspaceSettingsPayload,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-
-    context = Depends(
-        require_workspace_context(
-            "settings",
-        )
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.settings.update')
     ),
 ):
-    workspace = context.workspace
-
-    AuthorizationService.require_capability(
-        context.access,
-        SETTINGS_UPDATE,
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     workspace.name = payload.name.strip()
     workspace.description = (payload.description or "").strip() or None
@@ -780,195 +729,87 @@ def update_workspace_settings(
 
     preferences = (
         db.query(WorkspacePreferences)
-        .filter(
-            WorkspacePreferences.workspace_id == workspace.id
-        )
+        .filter(WorkspacePreferences.workspace_id == workspace.id)
         .first()
     )
-
     if preferences is None:
-
-        preferences = WorkspacePreferences(
-            workspace_id=workspace.id,
-        )
-
+        preferences = WorkspacePreferences(workspace_id=workspace.id)
         db.add(preferences)
 
     preferences.timezone = payload.timezone
-
     preferences.language = payload.language
-
     preferences.currency = payload.currency
-
     preferences.date_format = payload.date_format
-
     preferences.auto_refresh = payload.auto_refresh
-
     preferences.auto_save = payload.auto_save
-
     workspace.updated_at = datetime.utcnow()
 
     db.commit()
     db.refresh(workspace)
-
     settings = serialize_workspace_settings(workspace)
-
     settings["preferences"] = {
-
         "timezone": preferences.timezone,
-
         "language": preferences.language,
-
         "currency": preferences.currency,
-
         "date_format": preferences.date_format,
-
         "auto_refresh": preferences.auto_refresh,
-
         "auto_save": preferences.auto_save,
-
     }
-
     settings["billing"] = {
-        "provider": (
-            workspace.billing_provider
-            or "manual"
-        ),
-        "status": normalize_billing_status(
-            workspace.billing_status
-        ),
-        "configured_plan": normalize_plan_code(
-            workspace.plan_code
-        ),
-        "effective_plan": resolve_workspace_plan_code(
-            workspace
-        ),
+        "provider": workspace.billing_provider or "manual",
+        "status": normalize_billing_status(workspace.billing_status),
+        "configured_plan": normalize_plan_code(workspace.plan_code),
+        "effective_plan": resolve_workspace_plan_code(workspace),
     }
-
     return settings
-    
-
 
 @router.get("/workspaces/{workspace_id}/usage")
 def get_workspace_usage(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-
-    context = Depends(
-        require_workspace_context(
-            "billing",
-        )
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.usage.read')
     ),
 ):
-    workspace = context.workspace
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
-    entitlement = build_entitlement_snapshot(
-        workspace_id,
-        db,
-    )
+    entitlement = build_entitlement_snapshot(workspace_id, db)
+    entitlement["commercial_services"] = entitlement.get("commercial_services", {})
+    entitlement["features"] = entitlement.get("features", {})
+    entitlement["permissions"] = entitlement.get("permissions", {})
+    entitlement.setdefault("usage", {})
+    entitlement.setdefault("limits", {})
+    entitlement.setdefault("metrics", {})
 
-    entitlement["commercial_services"] = entitlement.get(
-        "commercial_services",
-        {}
-    )
-
-    entitlement["features"] = entitlement.get(
-        "features",
-        {}
-    )
-
-    entitlement["permissions"] = entitlement.get(
-        "permissions",
-        {}
-    )
-
-    # Defensive normalization layer
-    if "usage" not in entitlement:
-        entitlement["usage"] = {}
-
-    if "limits" not in entitlement:
-        entitlement["limits"] = {}
-
-    if "metrics" not in entitlement:
-        entitlement["metrics"] = {}
-
-    trade_metrics = get_workspace_trade_metrics(
-        db,
-        workspace_id,
-    )
-
-    entitlement["usage"]["trades"] = (
-        trade_metrics["used"]
-    )
-
-    entitlement["usage"]["active_trades"] = (
-        trade_metrics["ledger_count"]
-    )
-
-    entitlement["limits"]["trades"] = (
-        trade_metrics["limit"]
-    )
-
+    trade_metrics = get_workspace_trade_metrics(db, workspace_id)
+    entitlement["usage"]["trades"] = trade_metrics["used"]
+    entitlement["usage"]["active_trades"] = trade_metrics["ledger_count"]
+    entitlement["limits"]["trades"] = trade_metrics["limit"]
     entitlement["trade_metrics"] = trade_metrics
-
-    # ---------------------------------------------------
-    # Billing Page Compatibility
-    # ---------------------------------------------------
-
-    entitlement["configured_plan"] = normalize_plan_code(
-        workspace.plan_code
-    )
-
-    entitlement["effective_plan"] = resolve_workspace_plan_code(
-        workspace
-    )
-
-    entitlement["billing_status"] = normalize_billing_status(
-        workspace.billing_status
-    )
-
+    entitlement["configured_plan"] = normalize_plan_code(workspace.plan_code)
+    entitlement["effective_plan"] = resolve_workspace_plan_code(workspace)
+    entitlement["billing_status"] = normalize_billing_status(workspace.billing_status)
     return entitlement
-
 
 @router.get("/workspaces/{workspace_id}/entitlements")
 def get_workspace_entitlements(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-
-    context = Depends(
-        require_workspace_context(
-            "billing",
-        )
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.entitlements.read')
     ),
 ):
-    workspace = context.workspace
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
-    entitlement = build_entitlement_snapshot(
-        workspace_id,
-        db,
-    )
-
-    entitlement["configured_plan"] = normalize_plan_code(
-        workspace.plan_code
-    )
-
-    entitlement["effective_plan"] = (
-        resolve_workspace_plan_code(workspace)
-    )
-
-    entitlement["billing_status"] = (
-        normalize_billing_status(
-            workspace.billing_status
-        )
-    )
-
+    entitlement = build_entitlement_snapshot(workspace_id, db)
+    entitlement["configured_plan"] = normalize_plan_code(workspace.plan_code)
+    entitlement["effective_plan"] = resolve_workspace_plan_code(workspace)
+    entitlement["billing_status"] = normalize_billing_status(workspace.billing_status)
     return entitlement
-
-
-from pydantic import BaseModel
-
 
 class PlanSimulationRequest(BaseModel):
 
@@ -1020,43 +861,16 @@ def ensure_plan_simulation_enabled(
 def get_plan_simulation(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.plan_simulation.read')
+    ),
 ):
-
-    workspace = (
-        db.query(Workspace)
-        .filter(
-            Workspace.id == workspace_id
-        )
-        .first()
-    )
-
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if workspace is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    ensure_plan_simulation_enabled(
-        workspace,
-    )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
-
-    return PlanSimulationService.build_snapshot(
-        workspace,
-    )
-
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    ensure_plan_simulation_enabled(workspace)
+    enforce_internal_workspace_admin_access(workspace, access)
+    return PlanSimulationService.build_snapshot(workspace)
 
 @router.put(
     "/workspaces/{workspace_id}/plan-simulation"
@@ -1065,52 +879,17 @@ def update_plan_simulation(
     workspace_id: int,
     request: PlanSimulationRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.plan_simulation.update')
+    ),
 ):
-
-    workspace = (
-        db.query(Workspace)
-        .filter(
-            Workspace.id == workspace_id
-        )
-        .first()
-    )
-
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if workspace is None:
-
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    ensure_plan_simulation_enabled(
-        workspace,
-    )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
-
-    PlanSimulationService.set_override(
-
-        workspace_id,
-
-        request.plan,
-
-    )
-
-    return PlanSimulationService.build_snapshot(
-        workspace,
-    )
-
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    ensure_plan_simulation_enabled(workspace)
+    enforce_internal_workspace_admin_access(workspace, access)
+    PlanSimulationService.set_override(workspace_id, request.plan)
+    return PlanSimulationService.build_snapshot(workspace)
 
 @router.delete(
     "/workspaces/{workspace_id}/plan-simulation"
@@ -1118,182 +897,64 @@ def update_plan_simulation(
 def clear_plan_simulation(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.plan_simulation.clear')
+    ),
 ):
-
-    workspace = (
-        db.query(Workspace)
-        .filter(
-            Workspace.id == workspace_id
-        )
-        .first()
-    )
-
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     if workspace is None:
-
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    ensure_plan_simulation_enabled(
-        workspace,
-    )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
-
-    PlanSimulationService.clear_override(
-        workspace_id,
-    )
-
-    return PlanSimulationService.build_snapshot(
-        workspace,
-    )
-
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    ensure_plan_simulation_enabled(workspace)
+    enforce_internal_workspace_admin_access(workspace, access)
+    PlanSimulationService.clear_override(workspace_id)
+    return PlanSimulationService.build_snapshot(workspace)
 
 @router.get("/workspaces/{workspace_id}/governance")
 def get_workspace_governance(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.governance.read')
+    ),
 ):
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == workspace_id)
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     return {
         "workspace_id": workspace.id,
-
-        "configured_plan": normalize_plan_code(
-            workspace.plan_code
-        ),
-
-        "effective_plan": resolve_workspace_plan_code(
-            workspace
-        ),
-
-        "billing_status": normalize_billing_status(
-            workspace.billing_status
-        ),
-
-        "billing_provider": (
-            workspace.billing_provider
-            or "manual"
-        ),
-
-        "created_at": (
-            workspace.created_at.isoformat()
-            if workspace.created_at
-            else None
-        ),
-
-        "updated_at": (
-            workspace.updated_at.isoformat()
-            if workspace.updated_at
-            else None
-        ),
-
+        "configured_plan": normalize_plan_code(workspace.plan_code),
+        "effective_plan": resolve_workspace_plan_code(workspace),
+        "billing_status": normalize_billing_status(workspace.billing_status),
+        "billing_provider": workspace.billing_provider or "manual",
+        "created_at": workspace.created_at.isoformat() if workspace.created_at else None,
+        "updated_at": workspace.updated_at.isoformat() if workspace.updated_at else None,
         "workspace_locked": False,
-
         "verification_locked": False,
-
         "claim_lock_enabled": True,
-
         "publish_enabled": True,
-
         "owner_required": True,
     }
-
 
 @router.get("/workspaces/{workspace_id}/broker-connections")
 def list_broker_connections(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.broker_connections.read')
+    ),
 ):
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == workspace_id)
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_READ,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="access Broker Connections",
-    )
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    enforce_internal_workspace_admin_access(workspace, access)
 
     connections = (
         db.query(BrokerConnection)
-        .filter(
-            BrokerConnection.workspace_id == workspace_id
-        )
+        .filter(BrokerConnection.workspace_id == workspace_id)
         .order_by(BrokerConnection.id.desc())
         .all()
     )
-
     return [
         {
             "id": row.id,
@@ -1309,27 +970,13 @@ def list_broker_connections(
             "verification_status": row.verification_status,
             "trust_tier": row.trust_tier,
             "last_sync_error": row.last_sync_error,
-            "last_sync_at": (
-                row.last_sync_at.isoformat()
-                if row.last_sync_at
-                else None
-            ),
-            "verified_at": (
-                row.verified_at.isoformat()
-                if row.verified_at
-                else None
-            ),
-            "created_at": (
-                row.created_at.isoformat()
-                if row.created_at
-                else None
-            ),
-            "account_environment":
-                row.account_environment,
+            "last_sync_at": row.last_sync_at.isoformat() if row.last_sync_at else None,
+            "verified_at": row.verified_at.isoformat() if row.verified_at else None,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "account_environment": row.account_environment,
         }
         for row in connections
     ]
-
 
 @router.post(
     "/workspaces/{workspace_id}/broker-connections"
@@ -1338,59 +985,22 @@ def create_broker_connection(
     workspace_id: int,
     payload: CreateBrokerConnectionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.broker_connections.create')
+    ),
 ):
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == workspace_id)
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_WRITE,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="create Broker Connection",
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    enforce_internal_workspace_admin_access(workspace, access)
 
     adapter = (
         db.query(BrokerAdapter)
-        .filter(
-            BrokerAdapter.provider == payload.provider
-        )
+        .filter(BrokerAdapter.provider == payload.provider)
         .first()
     )
-
-    if not adapter:
-        raise HTTPException(
-            status_code=404,
-            detail="Adapter not found",
-        )
+    if adapter is None:
+        raise HTTPException(status_code=404, detail="Adapter not found")
 
     connection = BrokerConnection(
         workspace_id=workspace_id,
@@ -1403,11 +1013,9 @@ def create_broker_connection(
         verification_status="pending",
         account_environment="unknown",
     )
-
     db.add(connection)
     db.commit()
     db.refresh(connection)
-
     return {
         "id": connection.id,
         "provider": connection.provider,
@@ -1417,7 +1025,6 @@ def create_broker_connection(
         "trust_tier": connection.trust_tier,
     }
 
-
 @router.post(
     "/workspaces/{workspace_id}/broker-connections/verify"
 )
@@ -1425,236 +1032,105 @@ def verify_broker_connection(
     workspace_id: int,
     payload: VerifyBrokerConnectionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.broker_connections.verify')
+    ),
 ):
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_WRITE,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="verify Broker Connection",
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    enforce_internal_workspace_admin_access(workspace, access)
 
     connection = (
         db.query(BrokerConnection)
         .filter(
-            BrokerConnection.id
-            == payload.connection_id
+            BrokerConnection.id == payload.connection_id,
+            BrokerConnection.workspace_id == workspace_id,
         )
         .first()
     )
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
 
-    if not connection:
-        raise HTTPException(
-            status_code=404,
-            detail="Connection not found",
-        )
-
-    result = verify_connection(
-        connection.provider,
-        payload.model_dump(),
-    )
-
+    result = verify_connection(connection.provider, payload.model_dump())
     if not result["success"]:
-
-        connection.connection_status = (
-            "verification_failed"
-        )
-
+        connection.connection_status = "verification_failed"
         db.commit()
-
-        raise HTTPException(
-            status_code=400,
-            detail=result["error"],
-        )
+        raise HTTPException(status_code=400, detail=result["error"])
 
     existing_credential = (
         db.query(BrokerCredential)
-        .filter(
-            BrokerCredential.connection_id
-            == connection.id
-        )
+        .filter(BrokerCredential.connection_id == connection.id)
         .first()
     )
-
-    if connection.provider in [
-        "interactive_brokers",
-        "ibkr",
-    ]:
-
+    if connection.provider in ["interactive_brokers", "ibkr"]:
         if existing_credential:
-
             existing_credential.host = payload.host
-
             existing_credential.port = payload.port
-
             existing_credential.client_id = payload.client_id
-
-            existing_credential.flex_enabled = bool(
-                payload.flex_query_id
-                and payload.flex_token
-            )
-
-            existing_credential.flex_query_id = (
-                payload.flex_query_id
-            )
-
-            existing_credential.flex_token_encrypted = (
-                payload.flex_token
-            )
-
+            existing_credential.flex_enabled = bool(payload.flex_query_id and payload.flex_token)
+            existing_credential.flex_query_id = payload.flex_query_id
+            existing_credential.flex_token_encrypted = payload.flex_token
         else:
-
-            credential = BrokerCredential(
+            db.add(BrokerCredential(
                 connection_id=connection.id,
                 credential_type="ibkr_gateway",
-
                 host=payload.host,
-
                 port=payload.port,
-
                 client_id=payload.client_id,
-
-                flex_enabled=bool(
-                    payload.flex_query_id
-                    and payload.flex_token
-                ),
-
+                flex_enabled=bool(payload.flex_query_id and payload.flex_token),
                 flex_query_id=payload.flex_query_id,
-
-                flex_token_encrypted=(
-                    payload.flex_token
-                ),
-            )
-
-            db.add(credential)
-
+                flex_token_encrypted=payload.flex_token,
+            ))
     else:
-
         if existing_credential:
-
-            existing_credential.username = (
-                payload.login
-            )
-
-            existing_credential.password_encrypted = (
-                payload.password
-            )
-
-            existing_credential.server_name = (
-                payload.server
-            )
-
+            existing_credential.username = payload.login
+            existing_credential.password_encrypted = payload.password
+            existing_credential.server_name = payload.server
         else:
-
-            credential = BrokerCredential(
+            db.add(BrokerCredential(
                 connection_id=connection.id,
                 credential_type="broker_login",
-
                 username=payload.login,
-
                 password_encrypted=payload.password,
-
                 server_name=payload.server,
-            )
+            ))
 
-            db.add(credential)
-
-    connection.account_id = (
-        result["account_id"]
-    )
-
-    connection.account_name = (
-        result["account_name"]
-    )
-
-    connection.account_environment = (
-        result["account_environment"]
-    )
-
-    connection.broker_account_id = (
-        result.get("broker_account_id")
-    )
-
-    connection.broker_server = (
-        result.get("broker_server")
-    )
-
-    connection.broker_currency = (
-        result.get("currency")
-    )
-
-    connection.broker_leverage = (
-        result.get("leverage")
-    )
-
-    connection.account_balance = (
-        result.get("balance")
-    )
-
-    connection.account_equity = (
-        result.get("equity")
-    )
-
-    connection.connection_status = (
-        "connected"
-    )
-
-    connection.verification_status = (
-        "verified"
-    )
-
+    connection.account_id = result["account_id"]
+    connection.account_name = result["account_name"]
+    connection.account_environment = result["account_environment"]
+    connection.broker_account_id = result.get("broker_account_id")
+    connection.broker_server = result.get("broker_server")
+    connection.broker_currency = result.get("currency")
+    connection.broker_leverage = result.get("leverage")
+    connection.account_balance = result.get("balance")
+    connection.account_equity = result.get("equity")
+    connection.connection_status = "connected"
+    connection.verification_status = "verified"
     connection.verified_at = datetime.utcnow()
-
     db.commit()
-
     return {
         "success": True,
-        "connection_id":
-            connection.id,
-
-        "account_id":
-            connection.account_id,
-
-        "account_name":
-            connection.account_name,
-
-        "environment":
-            connection.account_environment,
-
-        "broker_account_id":
-            connection.broker_account_id,
-
-        "broker_server":
-            connection.broker_server,
-
-        "currency":
-            connection.broker_currency,
-
-        "balance":
-            connection.account_balance,
-
-        "equity":
-            connection.account_equity,
+        "connection_id": connection.id,
+        "account_id": connection.account_id,
+        "account_name": connection.account_name,
+        "environment": connection.account_environment,
+        "broker_account_id": connection.broker_account_id,
+        "broker_server": connection.broker_server,
+        "currency": connection.broker_currency,
+        "balance": connection.account_balance,
+        "equity": connection.account_equity,
     }
+
+def _broker_account_value(account, *names):
+    for name in names:
+        if isinstance(account, dict):
+            value = account.get(name)
+        else:
+            value = getattr(account, name, None)
+        if value is not None and str(value).strip():
+            return value
+    return None
 
 
 @router.post(
@@ -1664,120 +1140,264 @@ def discover_broker_accounts(
     workspace_id: int,
     connection_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.broker_connections.discover_accounts')
+    ),
 ):
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_WRITE,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="discover Broker Accounts",
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    enforce_internal_workspace_admin_access(workspace, access)
 
     connection = (
         db.query(BrokerConnection)
         .filter(
-            BrokerConnection.id
-            == connection_id
+            BrokerConnection.id == connection_id,
+            BrokerConnection.workspace_id == workspace_id,
         )
         .first()
     )
-
-    if not connection:
-        raise HTTPException(
-            status_code=404,
-            detail="Connection not found",
-        )
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
 
     credential = (
         db.query(BrokerCredential)
-        .filter(
-            BrokerCredential.connection_id
-            == connection.id
-        )
+        .filter(BrokerCredential.connection_id == connection.id)
         .first()
     )
+    if credential is None:
+        raise HTTPException(status_code=400, detail="Credential missing")
 
-    if not credential:
+    from app.services.broker_connector_factory import get_connector
+
+    connector = get_connector(connection.provider, credential)
+    accounts = connector.discover_accounts() or []
+
+    # The advisory transaction lock and unique index serialize duplicate
+    # discoveries across distinct connections in the same workspace.
+    metering_state = broker_account_quota_metering_state()
+    if metering_state == "misconfigured":
         raise HTTPException(
-            status_code=400,
-            detail="Credential missing",
+            status_code=503,
+            detail={
+                "code": "broker_account_quota_gate_configuration_incomplete",
+                "message": "Billing V2, Entitlements V2 and Usage Metering V2 must be enabled together.",
+            },
         )
+    metering_enabled = metering_state == "enabled"
+    discovered_identities = {}
+    created_count = 0
+    linked_count = 0
 
-    from app.services.broker_connector_factory import (
-        get_connector,
-    )
+    try:
+        for account in accounts:
+            raw_account_id = _broker_account_value(account, "account_id", "broker_account_id")
+            raw_server = (
+                _broker_account_value(account, "broker_server", "server")
+                or connection.broker_server
+            )
+            raw_environment = (
+                _broker_account_value(account, "environment", "account_environment")
+                or connection.account_environment
+                or "unknown"
+            )
+            try:
+                identity = canonical_broker_account_identity(
+                    workspace_id=workspace_id,
+                    provider=connection.provider,
+                    server=raw_server,
+                    account_id=raw_account_id,
+                    environment=raw_environment,
+                )
+            except BrokerAccountIdentityError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "broker_account_identity_invalid",
+                        "message": str(exc),
+                    },
+                ) from exc
 
-    connector = get_connector(
-        connection.provider,
-        credential,
-    )
+            identity_tuple = (
+                identity.workspace_id,
+                identity.provider,
+                identity.server,
+                identity.account_id,
+                identity.environment,
+            )
+            if identity_tuple in discovered_identities:
+                continue
+            discovered_identities[identity_tuple] = True
 
-    accounts = (
-        connector.discover_accounts()
-    )
+            lock_key = identity.lock_key
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": lock_key},
+            )
 
-    db.query(BrokerAccount).filter(
-        BrokerAccount.connection_id
-        == connection.id
-    ).delete()
+            canonical_account = (
+                db.query(BrokerAccount)
+                .filter(
+                    BrokerAccount.workspace_id == workspace_id,
+                    BrokerAccount.identity_provider == identity.provider,
+                    BrokerAccount.identity_server == identity.server,
+                    BrokerAccount.identity_account_id == identity.account_id,
+                    BrokerAccount.identity_environment == identity.environment,
+                )
+                .with_for_update()
+                .first()
+            )
 
-    db.flush()
+            account_name = _broker_account_value(account, "account_name", "name")
+            currency = _broker_account_value(account, "currency", "account_currency")
+            lifecycle_revision = 1
+            needs_activation = canonical_account is None
 
-    created = []
+            if canonical_account is None:
+                # Allocate the stable resource ID before reserving quota so the
+                # reservation's operation_reference identifies the canonical row.
+                canonical_account_id = db.execute(
+                    text("SELECT nextval('public.broker_accounts_id_seq')")
+                ).scalar_one()
+            else:
+                canonical_account_id = canonical_account.id
+                current_status = str(canonical_account.status or "").strip().lower()
+                if current_status == "active":
+                    needs_activation = False
+                elif current_status in {"inactive", "disconnected"}:
+                    needs_activation = True
+                    lifecycle_revision = int(canonical_account.lifecycle_revision or 1) + 1
+                else:
+                    # A discovery response cannot silently re-link or reactivate
+                    # a suspended, quarantined, or unknown lifecycle state.
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "broker_account_lifecycle_state_not_discoverable",
+                            "message": "The canonical broker account requires governed lifecycle review.",
+                        },
+                    )
 
-    for account in accounts:
+            reservation = None
+            if needs_activation and metering_enabled and not identity.meterable_environment:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "broker_account_environment_not_meterable",
+                        "message": "Only explicitly classified LIVE or NON_LIVE account environments may be activated under quota metering.",
+                    },
+                )
+            if needs_activation and metering_enabled:
+                reservation = reserve_quota(
+                    db,
+                    workspace_id=workspace_id,
+                    quota_key="quota.accounts",
+                    requested_quantity=1,
+                    idempotency_key=identity.idempotency_key(lifecycle_revision),
+                    operation_key="broker-account.link",
+                    operation_reference=str(canonical_account_id),
+                    ttl_seconds=900,
+                )
+                if reservation.get("reservation_status") not in {"reserved", "committed"}:
+                    raise UsageReservationError("broker_account_reservation_not_open")
+                if reservation.get("reservation_status") == "committed":
+                    raise EntitlementIntegrityError(
+                        "broker_account_committed_reservation_without_active_resource"
+                    )
 
-        row = BrokerAccount(
-            connection_id=
-                connection.id,
+            if canonical_account is None:
+                canonical_account = BrokerAccount(
+                    id=canonical_account_id,
+                    workspace_id=workspace_id,
+                    connection_id=connection.id,
+                    identity_provider=identity.provider,
+                    identity_server=identity.server,
+                    identity_account_id=identity.account_id,
+                    identity_environment=identity.environment,
+                    lifecycle_revision=1,
+                    broker_account_id=identity.account_id,
+                    account_name=account_name,
+                    environment=str(raw_environment).strip() or "unknown",
+                    currency=currency,
+                    status="active",
+                )
+                db.add(canonical_account)
+                db.flush()
+                created_count += 1
+            else:
+                if needs_activation:
+                    canonical_account.status = "active"
+                    canonical_account.lifecycle_revision = lifecycle_revision
+                if account_name:
+                    canonical_account.account_name = str(account_name).strip()
+                if currency:
+                    canonical_account.currency = str(currency).strip()
+                if raw_environment and not str(canonical_account.environment or "").strip():
+                    # Preserve the first observed provider display value. The
+                    # canonical identity environment is stored separately.
+                    canonical_account.environment = str(raw_environment).strip()
 
-            broker_account_id=
-                account.account_id,
+            active_link = (
+                db.query(BrokerAccountConnectionLinkV2)
+                .filter(
+                    BrokerAccountConnectionLinkV2.broker_account_id == canonical_account.id,
+                    BrokerAccountConnectionLinkV2.connection_id == connection.id,
+                    BrokerAccountConnectionLinkV2.ended_at.is_(None),
+                )
+                .with_for_update()
+                .first()
+            )
+            if active_link is None:
+                db.add(
+                    BrokerAccountConnectionLinkV2(
+                        broker_account_id=canonical_account.id,
+                        connection_id=connection.id,
+                        link_source="account_discovery",
+                    )
+                )
+                linked_count += 1
 
-            account_name=
-                account.account_name,
+            db.flush()
+            if reservation and reservation.get("reservation_status") == "reserved":
+                # Finalize immediately after this canonical row exists. This
+                # prevents a multi-account discovery batch from double-counting
+                # later rows plus their still-open reservations.
+                commit_quota_reservation(
+                    db,
+                    workspace_id=workspace_id,
+                    reservation_id=str(reservation["usage_reservation_id"]),
+                    committed_quantity=1,
+                )
 
-            environment=
-                account.environment,
-
-            currency=
-                account.currency,
-        )
-
-        db.add(row)
-
-        created.append(
-            account.account_id
-        )
-
-    db.commit()
+        db.commit()
+    except QuotaExceeded as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "broker_account_quota_exceeded", "message": str(exc)},
+        ) from exc
+    except (QuotaAdapterUnavailable, EntitlementIntegrityError) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "broker_account_quota_unavailable", "message": str(exc)},
+        ) from exc
+    except UsageReservationError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "broker_account_reservation_conflict", "message": str(exc)},
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
 
     return {
         "success": True,
-        "accounts_discovered":
-            len(created),
+        "accounts_discovered": len(discovered_identities),
+        "accounts_created": created_count,
+        "connections_linked": linked_count,
     }
-
 
 @router.get(
     "/workspaces/{workspace_id}/broker-connections/{connection_id}/accounts"
@@ -1786,92 +1406,65 @@ def list_discovered_accounts(
     workspace_id: int,
     connection_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.broker_accounts.read')
+    ),
 ):
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
+    connection = (
+        db.query(BrokerConnection)
+        .filter(
+            BrokerConnection.id == connection_id,
+            BrokerConnection.workspace_id == workspace_id,
+        )
+        .first()
     )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_READ,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="view Broker Accounts",
-    )
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
 
     rows = (
         db.query(BrokerAccount)
-        .filter(
-            BrokerAccount.connection_id
-            == connection_id
+        .join(
+            BrokerAccountConnectionLinkV2,
+            BrokerAccountConnectionLinkV2.broker_account_id == BrokerAccount.id,
         )
+        .filter(
+            BrokerAccountConnectionLinkV2.connection_id == connection.id,
+            BrokerAccountConnectionLinkV2.ended_at.is_(None),
+            BrokerAccount.workspace_id == workspace_id,
+        )
+        .order_by(BrokerAccount.id.asc())
         .all()
     )
-
     return [
         {
             "id": row.id,
-            "broker_account_id":
-                row.broker_account_id,
-            "account_name":
-                row.account_name,
-            "environment":
-                row.environment,
-            "currency":
-                row.currency,
+            "broker_account_id": row.broker_account_id,
+            "account_name": row.account_name,
+            "environment": row.environment,
+            "currency": row.currency,
         }
         for row in rows
     ]
 
-
 @router.get(
-    "/workspaces/{workspace_id}/broker-adapters"
+    "/workspaces/{workspace_id}/broker-adapters",
+    dependencies=[Depends(require_v2_capability_and_optional_entitlement(EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.adapter_registry.read"))],
 )
 def list_broker_adapters(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.broker_adapters.read')
+    ),
 ):
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == workspace_id)
-        .first()
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    adapters = (
-        db.query(BrokerAdapter)
-        .order_by(BrokerAdapter.display_name)
-        .all()
-    )
-
+    adapters = db.query(BrokerAdapter).order_by(BrokerAdapter.display_name).all()
+    if entitlements_v2_enabled():
+        eligible_providers = available_acquisition_providers(db, workspace_id=workspace_id)
+        adapters = [adapter for adapter in adapters if normalize_provider_code(adapter.provider) in eligible_providers]
     return [
         {
             "id": adapter.id,
@@ -1886,68 +1479,35 @@ def list_broker_adapters(
         for adapter in adapters
     ]
 
-
 @router.get(
     "/workspaces/{workspace_id}/import-jobs"
 )
 def list_import_jobs(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.import_jobs.read')
+    ),
 ):
-    workspace = (
-        db.query(Workspace)
-        .filter(
-            Workspace.id == workspace_id
-        )
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
     jobs = (
         db.query(ImportJob)
-        .filter(
-            ImportJob.workspace_id
-            == workspace_id
-        )
-        .order_by(
-            ImportJob.id.desc()
-        )
+        .filter(ImportJob.workspace_id == workspace_id)
+        .order_by(ImportJob.id.desc())
         .all()
     )
-
     return [
         {
             "id": job.id,
-            "adapter_provider":
-                job.adapter_provider,
-            "filename":
-                job.filename,
-            "file_type":
-                job.file_type,
-            "status":
-                job.status,
-            "records_detected":
-                job.records_detected,
-            "imported_records":
-                job.imported_records,
-            "created_at":
-                job.created_at.isoformat(),
+            "adapter_provider": job.adapter_provider,
+            "filename": job.filename,
+            "file_type": job.file_type,
+            "status": job.status,
+            "records_detected": job.records_detected,
+            "imported_records": job.imported_records,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
         }
         for job in jobs
     ]
-
 
 @router.get(
     "/workspaces/{workspace_id}/sync-jobs"
@@ -1955,78 +1515,32 @@ def list_import_jobs(
 def list_sync_jobs(
     workspace_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.sync_jobs.read')
+    ),
 ):
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_READ,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="view Sync Jobs",
-    )
-
     jobs = (
         db.query(SyncJob)
-        .filter(
-            SyncJob.workspace_id
-            == workspace_id
-        )
-        .order_by(
-            SyncJob.id.desc()
-        )
+        .filter(SyncJob.workspace_id == workspace_id)
+        .order_by(SyncJob.id.desc())
         .all()
     )
-
     return [
         {
             "id": job.id,
             "provider": job.provider,
             "sync_type": job.sync_type,
             "status": job.status,
-            "records_processed":
-                job.records_processed,
-            "records_imported":
-                job.records_imported,
-            "records_skipped":
-                getattr(
-                    job,
-                    "records_skipped",
-                    0,
-                ),
-            "error_message":
-                job.error_message,
-            "started_at":
-                job.started_at.isoformat()
-                if job.started_at
-                else None,
-            "completed_at":
-                job.completed_at.isoformat()
-                if job.completed_at
-                else None,
-            "created_at":
-                job.created_at.isoformat(),
+            "records_processed": job.records_processed,
+            "records_imported": job.records_imported,
+            "records_skipped": getattr(job, "records_skipped", 0),
+            "error_message": job.error_message,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
         }
         for job in jobs
     ]
-
 
 class CreateSyncJobRequest(
     BaseModel
@@ -2045,89 +1559,38 @@ def create_sync_job(
     workspace_id: int,
     payload: CreateSyncJobRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.sync_jobs.create')
+    ),
 ):
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_WRITE,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="create Sync Job",
-    )
-
     connection = (
         db.query(BrokerConnection)
         .filter(
-            BrokerConnection.id
-            == payload.connection_id
+            BrokerConnection.id == payload.connection_id,
+            BrokerConnection.workspace_id == workspace_id,
         )
         .first()
     )
-
-    if not connection:
-        raise HTTPException(
-            status_code=404,
-            detail="Connection not found",
-        )
-
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
     if connection.connection_status != "connected":
-        raise HTTPException(
-            status_code=400,
-            detail="Broker connection not verified",
-        )
+        raise HTTPException(status_code=400, detail="Broker connection not verified")
 
-    allowed_sync_types = [
-        "historical",
-        "incremental",
-        "positions",
-        "account_state",
-        "reconciliation",
-    ]
-
+    allowed_sync_types = {"historical", "incremental", "positions", "account_state", "reconciliation"}
     if payload.sync_type not in allowed_sync_types:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid sync type",
-        )
+        raise HTTPException(status_code=400, detail="Invalid sync type")
 
     job = SyncJob(
         workspace_id=workspace_id,
-        connection_id=
-            payload.connection_id,
-        provider=
-            connection.provider,
-        sync_type=
-            payload.sync_type,
+        connection_id=payload.connection_id,
+        provider=connection.provider,
+        sync_type=payload.sync_type,
         status="queued",
     )
-
     db.add(job)
     db.commit()
     db.refresh(job)
-
-    return {
-        "success": True,
-        "job_id": job.id,
-    }
-
+    return {"success": True, "job_id": job.id}
 
 @router.post(
     "/workspaces/{workspace_id}/sync-jobs/{job_id}/execute"
@@ -2136,49 +1599,25 @@ def execute_sync_job_route(
     workspace_id: int,
     job_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.sync_jobs.execute')
+    ),
 ):
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
+    job = (
+        db.query(SyncJob)
+        .filter(
+            SyncJob.id == job_id,
+            SyncJob.workspace_id == workspace_id,
+        )
+        .first()
     )
+    if job is None:
+        raise HTTPException(status_code=404, detail="Sync job not found")
 
-    context = require_workspace_context(
-        "broker_connections",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
+    from app.services.trade_import.sync_executor import execute_sync_job
 
-    AuthorizationService.require_capability(
-        context.access,
-        BROKER_CONNECTION_WRITE,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="broker_connections",
-        action="execute Sync Job",
-    )
-
-    from app.services.trade_import.sync_executor import (
-        execute_sync_job,
-    )
-
-    result = execute_sync_job(
-        db,
-        job_id,
-    )
-
-    return {
-        "success": True,
-        "result": result,
-    }
-
+    result = execute_sync_job(db, job_id)
+    return {"success": True, "result": result}
 
 @router.post(
     "/workspaces/{workspace_id}/import-jobs"
@@ -2188,382 +1627,28 @@ async def create_import_job(
     adapter_provider: str = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy('workspace.import_jobs.create')
+    ),
 ):
-    workspace = (
-        db.query(Workspace)
-        .filter(
-            Workspace.id == workspace_id
-        )
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    context = require_workspace_context(
-        "import_center",
-    )(
-        workspace_id=workspace_id,
-        db=db,
-        current_user=current_user,
-    )
-
-    AuthorizationService.require_capability(
-        context.access,
-        EVIDENCE_IMPORT,
-    )
-
-    enforce_workspace_page_access(
-        workspace_id=workspace_id,
-        db=db,
-        page="import_center",
-        action="upload import file",
-    )
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    enforce_internal_workspace_admin_access(workspace, access)
 
     job = ImportJob(
         workspace_id=workspace_id,
-        adapter_provider=
-            adapter_provider,
+        adapter_provider=adapter_provider,
         filename=file.filename,
-        file_type=file.content_type
-            or "unknown",
+        file_type=file.content_type or "unknown",
         status="uploaded",
         records_detected=0,
         imported_records=0,
     )
-
     db.add(job)
     db.commit()
     db.refresh(job)
-
-    return {
-        "success": True,
-        "job_id": job.id,
-    }
-
-
-@router.get("/workspaces/{workspace_id}/members")
-def list_workspace_members(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-    if not workspace:
-        raise HTTPException(status_code=404, detail="Workspace not found")
-
-    require_workspace_member(workspace_id, current_user, db)
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
-
-    rows = (
-        db.query(WorkspaceMembership, User)
-        .join(User, User.id == WorkspaceMembership.user_id)
-        .filter(WorkspaceMembership.workspace_id == workspace_id)
-        .order_by(WorkspaceMembership.id.asc())
-        .all()
-    )
-
-    return [serialize_workspace_member(membership, user) for membership, user in rows]
-
-
-@router.patch("/workspaces/{workspace_id}/members/{user_id}")
-def update_workspace_member_role(
-    workspace_id: int,
-    user_id: int,
-    payload: UpdateWorkspaceMemberRolePayload,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-    if not workspace:
-        raise HTTPException(status_code=404, detail="Workspace not found")
-
-    require_workspace_owner(workspace_id, current_user, db)
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
-
-    membership = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.workspace_id == workspace_id,
-            WorkspaceMembership.user_id == user_id,
-        )
-        .first()
-    )
-    if not membership:
-        raise HTTPException(status_code=404, detail="Workspace membership not found")
-
-    target_role = normalize_workspace_role(payload.role)
-
-    if membership.user_id == current_user.id and target_role != "owner":
-        raise HTTPException(status_code=400, detail="Owner cannot demote themselves")
-
-    if membership.role == "owner" and target_role != "owner":
-        owner_count = (
-            db.query(WorkspaceMembership)
-            .filter(
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.role == "owner",
-            )
-            .count()
-        )
-        if owner_count <= 1:
-            raise HTTPException(status_code=400, detail="Workspace must retain at least one owner")
-
-    old_role = membership.role
-    membership.role = target_role
-    db.commit()
-    db.refresh(membership)
-
-    log_audit_event(
-        db,
-        event_type="workspace_membership_role_updated",
-        entity_type="workspace_membership",
-        entity_id=membership.id,
-        workspace_id=workspace_id,
-        old_state={"role": old_role},
-        new_state={"role": membership.role},
-        metadata={
-            "source": "workspaces.update_workspace_member_role",
-            "actor_user_id": current_user.id,
-            "target_user_id": user_id,
-        },
-    )
-
-    user = db.query(User).filter(User.id == membership.user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    return serialize_workspace_member(membership, user)
-
-
-
-class CreateWorkspaceInvitePayload(BaseModel):
-    email: str = Field(min_length=3, max_length=255)
-    role: str = Field(default="member", min_length=1, max_length=50)
-
-
-@router.get("/workspaces/{workspace_id}/invites")
-def list_workspace_invites(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == workspace_id)
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_member(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    invites = (
-        db.query(WorkspaceInvite)
-        .filter(
-            WorkspaceInvite.workspace_id == workspace_id
-        )
-        .order_by(WorkspaceInvite.id.desc())
-        .all()
-    )
-
-    return [
-        {
-            "id": invite.id,
-            "email": invite.email,
-            "role": invite.role,
-            "status": invite.status,
-            "token": invite.token,
-            "created_at": (
-                invite.created_at.isoformat()
-                if invite.created_at
-                else None
-            ),
-        }
-        for invite in invites
-    ]
-
-
-@router.post("/workspaces/{workspace_id}/invites")
-def create_workspace_invite(
-    workspace_id: int,
-    payload: CreateWorkspaceInvitePayload,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == workspace_id)
-        .first()
-    )
-
-    if not workspace:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found",
-        )
-
-    require_workspace_owner(
-        workspace_id,
-        current_user,
-        db,
-    )
-
-    normalized_email = payload.email.strip().lower()
-
-    existing_invite = (
-        db.query(WorkspaceInvite)
-        .filter(
-            WorkspaceInvite.workspace_id == workspace_id,
-            WorkspaceInvite.email == normalized_email,
-            WorkspaceInvite.status == "pending",
-        )
-        .first()
-    )
-
-    if existing_invite:
-        return {
-            "id": existing_invite.id,
-            "email": existing_invite.email,
-            "role": existing_invite.role,
-            "status": existing_invite.status,
-            "token": existing_invite.token,
-        }
-
-    invite = WorkspaceInvite(
-        workspace_id=workspace_id,
-        email=normalized_email,
-        role=normalize_workspace_role(payload.role),
-        token=token_urlsafe(24),
-        status="pending",
-        invited_by_user_id=current_user.id,
-    )
-
-    db.add(invite)
-    db.commit()
-    db.refresh(invite)
-
-    invite_link = (
-        f"https://trading-truth-layer.vercel.app/invite/"
-        f"{invite.token}"
-    )
-
-    return {
-        "id": invite.id,
-        "email": invite.email,
-        "role": invite.role,
-        "status": invite.status,
-        "token": invite.token,
-        "invite_link": invite_link,
-    }
-
-
-@router.delete("/workspaces/{workspace_id}/members/{user_id}")
-def remove_workspace_member(
-    workspace_id: int,
-    user_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-    if not workspace:
-        raise HTTPException(status_code=404, detail="Workspace not found")
-
-    require_workspace_owner(workspace_id, current_user, db)
-
-    enforce_internal_workspace_access(
-        workspace,
-        current_user,
-        db,
-    )
-
-    membership = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.workspace_id == workspace_id,
-            WorkspaceMembership.user_id == user_id,
-        )
-        .first()
-    )
-    if not membership:
-        raise HTTPException(status_code=404, detail="Workspace membership not found")
-
-    if membership.user_id == current_user.id:
-        raise HTTPException(status_code=400, detail="Owner cannot remove themselves from the workspace")
-
-    if membership.role == "owner":
-        owner_count = (
-            db.query(WorkspaceMembership)
-            .filter(
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.role == "owner",
-            )
-            .count()
-        )
-        if owner_count <= 1:
-            raise HTTPException(status_code=400, detail="Workspace must retain at least one owner")
-
-    user = db.query(User).filter(User.id == membership.user_id).first()
-    old_state = {
-        "workspace_id": membership.workspace_id,
-        "user_id": membership.user_id,
-        "role": membership.role,
-    }
-
-    membership_id = membership.id
-    db.delete(membership)
-    db.commit()
-
-    log_audit_event(
-        db,
-        event_type="workspace_member_removed",
-        entity_type="workspace_membership",
-        entity_id=membership_id,
-        workspace_id=workspace_id,
-        old_state=old_state,
-        new_state=None,
-        metadata={
-            "source": "workspaces.remove_workspace_member",
-            "actor_user_id": current_user.id,
-            "target_user_id": user_id,
-            "target_email": user.email if user else None,
-        },
-    )
-
-    return {
-        "removed": True,
-        "workspace_id": workspace_id,
-        "user_id": user_id,
-    }
-
+    return {"success": True, "job_id": job.id}
 
 @router.get("/api/debug/whoami")
 def debug_whoami(
@@ -2574,4 +1659,135 @@ def debug_whoami(
         "email": current_user.email,
     }
 
-    
+# Workspace Lifecycle & Controlled Deletion — Batch 1 read-only foundation.
+# These endpoints expose the canonical state and immutable transition history.
+# State-changing operations are intentionally deferred to WLC Batch 2.
+@router.get("/workspaces/{workspace_id}/lifecycle")
+def get_workspace_lifecycle_status(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy("workspace.lifecycle.read", allow_inactive_workspace=True)
+    ),
+):
+    return read_workspace_lifecycle_status(db, workspace_id)
+
+
+@router.get("/workspaces/{workspace_id}/lifecycle/events")
+def get_workspace_lifecycle_events(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_route_policy("workspace.lifecycle.read", allow_inactive_workspace=True)
+    ),
+):
+    return read_workspace_lifecycle_events(db, workspace_id, limit=50)
+
+
+
+# Workspace Lifecycle — Batch 2 controlled operations and independent approval.
+# Every endpoint uses the recovery authorization dependency so authorized
+# lifecycle operators can inspect/restore a non-active workspace. No direct
+# workspace DELETE or membership/session mutation is exposed here.
+@router.get("/workspaces/{workspace_id}/lifecycle/requests")
+def list_workspace_lifecycle_requests(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.read", allow_inactive_workspace=True)),
+):
+    return list_lifecycle_requests(db, workspace_id)
+
+
+@router.get("/workspaces/{workspace_id}/lifecycle/requests/{request_id}")
+def get_workspace_lifecycle_request(
+    workspace_id: int,
+    request_id: str,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.read", allow_inactive_workspace=True)),
+):
+    from uuid import UUID
+    try:
+        parsed_request_id = UUID(request_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid lifecycle request identifier.") from exc
+    return read_lifecycle_request(db, workspace_id, parsed_request_id)
+
+
+@router.post("/workspaces/{workspace_id}/lifecycle/requests")
+def create_workspace_lifecycle_request(
+    workspace_id: int,
+    payload: WorkspaceLifecycleRequestCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.manage", allow_inactive_workspace=True)),
+):
+    if payload.request_type == "QUARANTINE":
+        assert_v2_elevated_permission(access, "administration", "administer")
+    return create_lifecycle_request(db, workspace_id=workspace_id, actor_id=access.user_id, payload=payload)
+
+
+@router.post("/workspaces/{workspace_id}/lifecycle/requests/{request_id}/assess")
+def assess_workspace_lifecycle_request(
+    workspace_id: int,
+    request_id: str,
+    payload: WorkspaceLifecycleAssessmentRequest,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.manage", allow_inactive_workspace=True)),
+):
+    from uuid import UUID
+    try:
+        parsed_request_id = UUID(request_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid lifecycle request identifier.") from exc
+    return assess_lifecycle_request(db, workspace_id=workspace_id, actor_id=access.user_id, request_id=parsed_request_id, reason_text=payload.reason_text)
+
+
+@router.post("/workspaces/{workspace_id}/lifecycle/requests/{request_id}/approve")
+def approve_workspace_lifecycle_request(
+    workspace_id: int,
+    request_id: str,
+    payload: WorkspaceLifecycleDecisionRequest,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.approve", allow_inactive_workspace=True)),
+):
+    from uuid import UUID
+    try:
+        parsed_request_id = UUID(request_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid lifecycle request identifier.") from exc
+    if payload.decision != "APPROVED":
+        raise HTTPException(status_code=422, detail="Use the rejection operation for a REJECTED decision.")
+    return decide_lifecycle_request(db, workspace_id=workspace_id, actor_id=access.user_id, request_id=parsed_request_id, decision="APPROVED", reason_text=payload.reason_text)
+
+
+@router.post("/workspaces/{workspace_id}/lifecycle/requests/{request_id}/reject")
+def reject_workspace_lifecycle_request(
+    workspace_id: int,
+    request_id: str,
+    payload: WorkspaceLifecycleDecisionRequest,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.approve", allow_inactive_workspace=True)),
+):
+    from uuid import UUID
+    try:
+        parsed_request_id = UUID(request_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid lifecycle request identifier.") from exc
+    if payload.decision != "REJECTED":
+        raise HTTPException(status_code=422, detail="Use the approval operation for an APPROVED decision.")
+    return decide_lifecycle_request(db, workspace_id=workspace_id, actor_id=access.user_id, request_id=parsed_request_id, decision="REJECTED", reason_text=payload.reason_text)
+
+
+@router.post("/workspaces/{workspace_id}/lifecycle/requests/{request_id}/execute")
+def execute_workspace_lifecycle_request(
+    workspace_id: int,
+    request_id: str,
+    payload: WorkspaceLifecycleExecuteRequest,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("workspace.lifecycle.execute", allow_inactive_workspace=True)),
+):
+    from uuid import UUID
+    try:
+        parsed_request_id = UUID(request_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid lifecycle request identifier.") from exc
+    return execute_lifecycle_request(db, workspace_id=workspace_id, actor_id=access.user_id, request_id=parsed_request_id, reason_text=payload.reason_text)

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { formatClaimOperationsDateTime, formatClaimOperationsText, useClaimOperationsRegionalTime, type ClaimOperationsRegionalTime } from "./claimOperationsRegionalTime";
 import { Badge } from "./ClaimOperationsShell";
 
 type Relationship = Record<string, unknown>;
@@ -281,38 +282,16 @@ function searchText(edge: Relationship, groupTitle: string): string {
   return fields.map((field) => Array.isArray(field) ? field.join(" ") : String(field ?? "")).join(" ").toLowerCase();
 }
 
-function formatGeneratedAt(value: unknown, workspaceTimezone: string): string {
-  if (typeof value !== "string" || !value.trim()) return readable(value);
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return readable(value);
-  const timeZone = workspaceTimezone.trim() || "UTC";
-  try {
-    const formatted = new Intl.DateTimeFormat("en-GB", {
-      timeZone,
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    }).format(parsed);
-    const zone = timeZone === "Africa/Dar_es_Salaam" || timeZone === "Africa/Nairobi"
-      ? "EAT"
-      : new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "short" })
-          .formatToParts(parsed)
-          .find((part) => part.type === "timeZoneName")?.value ?? timeZone;
-    return `${formatted} ${zone}`;
-  } catch {
-    return `${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" }).format(parsed)} UTC`;
-  }
+function formatGeneratedAt(value: unknown, presentation: ClaimOperationsRegionalTime): string {
+  if (value == null || value === "") return "Not supplied";
+  return formatClaimOperationsDateTime(value, presentation);
 }
 
-function MetaValue({ label, value, mono = false }: { label: string; value: unknown; mono?: boolean }) {
+function MetaValue({ label, value, mono = false, presentation }: { label: string; value: unknown; mono?: boolean; presentation?: ClaimOperationsRegionalTime }) {
   return (
     <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
       <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">{label}</div>
-      <div className={`mt-1 break-words text-xs leading-5 text-slate-800 ${mono ? "font-mono" : ""}`}>{readable(value)}</div>
+      <div className={`mt-1 break-words text-xs leading-5 text-slate-800 ${mono ? "font-mono" : ""}`}>{presentation ? formatClaimOperationsText(value, presentation) : readable(value)}</div>
     </div>
   );
 }
@@ -374,9 +353,9 @@ function EvidenceCoverage({ edge }: { edge: Relationship }) {
   );
 }
 
-function RelationshipDetails({ edge, group, workspaceTimezone }: { edge: Relationship; group: GroupKey; workspaceTimezone: string }) {
-  const establish = rawText(edge.what_it_establishes ?? edge.interpretation, "The materialized snapshot declares this relationship; no additional interpretation was supplied.");
-  const boundary = rawText(edge.what_it_does_not_establish ?? edge.qualification, "This relationship alone does not establish broader claim sufficiency.");
+function RelationshipDetails({ edge, group, presentation }: { edge: Relationship; group: GroupKey; presentation: ClaimOperationsRegionalTime }) {
+  const establish = formatClaimOperationsText(rawText(edge.what_it_establishes ?? edge.interpretation, "The materialized snapshot declares this relationship; no additional interpretation was supplied."), presentation);
+  const boundary = formatClaimOperationsText(rawText(edge.what_it_does_not_establish ?? edge.qualification, "This relationship alone does not establish broader claim sufficiency."), presentation);
   const matchedIds = stringList(edge.matched_registry_object_ids);
   const registryResolved = hasExactRegistryResolution(edge);
   const registryResolution = edge.reference_resolution_state;
@@ -422,7 +401,7 @@ function RelationshipDetails({ edge, group, workspaceTimezone }: { edge: Relatio
       {edge.recommended_action != null && rawText(edge.recommended_action, "") ? (
         <section className="rounded-lg border border-blue-200 bg-blue-50/70 p-3">
           <h6 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-800">Recommended action</h6>
-          <p className="mt-1 break-words text-sm leading-6 text-blue-950">{rawText(edge.recommended_action)}</p>
+          <p className="mt-1 break-words text-sm leading-6 text-blue-950">{formatClaimOperationsText(rawText(edge.recommended_action), presentation)}</p>
         </section>
       ) : null}
 
@@ -436,7 +415,7 @@ function RelationshipDetails({ edge, group, workspaceTimezone }: { edge: Relatio
             {edge.observation_state != null ? <MetaValue label="Observation state" value={humanize(edge.observation_state)} /> : null}
             {edge.verification_state != null ? <MetaValue label="Verification state" value={humanize(edge.verification_state)} /> : null}
             {edge.independently_verified != null ? <MetaValue label="Independently verified" value={edge.independently_verified === true ? "Yes · source field says true" : edge.independently_verified === false ? "No · source field says false" : "Not established"} /> : null}
-            {edge.measurement_period != null ? <MetaValue label="Measurement period" value={edge.measurement_period} /> : null}
+            {edge.measurement_period != null ? <MetaValue label="Measurement period" value={edge.measurement_period} presentation={presentation} /> : null}
             {edge.methodology != null ? <MetaValue label="Methodology" value={edge.methodology} /> : null}
             {edge.methodology_version != null ? <MetaValue label="Methodology version" value={edge.methodology_version} /> : null}
             {edge.value != null ? <MetaValue label="Source / output value" value={`${readable(edge.value)}${edge.unit ? ` ${readable(edge.unit)}` : ""}`} /> : null}
@@ -477,7 +456,7 @@ function RelationshipDetails({ edge, group, workspaceTimezone }: { edge: Relatio
           <MetaValue label="Claim ID" value={edge.claim_id} />
           <MetaValue label="Claim version" value={edge.version_number} />
           <MetaValue label="Snapshot ID" value={edge.snapshot_id} mono />
-          <MetaValue label="Generated at" value={formatGeneratedAt(edge.generated_at, workspaceTimezone)} />
+          <MetaValue label="Generated at" value={formatGeneratedAt(edge.generated_at, presentation)} presentation={presentation} />
           {edge.dependency_id != null ? <MetaValue label="Dependency ID" value={edge.dependency_id} mono /> : null}
           {edge.object_level_lineage_established != null ? <MetaValue label="Object-level lineage established" value={edge.object_level_lineage_established === true ? "Yes · exact object match present" : "No · not established"} /> : null}
           {edge.reference_resolution_state != null ? <MetaValue label="Reference resolution state" value={humanize(edge.reference_resolution_state)} mono /> : null}
@@ -489,7 +468,7 @@ function RelationshipDetails({ edge, group, workspaceTimezone }: { edge: Relatio
   );
 }
 
-function RelationshipRow({ edge, index, group, workspaceTimezone }: { edge: Relationship; index: number; group: GroupKey; workspaceTimezone: string }) {
+function RelationshipRow({ edge, index, group, presentation }: { edge: Relationship; index: number; group: GroupKey; presentation: ClaimOperationsRegionalTime }) {
   const title = edgeTitle(edge, group);
   const state = edge.state ?? edge.status ?? "NOT_ESTABLISHED";
   const groupLabel = humanize(edge.relationship_group ?? group);
@@ -530,12 +509,14 @@ function RelationshipRow({ edge, index, group, workspaceTimezone }: { edge: Rela
         {group === "registry-lineage" && resolutionKey ? <div className="mt-2 text-[11px] leading-4 text-slate-600">Resolution · {humanize(resolutionKey)}</div> : null}
         {groupLabel ? <div className="mt-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-400">{groupLabel}</div> : null}
       </summary>
-      <RelationshipDetails edge={edge} group={group} workspaceTimezone={workspaceTimezone} />
+      <RelationshipDetails edge={edge} group={group} presentation={presentation} />
     </details>
   );
 }
 
-export default function IntentAwareRelationshipState({ relationships, workspaceTimezone = "Africa/Dar_es_Salaam" }: { relationships: Relationship[]; workspaceTimezone?: string }) {
+export default function IntentAwareRelationshipState({ relationships, workspaceTimezone }: { relationships: Relationship[]; workspaceTimezone?: string }) {
+  const sharedPresentation = useClaimOperationsRegionalTime();
+  const presentation: ClaimOperationsRegionalTime = { ...sharedPresentation, timezone: sharedPresentation.timezone || workspaceTimezone?.trim() || "UTC" };
   const [query, setQuery] = useState("");
   const [groupFilter, setGroupFilter] = useState("ALL");
   const [stateFilter, setStateFilter] = useState("ALL");
@@ -650,7 +631,7 @@ export default function IntentAwareRelationshipState({ relationships, workspaceT
               <Badge value={`${group.edges.length} ${group.edges.length === 1 ? "relationship" : "relationships"}`} tone={groupTone} />
             </summary>
             <div className="space-y-2 border-t border-slate-200 p-2.5 sm:p-3">
-              {visibleEdges.map(({ edge, index }) => <RelationshipRow key={String(edge.dependency_id ?? edge.edge_id ?? `${group.key}-${index}`)} edge={edge} index={index} group={group.key} workspaceTimezone={workspaceTimezone} />)}
+              {visibleEdges.map(({ edge, index }) => <RelationshipRow key={String(edge.dependency_id ?? edge.edge_id ?? `${group.key}-${index}`)} edge={edge} index={index} group={group.key} presentation={presentation} />)}
               {remaining > 0 ? <button type="button" onClick={() => setVisibleCounts((current) => ({ ...current, [group.key]: visibleEdges.length + pageSize }))} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Show next {Math.min(pageSize, remaining)} relationships · {remaining} remaining</button> : null}
             </div>
           </details>

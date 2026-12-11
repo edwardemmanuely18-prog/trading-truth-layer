@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
@@ -14,6 +14,11 @@ class IEANSubmission(Base):
 
     __tablename__ = "iean_submissions"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["request_id", "participant_id", "evidence_class"],
+            ["iean_evidence_requests.request_id", "iean_evidence_requests.participant_id", "iean_evidence_requests.evidence_class"],
+            name="fk_iean_submissions_request_participant_evidence_class",
+        ),
         UniqueConstraint(
             "request_id",
             "content_hash",
@@ -25,7 +30,7 @@ class IEANSubmission(Base):
         Index("ix_iean_submissions_canonical_id", "canonical_evidence_id"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(BigInteger, primary_key=True, index=True)
     submission_id = Column(String(64), nullable=False, unique=True, index=True)
 
     request_id = Column(
@@ -71,5 +76,5 @@ class IEANSubmission(Base):
     )
     revision = Column(Integer, nullable=False, default=1)
 
-    request = relationship("IEANEvidenceRequest")
-    participant = relationship("ExternalParticipant")
+    request = relationship("IEANEvidenceRequest", foreign_keys=[request_id])
+    participant = relationship("ExternalParticipant", foreign_keys=[participant_id])

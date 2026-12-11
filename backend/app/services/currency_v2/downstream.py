@@ -285,7 +285,11 @@ def normalize_registry_context_for_downstream(
         scope=scope_metadata,
     )
 
-    if fail_on_incomplete and context.status != CurrencyNormalizationContextStatus.COMPLETE:
+    if (
+        fail_on_incomplete
+        and observations
+        and context.status != CurrencyNormalizationContextStatus.COMPLETE
+    ):
         raise CurrencyNormalizationIncompleteError(
             f"CNS normalization status is {context.status.value}; downstream computation "
             "requires a complete monetary normalization context."
@@ -415,7 +419,7 @@ def _project_item(
         fields = declared_fields if semantic_type in EVIDENCE_TYPE_SPECS else tuple(DOWNSTREAM_MONETARY_FIELDS)
 
     for field in fields:
-        source_value = _value(item, field, _MISSING)
+        source_value = _value(item, field, default=_MISSING)
         if source_value is _MISSING:
             continue
         native_values[field] = source_value
@@ -450,7 +454,8 @@ def _project_item(
     # currency and source amounts remain available as immutable derived-view overlays.
     native_currency = _value(
         item, "source_metric_currency", "currency", "native_currency",
-        "source_currency", "financial_currency", "account_currency", _MISSING
+        "source_currency", "financial_currency", "account_currency",
+        default=_MISSING,
     )
     source_native_record = CurrencyEvidenceRegistryAdapter._is_source_native_record(item)
     if semantic_type == "SOURCE_METRIC":
@@ -536,8 +541,20 @@ def _collection(value: Any) -> tuple[Any, ...]:
 _MISSING = object()
 
 
-def _value(obj: Any, *names: str) -> Any:
+def _value(obj: Any, *names: str, default: Any = _MISSING) -> Any:
+    """Read the first available string-named field from an evidence item.
+
+    ``default`` is deliberately keyword-only: field names are always strings,
+    while the private ``_MISSING`` sentinel is a value returned when no field
+    is present. Keeping those two concepts separate prevents a missing-value
+    sentinel from being treated as an attribute name by ``getattr``.
+    """
     for name in names:
+        if not isinstance(name, str):
+            raise TypeError(
+                f"Evidence field names must be strings; received {type(name).__name__}. "
+                "Pass fallback values with the 'default' keyword argument."
+            )
         if isinstance(obj, Mapping) and name in obj and obj[name] is not None:
             return obj[name]
         try:
@@ -557,7 +574,7 @@ def _value(obj: Any, *names: str) -> Any:
                 for name in names:
                     if name in container and container[name] is not None:
                         return container[name]
-    return _MISSING
+    return default
 
 
 def _replace_context_status(context: CurrencyNormalizationContext, status: CurrencyNormalizationContextStatus):

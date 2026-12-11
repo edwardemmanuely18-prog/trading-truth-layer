@@ -1,8 +1,9 @@
 "use client";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import type { TrustIntelligenceSubdomainSlug } from "@/lib/api";
 import TrustIntelligenceGraphGallery from "./TrustIntelligenceGraphGallery";
 import { DefinitionGrid, Limitations, MetricCard, SectionCard, StateBadge, TagList } from "./TrustIntelligencePrimitives";
-import { asRecord, arrayStrings, formatTimestamp, humanizeKey, recordArray, stringValue, titleCase } from "./TrustIntelligenceUtils";
+import { asRecord, arrayStrings, humanizeKey, recordArray, stringValue, titleCase } from "./TrustIntelligenceUtils";
 type Props = {
   workspaceId: number;
   data: Record<string, unknown>;
@@ -32,6 +33,7 @@ function selectedGraphs(graphs: Record<string, unknown>): Record<string, unknown
   return Object.fromEntries(keys.filter((key) => graphs[key]).map((key) => [key, graphs[key]]));
 }
 export default function TrustIntelligenceTI02InstitutionalState({ workspaceId, data, canonicalState = {}, graphs = {} }: Props) {
+  const presentation = useTIWorkspacePresentation();
   const canonical = asRecord(canonicalState);
   const readiness = asRecord(data.readiness_context ?? canonical.readiness);
   const confidenceDimensions = asRecord(data.confidence_dimensions ?? canonical.confidence_dimensions);
@@ -72,7 +74,7 @@ export default function TrustIntelligenceTI02InstitutionalState({ workspaceId, d
             { label: "Previous state", value: previous },
             { label: "Historical state", value: historical },
             { label: "State basis", value: stateBasis.join(" · ") },
-            { label: "Generated", value: generatedAt ? formatTimestamp(generatedAt) : undefined },
+            { label: "Generated", value: generatedAt ? presentation.formatTimestamp(generatedAt) : undefined },
             { label: "State reference", value: stateId, emphasize: true },
             { label: "Workspace", value: workspaceId },
             { label: "Canonical claim", value: claimId },

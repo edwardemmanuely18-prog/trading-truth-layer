@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const pricing = readFileSync("src/components/billing/PricingCatalogue.tsx", "utf8");
+const billing = readFileSync("src/components/billing/WorkspaceBillingConsole.tsx", "utf8");
+
+assert.match(pricing, /useSyncExternalStore/);
+assert.doesNotMatch(pricing, /setLocalPreviewEnabled/);
+assert.match(pricing, /Purchases unavailable/);
+assert.match(pricing, /const catalogueStatus =/);
+assert.match(pricing, /hasCompletePublishedCatalogue/);
+assert.match(pricing, /"Operational"/);
+assert.match(pricing, /checkoutEnabled/);
+assert.match(pricing, /commercialStatus === "operational"/);
+assert.match(pricing, /"Published offers — activation pending"/);
+assert.match(pricing, /"Local preview only"/);
+assert.match(pricing, /price\.source !== "published"/);
+assert.match(pricing, /!checkoutEnabled/);
+assert.match(pricing, /Retry pricing/);
+
+assert.match(billing, /getApiErrorCode/);
+assert.match(billing, /billing_v2_disabled/);
+assert.match(billing, /entitlements_v2_disabled/);
+assert.match(billing, /usage_metering_v2_disabled/);
+assert.match(billing, /billing_account_not_provisioned/);
+assert.match(billing, /Published subscription offers could not be retrieved/);
+assert.doesNotMatch(billing, /coreErrors\.push\("catalogue_unavailable"\)/);
+assert.match(billing, /entitlementUnavailableMessage/);
+assert.match(billing, /checkoutEnabled/);
+assert.match(billing, /checkout activation pending/i);
+assert.match(billing, /No paid subscription/);
+assert.match(billing, /No invoice records are currently available/);
+assert.match(billing, /No transaction records are currently available/);
+
+console.log("Billing V2 availability-state regressions passed.");

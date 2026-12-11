@@ -1,9 +1,15 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { AlertCircle, ArrowUpRight, CheckCircle2, Database, Info, RefreshCw } from "lucide-react";
 import Navbar from "../Navbar";
+import { useWorkspaceTime } from "../WorkspaceTimeProvider";
+import {
+  formatWorkspaceDateOnly,
+  formatWorkspaceDateTimeWithPreferences,
+  type WorkspaceDatePreferences,
+} from "../../lib/workspace-time";
 
 export type MarketEnvironmentSection =
   | "overview"
@@ -338,9 +344,53 @@ export function SuccessMessage({ children }: { children: ReactNode }) {
   return <div className="mb-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-800"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />{children}</div>;
 }
 
-export function formatTimestamp(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }).format(date);
+export function useMarketEnvironmentRegionalTime() {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const preferences = useMemo<WorkspaceDatePreferences>(() => ({
+    timezone: timezone || "UTC",
+    locale: locale || "en-US",
+    dateFormat,
+  }), [timezone, locale, dateFormat]);
+
+  const formatTimestamp = useCallback((value?: string | Date | null) => {
+    if (value == null || value === "") return "—";
+    let presentationValue: string | Date = value;
+    if (typeof value === "string") {
+      const raw = value.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        return formatWorkspaceDateOnly(raw, preferences.timezone, preferences.locale, preferences.dateFormat);
+      }
+      const timestampShape = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(raw);
+      let normalized = raw
+        .replace(/\s+EAT(?:\s*\(UTC\+03:00\))?$/i, "+03:00")
+        .replace(/\s+UTC$/i, "+00:00")
+        .replace(/\s+GMT([+-])(\d{1,2})(?::?(\d{2}))?$/i, (_match, sign: string, hours: string, minutes?: string) => `${sign}${hours.padStart(2, "0")}:${(minutes ?? "00").padStart(2, "0")}`);
+      const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+      if (timestampShape && !hasExplicitZone) {
+        return `${raw} · Source timezone not supplied`;
+      }
+      presentationValue = normalized;
+    }
+    return formatWorkspaceDateTimeWithPreferences(presentationValue, preferences, {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+  }, [preferences]);
+
+  const formatDateOnly = useCallback((value?: string | null, fallback = "Not recorded") => {
+    if (!value) return fallback;
+    const calendarDate = String(value).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(calendarDate)) return calendarDate;
+    return formatWorkspaceDateOnly(calendarDate, preferences.timezone, preferences.locale, preferences.dateFormat);
+  }, [preferences]);
+
+  return useMemo(() => ({
+    preferences,
+    formatTimestamp,
+    formatDateOnly,
+  }), [preferences, formatTimestamp, formatDateOnly]);
 }

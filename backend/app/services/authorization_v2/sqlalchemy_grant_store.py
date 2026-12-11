@@ -48,6 +48,8 @@ class SQLAlchemyAuthorizationGrantStore:
         row.evidence_class = grant.scope.evidence_class
         row.request_id = grant.scope.request_id
         row.submission_id = grant.scope.submission_id
+        row.scope_resource_kind = grant.scope.scope_resource_kind
+        row.scope_resource_id = grant.scope.scope_resource_id
 
         row.issued_at = grant.issued_at
         row.effective_at = grant.effective_at
@@ -155,6 +157,8 @@ class SQLAlchemyAuthorizationGrantStore:
                 evidence_class=row.evidence_class,
                 request_id=row.request_id,
                 submission_id=row.submission_id,
+                scope_resource_kind=row.scope_resource_kind,
+                scope_resource_id=row.scope_resource_id,
             ),
             issued_at=row.issued_at,
             effective_at=row.effective_at,

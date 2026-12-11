@@ -550,13 +550,19 @@ def _build_transparency_context(
             snapshot_artifact = _transparency_artifact(
                 "UNKNOWN", "The Trust Intelligence cross-pillar snapshot manifest was not supplied."
             )
-    elif registry_snapshot_id:
+    elif registry_snapshot_id and claim is not None:
         snapshot_artifact = _transparency_artifact(
             "PRESENT", "A canonical source snapshot identifier is available for this claim-scoped TVS request.",
             snapshot_id=registry_snapshot_id,
             claim_id=scope.claim_schema_id,
             workspace_id=scope.workspace_id,
             version_number=version_number,
+            source="EVIDENCE_REGISTRY_V2",
+        )
+    elif registry_snapshot_id:
+        snapshot_artifact = _transparency_artifact(
+            "UNKNOWN", "A Registry snapshot identifier is available, but no canonical claim object was supplied to establish claim/version binding.",
+            snapshot_id=registry_snapshot_id,
             source="EVIDENCE_REGISTRY_V2",
         )
     else:
@@ -591,13 +597,18 @@ def _build_transparency_context(
             evidence_manifest = _transparency_artifact(
                 "UNKNOWN", "The Trust Intelligence dependency manifest was not supplied."
             )
-    elif registry_snapshot_id and evidence_count > 0:
+    elif registry_snapshot_id and evidence_count > 0 and claim is not None:
         evidence_manifest = _transparency_artifact(
             "PRESENT", "The claim-scoped evidence inventory contains canonical evidence objects.",
             evidence_count=evidence_count,
             snapshot_id=registry_snapshot_id,
             evidence_types=tuple(evidence_profile.evidence_types or ()),
             providers=tuple(evidence_profile.providers or ()),
+        )
+    elif registry_snapshot_id and evidence_count > 0:
+        evidence_manifest = _transparency_artifact(
+            "UNKNOWN", "Registry evidence objects are available, but no canonical claim object was supplied to establish claim/version attribution.",
+            evidence_count=evidence_count, snapshot_id=registry_snapshot_id,
         )
     else:
         evidence_manifest = _transparency_artifact(
@@ -652,7 +663,7 @@ def _build_transparency_context(
         governance_history = {}
     governance_timeline_count = len(governance_history.get("audit_timeline") or ())
     audit_event_count = max(canonical_count + governance_count, governance_timeline_count)
-    if audit_event_count > 0 and (canonical_enumerated or governance_enumerated or governance_timeline_count > 0):
+    if claim is not None and audit_event_count > 0 and (canonical_enumerated or governance_enumerated or governance_timeline_count > 0):
         lifecycle_audit_artifact = _transparency_artifact(
             "PRESENT", "At least one persisted claim-version audit event is available from a canonical audit or governance stream.",
             canonical_event_count=canonical_count,
@@ -661,6 +672,12 @@ def _build_transparency_context(
             claim_id=scope.claim_schema_id,
             workspace_id=scope.workspace_id,
             version_number=version_number,
+        )
+    elif claim is None and audit_event_count > 0 and (canonical_enumerated or governance_enumerated or governance_timeline_count > 0):
+        lifecycle_audit_artifact = _transparency_artifact(
+            "UNKNOWN", "Audit events were enumerated, but no canonical claim object was supplied to establish claim/version attribution.",
+            canonical_event_count=canonical_count,
+            governance_event_count=max(governance_count, governance_timeline_count),
         )
     elif canonical_enumerated or governance_enumerated:
         lifecycle_audit_artifact = _transparency_artifact(
@@ -695,7 +712,8 @@ def _build_transparency_context(
     except (TypeError, ValueError):
         scanned_record_count = 0
     if (
-        _has_content(scan_id)
+        claim is not None
+        and _has_content(scan_id)
         and scan_source == "INTEGRITY_MONITOR_V2"
         and _has_content(scan_completed_at)
         and scan_identity_matches
@@ -712,6 +730,15 @@ def _build_transparency_context(
             workspace_id=scope.workspace_id,
             version_number=version_number,
             completed_at=str(scan_completed_at),
+        )
+    elif claim is None and integrity_scan is not None:
+        integrity_artifact = _transparency_artifact(
+            "UNKNOWN", "An Integrity Monitor observation exists, but no canonical claim object was supplied to establish claim/version binding.",
+            scan_id=str(scan_id) if scan_id is not None else None,
+            scan_source=scan_source,
+            scan_claim_id=scan_claim_id,
+            scan_workspace_id=scan_workspace_id,
+            scan_version=scan_version,
         )
     elif (
         _has_content(scan_id)

@@ -237,6 +237,22 @@ class ProviderSourceContextService:
             provider_connection_id,
         )
 
+    def deactivate_connection_bindings(
+        self,
+        *,
+        workspace_id: int,
+        provider_connection_id: str,
+        actor_id: str | None = None,
+        reason: str = "Provider Connection deleted.",
+    ) -> int:
+        """Deactivate the binding for a deleted connection without deleting PSC history."""
+        return self.repository.deactivate_connection_bindings(
+            workspace_id=workspace_id,
+            provider_connection_id=provider_connection_id,
+            actor_id=actor_id,
+            reason=reason,
+        )
+
     def create_from_provider_connection(
         self,
         *,

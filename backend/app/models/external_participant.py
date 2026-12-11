@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.core.db import Base
@@ -13,12 +13,13 @@ class ExternalParticipant(Base):
 
     __tablename__ = "external_participants"
     __table_args__ = (
+        UniqueConstraint("participant_id", "workspace_id", name="uq_external_participants_participant_workspace"),
         Index("ix_external_participants_workspace_status", "workspace_id", "status"),
         Index("ix_external_participants_workspace_email", "workspace_id", "email"),
         Index("ix_external_participants_assurance", "workspace_id", "identity_assurance_level"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(BigInteger, primary_key=True, index=True)
     participant_id = Column(String(64), nullable=False, unique=True, index=True)
 
     workspace_id = Column(

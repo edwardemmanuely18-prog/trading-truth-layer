@@ -1,0 +1,539 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from app.api.authorization_v2_deps import V2WorkspaceAuthorization, require_v2_optional_mapped_entitlement
+from app.api.route_policy_dependencies import require_route_policy
+from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
+from app.services.artifact_integrity_v2.public_verification import (
+    PublicArtifactVerificationConflict,
+    PublicArtifactVerificationNotFound,
+    PublicArtifactVerificationValidationError,
+    PublicArtifactVerificationUnavailable,
+    issue_public_artifact_verification,
+    revoke_public_artifact_verification,
+)
+from app.core.db import get_db
+from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
+from app.schemas.public_trust_layer_v2 import (
+    PTLApprovalDecisionCreate,
+    PTLDisclosureSnapshotCreate,
+    PTLDisclosureSnapshotTransition,
+    PTLPublicationPublish,
+    PTLPublicationReason,
+    PTLPublicationRevisionCreate,
+    PTLRecipientGrantCreate,
+    PTLRecipientGrantRevoke,
+    PTLRecipientRegistrationCreate,
+    PTLRecipientRegistrationVerify,
+    PTLRecipientRegistrationTransition,
+    PTLRevalidationResult,
+)
+from app.services.public_trust_layer_v2.services.publication_governance_service import (
+    PTLGovernanceConflict,
+    PTLGovernanceNotFound,
+    PTLGovernanceValidationError,
+    begin_revalidation,
+    complete_revalidation,
+    create_disclosure_snapshot,
+    create_publication_revision,
+    evaluate_eligibility,
+    expire_publication,
+    get_publication_governance,
+    issue_recipient_grant,
+    list_governance_publications,
+    publish_publication,
+    record_approval,
+    request_approval,
+    revoke_recipient_grant,
+    submit_for_review,
+    suspend_publication,
+    withdraw_publication,
+)
+from app.services.public_trust_layer_v2.services.recipient_registry_service import (
+    list_recipient_registrations,
+    create_recipient_registration,
+    verify_recipient_registration,
+    suspend_recipient_registration,
+    revoke_recipient_registration,
+)
+
+router = APIRouter(prefix="/workspaces/{workspace_id}/public-trust-layer", tags=["Public Trust Layer Governance"])
+
+def _ptl_gate(key: str):
+    return require_v2_optional_mapped_entitlement(key, *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[key])
+
+_PTL_GOVERNANCE_PAGE = _ptl_gate("feature.public_trust.page.publication_sharing_disclosure_governance.access")
+_PTL_DISCLOSURE_MANAGE = _ptl_gate("feature.public_trust.disclosure.manage")
+_PTL_PROFILE_PUBLISH = _ptl_gate("feature.public_trust.profile.publish")
+
+
+def _raise_governance_error(exc: Exception) -> None:
+    if isinstance(exc, PTLGovernanceNotFound):
+        raise HTTPException(status_code=404, detail={"code": "ptl_governance_not_found", "message": str(exc)}) from exc
+    if isinstance(exc, PTLGovernanceConflict):
+        raise HTTPException(status_code=409, detail={"code": "ptl_governance_conflict", "message": str(exc)}) from exc
+    if isinstance(exc, PTLGovernanceValidationError):
+        raise HTTPException(status_code=422, detail={"code": "ptl_governance_validation", "message": str(exc)}) from exc
+    raise exc
+
+
+@router.get("/governance/publications")
+def get_ptl_governance_publications(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.list")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
+):
+    try:
+        return list_governance_publications(db, workspace_id=workspace_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.get("/governance/publications/{publication_id}")
+def get_ptl_governance_publication(
+    workspace_id: int,
+    publication_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.read")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
+):
+    try:
+        return get_publication_governance(db, workspace_id=workspace_id, publication_id=publication_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.get("/governance/publications/{publication_id}/eligibility")
+def get_ptl_publication_eligibility(
+    workspace_id: int,
+    publication_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.eligibility.read")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
+):
+    try:
+        return evaluate_eligibility(db, workspace_id=workspace_id, publication_id=publication_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/disclosure-snapshots", status_code=201)
+def post_ptl_disclosure_snapshot(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLDisclosureSnapshotCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.disclosure_snapshots.create")),
+):
+    try:
+        return create_disclosure_snapshot(
+            db,
+            workspace_id=workspace_id,
+            publication_id=publication_id,
+            source_snapshot_id=payload.source_snapshot_id,
+            audience_class=payload.audience_class,
+            purpose_code=payload.purpose_code,
+            permitted_fields=list(payload.permitted_fields),
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/submit-review")
+def post_ptl_publication_submit_review(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLDisclosureSnapshotTransition,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.submit_review")),
+):
+    try:
+        return submit_for_review(
+            db,
+            workspace_id=workspace_id,
+            publication_id=publication_id,
+            snapshot_id=payload.disclosure_snapshot_id,
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/request-approval")
+def post_ptl_publication_request_approval(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLDisclosureSnapshotTransition,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.request_approval")),
+):
+    try:
+        return request_approval(
+            db,
+            workspace_id=workspace_id,
+            publication_id=publication_id,
+            snapshot_id=payload.disclosure_snapshot_id,
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/approvals", status_code=201)
+def post_ptl_publication_approval(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLApprovalDecisionCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.approve")),
+):
+    try:
+        return record_approval(
+            db,
+            workspace_id=workspace_id,
+            publication_id=publication_id,
+            disclosure_snapshot_id=payload.disclosure_snapshot_id,
+            approval_stage=payload.approval_stage,
+            decision=payload.decision,
+            decision_reason=payload.decision_reason,
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/publish")
+def post_ptl_publication_publish(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLPublicationPublish,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.publish")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
+    commercial_entitlement_access_2: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PUBLISH),
+):
+    try:
+        return publish_publication(
+            db,
+            workspace_id=workspace_id,
+            publication_id=publication_id,
+            snapshot_id=payload.disclosure_snapshot_id,
+            valid_from=payload.valid_from,
+            valid_to=payload.valid_to,
+            reason=payload.reason,
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/suspend")
+def post_ptl_publication_suspend(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLPublicationReason,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.suspend")),
+):
+    try:
+        return suspend_publication(db, workspace_id=workspace_id, publication_id=publication_id, reason=payload.reason, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/withdraw")
+def post_ptl_publication_withdraw(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLPublicationReason,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.withdraw")),
+):
+    try:
+        return withdraw_publication(db, workspace_id=workspace_id, publication_id=publication_id, reason=payload.reason, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/revalidate")
+def post_ptl_publication_revalidate(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLPublicationReason,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.revalidate")),
+):
+    try:
+        return begin_revalidation(db, workspace_id=workspace_id, publication_id=publication_id, reason=payload.reason, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/revalidation-result")
+def post_ptl_publication_revalidation_result(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLRevalidationResult,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.revalidation_result")),
+):
+    try:
+        return complete_revalidation(db, workspace_id=workspace_id, publication_id=publication_id, outcome=payload.outcome, reason=payload.reason, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/expire")
+def post_ptl_publication_expire(
+    workspace_id: int,
+    publication_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.expire")),
+):
+    try:
+        return expire_publication(db, workspace_id=workspace_id, publication_id=publication_id, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/revisions", status_code=201)
+def post_ptl_publication_revision(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLPublicationRevisionCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.revisions.create")),
+):
+    try:
+        return create_publication_revision(db, workspace_id=workspace_id, publication_id=publication_id, reason=payload.reason, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/publications/{publication_id}/recipient-grants", status_code=201)
+def post_ptl_recipient_grant(
+    workspace_id: int,
+    publication_id: UUID,
+    payload: PTLRecipientGrantCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.create")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
+):
+    try:
+        return issue_recipient_grant(
+            db,
+            workspace_id=workspace_id,
+            publication_id=publication_id,
+            disclosure_snapshot_id=payload.disclosure_snapshot_id,
+            recipient_reference=payload.recipient_reference,
+            recipient_user_id=payload.recipient_user_id,
+            expires_at=payload.expires_at,
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/governance/recipient-grants/{grant_id}/revoke")
+def post_ptl_recipient_grant_revoke(
+    workspace_id: int,
+    grant_id: UUID,
+    payload: PTLRecipientGrantRevoke,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.revoke")),
+):
+    try:
+        return revoke_recipient_grant(db, workspace_id=workspace_id, grant_id=grant_id, reason=payload.reason, actor_user_id=access.user_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.get("/recipient-registry/registrations")
+def get_ptl_recipient_registrations(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.list")),
+):
+    try:
+        return list_recipient_registrations(db, workspace_id=workspace_id)
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations", status_code=201)
+def post_ptl_recipient_registration(
+    workspace_id: int,
+    payload: PTLRecipientRegistrationCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.create")),
+):
+    try:
+        return create_recipient_registration(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            audience_class=payload.audience_class,
+            reason=payload.reason,
+            recipient_reference=payload.recipient_reference,
+            legal_name=payload.legal_name,
+            institution_type=payload.institution_type,
+            jurisdiction=payload.jurisdiction,
+            registry_authority=payload.registry_authority,
+            external_registry_reference=payload.external_registry_reference,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/verify")
+def post_ptl_recipient_registration_verify(
+    workspace_id: int,
+    registration_id: UUID,
+    payload: PTLRecipientRegistrationVerify,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
+):
+    try:
+        return verify_recipient_registration(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            actor_user_id=access.user_id,
+            identity_assurance_level=payload.identity_assurance_level,
+            evidence_source_type=payload.evidence_source_type,
+            evidence_reference=payload.evidence_reference,
+            evidence_version=payload.evidence_version,
+            evidence_sha256=payload.evidence_sha256,
+            reason=payload.reason,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/suspend")
+def post_ptl_recipient_registration_suspend(
+    workspace_id: int,
+    registration_id: UUID,
+    payload: PTLRecipientRegistrationTransition,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.suspend")),
+):
+    try:
+        return suspend_recipient_registration(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            actor_user_id=access.user_id,
+            reason=payload.reason,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/revoke")
+def post_ptl_recipient_registration_revoke(
+    workspace_id: int,
+    registration_id: UUID,
+    payload: PTLRecipientRegistrationTransition,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.revoke")),
+):
+    try:
+        return revoke_recipient_registration(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            actor_user_id=access.user_id,
+            reason=payload.reason,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+class PTLArtifactPublicVerificationIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_version: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500)
+    expires_at: datetime | None = None
+
+
+class PTLArtifactPublicVerificationRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+def _raise_public_artifact_verification_error(exc: Exception) -> None:
+    if isinstance(exc, PublicArtifactVerificationNotFound):
+        raise HTTPException(status_code=404, detail={"code": "ptl_artifact_public_verification_not_found", "message": str(exc)}) from exc
+    if isinstance(exc, PublicArtifactVerificationConflict):
+        raise HTTPException(status_code=409, detail={"code": "ptl_artifact_public_verification_conflict", "message": str(exc)}) from exc
+    if isinstance(exc, PublicArtifactVerificationValidationError):
+        raise HTTPException(status_code=422, detail={"code": "ptl_artifact_public_verification_validation", "message": str(exc)}) from exc
+    if isinstance(exc, PublicArtifactVerificationUnavailable):
+        raise HTTPException(status_code=503, detail={"code": "ptl_artifact_public_verification_disabled", "message": "Public artifact verification is not enabled."}) from exc
+    raise exc
+
+
+@router.post("/artifacts/{artifact_id}/public-verification", status_code=201)
+def post_ptl_artifact_public_verification(
+    workspace_id: int,
+    artifact_id: UUID,
+    payload: PTLArtifactPublicVerificationIssue,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.artifacts.public_verification.manage")),
+    integrity_db: Session = Depends(get_artifact_integrity_db),
+):
+    try:
+        return issue_public_artifact_verification(
+            db,
+            integrity_session=integrity_db,
+            workspace_id=workspace_id,
+            ptl_artifact_id=artifact_id,
+            ptl_artifact_version=payload.artifact_version,
+            actor_user_id=access.user_id,
+            reason=payload.reason,
+            expires_at=payload.expires_at,
+        )
+    except (PublicArtifactVerificationNotFound, PublicArtifactVerificationConflict, PublicArtifactVerificationValidationError, PublicArtifactVerificationUnavailable) as exc:
+        _raise_public_artifact_verification_error(exc)
+
+
+@router.delete("/artifacts/{artifact_id}/public-verification/{verification_id}")
+def delete_ptl_artifact_public_verification(
+    workspace_id: int,
+    artifact_id: UUID,
+    verification_id: UUID,
+    payload: PTLArtifactPublicVerificationRevoke,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.artifacts.public_verification.manage")),
+    integrity_db: Session = Depends(get_artifact_integrity_db),
+):
+    try:
+        return revoke_public_artifact_verification(
+            db,
+            integrity_session=integrity_db,
+            workspace_id=workspace_id,
+            ptl_artifact_id=artifact_id,
+            verification_id=verification_id,
+            actor_user_id=access.user_id,
+            reason=payload.reason,
+        )
+    except (PublicArtifactVerificationNotFound, PublicArtifactVerificationConflict, PublicArtifactVerificationValidationError, PublicArtifactVerificationUnavailable) as exc:
+        _raise_public_artifact_verification_error(exc)
+
+
+# TTL_PRV2_SLICE3_REPORT_PUBLICATION_REVIEW_ROUTER
+# Separate report-level approval workflow; existing PTL profile publication
+# routes and their underlying tables/services remain unchanged.
+from app.api.routes.ptl_report_publication_v2 import router as ptl_report_publication_v2_router
+router.include_router(ptl_report_publication_v2_router)

@@ -177,8 +177,32 @@ class FernetCursorProtector:
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> "FernetCursorProtector":
-        env = os.environ if environ is None else environ
-        key = env.get(cls.ENV_NAME)
+        """Build a protector from the centralized application secret setting.
+
+        An explicit ``environ`` mapping is intentionally authoritative and isolated;
+        this preserves deterministic tests and callers that supply a scoped config.
+        Normal application callers use ``app.core.config.settings`` so the secret
+        can come from the deployment environment or the selected Pydantic ``.env``
+        file. The raw secret is never added to the general IEC runtime dictionary.
+        """
+        if environ is not None:
+            key = environ.get(cls.ENV_NAME)
+        else:
+            try:
+                from app.core.config import settings
+            except ImportError:
+                # Retain support for isolated service use without the application
+                # package; deployed API processes always use centralized settings.
+                key = os.environ.get(cls.ENV_NAME)
+            else:
+                configured = getattr(settings, cls.ENV_NAME, None)
+                if configured is None:
+                    key = None
+                elif hasattr(configured, "get_secret_value"):
+                    key = configured.get_secret_value()
+                else:
+                    key = str(configured)
+
         if not key:
             raise CursorProtectionError("IEC cursor encryption is not configured")
         return cls(key)

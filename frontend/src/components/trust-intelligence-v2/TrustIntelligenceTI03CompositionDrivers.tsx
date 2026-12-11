@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Limitations, MetricCard, SectionCard } from "./TrustIntelligencePrimitives";
 import { asRecord, recordArray, titleCase } from "./TrustIntelligenceUtils";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 type Props = {
   workspaceId?: number;
@@ -109,15 +110,8 @@ function count(value: unknown): string {
   return parsed === null ? text(value, "0") : parsed.toLocaleString("en-US");
 }
 
-function formatDateTime(value: unknown): string {
-  const raw = text(value, "");
-  if (!raw) return "Not supplied";
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return raw;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(parsed);
+function formatDateTime(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  return presentation.formatDateTime(value, { dateStyle: "medium", timeStyle: "short" }, "Not supplied");
 }
 
 function ownerLabel(value: unknown): string {
@@ -318,6 +312,7 @@ function ClassificationGuide({ data }: { data: RecordValue }) {
 }
 
 function TraceGraph({ trace }: { trace: RecordValue[] }) {
+  const presentation = useTIWorkspacePresentation();
   const ordered = TRACE_ORDER.map((stage) => trace.find((item) => text(item.stage) === stage)).filter(Boolean) as RecordValue[];
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const selected = ordered.find((stage) => String(stage.stage) === selectedStageId) ?? ordered[0] ?? null;
@@ -424,9 +419,9 @@ function TraceGraph({ trace }: { trace: RecordValue[] }) {
                           {record.verification_state ? <div>TVS state: <strong>{label(record.verification_state)}</strong></div> : null}
                           {record.verification_band ? <div>TVS band: <strong>{label(record.verification_band)}</strong></div> : null}
                           {record.snapshot_id ? <div className="min-w-0 break-all [overflow-wrap:anywhere]">Snapshot: {text(record.snapshot_id)}</div> : null}
-                          <div>Snapshot generated: {formatDateTime(record.snapshot_generated_at)} · {label(record.snapshot_timestamp_basis)}</div>
-                          <div>Source observation: {formatDateTime(record.source_observation_at)} · {label(record.source_observation_timestamp_basis)}</div>
-                          {record.verified_at ? <div>TVS verified at: {formatDateTime(record.verified_at)} · {label(record.verification_timestamp_basis)}</div> : null}
+                          <div>Snapshot generated: {formatDateTime(record.snapshot_generated_at, presentation)} · {label(record.snapshot_timestamp_basis)}</div>
+                          <div>Source observation: {formatDateTime(record.source_observation_at, presentation)} · {label(record.source_observation_timestamp_basis)}</div>
+                          {record.verified_at ? <div>TVS verified at: {formatDateTime(record.verified_at, presentation)} · {label(record.verification_timestamp_basis)}</div> : null}
                           {record.source_reference ? <div className="min-w-0 break-all [overflow-wrap:anywhere]">Source reference: {text(record.source_reference)}</div> : null}
                           {list(record.limitations).length ? <div>Limitations: {list(record.limitations).join("; ")}</div> : null}
                           {list(record.verification_limitations).length ? <div>TVS limitations: {list(record.verification_limitations).join("; ")}</div> : null}
@@ -460,6 +455,7 @@ function DriverRegister({
   drivers: RecordValue[];
   onSelect: (driver: RecordValue) => void;
 }) {
+  const presentation = useTIWorkspacePresentation();
   return (
     <SectionCard
       title="Material driver register"
@@ -498,8 +494,8 @@ function DriverRegister({
               <div className="min-w-0 text-xs leading-5 text-slate-700">
                 <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Evidence / materiality</div>
                 <div className="mt-1 break-words">{label(evidenceState)}</div>
-                <div className="mt-1 break-words text-slate-500">Pillar snapshot generated: {formatDateTime(driver.snapshot_generated_at)}</div>
-                {driver.source_observation_at ? <div className="mt-1 break-words text-slate-500">Source observation: {formatDateTime(driver.source_observation_at)}</div> : <div className="mt-1 break-words text-slate-500">Source observation time: Not supplied</div>}
+                <div className="mt-1 break-words text-slate-500">Pillar snapshot generated: {formatDateTime(driver.snapshot_generated_at, presentation)}</div>
+                {driver.source_observation_at ? <div className="mt-1 break-words text-slate-500">Source observation: {formatDateTime(driver.source_observation_at, presentation)}</div> : <div className="mt-1 break-words text-slate-500">Source observation time: Not supplied</div>}
                 <div className="mt-1 break-words text-slate-500">Freshness: {label(driver.freshness)}</div>
                 <div className="mt-1 font-semibold text-slate-900">Materiality: {label(driver.materiality)}</div>
               </div>
@@ -512,6 +508,7 @@ function DriverRegister({
 }
 
 function EvidenceChain({ driver, workspaceId }: { driver: RecordValue | null; workspaceId?: number }) {
+  const presentation = useTIWorkspacePresentation();
   if (!driver) {
     return (
       <SectionCard title="Driver evidence chain" description="The governed lineage from pillar observation to classification and institutional implication.">
@@ -563,7 +560,7 @@ function EvidenceChain({ driver, workspaceId }: { driver: RecordValue | null; wo
           <div className="font-semibold">TVS verification record</div>
           <div className="mt-2 text-xs">Verification owner: {ownerLabel(verification.owner ?? "TVS")}</div>
           <div className="mt-2">Verification band: <strong>{label(verification.band)}</strong></div>
-          <div className="mt-1">Verified at: <strong>{formatDateTime(verification.verified_at)}</strong></div>
+          <div className="mt-1">Verified at: <strong>{formatDateTime(verification.verified_at, presentation)}</strong></div>
           <div className="mt-1 text-xs text-blue-800">Timestamp basis: {label(verification.verified_at_timestamp_basis)}</div>
           <div className="mt-2 break-all text-xs">Certificate: {text(verification.certificate_id, "Not supplied")}</div>
           {tvsHref ? <a href={tvsHref} className="mt-3 inline-flex rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-100">Open TVS verification record</a> : <div className="mt-3 text-xs text-blue-800">TVS navigation unavailable: certificate reference not supplied.</div>}
@@ -571,9 +568,9 @@ function EvidenceChain({ driver, workspaceId }: { driver: RecordValue | null; wo
         <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-800">
           <div className="font-semibold text-slate-950">Canonical pillar snapshot</div>
           <div className="mt-2 break-all text-xs">Snapshot ID: {text(snapshot.id ?? evidence.snapshot_id, "Not supplied")}</div>
-          <div className="mt-2">Snapshot generated: <strong>{formatDateTime(snapshot.generated_at ?? driver.snapshot_generated_at)}</strong></div>
+          <div className="mt-2">Snapshot generated: <strong>{formatDateTime(snapshot.generated_at ?? driver.snapshot_generated_at, presentation)}</strong></div>
           <div className="mt-1 text-xs text-slate-500">Timestamp basis: {label(snapshot.timestamp_basis ?? driver.snapshot_timestamp_basis)}</div>
-          <div className="mt-2">Source observation time: <strong>{sourceObservation.timestamp ? formatDateTime(sourceObservation.timestamp) : "Not supplied"}</strong></div>
+          <div className="mt-2">Source observation time: <strong>{sourceObservation.timestamp ? formatDateTime(sourceObservation.timestamp, presentation) : "Not supplied"}</strong></div>
           <div className="mt-1 text-xs text-slate-500">Source timestamp basis: {label(sourceObservation.timestamp_basis)}</div>
           <div className="mt-2 text-xs text-slate-600">Snapshot generation time is not substituted for source observation time.</div>
         </div>
@@ -904,7 +901,7 @@ function QualificationContext({ data }: { data: RecordValue }) {
   );
 }
 
-function Methodology({ data }: { data: RecordValue }) {
+function Methodology({ data, presentation }: { data: RecordValue; presentation: ReturnType<typeof useTIWorkspacePresentation> }) {
   const owners = rec(data.truth_owners);
   const lineage = rec(data.canonical_lineage);
   const priority = list(data.state_selection_priority_order);
@@ -943,7 +940,7 @@ function Methodology({ data }: { data: RecordValue }) {
               ["Claim", (lineage.claim_id ?? data.claim_id) !== undefined && (lineage.claim_id ?? data.claim_id) !== null ? `Claim ${text(lineage.claim_id ?? data.claim_id)}` : "Not supplied"],
               ["Canonical version", (lineage.version_number ?? data.version_number) !== undefined && (lineage.version_number ?? data.version_number) !== null ? `Version ${text(lineage.version_number ?? data.version_number)}` : "Not supplied"],
               ["Snapshot ID", text(lineage.snapshot_id ?? data.snapshot_id, "Snapshot reference not supplied")],
-              ["Snapshot generated", formatDateTime(lineage.snapshot_generated_at ?? data.generated_at)],
+              ["Snapshot generated", formatDateTime(lineage.snapshot_generated_at ?? data.generated_at, presentation)],
               ["Snapshot timestamp basis", label(lineage.snapshot_timestamp_basis ?? rec(data).snapshot_timestamp_basis)],
               ["Snapshot contract", text(lineage.snapshot_contract_version, "Not supplied")],
               ["Composition contract", text(lineage.composition_contract_version ?? data.composition_contract_version, "Not supplied")],
@@ -1037,6 +1034,7 @@ export default function TrustIntelligenceTI03CompositionDrivers({
   eliteAnalytics,
   methodologyVersion,
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
   const data = useMemo(() => {
     const nested = rec(payload?.subdomain);
     if (Object.keys(nested).length) return nested;
@@ -1087,7 +1085,7 @@ export default function TrustIntelligenceTI03CompositionDrivers({
       <div className="mt-5"><WhatWouldChange data={whatChanges} /></div>
       <div className="mt-5"><StructuralComposition data={structural} /></div>
       <div className="mt-5"><QualificationContext data={{ by_layer: verification.by_layer, analytical_by_layer: structural.analytical_by_layer ?? structural.analytics_by_layer, analytical_composition: data.analytical_composition }} /></div>
-      <div className="mt-5"><Methodology data={rec(data.methodology)} /></div>
+      <div className="mt-5"><Methodology data={rec(data.methodology)} presentation={presentation} /></div>
       {limitations.length ? <div className="mt-5"><Limitations items={limitations} /></div> : null}
     </>
   );

@@ -1,0 +1,218 @@
+{
+  "documentKey": "risk_disclosure",
+  "title": "Risk Disclosure",
+  "version": "1.0.0",
+  "locale": "en",
+  "jurisdictionScope": "GLOBAL_PLATFORM_SCOPE",
+  "routePath": "/risk",
+  "lifecycleStatus": "EFFECTIVE",
+  "publishedAt": "2026-11-17T12:00:00Z",
+  "effectiveAt": "2026-11-17T12:00:00Z",
+  "lastUpdatedAt": "2026-11-17T12:00:00Z",
+  "draftPreparedOn": "2026-11-17",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": "0.1.0",
+  "approvalReference": "TTL-OWNER-PUBLICATION-DECISION-2026-11-17",
+  "sourceDisposition": "OWNER_AUTHORED_AND_OWNER_ISSUED; TECHNICAL_LIMITATIONS_STATED; NO_EXTERNAL_LEGAL_REVIEW_IS_ASSERTED",
+  "summary": "Important limitations and risks associated with using TTL’s evidence, verification, analytics, investigation and trust-intelligence infrastructure.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "Trading Truth Layer is institutional evidence, verification and trust infrastructure for trading and capital-market information. It receives and processes records and evidence supplied by users or made available through supported external sources, then produces structured records and outputs within defined workflows."
+    },
+    {
+      "type": "paragraph",
+      "text": "TTL outputs are intended to support evidence review, record governance, verification and institutional assessment. They do not eliminate the risks of trading, investing, capital allocation, source data, technology, human judgement or regulatory interpretation."
+    },
+    {
+      "type": "paragraph",
+      "text": "The Platform is infrastructure software. It is not intended to provide brokerage, trade execution, custody, portfolio management, fund management, discretionary investment services or personal financial advice. The actual legal classification of activities may depend on the facts and the laws that apply in a particular jurisdiction."
+    }
+  ],
+  "sections": [
+    {
+      "id": "source-data-risk",
+      "title": "1. Source Data and Evidence Quality",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL depends on data submitted by users and information received from connected brokers, trading platforms, financial-data providers and other external sources. Source data may be incomplete, inaccurate, duplicated, stale, delayed, revised, inconsistent, incorrectly attributed or unavailable."
+        },
+        {
+          "type": "paragraph",
+          "text": "A successful upload, connection, import or ingestion event establishes only that a transfer or processing step occurred. It does not establish that the source itself was authoritative, that all records were supplied, or that the underlying activity occurred exactly as represented."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users must review source identity, account and reporting-period selection, completeness, missing records, discrepancies and the coverage shown by the relevant TTL workflow."
+        }
+      ]
+    },
+    {
+      "id": "normalisation",
+      "title": "2. Normalisation, Transformation and Calculation Risk",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may map, classify, normalise or transform source information before it is used by a claim, analytical or verification workflow. This may include treatment of currency, time zones, timestamps, identifiers, units, instrument metadata, cash flows and other fields."
+        },
+        {
+          "type": "paragraph",
+          "text": "Transformations rely on source fields, reference data, configured rules and methodology versions. Missing or incorrect source values, conversion rates, timestamps, mappings, rounding or assumptions can affect downstream metrics, comparisons and reports. Review source values and transformation context before relying on a derived output."
+        },
+        {
+          "type": "paragraph",
+          "text": "An analytical figure is not more reliable than the source coverage and methodology on which it depends. Outputs may change when corrected data, new evidence, revised mappings, updated market series or a new methodology version is applied."
+        }
+      ]
+    },
+    {
+      "id": "integrity-provenance",
+      "title": "3. Integrity, Provenance and Cryptographic Evidence",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may maintain source references, lineage, hashes, fingerprints, timestamps, version history and audit events to help preserve the identity and recorded history of evidence objects."
+        },
+        {
+          "type": "paragraph",
+          "text": "A cryptographic hash can show that a particular byte sequence matches a recorded fingerprint. It does not independently prove the truth of the content, who created it, whether the source was genuine, whether the source had authority, whether the data was complete when acquired, or whether the underlying activity was legitimate."
+        },
+        {
+          "type": "paragraph",
+          "text": "Provenance is limited to the source information and acquisition context actually captured. If source identity, signatures, timestamps or supporting records are missing, the resulting evidence chain may be incomplete."
+        }
+      ]
+    },
+    {
+      "id": "verification-scope",
+      "title": "4. Verification Scope and Meaning",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL verification is bounded by the claim, records, sources, reporting period, evidence requirements, checks and methodology used in the relevant workflow. A verification result should be read together with its scope, status, coverage, limitations, date and supporting evidence references."
+        },
+        {
+          "type": "paragraph",
+          "text": "A verified claim or record is not a guarantee that every related trading event, account, statement, broker, strategy or historical period has been independently confirmed. It is not automatically an audit opinion, assurance engagement, regulator approval, certification of regulatory compliance, endorsement or guarantee of future performance."
+        },
+        {
+          "type": "paragraph",
+          "text": "A verification status cannot cure false, missing, manipulated or unauthorised source information. Where evidence is unavailable or insufficient, the output may be incomplete, qualified, limited or unable to support a conclusion."
+        }
+      ]
+    },
+    {
+      "id": "analytics-intelligence",
+      "title": "5. Analytics, Market Context and Trust Intelligence",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL may derive performance, risk, exposure, financial, capital, market-context and other analytical observations from the available source records and reference data. Coverage may vary by asset class, broker, account, period, field availability, external data source and enabled feature."
+        },
+        {
+          "type": "paragraph",
+          "text": "Trust-intelligence metrics, dimensions, states, bands, scores, signals and projections are methodology-dependent analytical outputs. They do not represent an objective or universal measure of trustworthiness, integrity, suitability, future returns or likelihood of success. A composite score or band must not be treated as a substitute for examination of the underlying dimensions and evidence."
+        },
+        {
+          "type": "paragraph",
+          "text": "Market-environment information may be affected by source publication schedules, revisions, gaps, time alignment, historical vintages, transformations and the availability of the selected series. Market context can describe conditions surrounding an event; it does not necessarily establish causation."
+        }
+      ]
+    },
+    {
+      "id": "investigation-risk",
+      "title": "6. Investigation and Human Assessment",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Investigation workflows may organise an investigation question, scope, supporting evidence, analytical observations, discrepancies, findings, conclusions and actions. Their reliability depends on the completeness of the investigation scope, the evidence considered, the authority and competence of reviewers, and the methods applied."
+        },
+        {
+          "type": "paragraph",
+          "text": "An anomaly, alert, divergence, observation, confidence value or unresolved discrepancy is not, by itself, proof of misconduct, fraud, deception, regulatory breach or wrongdoing. A finding or conclusion must be read with its supporting evidence, limitations and review state."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users and institutions remain responsible for their own review, challenge, approval, escalation and decisions. TTL does not replace a regulated audit, legal investigation, compliance assessment, investment committee or professional judgement."
+        }
+      ]
+    },
+    {
+      "id": "public-sharing-risk",
+      "title": "7. Reports and Public Disclosure",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A report, evidence package or public verification view may contain only a subset of the records and context available in a workspace. It may not show every limitation, source record or subsequent correction unless that information is included in the applicable output."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users must review the exact content and audience before authorising external sharing or publication. Publication may expose confidential or personal information. Once information is copied or indexed by third parties, TTL may not be able to remove every external copy."
+        }
+      ]
+    },
+    {
+      "id": "third-party",
+      "title": "8. Third-Party and Infrastructure Risks",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL relies on internet connectivity, cloud infrastructure, databases, email services, external platforms and other providers. Provider outages, maintenance, API changes, rate limits, changes to permissions, cyber incidents, data-source revisions or termination of a service can interrupt or affect Platform workflows."
+        },
+        {
+          "type": "paragraph",
+          "text": "TTL applies controls designed to manage operational and security risks, but it cannot guarantee uninterrupted operation, uninterrupted source access, absence of defects or complete protection against all threats. Users should maintain appropriate source-system records and business-continuity procedures."
+        }
+      ]
+    },
+    {
+      "id": "no-advice",
+      "title": "9. No Investment or Financial Advice",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL does not recommend, arrange, execute or manage investments or trades and does not provide personal financial, investment, legal, tax or accounting advice. TTL outputs are not an instruction or recommendation to buy, sell, hold, allocate or withdraw capital."
+        },
+        {
+          "type": "paragraph",
+          "text": "A trader, manager, allocator, investor, broker or institution must independently assess whether information is suitable for its purpose and must obtain professional advice where required. Past trading performance and historical verification do not guarantee future results."
+        }
+      ]
+    },
+    {
+      "id": "user-responsibility",
+      "title": "10. User and Organisation Responsibilities",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users are responsible for the legality, ownership, accuracy, completeness and authorised disclosure of information they submit; the permissions granted to workspace members; the selection of data sources and periods; and compliance with laws and obligations applicable to their activities."
+        },
+        {
+          "type": "paragraph",
+          "text": "Before relying on a TTL output, users should confirm its subject, scope, period, source coverage, methodology version, data freshness, unresolved limitations and intended use. Users should not represent a TTL output as wider or stronger than the documented result supports."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "11. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For questions about this Risk Disclosure or the Platform, contact the Trading Truth Layer (TTL) team:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

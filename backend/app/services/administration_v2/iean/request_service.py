@@ -55,7 +55,35 @@ class EvidenceRequestService:
         self.lifecycle = IEANLifecycleService()
 
     @staticmethod
-    def _contract(row: IEANEvidenceRequest) -> EvidenceRequestContract:
+    def _effective_status(
+        row: IEANEvidenceRequest,
+        *,
+        now: datetime,
+    ) -> RequestStatus:
+        """Project expiry for read responses without mutating lifecycle state."""
+        persisted = RequestStatus(row.status)
+        terminal_states = {
+            RequestStatus.CANCELLED,
+            RequestStatus.REVOKED,
+            RequestStatus.EXPIRED,
+            RequestStatus.REGISTERED,
+            RequestStatus.DECLINED,
+            RequestStatus.FAILED,
+        }
+        if persisted in terminal_states or row.expires_at is None:
+            return persisted
+        expires_at = row.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return RequestStatus.EXPIRED if expires_at <= now else persisted
+
+    @staticmethod
+    def _contract(
+        row: IEANEvidenceRequest,
+        *,
+        now: datetime | None = None,
+    ) -> EvidenceRequestContract:
+        evaluated_at = now or datetime.now(timezone.utc)
         return EvidenceRequestContract(
             request_id=row.request_id,
             workspace_id=row.workspace_id,
@@ -71,7 +99,7 @@ class EvidenceRequestService:
             ),
             purpose=row.purpose,
             instructions=row.instructions,
-            status=RequestStatus(row.status),
+            status=EvidenceRequestService._effective_status(row, now=evaluated_at),
             issued_at=row.issued_at,
             expires_at=row.expires_at,
             created_at=row.created_at,
@@ -187,13 +215,33 @@ class EvidenceRequestService:
         )
         if row is None:
             raise RequestNotFound(request_id)
-        self._expire_if_needed(row)
-        return self._contract(row)
+        # GET is deliberately read-only. Expiry is projected into the response;
+        # the authoritative lifecycle transition occurs only on an explicit
+        # write/reconciliation path which owns the required row locks.
+        return self._contract(row, now=datetime.now(timezone.utc))
 
     def get_row(self, request_id: str) -> IEANEvidenceRequest:
         row = (
             self.db.query(IEANEvidenceRequest)
             .filter(IEANEvidenceRequest.request_id == request_id)
+            .first()
+        )
+        if row is None:
+            raise RequestNotFound(request_id)
+        return row
+
+    def get_row_for_update(self, request_id: str) -> IEANEvidenceRequest:
+        """Load and lock one request before a lifecycle transition.
+
+        PostgreSQL holds this row lock until the surrounding transaction commits
+        or rolls back. Invitation acceptance and administrative request changes
+        therefore serialize on the same parent request row.
+        """
+        row = (
+            self.db.query(IEANEvidenceRequest)
+            .filter(IEANEvidenceRequest.request_id == request_id)
+            .populate_existing()
+            .with_for_update()
             .first()
         )
         if row is None:
@@ -209,28 +257,28 @@ class EvidenceRequestService:
         query = self.db.query(IEANEvidenceRequest).filter(
             IEANEvidenceRequest.workspace_id == workspace_id
         )
-        if status:
-            query = query.filter(IEANEvidenceRequest.status == status.value)
         rows = query.order_by(IEANEvidenceRequest.created_at.desc()).all()
-        changed = False
-        for row in rows:
-            changed = self._expire_if_needed(row) or changed
-        if changed:
-            self.db.commit()
-        return [self._contract(row) for row in rows]
+        # Listing must not acquire FOR UPDATE locks or write expiry transitions.
+        # Use one evaluation time so all rows in this response share one boundary.
+        evaluated_at = datetime.now(timezone.utc)
+        contracts = [self._contract(row, now=evaluated_at) for row in rows]
+        if status is not None:
+            contracts = [item for item in contracts if item.status == status]
+        return contracts
 
     def issue(self, *, workspace_id: int, request_id: str) -> EvidenceRequestContract:
-        row = self.get_row(request_id)
+        row = self.get_row_for_update(request_id)
         if row.workspace_id != workspace_id:
             raise RequestNotFound(request_id)
-        self._expire_if_needed(row)
-        if row.status in {
-            RequestStatus.EXPIRED.value,
-            RequestStatus.CANCELLED.value,
-            RequestStatus.REVOKED.value,
-            RequestStatus.FAILED.value,
+        expired_now = self._expire_if_needed(row)
+        if expired_now:
+            self.db.commit()
+            self.db.refresh(row)
+        if row.status not in {
+            RequestStatus.AUTHORIZED.value,
+            RequestStatus.ISSUED.value,
         }:
-            raise ValueError("Request is no longer issuable")
+            raise ValueError(f"Request cannot be issued from {row.status}")
         if row.status == RequestStatus.AUTHORIZED.value:
             self.lifecycle.transition_request(row.status, RequestStatus.ISSUED)
         now = datetime.now(timezone.utc)
@@ -243,8 +291,11 @@ class EvidenceRequestService:
         return self._contract(row)
 
     def accept(self, *, request_id: str) -> IEANEvidenceRequest:
-        row = self.get_row(request_id)
-        self._expire_if_needed(row)
+        row = self.get_row_for_update(request_id)
+        if self._expire_if_needed(row):
+            self.db.commit()
+            self.db.refresh(row)
+            raise ValueError("Evidence request has expired")
         if row.status == RequestStatus.ACCEPTED.value:
             return row
         self.lifecycle.transition_request(row.status, RequestStatus.ACCEPTED)
@@ -258,7 +309,7 @@ class EvidenceRequestService:
         return row
 
     def set_status(self, *, request_id: str, status: RequestStatus) -> IEANEvidenceRequest:
-        row = self.get_row(request_id)
+        row = self.get_row_for_update(request_id)
         if row.status == status.value:
             return row
 
@@ -278,21 +329,91 @@ class EvidenceRequestService:
             row.cancelled_at = now
         elif status is RequestStatus.REVOKED:
             row.revoked_at = now
+
+        # A terminal request transition must invalidate every still-issued
+        # invitation and active child session in the same request transaction.
+        # Lock order is request -> invitation -> session; it does not acquire
+        # the participant row and therefore cannot invert the external write
+        # path's participant -> request -> invitation -> session order.
+        if status in {
+            RequestStatus.CANCELLED,
+            RequestStatus.REVOKED,
+            RequestStatus.EXPIRED,
+            RequestStatus.FAILED,
+            RequestStatus.REGISTERED,
+            RequestStatus.DECLINED,
+        }:
+            from app.models.iean_invitation import IEANInvitation
+            from app.models.iean_submission_session import IEANSubmissionSession
+            from .contracts import InvitationStatus
+
+            target_invitation_status = (
+                InvitationStatus.EXPIRED.value
+                if status is RequestStatus.EXPIRED
+                else InvitationStatus.REVOKED.value
+            )
+            invitations = (
+                self.db.query(IEANInvitation)
+                .filter(
+                    IEANInvitation.request_id == row.request_id,
+                    IEANInvitation.status.in_([
+                        InvitationStatus.ISSUED.value,
+                        InvitationStatus.ACCEPTED.value,
+                    ]),
+                )
+                .order_by(IEANInvitation.invitation_id.asc())
+                .populate_existing()
+                .with_for_update()
+                .all()
+            )
+            for invitation in invitations:
+                invitation.status = target_invitation_status
+                if target_invitation_status == InvitationStatus.REVOKED.value:
+                    invitation.revoked_at = now
+                sessions = (
+                    self.db.query(IEANSubmissionSession)
+                    .filter(
+                        IEANSubmissionSession.invitation_id == invitation.invitation_id,
+                        IEANSubmissionSession.status == "ACTIVE",
+                    )
+                    .order_by(IEANSubmissionSession.session_id.asc())
+                    .populate_existing()
+                    .with_for_update()
+                    .all()
+                )
+                for session in sessions:
+                    if session.completed_at is not None:
+                        session.status = "COMPLETED"
+                    elif target_invitation_status == InvitationStatus.EXPIRED.value:
+                        session.status = "EXPIRED"
+                    else:
+                        session.status = "REVOKED"
+                        session.revoked_at = now
+
         self.db.commit()
         self.db.refresh(row)
         return row
 
     def _expire_if_needed(self, row: IEANEvidenceRequest) -> bool:
+        # Always take the request parent lock before touching child invitations
+        # or sessions. This is the same request -> invitation -> session order
+        # used by explicit request terminal transitions and submission writes.
+        row = self.get_row_for_update(row.request_id)
         if row.status in {
             RequestStatus.CANCELLED.value,
             RequestStatus.REVOKED.value,
             RequestStatus.EXPIRED.value,
             RequestStatus.REGISTERED.value,
+            RequestStatus.DECLINED.value,
             RequestStatus.FAILED.value,
         }:
             return False
         now = datetime.now(timezone.utc)
         if row.expires_at and row.expires_at <= now:
+            from app.models.iean_invitation import IEANInvitation
+            from app.models.iean_submission_session import IEANSubmissionSession
+            from .contracts import InvitationStatus
+
             if row.status in {
                 RequestStatus.ISSUED.value,
                 RequestStatus.ACCEPTED.value,
@@ -301,5 +422,38 @@ class EvidenceRequestService:
             row.status = RequestStatus.EXPIRED.value
             row.updated_at = now
             row.revision += 1
+
+            invitations = (
+                self.db.query(IEANInvitation)
+                .filter(
+                    IEANInvitation.request_id == row.request_id,
+                    IEANInvitation.status.in_([
+                        InvitationStatus.ISSUED.value,
+                        InvitationStatus.ACCEPTED.value,
+                    ]),
+                )
+                .order_by(IEANInvitation.invitation_id.asc())
+                .populate_existing()
+                .with_for_update()
+                .all()
+            )
+            for invitation in invitations:
+                invitation.status = InvitationStatus.EXPIRED.value
+                sessions = (
+                    self.db.query(IEANSubmissionSession)
+                    .filter(
+                        IEANSubmissionSession.invitation_id == invitation.invitation_id,
+                        IEANSubmissionSession.status == "ACTIVE",
+                    )
+                    .order_by(IEANSubmissionSession.session_id.asc())
+                    .populate_existing()
+                    .with_for_update()
+                    .all()
+                )
+                for session in sessions:
+                    if session.completed_at is not None:
+                        session.status = "COMPLETED"
+                    else:
+                        session.status = "EXPIRED"
             return True
         return False

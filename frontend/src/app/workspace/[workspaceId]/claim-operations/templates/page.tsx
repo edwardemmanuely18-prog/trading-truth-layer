@@ -1,10 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 
 import { api } from "@/lib/api";
+import {
+  isNetworkOrServiceFailure,
+  resolveClaimOperationsReadFailure,
+  type ClaimOperationsReadFailure,
+} from "@/components/claim-operations/claimOperationsPageState";
 import ClaimOperationsPageShell, {
   Badge,
   Metric,
@@ -188,6 +193,13 @@ export default function ClaimTemplatesPage() {
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [registryError, setRegistryError] = useState("");
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [templatesWorkspaceId, setTemplatesWorkspaceId] = useState<number | null>(null);
+  const [pageState, setPageState] = useState<ClaimOperationsReadFailure | null>(null);
+  const [saveOutcomeUncertain, setSaveOutcomeUncertain] = useState(false);
+  const pageStateSourceRef = useRef<"registry_read" | "create_mutation" | null>(null);
+  const loadRequestSequence = useRef(0);
 
   // Template registry fields mirror the Claim Builder authoring contract.
   const [name, setName] = useState("");
@@ -219,24 +231,63 @@ export default function ClaimTemplatesPage() {
     [claimType]
   );
 
-  async function loadTemplates() {
+  const applyPageState = useCallback((
+    next: ClaimOperationsReadFailure | null,
+    source: "registry_read" | "create_mutation" | null,
+  ) => {
+    pageStateSourceRef.current = next ? source : null;
+    setPageState(next);
+  }, []);
+
+  const loadTemplates = useCallback(async () => {
+    const requestId = ++loadRequestSequence.current;
     try {
       setLoading(true);
-      setError("");
+      setRegistryError("");
       const result = await api.getClaimPresets(workspaceId);
+      if (requestId !== loadRequestSequence.current) return;
       setTemplates(Array.isArray(result) ? (result as TemplateRecord[]) : []);
+      setTemplatesLoaded(true);
+      setTemplatesWorkspaceId(workspaceId);
+      setRegistryError("");
+      if (pageStateSourceRef.current === "registry_read") {
+        applyPageState(null, null);
+      }
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Unable to load the institutional template registry."
+      if (requestId !== loadRequestSequence.current) return;
+      const failure = resolveClaimOperationsReadFailure(
+        cause,
+        "Institutional template registry",
       );
+      if (failure) {
+        applyPageState(failure, "registry_read");
+        setRegistryError("");
+      } else {
+        if (pageStateSourceRef.current === "registry_read") {
+          applyPageState(null, null);
+        }
+        setRegistryError(
+          cause instanceof Error
+            ? cause.message
+            : "Unable to load the institutional template registry.",
+        );
+      }
+      // Preserve the last successful registry; never convert a failed read into an empty result.
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestSequence.current) setLoading(false);
     }
-  }
+  }, [applyPageState, workspaceId]);
 
   useEffect(() => {
+    setRegistryError("");
+    setError("");
+    applyPageState(null, null);
     void loadTemplates();
-  }, [workspaceId]);
+    return () => {
+      // Invalidate in-flight reads when the workspace changes or the page unmounts.
+      loadRequestSequence.current += 1;
+    };
+  }, [loadTemplates]);
 
   function changeClaimType(value: UcsClaimType) {
     setClaimType(value);
@@ -275,6 +326,7 @@ export default function ClaimTemplatesPage() {
 
   async function createTemplate() {
     setError("");
+    setSaveOutcomeUncertain(false);
 
     const missing: string[] = [];
     if (!name.trim()) missing.push("Claim / Template Name");
@@ -327,6 +379,8 @@ export default function ClaimTemplatesPage() {
         blueprint,
       });
 
+      applyPageState(null, null);
+      setSaveOutcomeUncertain(false);
       setName("");
       setDecisionSupported("");
       setBusinessContext("");
@@ -341,7 +395,22 @@ export default function ClaimTemplatesPage() {
       setMethodology("");
       await loadTemplates();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to create the institutional template.");
+      const failure = resolveClaimOperationsReadFailure(cause, "Institutional template creation");
+      if (failure?.state === "authorization_restricted") {
+        applyPageState(failure, "create_mutation");
+        setSaveOutcomeUncertain(false);
+        setError("");
+      } else if (failure?.state === "service_unavailable" || isNetworkOrServiceFailure(cause)) {
+        setSaveOutcomeUncertain(true);
+        // A failed write response does not prove the server did not commit the template.
+        // Keep the authored values and never add an automatic replay action.
+        setError(
+          "The save outcome could not be confirmed. Check the Template Registry before attempting another save.",
+        );
+      } else {
+        setSaveOutcomeUncertain(false);
+        setError(cause instanceof Error ? cause.message : "Unable to create the institutional template.");
+      }
     } finally {
       setCreating(false);
     }
@@ -358,6 +427,8 @@ export default function ClaimTemplatesPage() {
   ).length;
   const activeCount = builderReadyTemplates.length;
   const completeCount = builderReadyTemplates.length;
+  const registryReadyForWorkspace = templatesLoaded && templatesWorkspaceId === workspaceId;
+  const metricValue = (value: number) => registryReadyForWorkspace ? String(value) : "—";
 
   return (
     <ClaimOperationsPageShell
@@ -366,13 +437,16 @@ export default function ClaimTemplatesPage() {
       eyebrow="Institutional Blueprint Registry"
       title="Claim Templates"
       description="Institutional templates mirror the Claim Builder authoring contract. Each builder-ready blueprint stores the authored claim context, temporal scope and account scope so Use Template can reopen the builder with the saved specification already populated."
+      pageState={pageState ?? undefined}
+      pageStateContext={pageState?.context}
+      onPageStateRetry={pageState?.state === "service_unavailable" ? () => void loadTemplates() : undefined}
     >
       <div className="grid gap-4 md:grid-cols-5">
-        <Metric label="Builder-Ready Templates" value={String(completeCount)} />
-        <Metric label="System Templates" value={String(systemCount)} />
-        <Metric label="Workspace Templates" value={String(Math.max(completeCount - systemCount, 0))} />
-        <Metric label="Active Templates" value={String(activeCount)} />
-        <Metric label="Reusable Blueprints" value={String(completeCount)} />
+        <Metric label="Builder-Ready Templates" value={metricValue(completeCount)} />
+        <Metric label="System Templates" value={metricValue(systemCount)} />
+        <Metric label="Workspace Templates" value={metricValue(Math.max(completeCount - systemCount, 0))} />
+        <Metric label="Active Templates" value={metricValue(activeCount)} />
+        <Metric label="Reusable Blueprints" value={metricValue(completeCount)} />
       </div>
 
       <section className="mt-6 rounded-3xl border border-slate-200 bg-white shadow-sm">
@@ -479,7 +553,11 @@ export default function ClaimTemplatesPage() {
               <div><div className="text-sm font-semibold text-slate-900">Builder readiness · {templateReadyCount}/5</div><div className="mt-1 text-xs text-slate-500">A complete blueprint can be applied directly to the Claim Builder.</div></div>
               <button type="button" disabled={creating} onClick={() => void createTemplate()} className="rounded-2xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{creating ? "Creating…" : "Create Blueprint"}</button>
             </div>
-            {error ? <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800">{error}</div> : null}
+            {error ? (
+              <div className={saveOutcomeUncertain ? "rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900" : "rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800"}>
+                {error}
+              </div>
+            ) : null}
           </div>
         </div>
       </section>
@@ -492,13 +570,30 @@ export default function ClaimTemplatesPage() {
               <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">Reusable institutional blueprints</h2>
               <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">Only active, builder-ready templates are listed. Use Template reopens the Claim Builder with the saved blueprint populated.</p>
             </div>
-            <Badge value={`${builderReadyTemplates.length} template${builderReadyTemplates.length === 1 ? "" : "s"}`} tone="info" />
+            <Badge value={registryReadyForWorkspace ? `${builderReadyTemplates.length} template${builderReadyTemplates.length === 1 ? "" : "s"}` : "Registry unverified"} tone="info" />
           </div>
         </div>
 
         <div className="overflow-hidden rounded-b-3xl">
-          {loading ? (
+          {registryReadyForWorkspace && (pageState?.state === "service_unavailable" || registryError) ? (
+            <div className="border-b border-slate-200 bg-amber-50/70 px-6 py-3 text-xs leading-5 text-slate-700">
+              <p>Showing the last successfully retrieved registry data. The latest refresh did not complete.</p>
+              {registryError ? <p className="mt-1">{registryError}</p> : null}
+            </div>
+          ) : null}
+          {loading && !registryReadyForWorkspace ? (
             <div className="space-y-3 p-6">{Array.from({ length: 4 }).map((_, index) => <div key={index} className="h-20 animate-pulse rounded-2xl bg-slate-100" />)}</div>
+          ) : !registryReadyForWorkspace ? (
+            <div className="p-8 text-center">
+              <p className="text-sm leading-6 text-slate-600">
+                {registryError || "The template registry has not yet been successfully retrieved for this workspace."}
+              </p>
+              {registryError ? (
+                <button type="button" onClick={() => void loadTemplates()} disabled={loading} className="mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                  {loading ? "Refreshing…" : "Reload registry"}
+                </button>
+              ) : null}
+            </div>
           ) : builderReadyTemplates.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">No builder-ready institutional templates are registered for this workspace.</div>
           ) : (

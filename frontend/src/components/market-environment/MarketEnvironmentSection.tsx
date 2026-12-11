@@ -25,6 +25,7 @@ import type {
   MarketEnvironmentContemporaneousStateMaterialization,
 } from "../../lib/market-environment-api";
 import { marketEnvironmentApi } from "../../lib/market-environment-api";
+import WorkspaceRequestFailureNotice from "../WorkspaceRequestFailureNotice";
 import {
   ActionButton,
   DataTable,
@@ -38,7 +39,7 @@ import {
   Panel,
   StatusPill,
   SuccessMessage,
-  formatTimestamp,
+  useMarketEnvironmentRegionalTime,
   formatUiLabel,
 } from "./MarketEnvironmentUI";
 import type { MarketEnvironmentSection } from "./MarketEnvironmentUI";
@@ -68,7 +69,7 @@ const SECTION_META: Record<Exclude<MarketEnvironmentSection, "overview">, { titl
   releases: { title: "Source releases", eyebrow: "Provider release and revision context", description: "Review source-supplied release or update timestamps, reference-period coverage and vintage dates independently of TTL ingestion time." },
   analytics: { title: "Deterministic analytics", eyebrow: "Versioned transformations", description: "Recompute only the backend-supported indicator methods. Results are derived from canonical observations and are not forecasts or causal claims." },
   states: { title: "Dimension states", eyebrow: "Coverage and data condition", description: "Review persisted dimension snapshots for observed-series coverage, freshness and coherence. A state snapshot does not produce a universal market regime." },
-  acquisition: { title: "Acquisition operations", eyebrow: "Durable provider collection", description: "Create workspace-scoped acquisition runs, execute pending work synchronously, and retry failed runs within backend attempt limits." },
+  acquisition: { title: "Acquisition operations", eyebrow: "Durable provider collection", description: "Create workspace-scoped acquisition requests, submit pending runs to the dedicated worker, and request retries within backend attempt limits." },
   "claim-context": { title: "Claim market context", eyebrow: "Point-in-time materialization", description: "Materialize or retrieve the market-context snapshot for a canonical Claim Operations claim and version." },
   audit: { title: "Market Environment audit events", eyebrow: "Operational governance", description: "Inspect persisted workspace audit records for connector-independent acquisition, analytical and state changes." },
 };
@@ -483,6 +484,7 @@ function connectorTone(connectorCode: string) {
 }
 
 function ConnectorsView({ workspaceId, rows, onRefresh }: { workspaceId: number; rows: MarketEnvironmentConnector[]; onRefresh: () => Promise<void> }) {
+  const { formatTimestamp } = useMarketEnvironmentRegionalTime();
   const [busyCode, setBusyCode] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -646,17 +648,21 @@ function ConnectorsView({ workspaceId, rows, onRefresh }: { workspaceId: number;
   );
 }
 
-function formatAcquisitionDate(value?: string | null): string {
+function formatAcquisitionDate(
+  value: string | null | undefined,
+  formatDateOnly: (value?: string | null, fallback?: string) => string,
+): string {
   if (!value) return "Provider default";
-  const parts = String(value).slice(0, 10).split("-").map(Number);
-  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return String(value);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-  return new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+  return formatDateOnly(String(value).slice(0, 10), "Provider default");
 }
 
-function formatAcquisitionWindow(start?: string | null, end?: string | null): string {
-  const from = start ? formatAcquisitionDate(start) : "Provider default";
-  const to = end ? formatAcquisitionDate(end) : "Latest available";
+function formatAcquisitionWindow(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  formatDateOnly: (value?: string | null, fallback?: string) => string,
+): string {
+  const from = start ? formatAcquisitionDate(start, formatDateOnly) : "Provider default";
+  const to = end ? formatAcquisitionDate(end, formatDateOnly) : "Latest available";
   return `From ${from}\nto ${to}`;
 }
 
@@ -685,6 +691,7 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
   onPage: (offset: number) => Promise<void>;
   refresh: () => Promise<void>;
 }) {
+  const { formatTimestamp, formatDateOnly } = useMarketEnvironmentRegionalTime();
   const [datasetCode, setDatasetCode] = useState("");
   const [selectedSeries, setSelectedSeries] = useState<string[]>([]);
   const [acquisitionMode, setAcquisitionMode] = useState<"LATEST_COLLECTION" | "HISTORICAL_BACKFILL" | "CLAIM_PERIOD_SUPPORT">("HISTORICAL_BACKFILL");
@@ -800,7 +807,7 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
         ...(submittedStart ? { start_date: submittedStart } : {}),
         ...(submittedEnd ? { end_date: submittedEnd } : {}),
       });
-      setSuccess(`Run ${created.id.slice(0, 8)} was created as a pending operation. Execute it from the run register when ready.`);
+      setSuccess(`Run ${created.id.slice(0, 8)} was created as a pending request. Submit it for dedicated worker processing from the run register when ready.`);
       setSelectedSeries([]); setStartDate(""); setEndDate("");
       if (acquisitionMode === "CLAIM_PERIOD_SUPPORT") { setClaimPeriodStart(""); setClaimPeriodEnd(""); }
       await onPage(0);
@@ -814,14 +821,23 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
       const result = action === "execute"
         ? await marketEnvironmentApi.executeAcquisitionRun(workspaceId, run.id)
         : await marketEnvironmentApi.retryAcquisitionRun(workspaceId, run.id);
-      setSuccess(`Run ${result.id.slice(0, 8)} is now ${formatUiLabel(result.status)}.`);
-      await onPage(runOffset);
+      const persistedStatus = formatUiLabel(result.status);
+      const wasQueued = result.queued === true && result.execution_mode === "DEDICATED_WORKER";
+      setSuccess(wasQueued
+        ? `Run ${result.id.slice(0, 8)} was queued for dedicated worker processing. Persisted status: ${persistedStatus}.`
+        : `Run ${result.id.slice(0, 8)} has persisted status ${persistedStatus}.`);
+      try {
+        await onPage(runOffset);
+      } catch (refreshError) {
+        setError(`The queue request was accepted, but the run history could not be refreshed: ${errorText(refreshError)}`);
+      }
     } catch (err) {
       setError(errorText(err));
-      // A synchronous provider failure can persist FAILED before the API returns its diagnostic.
+      // Refresh the persisted register after a rejected or ambiguous request; never infer provider execution from the API response.
       try { await onPage(runOffset); } catch { /* retain the operation error */ }
+    } finally {
+      setBusyRun("");
     }
-    finally { setBusyRun(""); }
   };
 
   const refreshCurrentPage = async () => {
@@ -842,7 +858,7 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
 
       <Panel
         title="Create acquisition run"
-        description="Configure a workspace-scoped provider collection. Runs are persisted before execution; provider execution is synchronous in this deployment and does not imply a continuously running queue."
+        description="Configure a workspace-scoped provider collection. Runs are persisted as pending requests; the dedicated worker claims queued runs and performs provider collection outside the API request."
       >
         {availableDatasets.length ? <form onSubmit={createRun} className="space-y-5">
           <div className="grid gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,1.6fr)]">
@@ -956,7 +972,7 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/50 px-3.5 py-3">
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold uppercase tracking-wide text-blue-900">Suggested historical backfill</div>
-                    <div className="mt-1 text-xs font-semibold tabular-nums text-slate-900">From {formatAcquisitionDate(intelligence.recommended_window.recommended_start_date)} to {formatAcquisitionDate(intelligence.recommended_window.recommended_end_date)}</div>
+                    <div className="mt-1 text-xs font-semibold tabular-nums text-slate-900">From {formatAcquisitionDate(intelligence.recommended_window.recommended_start_date, formatDateOnly)} to {formatAcquisitionDate(intelligence.recommended_window.recommended_end_date, formatDateOnly)}</div>
                     <p className="mt-1 text-[11px] leading-4 text-slate-600">{intelligence.recommended_window.explanation}</p>
                   </div>
                   <ActionButton variant="light" type="button" onClick={() => { setStartDate(intelligence.recommended_window!.recommended_start_date); setEndDate(intelligence.recommended_window!.recommended_end_date); }}>Apply suggested window</ActionButton>
@@ -978,7 +994,7 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
               {intelligence?.recommended_window ? (
                 <div className="rounded-lg border border-indigo-200 bg-white p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div><div className="text-[11px] font-bold uppercase tracking-wide text-indigo-800">Recommended acquisition window</div><div className="mt-1 text-sm font-semibold tabular-nums text-slate-900">From {formatAcquisitionDate(intelligence.recommended_window.recommended_start_date)} to {formatAcquisitionDate(intelligence.recommended_window.recommended_end_date)}</div></div>
+                    <div><div className="text-[11px] font-bold uppercase tracking-wide text-indigo-800">Recommended acquisition window</div><div className="mt-1 text-sm font-semibold tabular-nums text-slate-900">From {formatAcquisitionDate(intelligence.recommended_window.recommended_start_date, formatDateOnly)} to {formatAcquisitionDate(intelligence.recommended_window.recommended_end_date, formatDateOnly)}</div></div>
                     <ActionButton variant="light" type="button" onClick={() => { setStartDate(intelligence.recommended_window!.recommended_start_date); setEndDate(intelligence.recommended_window!.recommended_end_date); }}>Apply recommended window</ActionButton>
                   </div>
                   <p className="mt-2 text-[11px] leading-5 text-slate-600">{intelligence.recommended_window.explanation}</p>
@@ -1085,9 +1101,11 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
         </form> : <EmptyState title="No enabled datasets" description="The dataset registry has no enabled provider datasets available for acquisition. Review source and dataset configuration before creating a run." />}
       </Panel>
 
+      <InfoNotice>Execute and retry actions submit durable queue requests. The API does not perform provider writes; a dedicated worker claims pending runs. The persisted run status is the operational record of progress.</InfoNotice>
+
       <Panel
         title="Acquisition run history"
-        description="Review durable collection requests, execution outcomes and provider diagnostics. Pending runs can be executed; failed runs can be retried within their configured attempt ceiling."
+        description="Review durable collection requests, worker execution outcomes and provider diagnostics. Pending runs can be submitted to the dedicated worker; failed runs can be queued for retry within their configured attempt ceiling."
         action={<ActionButton variant="light" disabled={runPaging} onClick={() => void refreshCurrentPage()}><RefreshCw className={`h-3.5 w-3.5 ${runPaging ? "animate-spin" : ""}`} />Refresh</ActionButton>}
       >
         {runs.length ? (
@@ -1143,7 +1161,7 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
                               </div>
                             </td>
                             <td className="min-w-0 border-b-2 border-slate-200 px-3 py-4">
-                              <div className="whitespace-pre-line break-words text-xs font-medium leading-5 tabular-nums text-slate-800">{formatAcquisitionWindow(run.requested_start_date, run.requested_end_date)}</div>
+                              <div className="whitespace-pre-line break-words text-xs font-medium leading-5 tabular-nums text-slate-800">{formatAcquisitionWindow(run.requested_start_date, run.requested_end_date, formatDateOnly)}</div>
                               {futureWindow ? <div className="mt-1.5 break-words text-[11px] font-semibold leading-4 text-amber-700">Future window · execution blocked</div> : null}
                             </td>
                             <td className="min-w-0 border-b-2 border-slate-200 px-3 py-4">
@@ -1154,12 +1172,13 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
                               <div className="mt-2 break-words text-[11px] leading-4 text-slate-600">{completedOrStarted ? (run.completed_at ? "Completed" : "Started") : "Not executed"}</div>
                               {completedOrStarted ? <div className="break-words text-[11px] font-medium leading-4 text-slate-700">{formatTimestamp(completedOrStarted)}</div> : null}
                               <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
-                                {run.status === "PENDING" && !futureWindow ? <ActionButton disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "execute")}><Play className="h-3 w-3" />{busyRun === run.id ? "Executing…" : "Execute"}</ActionButton> : null}
-                                {run.status === "FAILED" && !futureWindow && !attemptLimitReached ? <ActionButton variant="light" disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "retry")}><RotateCcw className="h-3 w-3" />{busyRun === run.id ? "Retrying…" : "Retry"}</ActionButton> : null}
+                                {run.status === "PENDING" && !futureWindow ? <ActionButton disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "execute")}><Play className="h-3 w-3" />{busyRun === run.id ? "Queueing…" : "Queue execution"}</ActionButton> : null}
+                                {run.status === "FAILED" && !futureWindow && !attemptLimitReached ? <ActionButton variant="light" disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "retry")}><RotateCcw className="h-3 w-3" />{busyRun === run.id ? "Queueing retry…" : "Queue retry"}</ActionButton> : null}
                                 {attemptLimitReached ? <span className="break-words text-[11px] font-medium leading-4 text-rose-700">Attempt limit reached</span> : null}
                                 {futureWindow ? <span className="break-words text-[11px] leading-4 text-amber-700">Review date range</span> : null}
                                 {run.status === "SUCCEEDED" ? <span className="break-words text-[11px] leading-4 text-slate-600">No action required</span> : null}
-                                {run.status === "RUNNING" ? <span className="break-words text-[11px] leading-4 text-blue-700">Execution in progress</span> : null}
+                                {run.status === "PENDING" ? <span className="break-words text-[11px] leading-4 text-slate-600">Awaiting dedicated worker</span> : null}
+                                {run.status === "RUNNING" ? <span className="break-words text-[11px] leading-4 text-blue-700">Worker execution in progress</span> : null}
                               </div>
                             </td>
                             <td className="min-w-0 border-b-2 border-slate-200 px-3 py-4">
@@ -1236,19 +1255,20 @@ function AcquisitionView({ workspaceId, datasets, series, sources, runs, runTota
                       </div>
                     </div>
                     <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-4">
-                      <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Reference window</div><div className="mt-1 whitespace-pre-line break-words text-[11px] leading-4 text-slate-700">{formatAcquisitionWindow(run.requested_start_date, run.requested_end_date)}</div></div>
+                      <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Reference window</div><div className="mt-1 whitespace-pre-line break-words text-[11px] leading-4 text-slate-700">{formatAcquisitionWindow(run.requested_start_date, run.requested_end_date, formatDateOnly)}</div></div>
                       <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Attempts</div><div className="mt-1 text-xs font-semibold tabular-nums text-slate-800">{run.attempt_count} / {maxAttempts}</div></div>
                       <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Record movement</div><div className="mt-1 text-[11px] leading-4 text-slate-700">{run.records_received} received · {run.records_inserted} inserted<br />{run.records_revised} revised · {run.records_unchanged} unchanged</div></div>
                       <div className="min-w-0"><div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Run timing</div><div className="mt-1 break-words text-[11px] leading-4 text-slate-700">{completedOrStarted ? `${run.completed_at ? "Completed" : "Started"}: ${formatTimestamp(completedOrStarted)}` : "Not executed"}</div></div>
                     </div>
                     {(futureWindow || attemptLimitReached || run.status === "PENDING" || run.status === "FAILED" || run.status === "SUCCEEDED" || run.status === "RUNNING") ? (
                       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-                        {run.status === "PENDING" && !futureWindow ? <ActionButton disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "execute")}><Play className="h-3 w-3" />{busyRun === run.id ? "Executing…" : "Execute"}</ActionButton> : null}
-                        {run.status === "FAILED" && !futureWindow && !attemptLimitReached ? <ActionButton variant="light" disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "retry")}><RotateCcw className="h-3 w-3" />{busyRun === run.id ? "Retrying…" : "Retry"}</ActionButton> : null}
+                        {run.status === "PENDING" && !futureWindow ? <ActionButton disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "execute")}><Play className="h-3 w-3" />{busyRun === run.id ? "Queueing…" : "Queue execution"}</ActionButton> : null}
+                        {run.status === "FAILED" && !futureWindow && !attemptLimitReached ? <ActionButton variant="light" disabled={busyRun === run.id || runPaging} onClick={() => void actOnRun(run, "retry")}><RotateCcw className="h-3 w-3" />{busyRun === run.id ? "Queueing retry…" : "Queue retry"}</ActionButton> : null}
                         {attemptLimitReached ? <span className="text-[11px] font-medium text-rose-700">Attempt limit reached</span> : null}
                         {futureWindow ? <span className="text-[11px] font-medium text-amber-700">Review date range</span> : null}
                         {run.status === "SUCCEEDED" ? <span className="text-[11px] text-slate-600">No action required</span> : null}
-                        {run.status === "RUNNING" ? <span className="text-[11px] text-blue-700">Execution in progress</span> : null}
+                        {run.status === "PENDING" ? <span className="text-[11px] text-slate-600">Awaiting dedicated worker</span> : null}
+                        {run.status === "RUNNING" ? <span className="text-[11px] text-blue-700">Worker execution in progress</span> : null}
                       </div>
                     ) : null}
                     {hasDiagnostic ? <details className="mt-3 rounded-lg border border-rose-100 bg-rose-50/60 px-3 py-2"><summary className="cursor-pointer break-words text-[11px] font-semibold text-rose-800">Failure diagnostic · {formatUiLabel(run.error_code ?? "Provider detail")}</summary><p className="mt-1.5 break-words text-[11px] leading-5 text-rose-900">{humanizeAcquisitionDiagnostic(run.error_message) || "No additional provider message was supplied."}</p></details> : null}
@@ -1294,6 +1314,7 @@ function AnalyticsView({ workspaceId, series, datasets, sources, dimensions, ind
   hiddenSeriesIds: Set<string>;
   refresh: () => Promise<void>;
 }) {
+  const { formatTimestamp } = useMarketEnvironmentRegionalTime();
   const [selected, setSelected] = useState<string[]>([]);
   const [method, setMethod] = useState("LEVEL");
   const [methods, setMethods] = useState<MarketEnvironmentIndicatorMethod[]>([]);
@@ -1897,6 +1918,7 @@ function StatesView({ workspaceId, dimensions, states, snapshots, totalSnapshots
   totalSnapshots: number;
   refresh: () => Promise<void>;
 }) {
+  const { formatTimestamp, formatDateOnly } = useMarketEnvironmentRegionalTime();
   const [asOfDate, setAsOfDate] = useState("");
   const [selectedSnapshotId, setSelectedSnapshotId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2021,7 +2043,7 @@ function StatesView({ workspaceId, dimensions, states, snapshots, totalSnapshots
         <MetricCard label="Persisted snapshots" value={totalSnapshots} note={`Showing the latest ${snapshots.length} snapshot records`} tone="blue" />
         <MetricCard label="Latest dimension records" value={latestSnapshot?.dimension_count ?? 0} note={`Of ${dimensions.length} enabled dimensions`} tone="indigo" />
         <MetricCard label="Latest series coverage" value={formatPercent(latestCoverage)} note={`${latestObserved} of ${latestExpected} expected series observed`} tone="cyan" />
-        <MetricCard label="Latest snapshot date" value={latestSnapshot?.as_of_date ?? "—"} note={latestSnapshot ? `Generated ${formatTimestamp(latestSnapshot.generated_at)}` : "No state snapshot has been persisted"} tone="plain" />
+        <MetricCard label="Latest snapshot date" value={latestSnapshot?.as_of_date ? formatDateOnly(latestSnapshot.as_of_date, "—") : "—"} note={latestSnapshot ? `Generated ${formatTimestamp(latestSnapshot.generated_at)}` : "No state snapshot has been persisted"} tone="plain" />
       </div>
 
       <Panel
@@ -2121,25 +2143,22 @@ function contextText(value: unknown, fallback = "Not supplied"): string {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
 
-function contextDate(value: unknown): string {
+function contextDate(
+  value: unknown,
+  formatDateOnly: (value?: string | null, fallback?: string) => string,
+): string {
   const raw = typeof value === "string" ? value : "";
   if (!raw) return "Not supplied";
-  const parsed = new Date(`${raw.slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) return raw;
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric", month: "short", day: "2-digit", timeZone: "UTC",
-  }).format(parsed);
+  return formatDateOnly(raw.slice(0, 10), "Not supplied");
 }
 
-function contextTimestamp(value: unknown): string {
+function contextTimestamp(
+  value: unknown,
+  formatTimestamp: (value?: string | Date | null) => string,
+): string {
   const raw = typeof value === "string" ? value : "";
   if (!raw) return "Not supplied";
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return raw;
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric", month: "short", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", timeZone: "UTC", timeZoneName: "short",
-  }).format(parsed);
+  return formatTimestamp(raw);
 }
 
 function formatObservationValue(value: unknown): string {
@@ -2173,6 +2192,7 @@ function describeCanonicalMarketScope(descriptor?: Record<string, unknown>): str
 }
 
 function ClaimContextView({ workspaceId }: { workspaceId: number }) {
+  const { formatTimestamp, formatDateOnly } = useMarketEnvironmentRegionalTime();
   const [claimId, setClaimId] = useState("");
   const [versionNumber, setVersionNumber] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -2353,7 +2373,7 @@ function ClaimContextView({ workspaceId }: { workspaceId: number }) {
             <div className="font-semibold">
               {stateMaterializationResult.status === "MATERIALIZED" ? "Contemporaneous state snapshot created." : stateMaterializationResult.status === "ALREADY_MATERIALIZED" ? "A current-day state snapshot already exists for this scope." : "Scope materialization is not yet available."}
             </div>
-            <div className="mt-1">Scope: {describeCanonicalMarketScope(stateMaterializationResult.scope_descriptor)} · As of: {contextDate(stateMaterializationResult.as_of_date)} · Generated: {contextTimestamp(stateMaterializationResult.generated_at)}</div>
+            <div className="mt-1">Scope: {describeCanonicalMarketScope(stateMaterializationResult.scope_descriptor)} · As of: {contextDate(stateMaterializationResult.as_of_date, formatDateOnly)} · Generated: {contextTimestamp(stateMaterializationResult.generated_at, formatTimestamp)}</div>
             <div>State records: {stateMaterializationResult.state_record_count} · Daily profile: {stateMaterializationResult.daily_schedule_enabled ? `Registered · ${stateMaterializationResult.scheduled_time_utc ?? "23:30:00"} UTC · scheduler setup required` : "Not registered"}</div>
             {stateMaterializationResult.scope_mapping_summary ? <div>Scope mapping: {stateMaterializationResult.scope_mapping_summary.dimensions_with_applicable_series} of {stateMaterializationResult.scope_mapping_summary.dimensions_total} dimensions have applicable series · {stateMaterializationResult.scope_mapping_summary.applicable_series_total} series mapped.</div> : null}
             {stateMaterializationResult.eligible_for_claim_period ? (
@@ -2395,7 +2415,7 @@ function ClaimContextView({ workspaceId }: { workspaceId: number }) {
 
           <Panel
             title="Materialized claim market context"
-            description={`Claim ${context.claim_id} · Version ${context.version_number} · ${contextDate(context.scope_period_start)} to ${contextDate(context.scope_period_end)}`}
+            description={`Claim ${context.claim_id} · Version ${context.version_number} · ${contextDate(context.scope_period_start, formatDateOnly)} to ${contextDate(context.scope_period_end, formatDateOnly)}`}
           >
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.9fr)]">
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
@@ -2404,8 +2424,8 @@ function ClaimContextView({ workspaceId }: { workspaceId: number }) {
                 <div className="mt-1 text-xs text-slate-500">{formatUiLabel(claimPayload.claim_type)} · {context.market_scope_code === "GLOBAL" ? "Global market scope" : formatUiLabel(context.market_scope_code)}</div>
                 {typeof claimPayload.question === "string" && claimPayload.question.trim() ? <p className="mt-3 text-xs leading-5 text-slate-700">{claimPayload.question}</p> : null}
                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200 pt-3">
-                  <div><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400">Scope start</div><div className="mt-1 text-xs font-semibold text-slate-800">{contextDate(context.scope_period_start)}</div></div>
-                  <div><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400">Scope end</div><div className="mt-1 text-xs font-semibold text-slate-800">{contextDate(context.scope_period_end)}</div></div>
+                  <div><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400">Scope start</div><div className="mt-1 text-xs font-semibold text-slate-800">{contextDate(context.scope_period_start, formatDateOnly)}</div></div>
+                  <div><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400">Scope end</div><div className="mt-1 text-xs font-semibold text-slate-800">{contextDate(context.scope_period_end, formatDateOnly)}</div></div>
                 </div>
               </div>
 
@@ -2476,16 +2496,16 @@ function ClaimContextView({ workspaceId }: { workspaceId: number }) {
                             observation.provider_name,
                             observation.provider_code ? formatUiLabel(observation.provider_code) : "Provider not captured",
                           );
-                          const periodStart = contextDate(observation.period);
+                          const periodStart = contextDate(observation.period, formatDateOnly);
                           const periodEnd = observation.period_end && observation.period_end !== observation.period
-                            ? contextDate(observation.period_end)
+                            ? contextDate(observation.period_end, formatDateOnly)
                             : null;
-                          const vintage = observation.vintage_date ? contextDate(observation.vintage_date) : null;
-                          const released = observation.released_at ? contextTimestamp(observation.released_at) : null;
+                          const vintage = observation.vintage_date ? contextDate(observation.vintage_date, formatDateOnly) : null;
+                          const released = observation.released_at ? contextTimestamp(observation.released_at, formatTimestamp) : null;
                           const linkedRelease = observation.release_published_at
-                            ? `Linked release published ${contextTimestamp(observation.release_published_at)}`
+                            ? `Linked release published ${contextTimestamp(observation.release_published_at, formatTimestamp)}`
                             : observation.release_vintage_date
-                              ? `Linked release vintage ${contextDate(observation.release_vintage_date)}`
+                              ? `Linked release vintage ${contextDate(observation.release_vintage_date, formatDateOnly)}`
                               : null;
                           return (
                             <tr key={String(observation.observation_id ?? index)} className="align-top transition-colors hover:bg-slate-50/80">
@@ -2553,7 +2573,7 @@ function ClaimContextView({ workspaceId }: { workspaceId: number }) {
                           <td className="break-words px-2 py-3 text-xs leading-5 text-slate-700">{formatUiLabel(state.state_label)}</td>
                           <td className="break-words px-2 py-3 text-xs leading-5 text-slate-700">{formatUiLabel(state.directional_state)}</td>
                           <td className="break-words px-3 py-3 text-xs leading-5 text-slate-700">
-                            <div>{contextDate(state.as_of_date)}</div>
+                            <div>{contextDate(state.as_of_date, formatDateOnly)}</div>
                             {state.methodology_version ? <div className="mt-1 text-[10px] text-slate-500">{contextText(state.methodology_version)}</div> : null}
                           </td>
                         </tr>
@@ -2603,13 +2623,12 @@ const RELEASE_PAGE_SIZES = [10, 25, 50, 100];
 
 type ReleaseFilters = Omit<MarketEnvironmentReleaseQuery, "limit" | "offset" | "exclude_source_ids">;
 
-function formatReleaseDate(value?: string | null): string {
+function formatReleaseDate(
+  value: string | null | undefined,
+  formatDateOnly: (value?: string | null, fallback?: string) => string,
+): string {
   if (!value) return "Not supplied by source";
-  const parsed = new Date(`${value.slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) return "Date unavailable";
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric", month: "short", day: "2-digit", timeZone: "UTC",
-  }).format(parsed);
+  return formatDateOnly(value.slice(0, 10), "Date unavailable");
 }
 
 function releaseNameBasis(release: MarketEnvironmentRelease): string {
@@ -2697,6 +2716,7 @@ function ObservationTable({
   datasets: MarketEnvironmentDataset[];
   sources: MarketEnvironmentSource[];
 }) {
+  const { formatTimestamp } = useMarketEnvironmentRegionalTime();
   return (
     <div className="w-full">
       {rows.length === 0 ? (
@@ -2735,7 +2755,7 @@ function ObservationTable({
                       ? `Source observation time ${formatTimestamp(observation.observed_at)}`
                       : "No source release or vintage timestamp supplied";
                 const ingestedTitle = observation.ingested_at
-                  ? `TTL received at ${formatTimestamp(observation.ingested_at)} (local time)`
+                  ? `TTL received at ${formatTimestamp(observation.ingested_at)} (workspace time)`
                   : undefined;
                 return (
                   <tr key={observation.id} className="even:bg-slate-50/60 transition-colors hover:bg-blue-50/60">
@@ -2767,7 +2787,7 @@ function ObservationTable({
                     <td className="border-b border-slate-200 px-2.5 py-3 align-top text-[12px] font-semibold tabular-nums text-slate-800">{observation.revision_number}</td>
                     <td className="border-b border-slate-200 px-2.5 py-3 align-top text-[11px] font-medium leading-5 text-slate-800" title={ingestedTitle}>
                       {formatTimestamp(observation.ingested_at)}
-                      <div className="mt-1 text-[10px] font-semibold text-slate-600">Local time</div>
+                      <div className="mt-1 text-[10px] font-semibold text-slate-600">Workspace time</div>
                     </td>
                   </tr>
                 );
@@ -2809,13 +2829,29 @@ function auditEventOutcome(eventType: string): { label: string; tone: string } {
   return { label: "Recorded", tone: "border-slate-200 bg-slate-50 text-slate-700" };
 }
 
-function auditLocalDateKey(value: string): string {
-  const date = new Date(value);
+function auditWorkspaceDateKey(value: string, timezone: string): string {
+  const timestampShape = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value);
+  const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2}|\s+EAT|\s+UTC|\s+GMT[+-]\d{1,2})$/i.test(value);
+  if (timestampShape && !hasExplicitZone) return value.slice(0, 10);
+  const normalized = value
+    .replace(/\s+EAT(?:\s*\(UTC\+03:00\))?$/i, "+03:00")
+    .replace(/\s+UTC$/i, "+00:00")
+    .replace(/\s+GMT([+-])(\d{1,2})(?::?(\d{2}))?$/i, (_match, sign: string, hours: string, minutes?: string) => `${sign}${hours.padStart(2, "0")}:${(minutes ?? "00").padStart(2, "0")}`);
+  const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      calendar: "gregory",
+      timeZone: timezone || "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
 }
 
 function safeAuditPayload(value: unknown, key = "", depth = 0): unknown {
@@ -2832,35 +2868,47 @@ function safeAuditPayload(value: unknown, key = "", depth = 0): unknown {
 
 function isAuditTimestampValue(key: string, value: unknown): value is string {
   if (typeof value !== "string" || !/(?:_at|_timestamp|_datetime)$/i.test(key)) return false;
-  // Date-only fields (for example as_of_date) must remain calendar dates; only
-  // timestamp-shaped values are converted to the browser's local timezone.
+  // Date-only fields (for example as_of_date) remain calendar dates; only
+  // timestamp-shaped values are converted to the current workspace timezone.
   return /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value) && !Number.isNaN(Date.parse(value));
 }
 
-function auditPayloadDisplayValue(value: unknown, key = "", depth = 0): unknown {
+function auditPayloadDisplayValue(
+  value: unknown,
+  formatTimestamp: (value?: string | Date | null) => string,
+  key = "",
+  depth = 0,
+): unknown {
   if (depth > 6) return "[Nested detail omitted]";
   if (value === null || value === undefined || value === "") return "Not reported";
   if (isAuditTimestampValue(key, value)) return formatTimestamp(value);
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.length
-    ? value.slice(0, 100).map((item) => auditPayloadDisplayValue(item, key, depth + 1))
+    ? value.slice(0, 100).map((item) => auditPayloadDisplayValue(item, formatTimestamp, key, depth + 1))
     : "None";
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([childKey, childValue]) => [
       childKey,
-      auditPayloadDisplayValue(childValue, childKey, depth + 1),
+      auditPayloadDisplayValue(childValue, formatTimestamp, childKey, depth + 1),
     ]));
   }
   const text = String(value);
   return /^[A-Z][A-Z0-9]*(?:[_-][A-Z0-9]+)+$/.test(text) ? formatUiLabel(text) : text;
 }
 
-function auditPayloadDisplay(value: unknown, key = ""): string {
-  const displayValue = auditPayloadDisplayValue(value, key);
+function auditPayloadDisplay(
+  value: unknown,
+  key: string,
+  formatTimestamp: (value?: string | Date | null) => string,
+): string {
+  const displayValue = auditPayloadDisplayValue(value, formatTimestamp, key);
   return typeof displayValue === "string" ? displayValue : JSON.stringify(displayValue, null, 2);
 }
 
-function AuditEventDetailPanel({ event }: { event: MarketEnvironmentAuditEvent }) {
+function AuditEventDetailPanel({ event, formatTimestamp }: {
+  event: MarketEnvironmentAuditEvent;
+  formatTimestamp: (value?: string | Date | null) => string;
+}) {
   const payload = (safeAuditPayload(event.event_payload ?? {}) || {}) as Record<string, unknown>;
   const entries = Object.entries(payload);
   return (
@@ -2896,8 +2944,8 @@ function AuditEventDetailPanel({ event }: { event: MarketEnvironmentAuditEvent }
             {entries.map(([key, value]) => (
               <div key={key} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
                 <div className="text-[9px] font-bold uppercase tracking-[0.1em] text-slate-600">{formatUiLabel(key)}</div>
-                <div className="mt-1.5 break-words whitespace-pre-wrap text-xs leading-5 text-slate-800" title={isAuditTimestampValue(key, value) ? value : undefined}>{auditPayloadDisplay(value, key)}</div>
-                {isAuditTimestampValue(key, value) ? <div className="mt-1 text-[10px] font-medium text-slate-500">Local time · original UTC retained in structured payload</div> : null}
+                <div className="mt-1.5 break-words whitespace-pre-wrap text-xs leading-5 text-slate-800" title={isAuditTimestampValue(key, value) ? value : undefined}>{auditPayloadDisplay(value, key, formatTimestamp)}</div>
+                {isAuditTimestampValue(key, value) ? <div className="mt-1 text-[10px] font-medium text-slate-500">Workspace time · original UTC retained in structured payload</div> : null}
               </div>
             ))}
           </div>
@@ -2914,6 +2962,7 @@ function AuditEventDetailPanel({ event }: { event: MarketEnvironmentAuditEvent }
 }
 
 function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) {
+  const { formatTimestamp, preferences } = useMarketEnvironmentRegionalTime();
   const [search, setSearch] = useState("");
   const [familyFilter, setFamilyFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
@@ -2932,7 +2981,7 @@ function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) 
       .filter((event) => {
         const family = auditEventFamily(event.event_type);
         const outcome = auditEventOutcome(event.event_type);
-        const eventDate = auditLocalDateKey(event.created_at);
+        const eventDate = auditWorkspaceDateKey(event.created_at, preferences.timezone);
         if (familyFilter !== "all" && family !== familyFilter) return false;
         if (entityFilter !== "all" && String(event.entity_type ?? "") !== entityFilter) return false;
         if (outcomeFilter !== "all" && outcome.label !== outcomeFilter) return false;
@@ -2946,7 +2995,7 @@ function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) 
         ].join(" ").toLowerCase();
         return searchable.includes(needle);
       });
-  }, [events, search, familyFilter, entityFilter, outcomeFilter, dateFrom, dateTo]);
+  }, [events, search, familyFilter, entityFilter, outcomeFilter, dateFrom, dateTo, preferences.timezone]);
 
   const exceptionCount = events.filter((event) => auditEventOutcome(event.event_type).label === "Exception").length;
   const uniqueEntities = new Set(events.map((event) => `${event.entity_type}:${event.entity_id}`)).size;
@@ -3011,7 +3060,7 @@ function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) 
           </label>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-          <p className="text-xs leading-5 text-slate-600">Times are displayed in the browser's local timezone. Original UTC timestamps remain in the persisted audit record.</p>
+          <p className="text-xs leading-5 text-slate-600">Times are displayed in the current workspace timezone. Original UTC timestamps remain in the persisted audit record.</p>
           <button type="button" onClick={clearFilters} disabled={!hasActiveFilters} className="text-xs font-semibold text-blue-800 hover:text-blue-950 disabled:cursor-not-allowed disabled:text-slate-400">Clear filters</button>
         </div>
       </Panel>
@@ -3062,14 +3111,14 @@ function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) 
                             <td className="border-b border-slate-200 px-3 py-3.5 align-top text-xs font-medium text-slate-800">{event.actor_user_id == null ? "System" : `User ${event.actor_user_id}`}</td>
                             <td className="border-b border-slate-200 px-3 py-3.5 align-top">
                               <div className="text-xs font-semibold leading-5 text-slate-900" title={event.created_at}>{formatTimestamp(event.created_at)}</div>
-                              <div className="mt-1 text-[10px] text-slate-500">Local time</div>
+                              <div className="mt-1 text-[10px] text-slate-500">Workspace time</div>
                             </td>
                             <td className="border-b border-slate-200 px-3 py-3.5 align-top"><span className={`inline-flex rounded-full border px-2 py-1 text-[10px] font-semibold ${outcome.tone}`}>{outcome.label}</span></td>
                             <td className="border-b border-slate-200 px-2 py-3.5 align-top">
                               <button type="button" aria-expanded={expanded} onClick={() => setExpandedEventId(expanded ? null : eventId)} className="inline-flex min-h-8 items-center justify-center rounded-md border border-blue-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-200">{expanded ? "Hide" : "View"}</button>
                             </td>
                           </tr>
-                          {expanded ? <tr><td colSpan={6} className="border-b-2 border-slate-300 bg-slate-50 px-3 py-4"><AuditEventDetailPanel event={event} /></td></tr> : null}
+                          {expanded ? <tr><td colSpan={6} className="border-b-2 border-slate-300 bg-slate-50 px-3 py-4"><AuditEventDetailPanel event={event} formatTimestamp={formatTimestamp} /></td></tr> : null}
                         </Fragment>
                       );
                     })}
@@ -3095,7 +3144,7 @@ function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) 
                       </div>
                       <button type="button" aria-expanded={expanded} onClick={() => setExpandedEventId(expanded ? null : eventId)} className="inline-flex min-h-9 items-center rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-50">{expanded ? "Hide event details" : "Inspect event details"}</button>
                     </div>
-                    {expanded ? <div className="border-t border-slate-200 p-3"><AuditEventDetailPanel event={event} /></div> : null}
+                    {expanded ? <div className="border-t border-slate-200 p-3"><AuditEventDetailPanel event={event} formatTimestamp={formatTimestamp} /></div> : null}
                   </article>
                 );
               })}
@@ -3118,10 +3167,13 @@ function AuditEventsView({ events }: { events: MarketEnvironmentAuditEvent[] }) 
 }
 
 export default function MarketEnvironmentSectionPage({ workspaceId, section }: { workspaceId: number; section: Exclude<MarketEnvironmentSection, "overview"> }) {
+  const { formatTimestamp, formatDateOnly } = useMarketEnvironmentRegionalTime();
   const [rows, setRows] = useState<unknown[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [requestFailure, setRequestFailure] = useState<unknown | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [sources, setSources] = useState<MarketEnvironmentSource[]>([]);
   const [connectors, setConnectors] = useState<MarketEnvironmentConnector[]>([]);
   const [datasets, setDatasets] = useState<MarketEnvironmentDataset[]>([]);
@@ -3201,8 +3253,9 @@ export default function MarketEnvironmentSectionPage({ workspaceId, section }: {
   }, [workspaceId, acquisitionExcludedSourceIds, acquisitionExcludedDatasetIds]);
 
   const load = useCallback(async (quiet = false) => {
-    if (quiet) setRefreshing(true); else setLoading(true);
+    if (quiet) setRefreshing(true); else { setLoading(true); setHasLoaded(false); }
     setError("");
+    setRequestFailure(null);
     try {
       switch (section) {
         case "sources": {
@@ -3370,7 +3423,8 @@ export default function MarketEnvironmentSectionPage({ workspaceId, section }: {
         case "claim-context":
           setRows([]); break;
       }
-    } catch (err) { setError(errorText(err)); }
+      setHasLoaded(true);
+    } catch (err) { setRequestFailure(err); }
     finally { setLoading(false); setRefreshing(false); }
   }, [workspaceId, section]);
 
@@ -3553,8 +3607,16 @@ export default function MarketEnvironmentSectionPage({ workspaceId, section }: {
   return (
     <div className="space-y-5">
       <PageHeading eyebrow={meta.eyebrow} title={meta.title} description={meta.description} actions={<ActionButton variant="light" onClick={() => section === "observations" ? void refreshObservations() : section === "releases" ? void refreshReleases() : void load(true)} disabled={refreshing || (section === "observations" && observationPaging) || (section === "releases" && releasePaging)}><RefreshCw className={`h-3.5 w-3.5 ${refreshing || (section === "observations" && observationPaging) || (section === "releases" && releasePaging) ? "animate-spin" : ""}`} />Refresh</ActionButton>} />
+      {requestFailure ? (
+        <WorkspaceRequestFailureNotice
+          error={requestFailure}
+          areaLabel={`Market Environment ${meta.title}`}
+          fallbackMessage={`TTL could not retrieve ${meta.title.toLowerCase()}.`}
+          onRetry={() => void load(!hasLoaded)}
+        />
+      ) : null}
       {error ? <ErrorNotice message={error} onDismiss={() => setError("")} /> : null}
-      {loading ? <LoadingState /> : (
+      {!hasLoaded && requestFailure ? null : loading ? <LoadingState /> : (
         <>
           {section === "sources" ? <SourcesView rows={sources} /> : null}
           {section === "connectors" ? <ConnectorsView workspaceId={workspaceId} rows={connectors} onRefresh={() => load(true)} /> : null}
@@ -3673,7 +3735,7 @@ export default function MarketEnvironmentSectionPage({ workspaceId, section }: {
                 </form>
               </Panel>
               <InfoNotice>
-                Source-vintage dates and source-release timestamps provide point-in-time availability evidence. An observation date alone or an unknown availability basis does not establish that a record was available by a historical cutoff. “Ingested at” is TTL receipt time, displayed in your browser&apos;s local time zone; it is not a provider publication timestamp.
+                Source-vintage dates and source-release timestamps provide point-in-time availability evidence. An observation date alone or an unknown availability basis does not establish that a record was available by a historical cutoff. “Ingested at” is TTL receipt time, displayed in the current workspace time zone; it is not a provider publication timestamp.
               </InfoNotice>
               <Panel
                 title="Current observations"
@@ -3776,10 +3838,10 @@ export default function MarketEnvironmentSectionPage({ workspaceId, section }: {
                             const accent = authority.includes("MULTILATERAL") ? "border-l-indigo-500" : authority.includes("CENTRAL_BANK") ? "border-l-blue-600" : authority.includes("DISTRIBUTION") ? "border-l-violet-500" : "border-l-teal-600";
                             const referenceText = release.reference_period_start && release.reference_period_end
                               ? release.reference_period_start === release.reference_period_end
-                                ? formatReleaseDate(release.reference_period_start)
-                                : `${formatReleaseDate(release.reference_period_start)} to ${formatReleaseDate(release.reference_period_end)}`
+                                ? formatReleaseDate(release.reference_period_start, formatDateOnly)
+                                : `${formatReleaseDate(release.reference_period_start, formatDateOnly)} to ${formatReleaseDate(release.reference_period_end, formatDateOnly)}`
                               : release.reference_period_start
-                                ? `${formatReleaseDate(release.reference_period_start)} to end not supplied`
+                                ? `${formatReleaseDate(release.reference_period_start, formatDateOnly)} to end not supplied`
                                 : "Reference period not recovered";
                             return (
                               <Fragment key={release.id}>
@@ -3802,7 +3864,7 @@ export default function MarketEnvironmentSectionPage({ workspaceId, section }: {
                                   {!hasReference ? <div className="mt-1 text-[10px] leading-4 text-amber-800">Period boundary requires source metadata or linked observation evidence.</div> : null}
                                 </td>
                                 <td className="border-b-2 border-slate-300 px-3 py-3.5">
-                                  {hasVintage ? <><div className="text-xs font-semibold tabular-nums text-slate-900">{formatReleaseDate(release.vintage_date)}</div><div className="mt-1 text-[10px] leading-4 text-emerald-800">Source vintage</div></> : <><div className="text-xs font-medium leading-5 text-slate-700">Not supplied</div><div className="mt-1 text-[10px] leading-4 text-slate-600">No source vintage recorded.</div></>}
+                                  {hasVintage ? <><div className="text-xs font-semibold tabular-nums text-slate-900">{formatReleaseDate(release.vintage_date, formatDateOnly)}</div><div className="mt-1 text-[10px] leading-4 text-emerald-800">Source vintage</div></> : <><div className="text-xs font-medium leading-5 text-slate-700">Not supplied</div><div className="mt-1 text-[10px] leading-4 text-slate-600">No source vintage recorded.</div></>}
                                 </td>
                                 <td className="border-b-2 border-slate-300 px-3 py-3.5">
                                   <div className="flex flex-wrap gap-1">

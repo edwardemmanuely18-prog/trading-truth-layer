@@ -19,6 +19,10 @@ class InstitutionalProfile:
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
+    lifecycle_status: str = "ACTIVE"
+    retired_at: datetime | None = None
+    retired_by: str | None = None
+    retirement_reason: str | None = None
 
     def __post_init__(self) -> None:
         require_non_empty(self.institutional_profile_id, "institutional_profile_id")
@@ -28,6 +32,18 @@ class InstitutionalProfile:
             raise ContractValidationError("workspace_id must be positive")
         require_utc_aware(self.created_at, "created_at")
         require_utc_aware(self.updated_at, "updated_at")
+        if self.lifecycle_status not in {"ACTIVE", "RETIRED"}:
+            raise ContractValidationError("lifecycle_status must be ACTIVE or RETIRED")
+        require_utc_aware(self.retired_at, "retired_at")
+        if self.lifecycle_status == "ACTIVE":
+            if self.retired_at is not None or self.retired_by is not None or self.retirement_reason is not None:
+                raise ContractValidationError("active profiles cannot carry retirement metadata")
+        elif (
+            self.retired_at is None
+            or not str(self.retired_by or "").strip()
+            or len(str(self.retirement_reason or "").strip()) < 3
+        ):
+            raise ContractValidationError("retired profiles require a timestamp, actor and reason")
         assert_no_secret_material(self.metadata, field_name="institutional_profile.metadata")
 
 

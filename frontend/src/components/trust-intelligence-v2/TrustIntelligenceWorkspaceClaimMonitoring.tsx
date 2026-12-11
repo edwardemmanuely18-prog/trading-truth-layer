@@ -1,9 +1,9 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { SectionCard, StateBadge } from "./TrustIntelligencePrimitives";
 import {
   asRecord,
-  formatTimestamp,
   isRecord,
   pick,
   recordArray,
@@ -36,8 +36,8 @@ function formatValue(value: unknown, fallback = "Unavailable"): string {
   return stringValue(value, fallback);
 }
 
-function chronologyLabel(value: unknown): string {
-  return formatTimestamp(value, "Date not recorded");
+function chronologyLabel(value: unknown, formatTs: (value: unknown, fallback?: string) => string): string {
+  return formatTs(value, "Date not recorded");
 }
 
 function profileMap(data: DomainPayload): Record<string, RecordValue> {
@@ -92,9 +92,26 @@ function currentSeriesSummary(sorted: RecordValue[]) {
 
 export default function TrustIntelligenceWorkspaceClaimMonitoring({
   data,
+  historyLoading = false,
+  historyError = null,
+  historyLoaded = false,
+  historyHasMore = false,
+  historyComplete = false,
+  historyPageSeriesCount = 0,
+  onLoadHistory,
+  onLoadMoreHistory,
 }: {
   data: DomainPayload;
+  historyLoading?: boolean;
+  historyError?: string | null;
+  historyLoaded?: boolean;
+  historyHasMore?: boolean;
+  historyComplete?: boolean;
+  historyPageSeriesCount?: number;
+  onLoadHistory?: () => void;
+  onLoadMoreHistory?: () => void;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const profiles = profileMap(data);
   const temporalEnvelope = asRecord(data.workspace_temporal_monitoring);
   const temporalDistribution = asRecord(temporalEnvelope.temporal_state_distribution);
@@ -126,7 +143,7 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
     return (suppliedCount !== null && suppliedCount > 0) || suppliedSeries;
   });
 
-  if (!available.length) return null;
+  if (!available.length && !Object.keys(asRecord(data.workspace_claim_monitoring)).length) return null;
 
   return (
     <SectionCard
@@ -134,6 +151,21 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
       description="A progressive monitoring map: institution → pillar → claim series → canonical versions. Claim series are ordered from oldest to newest, while version lineage preserves canonical version order. No succession is inferred across independent roots."
     >
       <div className="space-y-4">
+        <div className="rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.13em] text-blue-800">Workspace history population</div>
+          {!historyLoaded ? (
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs leading-5 text-blue-950">{historyError ? "The live canonical workspace population could not be confirmed. The hierarchy will not present partial claim or version history as complete." : "The Overview is resolving the complete canonical workspace population from the Claim Operations read model. Partial populations are never presented as complete."}</p>
+              {onLoadHistory ? <button type="button" onClick={onLoadHistory} disabled={historyLoading} className="rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{historyLoading ? "Loading first page…" : "Load workspace claim history"}</button> : null}
+            </div>
+          ) : (
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs leading-5 text-blue-950">Loaded {formatValue(historyPageSeriesCount, "0")} canonical claim series of {formatValue(asRecord(data.workspace_claim_monitoring).claim_series_count, "not supplied")}. Each series preserves its complete canonical version lineage; independent roots are never joined.</p>
+              {historyHasMore ? <button type="button" onClick={onLoadMoreHistory} disabled={historyLoading || !onLoadMoreHistory} className="rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{historyLoading ? "Loading next page…" : "Load next page"}</button> : historyComplete ? <span className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">All canonical series loaded</span> : null}
+            </div>
+          )}
+          {historyError ? <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800" role="alert"><span>{historyError}</span>{historyLoaded ? (onLoadMoreHistory ? <button type="button" onClick={onLoadMoreHistory} disabled={historyLoading} className="font-semibold underline disabled:opacity-50">Retry</button> : null) : (onLoadHistory ? <button type="button" onClick={onLoadHistory} disabled={historyLoading} className="font-semibold underline disabled:opacity-50">Retry</button> : null)}</div> : null}
+        </div>
         <div className="grid gap-3 xl:grid-cols-[1.15fr_0.85fr]">
           <div className="rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white shadow-[0_18px_45px_-30px_rgba(15,23,42,0.8)]">
             <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">Workspace command surface</div>
@@ -194,7 +226,7 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
                         <div className="text-sm font-semibold text-slate-950">{titleCase(pillar)}</div>
                         <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">{seriesCount === null ? "Count not supplied" : `${seriesCount} claim series`}</span>
                       </div>
-                      <div className="mt-1 text-[10px] uppercase tracking-[0.12em] text-slate-400">{seriesCountLabel(profile)} · canonical claim-series population</div>
+                      <div className="mt-1 text-[10px] uppercase tracking-[0.12em] text-slate-400">{formatValue(profile.page_claim_series_count, String(sorted.length))} loaded in retrieved pages · {seriesCountLabel(profile)} across workspace</div>
                     </div>
                     <div className="flex min-w-0 items-start gap-3">
                       <div className="hidden text-right sm:block">
@@ -230,7 +262,7 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
                       <div className="mt-2 text-[10px] leading-4 text-slate-500">This section inventories claim series and canonical versions. Current posture and source-owned analytics/TVS distributions are summarized in Pillar Intelligence.</div>
                     </div>
                     <div className="min-w-0 rounded-xl border border-cyan-100 bg-cyan-50/60 px-3 py-2.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-700">Latest monitored series</div>
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-700">Latest loaded series</div>
                       <div className="mt-1 text-[10px] font-semibold text-cyan-950">{summary.latestSeries ? stringValue(summary.latestSeries.current_name ?? asRecord(summary.latestSeries.current).name, "Unnamed series") : "None"}</div>
                       <div className="mt-1 text-[10px] text-cyan-900/70">{summary.latestSeries ? `Claim ${formatValue(summary.latestSeries.current_claim_id ?? asRecord(summary.latestSeries.current).claim_id)} · Version ${formatValue(summary.latestSeries.current_version_number ?? asRecord(summary.latestSeries.current).version_number)}` : "No current series observed"}</div>
                     </div>
@@ -251,9 +283,9 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
                       <div className="mb-3 rounded-2xl border border-slate-300 bg-white p-4 shadow-[0_14px_36px_-28px_rgba(15,23,42,0.55)]">
                         <div className="flex flex-wrap items-start justify-between gap-4">
                           <div>
-                            <div className="text-[10px] font-semibold uppercase tracking-[0.15em] text-cyan-700">Latest canonical series</div>
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.15em] text-cyan-700">Latest canonical series in loaded history</div>
                             <div className="mt-1 text-sm font-semibold text-slate-950">{stringValue(summary.latestSeries.current_name ?? latestCurrent.name, "Unnamed series")}</div>
-                            <div className="mt-1 text-[10px] text-slate-500">Claim {formatValue(summary.latestSeries.current_claim_id ?? latestCurrent.claim_id)} · Version {formatValue(summary.latestSeries.current_version_number ?? latestCurrent.version_number)} · {chronologyLabel(summary.latestTimestamp)}</div>
+                            <div className="mt-1 text-[10px] text-slate-500">Claim {formatValue(summary.latestSeries.current_claim_id ?? latestCurrent.claim_id)} · Version {formatValue(summary.latestSeries.current_version_number ?? latestCurrent.version_number)} · {chronologyLabel(summary.latestTimestamp, presentation.formatTimestamp)}</div>
                           </div>
                           <StateBadge value={pick(latestVerification, "band", "state")} />
                         </div>
@@ -295,7 +327,7 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
                           <div className="mt-3 grid gap-3 sm:grid-cols-2">
                             <div>
                               <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Canonical timing</div>
-                              <div className="mt-1 text-[10px] text-slate-700">{chronologyLabel(series.chronology_at ?? current.created_at)}</div>
+                              <div className="mt-1 text-[10px] text-slate-700">{chronologyLabel(series.chronology_at ?? current.created_at, presentation.formatTimestamp)}</div>
                             </div>
                             <div>
                               <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Current version</div>
@@ -317,7 +349,7 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
                             <div>
                               <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Temporal Trust</div>
                               <div className="mt-1"><StateBadge value={currentTemporal.revalidation_required === true ? "REVALIDATION_REQUIRED" : pick(currentTemporal, "current_state")} /></div>
-                              <div className="mt-1 text-[10px] text-slate-500">Observed {chronologyLabel(currentTemporal.observed_at)}</div>
+                              <div className="mt-1 text-[10px] text-slate-500">Observed {chronologyLabel(currentTemporal.observed_at, presentation.formatTimestamp)}</div>
                             </div>
                           </div>
 
@@ -329,7 +361,7 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
                                   <div key={`${String(version.claim_id)}-${String(version.version_number)}-${versionIndex}`} className="flex flex-col gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
                                     <div>
                                       <div className="text-[10px] font-semibold text-slate-800">Version {formatValue(version.version_number)} · {stringValue(version.name, "Unnamed claim")}</div>
-                                      <div className="mt-1 text-[10px] text-slate-500">Claim #{formatValue(version.claim_number ?? version.claim_id)} · {chronologyLabel(version.created_at ?? version.updated_at)}</div>
+                                      <div className="mt-1 text-[10px] text-slate-500">Claim #{formatValue(version.claim_number ?? version.claim_id)} · {chronologyLabel(version.created_at ?? version.updated_at, presentation.formatTimestamp)}</div>
                                     </div>
                                     <div className="flex items-center gap-2">
                                       {version.is_latest_version ? <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-700">Current</span> : null}

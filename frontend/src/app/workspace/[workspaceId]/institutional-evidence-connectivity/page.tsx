@@ -4,6 +4,8 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
 import {
   institutionalEvidenceConnectivityApi,
   type InstitutionalProfile,
@@ -15,13 +17,14 @@ const inputClass = "mt-1.5 w-full rounded-xl border border-slate-300 bg-white px
 const buttonPrimary = "inline-flex items-center justify-center rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50";
 const buttonSecondary = "inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
 
-function formatDate(value?: string | null) {
+function formatDate(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "Not recorded";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return Number.isNaN(date.getTime()) ? value : formatWorkspaceDateTime(date, timezone, { dateStyle: "medium" }, locale, dateFormat);
 }
 
 export default function InstitutionalEvidenceConnectivityPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{ workspaceId: string }>();
   const router = useRouter();
   const workspaceId = Number(params.workspaceId);
@@ -166,7 +169,7 @@ export default function InstitutionalEvidenceConnectivityPage() {
               <thead className="border-b border-slate-200 bg-slate-50/90"><tr><th scope="col" className="px-5 py-3 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">Institution / identity</th><th scope="col" className="px-4 py-3 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">Institution type</th><th scope="col" className="px-4 py-3 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">Jurisdiction</th><th scope="col" className="px-4 py-3 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">Created</th><th scope="col" className="px-5 py-3 text-right text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">Action</th></tr></thead>
               <tbody className="divide-y divide-slate-100">{profiles.map((profile) => <tr key={profile.institutional_profile_id} className="group transition hover:bg-slate-50/80">
                 <td className="px-5 py-4"><div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-xs font-bold text-slate-700">{profile.legal_name.split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase()}</div><div className="min-w-0"><div className="max-w-[340px] truncate text-sm font-semibold text-slate-950">{profile.legal_name}</div><div className="mt-1 max-w-[340px] truncate font-mono text-[10px] text-slate-400">{profile.institutional_profile_id}</div></div></div></td>
-                <td className="px-4 py-4"><span className="inline-flex rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600">{profile.institution_type.replace(/_/g, " ")}</span></td><td className="px-4 py-4 text-sm text-slate-600">{profile.jurisdiction || "Not specified"}</td><td className="px-4 py-4 text-sm tabular-nums text-slate-600">{formatDate(profile.created_at)}</td>
+                <td className="px-4 py-4"><span className="inline-flex rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600">{profile.institution_type.replace(/_/g, " ")}</span></td><td className="px-4 py-4 text-sm text-slate-600">{profile.jurisdiction || "Not specified"}</td><td className="px-4 py-4 text-sm tabular-nums text-slate-600">{formatDate(profile.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td>
                 <td className="px-5 py-4 text-right"><Link href={`/workspace/${workspaceId}/institutional-evidence-connectivity/${encodeURIComponent(profile.institutional_profile_id)}`} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition group-hover:border-slate-400 hover:bg-slate-950 hover:text-white">Inspect profile <span aria-hidden="true">↗</span></Link></td>
               </tr>)}</tbody>
             </table></div><div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 text-[10px] text-slate-500"><span>Source truth: persisted institutional profile records</span><span>Topology and grants are not inferred at directory level</span></div></div>

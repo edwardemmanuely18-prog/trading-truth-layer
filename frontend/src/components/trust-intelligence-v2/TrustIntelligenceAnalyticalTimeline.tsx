@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 type RecordValue = Record<string, unknown>;
 type ObservationRef = {
@@ -90,14 +91,12 @@ function humanize(value: unknown, fallback = "Not supplied"): string {
     .toLowerCase()
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
-function formatObservedTime(value: unknown): string {
+function formatObservedTime(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   if (typeof value !== "string" || !value.trim()) return "Timestamp not supplied";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat("en-GB", {
+  return presentation.formatDateTime(value, {
     day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
-    timeZone: "Africa/Dar_es_Salaam",
-  }).format(parsed) + " EAT";
+    timeZoneName: "short",
+  }, value);
 }
 function structuredValue(value: unknown): string {
   if (value === null || value === undefined) return "Not supplied";
@@ -188,11 +187,13 @@ function NumericTimeMonitor({
   onHover,
   onLeave,
   onPin,
+  presentation,
 }: {
   series: SeriesPoints[];
   onHover: (selection: ObservationSelection) => void;
   onLeave: () => void;
   onPin: (selection: ObservationSelection) => void;
+  presentation: ReturnType<typeof useTIWorkspacePresentation>;
 }) {
   const allPoints = series.flatMap((item) => item.points);
   if (!allPoints.length) return null;
@@ -227,10 +228,10 @@ function NumericTimeMonitor({
   const dateTicks = rawTimeRange === 0
     ? [minTime]
     : [0, 0.25, 0.5, 0.75, 1].map((ratio) => visualMinTime + ratio * visualTimeRange);
-  const formatTickDate = (value: number) => new Intl.DateTimeFormat("en-GB", {
+  const formatTickDate = (value: number) => presentation.formatAxisDate(value, {
     day: rawTimeRange <= 7 * DAY_MS ? "2-digit" : undefined,
-    month: "short", year: "2-digit", timeZone: "Africa/Dar_es_Salaam",
-  }).format(new Date(value));
+    month: "short", year: "2-digit",
+  });
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-800 bg-[#020617] p-4 text-slate-100">
@@ -268,7 +269,7 @@ function NumericTimeMonitor({
               <text x={x} y={height - bottom + 22} fill="#94a3b8" fontSize="10" textAnchor="middle">{formatTickDate(time)}</text>
             </g>;
           })}
-          <text x={width - right} y={height - 10} fill="#64748b" fontSize="10" textAnchor="end">Source / period timestamp · EAT</text>
+          <text x={width - right} y={height - 10} fill="#64748b" fontSize="10" textAnchor="end">Workspace timezone · {presentation.timezone}</text>
           <text x={12} y={18} fill="#64748b" fontSize="10">{unit || "Value"}</text>
           {series.map((seriesItem, seriesIndex) => {
             const plotted = seriesItem.points.map((item) => ({ ...item, x: xFor(item.time as number), y: yFor(item.value as number) }));
@@ -280,7 +281,7 @@ function NumericTimeMonitor({
               {plotted.map((point, pointIndex) => {
                 const selection: ObservationSelection = { seriesId: seriesItem.seriesId, point: point.point, plotBasis: "SOURCE_TIME" };
                 return <g key={`${seriesItem.seriesId}:${point.pointIndex}:${pointIndex}`}>
-                  <circle cx={point.x} cy={point.y} r="15" fill="transparent" className="cursor-pointer" {...callInspect(onHover, onLeave, onPin, selection)} role="button" tabIndex={0} aria-label={`${seriesItem.seriesId}, ${displayValue(point.value as number)} ${unit}, ${formatObservedTime(point.point.timestamp)}`} />
+                  <circle cx={point.x} cy={point.y} r="15" fill="transparent" className="cursor-pointer" {...callInspect(onHover, onLeave, onPin, selection)} role="button" tabIndex={0} aria-label={`${seriesItem.seriesId}, ${displayValue(point.value as number)} ${unit}, ${formatObservedTime(point.point.timestamp, presentation)}`} />
                   <circle cx={point.x} cy={point.y} r="6.5" fill={stroke} stroke="#020617" strokeWidth="2.5" pointerEvents="none" />
                 </g>;
               })}
@@ -386,6 +387,7 @@ function EventMonitoringTrack({
   onHover,
   onLeave,
   onPin,
+  presentation,
 }: {
   title: string;
   description: string;
@@ -394,6 +396,7 @@ function EventMonitoringTrack({
   onHover: (selection: ObservationSelection) => void;
   onLeave: () => void;
   onPin: (selection: ObservationSelection) => void;
+  presentation: ReturnType<typeof useTIWorkspacePresentation>;
 }) {
   if (!points.length) return null;
   const lanes = [...new Set(points.map((item) => eventLane(item.point)))];
@@ -421,10 +424,10 @@ function EventMonitoringTrack({
   const ticks = basis === "SOURCE_TIME"
     ? rawTimeRange === 0 ? [minTime] : [0, 0.25, 0.5, 0.75, 1].map((ratio) => visualMin + ratio * span)
     : [];
-  const formatTick = (value: number) => new Intl.DateTimeFormat("en-GB", {
+  const formatTick = (value: number) => presentation.formatAxisDate(value, {
     day: rawTimeRange <= 7 * DAY_MS ? "2-digit" : undefined,
-    month: "short", year: "2-digit", timeZone: "Africa/Dar_es_Salaam",
-  }).format(new Date(value));
+    month: "short", year: "2-digit",
+  });
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-800 bg-[#020617] p-4 text-slate-100">
@@ -456,7 +459,7 @@ function EventMonitoringTrack({
                   <text x={x} y={height - bottom + 20} fill="#94a3b8" fontSize="10" textAnchor="middle">{formatTick(time)}</text>
                 </g>;
               })}
-              <text x={width - right} y={height - 8} fill="#64748b" fontSize="10" textAnchor="end">Source / period timestamp · EAT</text>
+              <text x={width - right} y={height - 8} fill="#64748b" fontSize="10" textAnchor="end">Source / period timestamp · Workspace timezone ({presentation.timezone})</text>
             </>
           ) : (
             <>
@@ -502,11 +505,13 @@ function ObservationInspectionDock({
   pinned,
   onClear,
   hasObservations,
+  presentation,
 }: {
   selection: ObservationSelection | null;
   pinned: boolean;
   onClear: () => void;
   hasObservations: boolean;
+  presentation: ReturnType<typeof useTIWorkspacePresentation>;
 }) {
   if (!hasObservations) return null;
   const point = selection?.point;
@@ -520,13 +525,13 @@ function ObservationInspectionDock({
     ["State", humanize(point.state)],
     ["Claim/version", `${text(point.claim_id)} · Version ${text(point.version_number)}`],
     ["Lineage", humanize(point.lineage_class, "Independent claim series")],
-    ["Source observation time", formatObservedTime(pointTimestampValue(point))],
+    ["Source observation time", formatObservedTime(pointTimestampValue(point), presentation)],
     ["Observation timestamp basis", humanize(pointTimestampBasis(point))],
-    ["Claim-record time", formatObservedTime(point.record_timestamp)],
+    ["Claim-record time", formatObservedTime(point.record_timestamp, presentation)],
     ["Claim-record timestamp basis", humanize(point.record_timestamp_basis)],
-    ["Producer generated at", formatObservedTime(point.producer_generated_at ?? point.generated_at)],
-    ["Snapshot generated at", formatObservedTime(point.snapshot_generated_at)],
-    ["Period", `${formatObservedTime(point.period_start)} → ${formatObservedTime(point.period_end)}`],
+    ["Producer generated at", formatObservedTime(point.producer_generated_at ?? point.generated_at, presentation)],
+    ["Snapshot generated at", formatObservedTime(point.snapshot_generated_at, presentation)],
+    ["Period", `${formatObservedTime(point.period_start, presentation)} → ${formatObservedTime(point.period_end, presentation)}`],
     ["Unit", humanize(point.display_unit ?? point.unit, "Not supplied")],
   ] : [];
   const iecFields: Array<[string, string]> = point && owner === "IEC" ? [
@@ -580,6 +585,7 @@ function ObservationInspectionDock({
 }
 
 export default function TrustIntelligenceAnalyticalTimeline({ history }: { history: RecordValue }) {
+  const presentation = useTIWorkspacePresentation();
   const [hoveredObservation, setHoveredObservation] = useState<ObservationSelection | null>(null);
   const [pinnedObservation, setPinnedObservation] = useState<ObservationSelection | null>(null);
   const rawSeries = useMemo(() => recordRows(history.series), [history.series]);
@@ -641,7 +647,7 @@ export default function TrustIntelligenceAnalyticalTimeline({ history }: { histo
       onClick={releasePinnedObservation}
       onMouseLeave={() => { if (!pinnedObservation) setHoveredObservation(null); }}
     >
-      {series.length ? <NumericTimeMonitor series={series} onHover={onHover} onLeave={onLeave} onPin={onPin} /> : null}
+      {series.length ? <NumericTimeMonitor series={series} onHover={onHover} onLeave={onLeave} onPin={onPin} presentation={presentation} /> : null}
       {undatedNumericPoints.length ? <RecordIndexedNumericMonitor points={undatedNumericPoints} onHover={onHover} onLeave={onLeave} onPin={onPin} /> : null}
       {timestampedEventPoints.length ? <EventMonitoringTrack
         title="Timestamped categorical / structured monitoring"
@@ -651,6 +657,7 @@ export default function TrustIntelligenceAnalyticalTimeline({ history }: { histo
         onHover={onHover}
         onLeave={onLeave}
         onPin={onPin}
+        presentation={presentation}
       /> : null}
       {undatedEventPoints.length ? <EventMonitoringTrack
         title="Undated categorical / structured monitoring"
@@ -660,12 +667,14 @@ export default function TrustIntelligenceAnalyticalTimeline({ history }: { histo
         onHover={onHover}
         onLeave={onLeave}
         onPin={onPin}
+        presentation={presentation}
       /> : null}
       <ObservationInspectionDock
         selection={activeObservation}
         pinned={Boolean(pinnedObservation)}
         onClear={releasePinnedObservation}
         hasObservations={hasObservations}
+        presentation={presentation}
       />
     </div>
   );

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Iterable
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
@@ -21,6 +21,7 @@ from app.models.institutional_evidence_connectivity import (
     IECConnectionEventModel,
     IECEventDeliveryOutboxModel,
     IECInstitutionalProfileModel,
+    IECInstitutionalSystemConnectionModel,
     IECSourceNodeModel,
     IECSourceRelationshipModel,
 )
@@ -72,6 +73,10 @@ def _profile_from_row(row: IECInstitutionalProfileModel) -> InstitutionalProfile
         metadata=dict(row.metadata_json or {}),
         created_at=_utc(row.created_at),
         updated_at=_utc(row.updated_at),
+        lifecycle_status=str(row.lifecycle_status or "ACTIVE"),
+        retired_at=_utc(row.retired_at),
+        retired_by=row.retired_by,
+        retirement_reason=row.retirement_reason,
     )
 
 
@@ -117,9 +122,12 @@ class SQLAlchemyTopologyRepository:
     def _session(self) -> Session:
         return self.session_factory()
 
-    def put_profile(self, profile: InstitutionalProfile) -> None:
-        db = self._session()
+    def put_profile(self, profile: InstitutionalProfile, *, db: Session | None = None) -> None:
+        owns_session = db is None
+        db = db or self._session()
         try:
+            if profile.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("new institutional profiles must begin in ACTIVE lifecycle state")
             row = db.get(IECInstitutionalProfileModel, profile.institutional_profile_id)
             if row is None:
                 row = IECInstitutionalProfileModel(
@@ -132,23 +140,30 @@ class SQLAlchemyTopologyRepository:
                     metadata_json=_jsonable(profile.metadata),
                     created_at=profile.created_at,
                     updated_at=profile.updated_at,
+                    lifecycle_status="ACTIVE",
                 )
                 db.add(row)
             else:
                 if row.workspace_id != profile.workspace_id:
                     raise ContractValidationError("institutional profile id is already used by another workspace")
+                if row.lifecycle_status != "ACTIVE":
+                    raise ContractValidationError("retired institutional profiles are immutable")
                 row.legal_name = profile.legal_name
                 row.institution_type = profile.institution_type
                 row.jurisdiction = profile.jurisdiction
                 row.operating_model = profile.operating_model
                 row.metadata_json = _jsonable(profile.metadata)
                 row.updated_at = profile.updated_at
-            db.commit()
+            db.flush()
+            if owns_session:
+                db.commit()
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def get_profile(self, workspace_id: int, profile_id: str) -> InstitutionalProfile | None:
         db = self._session()
@@ -171,8 +186,75 @@ class SQLAlchemyTopologyRepository:
         finally:
             db.close()
 
-    def put_node(self, node: SourceNode) -> None:
+    def retire_profile(
+        self,
+        workspace_id: int,
+        profile_id: str,
+        *,
+        retired_by: str,
+        reason: str,
+        retired_at: datetime | None = None,
+    ) -> InstitutionalProfile | None:
+        """Apply a governed, non-destructive institution-retirement transition."""
+        actor = str(retired_by or "").strip()
+        detail = str(reason or "").strip()
+        if not actor or len(detail) < 3:
+            raise ContractValidationError("profile retirement requires an authenticated actor and reason")
+        transitioned_at = _utc(retired_at or datetime.now(timezone.utc))
         db = self._session()
+        try:
+            row = db.query(IECInstitutionalProfileModel).filter(
+                IECInstitutionalProfileModel.workspace_id == int(workspace_id),
+                IECInstitutionalProfileModel.institutional_profile_id == str(profile_id),
+            ).with_for_update().first()
+            if row is None:
+                return None
+            if row.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("institutional profile is already retired")
+            now = datetime.now(timezone.utc)
+            active_systems = db.query(IECInstitutionalSystemConnectionModel).filter(
+                IECInstitutionalSystemConnectionModel.workspace_id == int(workspace_id),
+                IECInstitutionalSystemConnectionModel.institutional_profile_id == str(profile_id),
+                IECInstitutionalSystemConnectionModel.lifecycle_status == "ACTIVE",
+            ).count()
+            effective_grants = db.query(IECAuthorizationGrantModel).filter(
+                IECAuthorizationGrantModel.workspace_id == int(workspace_id),
+                IECAuthorizationGrantModel.institutional_profile_id == str(profile_id),
+                IECAuthorizationGrantModel.state == "ACTIVE",
+                (IECAuthorizationGrantModel.revoked_at.is_(None) | (IECAuthorizationGrantModel.revoked_at > now)),
+                (IECAuthorizationGrantModel.expires_at.is_(None) | (IECAuthorizationGrantModel.expires_at > now)),
+            ).count()
+            if active_systems:
+                raise ContractValidationError("decommission active internal systems before retiring the institution")
+            if effective_grants:
+                raise ContractValidationError("revoke or expire effective authorization grants before retiring the institution")
+            row.lifecycle_status = "RETIRED"
+            row.retired_at = transitioned_at
+            row.retired_by = actor
+            row.retirement_reason = detail
+            row.updated_at = transitioned_at
+            try:
+                db.commit()
+            except SQLAlchemyError as exc:
+                db.rollback()
+                original = getattr(exc, "orig", None)
+                sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+                if sqlstate in {"55000", "23514"}:
+                    raise ContractValidationError(
+                        "institution retirement was rejected by lifecycle safeguards; decommission active systems and resolve effective grants first"
+                    ) from exc
+                raise
+            db.refresh(row)
+            return _profile_from_row(row)
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def put_node(self, node: SourceNode, *, db: Session | None = None) -> None:
+        owns_session = db is None
+        db = db or self._session()
         try:
             parent_profile = db.query(IECInstitutionalProfileModel).filter(
                 IECInstitutionalProfileModel.workspace_id == node.workspace_id,
@@ -180,6 +262,8 @@ class SQLAlchemyTopologyRepository:
             ).first()
             if parent_profile is None:
                 raise ContractValidationError("institutional profile not found in requested workspace")
+            if parent_profile.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("source topology cannot be changed under a retired institution")
             existing = db.query(IECSourceNodeModel).filter(
                 IECSourceNodeModel.workspace_id == node.workspace_id,
                 IECSourceNodeModel.institutional_profile_id == node.institutional_profile_id,
@@ -218,15 +302,20 @@ class SQLAlchemyTopologyRepository:
                 row.state = node.state
                 row.metadata_json = _jsonable(node.metadata)
                 row.updated_at = node.updated_at
-            db.commit()
+            db.flush()
+            if owns_session:
+                db.commit()
         except IntegrityError as exc:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise ContractValidationError("source topology violates a uniqueness constraint") from exc
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def get_node(self, workspace_id: int, profile_id: str, node_id: str) -> SourceNode | None:
         db = self._session()
@@ -266,6 +355,14 @@ class SQLAlchemyTopologyRepository:
     def put_relationship(self, relationship: SourceRelationship) -> None:
         db = self._session()
         try:
+            parent_profile = db.query(IECInstitutionalProfileModel).filter(
+                IECInstitutionalProfileModel.workspace_id == relationship.workspace_id,
+                IECInstitutionalProfileModel.institutional_profile_id == relationship.institutional_profile_id,
+            ).first()
+            if parent_profile is None:
+                raise ContractValidationError("institutional profile not found in requested workspace")
+            if parent_profile.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("source relationships cannot be changed under a retired institution")
             for endpoint in (relationship.source_node_id, relationship.related_source_node_id):
                 found = db.query(IECSourceNodeModel).filter(
                     IECSourceNodeModel.workspace_id == relationship.workspace_id,
@@ -327,9 +424,18 @@ class IECAuthorizationGrantRepository:
     def __init__(self, session_factory=SessionLocal) -> None:
         self.session_factory = session_factory
 
-    def save(self, grant: AuthorizationGrant) -> None:
-        db = self.session_factory()
+    def save(self, grant: AuthorizationGrant, *, db: Session | None = None) -> None:
+        owns_session = db is None
+        db = db or self.session_factory()
         try:
+            parent_profile = db.query(IECInstitutionalProfileModel).filter(
+                IECInstitutionalProfileModel.workspace_id == grant.workspace_id,
+                IECInstitutionalProfileModel.institutional_profile_id == grant.institutional_profile_id,
+            ).first()
+            if parent_profile is None:
+                raise ContractValidationError("institutional profile not found in requested workspace")
+            if parent_profile.lifecycle_status != "ACTIVE":
+                raise ContractValidationError("authorization grants cannot be changed under a retired institution")
             row = db.get(IECAuthorizationGrantModel, grant.grant_id)
             if row is not None and (
                 row.workspace_id != grant.workspace_id
@@ -369,12 +475,16 @@ class IECAuthorizationGrantRepository:
             else:
                 for key, value in values.items():
                     setattr(row, key, value)
-            db.commit()
+            db.flush()
+            if owns_session:
+                db.commit()
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def get(self, workspace_id: int, profile_id: str, grant_id: str) -> AuthorizationGrant | None:
         db = self.session_factory()

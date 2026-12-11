@@ -1,8 +1,8 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   api,
@@ -13,7 +13,11 @@ import {
   type UCSClaimType,
   type UCSRequirementStatus,
 } from "@/lib/api";
-import { resolveV2WorkspaceTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
+import { createImmediateUcsMaterializationProgress } from "@/lib/ucsMaterializationProgress";
+import { readV2SnapshotDisplayTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "@/lib/workspace-time";
+import { waitForBrowserPaint } from "@/lib/ucsMaterializationProgress";
 
 import ClaimOperationsPageShell, {
   Badge,
@@ -345,6 +349,18 @@ function requirementPolicyLabels(
 
 function displayInstitutionalSystemValue(value: unknown): string {
   return displayValue(value == null ? "" : value)
+    .replace(/\bEVIDENCE\s+REGISTRY\s+V2\b/gi, "EVIDENCE REGISTRY")
+    .replace(/\bV2\s+SCORE\s+READY\b/gi, "SCORE READY")
+    .replace(/\b(TVS|TPS|UCS|DAS|CNS)(?:[_ -]?V2)\b/gi, "$1")
+    .replace(/\b(TVS)2[-_]/gi, "$1-")
+    .replace(/\bUCS-V2-(\d+)\b/gi, "UCS-$1")
+    .replace(/\bV[12]\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function displayInstitutionalSystemValueInTimezone(value: unknown, timeZone: string, locale = "en-GB", dateFormat?: string): string {
+  return displayValueInTimezone(value == null ? "" : value, timeZone, locale, dateFormat)
     .replace(/\bEVIDENCE\s+REGISTRY\s+V2\b/gi, "EVIDENCE REGISTRY")
     .replace(/\bV2\s+SCORE\s+READY\b/gi, "SCORE READY")
     .replace(/\b(TVS|TPS|UCS|DAS|CNS)(?:[_ -]?V2)\b/gi, "$1")
@@ -749,16 +765,19 @@ export default function InternalClaimViewPage() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [errorMessage, setErrorMessage] = useState("");
   const [materializing, setMaterializing] = useState(false);
+  const materializationInFlightRef = useRef(false);
+  const materializationIdempotencyKeyRef = useRef<string | null>(null);
   const [materializationError, setMaterializationError] = useState("");
   const [materializationProgress, setMaterializationProgress] =
     useState<UCSClaimMaterializationResponse | null>(null);
   const [planeBLoading, setPlaneBLoading] = useState(false);
   const [planeBError, setPlaneBError] = useState("");
-  // V2 display time is owned by the V2 materialized claim snapshot. Do not
-  // read the legacy V1 workspace-settings endpoint here: its preference can
-  // override the V2 timeline contract and does not configure V2.
-  const workspaceTimezone = useMemo(
-    () => resolveV2WorkspaceTimezone(response?.state?.claim_intelligence?.claim_evidence_intelligence),
+  // Live presentation follows the active V2 workspace preference. Snapshot
+  // display-time metadata is retained separately for historical context and
+  // never overrides the current workspace display setting.
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
+  const snapshotDisplayTimezone = useMemo(
+    () => readV2SnapshotDisplayTimezone(response?.state?.claim_intelligence?.claim_evidence_intelligence),
     [response],
   );
   const router = useRouter();
@@ -882,6 +901,8 @@ export default function InternalClaimViewPage() {
 
 
   const materializeClaim = useCallback(async () => {
+    if (materializationInFlightRef.current) return;
+
     if (
       !Number.isInteger(workspaceId) ||
       workspaceId < 1 ||
@@ -894,16 +915,12 @@ export default function InternalClaimViewPage() {
       return;
     }
 
-    setMaterializing(true);
-    setMaterializationError("");
-
     const canonicalClaimType =
       response?.claim?.claim_type ??
       response?.definition?.claim_type ??
       requestedType;
 
     if (!canonicalClaimType) {
-      setMaterializing(false);
       setMaterializationError(
         "The canonical persisted claim type is unavailable.",
       );
@@ -913,16 +930,45 @@ export default function InternalClaimViewPage() {
     const canonicalVersion =
       response?.claim?.version_number ?? requestedVersion ?? 1;
 
+    // Commit visible feedback locally before waiting for the materialization
+    // endpoint. This is an acknowledgement of submission, not server-reported
+    // progress; the accepted operation response replaces it below.
+    materializationInFlightRef.current = true;
+    setMaterializing(true);
+    setMaterializationError("");
+    const optimisticProgress = createImmediateUcsMaterializationProgress({
+      workspaceId,
+      claimId,
+      versionNumber: canonicalVersion,
+      claimType: canonicalClaimType,
+    });
+    setMaterializationProgress(optimisticProgress);
+
+    // A single animation-frame callback still runs before paint. Cross two
+    // frames so the browser can present the optimistic banner before the POST.
+    await waitForBrowserPaint((callback) =>
+      window.requestAnimationFrame(callback),
+    );
+
     try {
+      const idempotencyKey = materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
+      materializationIdempotencyKeyRef.current = idempotencyKey;
       const queued = await api.materializeUcsV2Claim(
         workspaceId,
         claimId,
         canonicalClaimType,
         canonicalVersion,
         true,
+        idempotencyKey,
       );
 
-      setMaterializationProgress(queued);
+      // Replace only the optimistic acknowledgement with authoritative server
+      // fields while retaining the validated canonical request identity.
+      setMaterializationProgress({
+        ...optimisticProgress,
+        ...queued,
+        status: String(queued.status ?? "QUEUED").toUpperCase(),
+      });
 
       const operationId = queued.operation_id;
       let snapshotRefreshed = false;
@@ -959,6 +1005,7 @@ export default function InternalClaimViewPage() {
           if (!snapshotRefreshed) {
             await refreshAfterAction();
           }
+          materializationIdempotencyKeyRef.current = null;
           setMaterializationProgress(null);
           break;
         }
@@ -988,6 +1035,7 @@ export default function InternalClaimViewPage() {
           : null,
       );
     } finally {
+      materializationInFlightRef.current = false;
       setMaterializing(false);
     }
   }, [
@@ -1134,6 +1182,9 @@ export default function InternalClaimViewPage() {
             evidenceCapabilities={evidenceCapabilities}
             state={state}
             performance={performance}
+            workspaceTimezone={workspaceTimezone}
+            workspaceLocale={workspaceLocale}
+            workspaceDateFormat={workspaceDateFormat}
           />
 
           <PlaneBSection
@@ -1151,6 +1202,9 @@ export default function InternalClaimViewPage() {
             planeBLoading={planeBLoading}
             planeBError={planeBError}
             workspaceTimezone={workspaceTimezone}
+            workspaceLocale={workspaceLocale}
+            workspaceDateFormat={workspaceDateFormat}
+            historicalSnapshotTimezone={snapshotDisplayTimezone}
           />
         </div>
       ) : null}
@@ -1264,6 +1318,7 @@ function ClaimHero({
   onLifecycleComplete: () => Promise<void>;
   verification: UCSClaimResponse["state"]["verification"] | undefined;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   return (
     <section className="rounded-3xl border border-slate-300 bg-white p-7 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-6">
@@ -1328,7 +1383,7 @@ function ClaimHero({
         />
         <HeroFact
           label="Evidence Universe"
-          value={scopePeriod(definition.scope)}
+          value={scopePeriod(definition.scope, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
         />
       </div>
 
@@ -1464,6 +1519,7 @@ function LifecycleController({
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] =
     useState<import("@/lib/api").UCSClaimLifecycleProgressResponse | null>(null);
+  const lifecycleIdempotencyKeyRef = useRef<{ action: "verify" | "publish" | "lock"; key: string } | null>(null);
   const [error, setError] = useState("");
 
   const run = useCallback(
@@ -1514,12 +1570,19 @@ function LifecycleController({
       });
 
       try {
+        const existingKey = lifecycleIdempotencyKeyRef.current;
+        const idempotencyKey = existingKey?.action === action
+          ? existingKey.key
+          : globalThis.crypto.randomUUID();
+        lifecycleIdempotencyKeyRef.current = { action, key: idempotencyKey };
         const queued = await api.startUcsV2Lifecycle(
           workspaceId,
           canonicalClaimId,
           action,
           canonicalClaimType,
           canonicalVersion,
+          undefined,
+          idempotencyKey,
         );
 
         setProgress({
@@ -1555,6 +1618,7 @@ function LifecycleController({
             normalizedStatus === "COMPLETED" ||
             normalizedStatus === "COMPLETED_WITH_WARNINGS"
           ) {
+            lifecycleIdempotencyKeyRef.current = null;
             // The lifecycle API has confirmed authoritative completion. Remove
             // its transient progress card immediately; the read-model refresh
             // continues while action controls remain busy to prevent duplicate
@@ -1594,6 +1658,9 @@ function LifecycleController({
             : String(actionError);
 
         setError(message);
+        if (message.toLowerCase().includes("canonical claim changed after this lifecycle request was reserved")) {
+          lifecycleIdempotencyKeyRef.current = null;
+        }
         setProgress((current) =>
           current
             ? {
@@ -2071,6 +2138,9 @@ function PlaneASection({
   evidenceCapabilities,
   state,
   performance,
+  workspaceTimezone,
+  workspaceLocale,
+  workspaceDateFormat,
 }: {
   definition: UCSClaimDefinition;
   claim: UCSClaimResponse["claim"];
@@ -2078,6 +2148,9 @@ function PlaneASection({
   evidenceCapabilities: EvidenceCapabilityRecord[];
   state: UCSClaimResponse["state"] | null;
   performance: UCSClaimResponse["state"]["performance"] | undefined;
+  workspaceTimezone: string;
+  workspaceLocale: string;
+  workspaceDateFormat: string;
 }) {
   const visibleEvidenceCapabilities = displayableEvidenceRecords(
     evidenceCapabilities,
@@ -2124,7 +2197,7 @@ function PlaneASection({
                 recomputedClaimHash(claim, definition),
               ],
               ["Issuer / Created By", definition.created_by ?? "Not exposed"],
-              ["Created At", formatDateTime(definition.created_at)],
+              ["Created At", formatDateTime(definition.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
             ]}
           />
         </Panel>
@@ -2425,7 +2498,7 @@ function PlaneASection({
                         ],
                         [
                           "Claim Coverage Period",
-                          `${formatDateTime(definition.scope?.period_start)} → ${formatDateTime(definition.scope?.period_end)}`,
+                          `${formatDateTime(definition.scope?.period_start, workspaceTimezone, workspaceLocale, workspaceDateFormat)} → ${formatDateTime(definition.scope?.period_end, workspaceTimezone, workspaceLocale, workspaceDateFormat)}`,
                         ],
                         [
                           "Authority Effective Period",
@@ -2433,8 +2506,10 @@ function PlaneASection({
                           definition.authority_model?.effective_period_end
                             ? `${formatDateTime(
                                 definition.authority_model?.effective_period_start,
+                                workspaceTimezone, workspaceLocale, workspaceDateFormat,
                               )} → ${formatDateTime(
                                 definition.authority_model?.effective_period_end,
+                                workspaceTimezone, workspaceLocale, workspaceDateFormat,
                               )}`
                             : "OPEN-ENDED · PLANE A CONTRACT",
                         ],
@@ -2586,8 +2661,10 @@ function PlaneASection({
                                     label="Effective"
                                     value={`${formatDateTime(
                                       basis.effective_from,
+                                      workspaceTimezone, workspaceLocale, workspaceDateFormat,
                                     )} → ${formatDateTime(
                                       basis.effective_to,
+                                      workspaceTimezone, workspaceLocale, workspaceDateFormat,
                                     )}`}
                                   />
                                   <AuthorityFieldCard
@@ -3083,6 +3160,9 @@ function PlaneBSection({
   planeBLoading,
   planeBError,
   workspaceTimezone,
+  workspaceLocale,
+  workspaceDateFormat,
+  historicalSnapshotTimezone,
 }: {
   state: UCSClaimResponse["state"] | null;
   materialized: boolean;
@@ -3098,6 +3178,9 @@ function PlaneBSection({
   planeBLoading: boolean;
   planeBError: string;
   workspaceTimezone: string;
+  workspaceLocale: string;
+  workspaceDateFormat: string;
+  historicalSnapshotTimezone: string | null;
 }) {
   const evidenceCapabilities = readCapabilityRecords(evidence);
   const claimIntelligence = state?.claim_intelligence ?? null;
@@ -3532,6 +3615,10 @@ function PlaneBSection({
             <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-300">
               Plane B is the observed state of this exact claim record. Values below are projected from the canonical snapshot and remain attributable to their owning subsystem.
             </p>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] leading-5 text-slate-300">
+              <span>Current workspace display timezone: <strong className="font-semibold text-white">{workspaceTimezone}</strong></span>
+              <span>Snapshot display timezone metadata (retained): <strong className="font-semibold text-white">{historicalSnapshotTimezone ?? "Not recorded"}</strong></span>
+            </div>
           </div>
 
           <div className="grid min-w-[250px] grid-cols-2 gap-2 text-right">
@@ -3574,11 +3661,11 @@ function PlaneBSection({
                     "Registry Snapshot",
                     evidence.registry_snapshot_id ?? "Not available",
                   ],
-                  ["Evidence Projection Generated At", formatDateTime(evidence.generated_at)],
+                  ["Evidence Projection Generated At", formatDateTime(evidence.generated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
                   [
                     "Registry Source Snapshot Generated At",
                     evidence.registry_generated_at
-                      ? formatDateTime(evidence.registry_generated_at)
+                      ? formatDateTime(evidence.registry_generated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)
                       : "Not supplied by Evidence Registry",
                   ],
                 ]}
@@ -3654,6 +3741,8 @@ function PlaneBSection({
               claimType={definition.claim_type}
               definition={definition}
               workspaceTimezone={workspaceTimezone}
+              workspaceLocale={workspaceLocale}
+              workspaceDateFormat={workspaceDateFormat}
             />
           ) : (
             <ClaimIntelligencePreMaterialization definition={definition} />
@@ -3690,6 +3779,8 @@ function PlaneBSection({
                 value={claimIntelligence as unknown as Record<string, unknown> | null}
                 analytics={analytics as unknown as Record<string, unknown> | null}
                 workspaceTimezone={workspaceTimezone}
+                workspaceLocale={workspaceLocale}
+                workspaceDateFormat={workspaceDateFormat}
               />
               <ClaimAnalyticsIntelligence
                 value={analytics as unknown as Record<string, unknown>}
@@ -3908,7 +3999,7 @@ function PlaneBSection({
                               </div>
                               <div className="mt-1 text-xs font-medium leading-5 text-slate-800">
                                 {validRows.length >= 2
-                                  ? `${formatDateTime(firstTimestamp)} → ${formatDateTime(latestTimestamp)}`
+                                  ? `${formatDateTime(firstTimestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)} → ${formatDateTime(latestTimestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)}`
                                   : "Temporal range not established"}
                               </div>
                             </div>
@@ -3925,7 +4016,7 @@ function PlaneBSection({
                                 )}
                               </div>
                               <div className="mt-1 text-[9px] leading-4 text-slate-500">
-                                {firstTimestamp ? formatDateTime(firstTimestamp) : "Timestamp not supplied"}
+                                {firstTimestamp ? formatDateTime(firstTimestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat) : "Timestamp not supplied"}
                               </div>
                             </div>
 
@@ -3941,7 +4032,7 @@ function PlaneBSection({
                                 )}
                               </div>
                               <div className="mt-1 text-[9px] leading-4 text-slate-500">
-                                {latestTimestamp ? formatDateTime(latestTimestamp) : "Timestamp not supplied"}
+                                {latestTimestamp ? formatDateTime(latestTimestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat) : "Timestamp not supplied"}
                               </div>
                             </div>
                           </div>
@@ -4032,7 +4123,7 @@ function PlaneBSection({
                         (Array.isArray(value) ||
                           isRecord(value) ||
                           (typeof value === "string" && readSerializedObservationPairs(value).length >= 2));
-                      const compactSummary = formatDisplayText(compactDASOutputSummary(key, value, measurement));
+                      const compactSummary = formatDisplayText(compactDASOutputSummary(key, value, measurement, workspaceTimezone, workspaceLocale, workspaceDateFormat), workspaceTimezone, workspaceLocale, workspaceDateFormat);
 
                       const isReputationLargeProfile =
                         definition.claim_type === "REPUTATION" &&
@@ -4689,9 +4780,9 @@ function PlaneBSection({
               ["Verified By", definition.verified_by ?? "Not available"],
               ["Published By", definition.published_by ?? "Not available"],
               ["Locked By", definition.locked_by ?? "Not available"],
-              ["Verified At", formatDateTime(definition.verified_at)],
-              ["Published At", formatDateTime(definition.published_at)],
-              ["Locked At", formatDateTime(definition.locked_at)],
+              ["Verified At", formatDateTime(definition.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
+              ["Published At", formatDateTime(definition.published_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
+              ["Locked At", formatDateTime(definition.locked_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
             ]}
           />
 
@@ -5521,13 +5612,13 @@ function sanitizeTradingDataSufficiency(value: unknown): unknown {
   return value;
 }
 
-function formatTPSStructuredValue(value: unknown): ReactNode {
+function formatTPSStructuredValue(value: unknown, timeZone = "UTC", locale = "en-GB", dateFormat?: string): ReactNode {
   if (value === null || value === undefined || value === "") {
     return <span className="text-slate-500">No canonical value</span>;
   }
 
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return <span>{renderUnknown(value)}</span>;
+    return <span>{renderUnknown(value, timeZone, locale, dateFormat)}</span>;
   }
 
   if (Array.isArray(value)) {
@@ -5539,7 +5630,7 @@ function formatTPSStructuredValue(value: unknown): ReactNode {
       <div className="max-h-64 overflow-auto pr-1 text-xs leading-5 text-slate-700">
         {value.map((item, index) => (
           <div key={index} className="border-b border-slate-100 py-1 last:border-0">
-            {formatTPSStructuredValue(item)}
+            {formatTPSStructuredValue(item, timeZone, locale, dateFormat)}
           </div>
         ))}
       </div>
@@ -5566,7 +5657,7 @@ function formatTPSStructuredValue(value: unknown): ReactNode {
               {labelize(key)}
             </div>
             <div className="min-w-0 flex-[2] break-words text-xs font-medium text-slate-800">
-              {formatTPSStructuredValue(item)}
+              {formatTPSStructuredValue(item, timeZone, locale, dateFormat)}
             </div>
           </div>
         ))}
@@ -5574,7 +5665,7 @@ function formatTPSStructuredValue(value: unknown): ReactNode {
     );
   }
 
-  return <span>{renderUnknown(value)}</span>;
+  return <span>{renderUnknown(value, timeZone, locale, dateFormat)}</span>;
 }
 
 function TPSMetricCard({
@@ -5592,6 +5683,7 @@ function TPSMetricCard({
   structured?: boolean;
   outputKey?: string;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const renderedValue =
     outputKey === "data_sufficiency" || outputKey === "analytical_sufficiency"
       ? sanitizeTradingDataSufficiency(value)
@@ -5628,7 +5720,7 @@ function TPSMetricCard({
 
       <div className={`mt-3 min-w-0 max-w-full ${structured ? "min-h-[3.5rem] text-base" : "min-h-[3.5rem] text-xl"} flex items-center break-words font-semibold leading-7 text-slate-950 [overflow-wrap:anywhere]`}>
         {computed
-          ? (structured ? <span>Structured output</span> : formatTPSMeasurement(renderedValue, measurement))
+          ? (structured ? <span>Structured output</span> : formatTPSMeasurement(renderedValue, measurement, workspaceTimezone, workspaceLocale, workspaceDateFormat))
           : <span className="text-base leading-6 text-slate-700">{message}</span>}
       </div>
 
@@ -5643,7 +5735,7 @@ function TPSMetricCard({
 
       {computed && structured ? (
         <div className="mt-3 max-h-[22rem] overflow-auto rounded-xl border border-slate-200 bg-slate-50">
-          {formatTPSStructuredValue(renderedValue)}
+          {formatTPSStructuredValue(renderedValue, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
         </div>
       ) : null}
     </div>
@@ -5757,6 +5849,7 @@ function TradingPerformanceInstitutionalFlow({
 }: {
   performance: TPSPerformanceState;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const values = useMemo(() => readTPSDerivedOutputs(performance), [performance]);
 
   const headline = [
@@ -5854,7 +5947,7 @@ function TradingPerformanceInstitutionalFlow({
                       {label}
                     </div>
                     <div className="mt-3 min-h-[2rem] break-words text-xl font-semibold tracking-tight text-slate-950">
-                      {formatTPSMeasurement(value, measurement)}
+                      {formatTPSMeasurement(value, measurement, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                     </div>
                     <div className="mt-4 border-t border-slate-200 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                       {measurement?.display_unit ?? measurement?.unit ?? "state"}
@@ -6088,7 +6181,7 @@ function EvidenceRequirementTable({
                         <div className="text-[9px] font-semibold uppercase leading-3 tracking-[0.13em] text-slate-500">
                           Evidence Role
                         </div>
-                        <div className="mt-2 inline-flex w-fit min-w-0 max-w-full whitespace-nowrap break-normal rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-3 tracking-[0.02em] text-slate-800">
+                        <div className="mt-2 inline-flex w-fit min-w-0 max-w-full whitespace-normal break-all rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-center text-[9px] font-semibold uppercase leading-3 tracking-[0.02em] text-slate-800">
                           {displayValue(item.role)}
                         </div>
                         <div className="mt-2 text-[10px] leading-4 text-slate-500">
@@ -6490,6 +6583,7 @@ function ProcessedOutputValueCards({
   capabilities: EvidenceCapabilityRecord[];
   performance: UCSClaimResponse["state"]["performance"] | undefined;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const groups = useMemo(() => {
     const seen = new Set<string>();
 
@@ -6614,7 +6708,7 @@ function ProcessedOutputValueCards({
                       {displayValue(output)}
                     </div>
                     <div className="mt-3 break-words text-2xl font-semibold tracking-tight text-slate-950">
-                      {computed ? renderUnknown(rawValue) : "—"}
+                      {computed ? renderUnknown(rawValue, workspaceTimezone, workspaceLocale, workspaceDateFormat) : "—"}
                     </div>
                   </div>
                 );
@@ -6632,6 +6726,7 @@ function RiskPerformanceAnalytics({
 }: {
   performance: TPSPerformanceState;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const values = useMemo(() => readProcessedOutputValues(performance), [performance]);
   const keys = [
     "max_drawdown",
@@ -6673,7 +6768,7 @@ function RiskPerformanceAnalytics({
                 <Badge value="COMPUTED" tone="success" />
               </div>
               <div className="mt-4 min-w-0 break-words text-xl font-semibold leading-7 text-slate-950">
-                {formatTPSMeasurement(value, measurement)}
+                {formatTPSMeasurement(value, measurement, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
               </div>
               {measurement?.unit ? (
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -7121,6 +7216,9 @@ function humanizeTPSUnit(unit: string): string {
 function formatTPSMeasurement(
   value: unknown,
   measurement: TPSMeasurementDescriptor | null,
+  timeZone: string,
+  locale = "en-GB",
+  dateFormat?: string,
 ): ReactNode {
   if (value === null || value === undefined || value === "") {
     return <span className="text-slate-500">No canonical value displayed</span>;
@@ -7134,10 +7232,14 @@ function formatTPSMeasurement(
     typeof value !== "number" &&
     typeof value !== "string"
   ) {
-    return formatTPSStructuredValue(value);
+    return formatTPSStructuredValue(value, timeZone, locale, dateFormat);
   }
 
   const scalar = String(value);
+
+  if (typeof value === "string" && isIsoDateTimeString(value)) {
+    return <span>{formatDateTime(value, timeZone, locale, dateFormat)}</span>;
+  }
 
   if (!measurement) {
     return <span>{scalar}</span>;
@@ -7383,6 +7485,7 @@ function TVSInstitutionalScorePanel({
 }: {
   verification: NonNullable<UCSClaimResponse["state"]["verification"]>;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const verificationRecord = verification as unknown as Record<string, unknown>;
   const score =
     verification.verification_score ??
@@ -7512,7 +7615,7 @@ function TVSInstitutionalScorePanel({
             />
             <SummaryMetric
               label="Generated"
-              value={formatDateTime(verification.generated_at)}
+              value={formatDateTime(verification.generated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
               detail="Certificate generation timestamp."
             />
           </div>
@@ -8086,6 +8189,7 @@ function TrustIntelligenceSection({
   claimIntelligence?: Record<string, unknown> | null;
   definition: UCSClaimDefinition;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   if (!value) {
     return (
       <UnavailableNotice
@@ -8114,26 +8218,26 @@ function TrustIntelligenceSection({
   );
 
   const priorities = Array.isArray(value.improvement_priorities)
-    ? value.improvement_priorities.map((item) => displayInstitutionalSystemValue(item)).join(" · ")
+    ? value.improvement_priorities.map((item) => displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)).join(" · ")
     : "No additional improvement priority was identified by the claim-facing synthesis engine.";
 
   const revalidationReasons = Array.isArray(value.revalidation_reasons)
-    ? value.revalidation_reasons.map((item) => displayInstitutionalSystemValue(item)).join(" · ")
+    ? value.revalidation_reasons.map((item) => displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)).join(" · ")
     : "No material revalidation trigger was observed by this claim-facing engine.";
 
   const synthesized =
     status === "CLAIM_CONTRIBUTION_SYNTHESIZED" ||
     status === "CROSS_PILLAR_SYNTHESIZED";
 
-  const trustDrivers = Array.isArray(value.trust_drivers) ? value.trust_drivers.map((item) => displayInstitutionalSystemValue(item)) : [];
-  const revalidationTriggers = Array.isArray(value.revalidation_triggers) ? value.revalidation_triggers.map((item) => displayInstitutionalSystemValue(item)) : [];
-  const eliteRelationships = Array.isArray(value.elite_relationships) ? value.elite_relationships.map((item) => displayInstitutionalSystemValue(item)) : [];
+  const trustDrivers = Array.isArray(value.trust_drivers) ? value.trust_drivers.map((item) => displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)) : [];
+  const revalidationTriggers = Array.isArray(value.revalidation_triggers) ? value.revalidation_triggers.map((item) => displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)) : [];
+  const eliteRelationships = Array.isArray(value.elite_relationships) ? value.elite_relationships.map((item) => displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)) : [];
   const hasCanonicalClaimEvidenceIntelligence = Boolean(
     claimIntelligence && isRecord(claimIntelligence.claim_evidence_intelligence),
   );
-  const claimQuestion = displayInstitutionalSystemValue(displayClaimInstitutionalQuestion(definition));
-  const claimPurpose = displayInstitutionalSystemValue(value.purpose ?? claimIntelligence?.purpose ?? "Not stated");
-  const decisionContext = displayInstitutionalSystemValue(value.decision_context ?? claimIntelligence?.decision_supported ?? claimIntelligence?.decision_context ?? "Not stated");
+  const claimQuestion = displayInstitutionalSystemValueInTimezone(displayClaimInstitutionalQuestion(definition), workspaceTimezone, workspaceLocale, workspaceDateFormat);
+  const claimPurpose = displayInstitutionalSystemValueInTimezone(value.purpose ?? claimIntelligence?.purpose ?? "Not stated", workspaceTimezone, workspaceLocale, workspaceDateFormat);
+  const decisionContext = displayInstitutionalSystemValueInTimezone(value.decision_context ?? claimIntelligence?.decision_supported ?? claimIntelligence?.decision_context ?? "Not stated", workspaceTimezone, workspaceLocale, workspaceDateFormat);
 
   return (
     <div className="mt-4 space-y-4">
@@ -8347,6 +8451,7 @@ function TrustIntelligenceEliteAnalytics({
   value: Record<string, unknown> | null;
   analytics: UCSClaimResponse["state"]["analytics"] | undefined;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   if (!value) {
     return null;
   }
@@ -8577,7 +8682,7 @@ function TrustIntelligenceEliteAnalytics({
                   <div>TVS band · {formatState(hoveredDependency.verification_band)}</div>
                   <div>Analytics · {hoveredDependency.analytics_materialized ? "MATERIALIZED" : "UNAVAILABLE"}</div>
                   <div className="break-all">Snapshot ID · {formatValue(hoveredDependency.snapshot_id ?? null) || "Not supplied"}</div>
-                  <div>Generated · {formatDateTime(typeof hoveredDependency.snapshot_generated_at === "string" ? hoveredDependency.snapshot_generated_at : null)}</div>
+                  <div>Generated · {formatDateTime(typeof hoveredDependency.snapshot_generated_at === "string" ? hoveredDependency.snapshot_generated_at : null, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                 </div>
               </div>
             ) : null}
@@ -8708,6 +8813,7 @@ function TrustIntelligenceEliteAnalytics({
                       typeof pillar.snapshot_generated_at === "string"
                         ? pillar.snapshot_generated_at
                         : null,
+                      workspaceTimezone, workspaceLocale, workspaceDateFormat,
                     )}
                   </td>
                 </tr>
@@ -8841,6 +8947,7 @@ function V2CalculationReasoningSection({
 }: {
   state: UCSClaimResponse["state"] | null;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const calculation =
     readV2ContextRecord(
       state,
@@ -9041,7 +9148,7 @@ function V2CalculationReasoningSection({
           <SummaryMetric label="Revalidation" value={revalidationStatus} detail="Current revalidation posture." />
           <SummaryMetric label="Trigger State" value={triggerState} detail={lastEventId ? `Last event ${lastEventId}` : "No open temporal trigger was supplied."} />
           <SummaryMetric label="Affected Claims" value={affectedClaims == null ? "Not available" : formatValue(affectedClaims)} detail="Claims identified by the temporal dependency model." />
-          <SummaryMetric label="Stale Since" value={staleSince ? formatDateTime(staleSince) : "Not stale"} detail="Temporal snapshot staleness boundary." />
+          <SummaryMetric label="Stale Since" value={staleSince ? formatDateTime(staleSince, workspaceTimezone, workspaceLocale, workspaceDateFormat) : "Not stale"} detail="Temporal snapshot staleness boundary." />
         </div>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <TagPanel title="Temporal Reasons" values={temporalReasons} empty="No temporal reason or revalidation trigger was supplied." />
@@ -9176,8 +9283,8 @@ function relationshipEndpointParts(raw: unknown): RelationshipEndpointParts {
   return { label: semanticRelationshipLabel(canonical), identifier: null, canonical };
 }
 
-function canonicalEdgeDetailDisplay(label: string, value: unknown): string {
-  if (label === "Generated at") return formatDateTime(String(value ?? ""));
+function canonicalEdgeDetailDisplay(label: string, value: unknown, timeZone: string, locale = "en-GB", dateFormat?: string): string {
+  if (label === "Generated at") return formatDateTime(String(value ?? ""), timeZone, locale, dateFormat);
   if (label === "Canonical source" || label === "Canonical target") {
     const endpoint = relationshipEndpointParts(value);
     return endpoint.identifier ? `${endpoint.label} · ${endpoint.identifier}` : endpoint.label;
@@ -9192,6 +9299,7 @@ function canonicalEdgeDetailDisplay(label: string, value: unknown): string {
 }
 
 function CanonicalSemanticRelationshipRegister({ edges }: { edges: Record<string, unknown>[] }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const [query, setQuery] = useState("");
   const [familyFilter, setFamilyFilter] = useState("ALL");
   const [stateFilter, setStateFilter] = useState("ALL");
@@ -9327,8 +9435,8 @@ function CanonicalSemanticRelationshipRegister({ edges }: { edges: Record<string
                         <div key={label} className="min-w-0 rounded-lg bg-slate-50 px-3 py-2">
                           <dt className="text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</dt>
                           <dd className={`mt-1 min-w-0 break-words text-xs leading-5 text-slate-700 [overflow-wrap:anywhere] ${/Canonical edge ID/.test(label) ? "font-mono" : ""}`}>
-                            <div>{canonicalEdgeDetailDisplay(label, item)}</div>
-                            {typeof item === "string" && canonicalEdgeDetailDisplay(label, item) !== item ? (
+                            <div>{canonicalEdgeDetailDisplay(label, item, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+                            {typeof item === "string" && canonicalEdgeDetailDisplay(label, item, workspaceTimezone, workspaceLocale, workspaceDateFormat) !== item ? (
                               <details className="mt-2 rounded-md border border-slate-200 bg-white px-2 py-1.5">
                                 <summary className="cursor-pointer text-[9px] font-semibold text-slate-500">View exact canonical value</summary>
                                 <code className="mt-1 block break-all whitespace-pre-wrap font-mono text-[10px] leading-4 text-slate-600">{item}</code>
@@ -9883,6 +9991,7 @@ function GovernanceWorkflowTable({
   records: Record<string, unknown>[];
   kind: "REVIEW" | "DISPUTE" | "CHALLENGE" | "APPROVAL";
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const [expanded, setExpanded] = useState(records.length <= 3);
   const [selectedId, setSelectedId] = useState<string | null>(
     records.length <= 3 && records[0] ? String(records[0].id) : null,
@@ -10071,7 +10180,7 @@ function GovernanceWorkflowTable({
                         </td>
 
                         <td className="whitespace-nowrap px-4 py-4 text-xs leading-5 text-slate-600">
-                          {formatDateTime(readStringField(record.created_at))}
+                          {formatDateTime(readStringField(record.created_at), workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                         </td>
 
                         <td className="px-4 py-4 text-right">
@@ -10137,6 +10246,7 @@ function GovernanceWorkflowTable({
                   label="Created"
                   value={formatDateTime(
                     readStringField(selectedRecord.created_at),
+                    workspaceTimezone, workspaceLocale, workspaceDateFormat,
                   )}
                 />
               </div>
@@ -10228,6 +10338,7 @@ function GovernanceWorkflowTable({
 }
 
 function GovernanceAuditTimeline({ records }: { records: Record<string, unknown>[] }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
       <div className="border-b border-slate-200 bg-slate-100 px-5 py-4">
@@ -10242,7 +10353,7 @@ function GovernanceAuditTimeline({ records }: { records: Record<string, unknown>
             <div>
               <Badge value={labelize(readStringField(record.status) ?? "RECORDED")} tone="neutral" />
               <div className="mt-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-                {formatDateTime(readStringField(record.created_at))}
+                {formatDateTime(readStringField(record.created_at), workspaceTimezone, workspaceLocale, workspaceDateFormat)}
               </div>
             </div>
             <div>
@@ -10335,11 +10446,11 @@ function TagPanel({ title, values, empty }: { title: string; values: string[]; e
  * readable institutional text rather than leaking JSON/object serialization.
  * This helper never changes the canonical value.
  */
-function institutionalNarrativeValue(value: unknown, fallback = "Not stated"): string {
+function institutionalNarrativeValue(value: unknown, fallback = "Not stated", timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   if (value == null || value === "") return fallback;
 
   if (typeof value === "string") {
-    const rendered = formatDisplayText(value);
+    const rendered = formatDisplayText(value, timeZone, locale, dateFormat);
     return rendered && rendered !== "—" ? compactNarrative(rendered, 420) : fallback;
   }
 
@@ -10349,7 +10460,7 @@ function institutionalNarrativeValue(value: unknown, fallback = "Not stated"): s
 
   if (Array.isArray(value)) {
     const rendered = value
-      .map((item) => institutionalNarrativeValue(item, ""))
+      .map((item) => institutionalNarrativeValue(item, "", timeZone, locale, dateFormat))
       .filter(Boolean)
       .join(" · ");
     return rendered ? compactNarrative(rendered, 420) : fallback;
@@ -10373,7 +10484,7 @@ function institutionalNarrativeValue(value: unknown, fallback = "Not stated"): s
     for (const key of preferredKeys) {
       const candidate = value[key];
       if (typeof candidate === "string" && candidate.trim()) {
-        return institutionalNarrativeValue(candidate, fallback);
+        return institutionalNarrativeValue(candidate, fallback, timeZone, locale, dateFormat);
       }
     }
 
@@ -10381,7 +10492,7 @@ function institutionalNarrativeValue(value: unknown, fallback = "Not stated"): s
       .filter(([, item]) => item != null && item !== "")
       .slice(0, 8)
       .map(([key, item]) => {
-        const rendered = institutionalNarrativeValue(item, "");
+        const rendered = institutionalNarrativeValue(item, "", timeZone, locale, dateFormat);
         return rendered ? `${labelize(key)}: ${rendered}` : "";
       })
       .filter(Boolean);
@@ -10403,6 +10514,7 @@ function InstitutionalClaimSummaryPanel({
   title?: string;
   tone?: "blue" | "slate" | "emerald";
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   if (!value) return null;
 
   const intent = isRecord(value.intent)
@@ -10433,9 +10545,11 @@ function InstitutionalClaimSummaryPanel({
   const contextRecord = isRecord(value.context) ? value.context : null;
   const claimName = institutionalNarrativeValue(
     value.claim_name ?? contextRecord?.claim_name ?? "Institutional claim",
+    "Not stated",
+    workspaceTimezone, workspaceLocale, workspaceDateFormat,
   );
-  const question = institutionalNarrativeValue(canonicalQuestion ?? value.institutional_question ?? intent.institutional_question ?? intent.question);
-  const decision = institutionalNarrativeValue(value.decision_supported ?? value.decision_context ?? intent.decision_supported);
+  const question = institutionalNarrativeValue(canonicalQuestion ?? value.institutional_question ?? intent.institutional_question ?? intent.question, "Not stated", workspaceTimezone, workspaceLocale, workspaceDateFormat);
+  const decision = institutionalNarrativeValue(value.decision_supported ?? value.decision_context ?? intent.decision_supported, "Not stated", workspaceTimezone, workspaceLocale, workspaceDateFormat);
   const reliance = compactInstitutionalToken(reliancePosture.current_reliance_state ?? intent.reliance_class ?? value.reliance_class ?? "NOT_ESTABLISHED");
   const verification = compactInstitutionalToken(verificationPosture.state ?? verificationPosture.verification_state ?? "NOT_ESTABLISHED");
   const currentness = compactInstitutionalToken(temporalPosture.current_state ?? temporalPosture.currentness ?? "NOT_ESTABLISHED");
@@ -10579,11 +10693,15 @@ function ClaimIntelligenceExecutiveSection({
   claimType,
   definition,
   workspaceTimezone,
+  workspaceLocale,
+  workspaceDateFormat,
 }: {
   value: Record<string, unknown> | null;
   claimType: UCSClaimType;
   definition: UCSClaimDefinition;
   workspaceTimezone: string;
+  workspaceLocale: string;
+  workspaceDateFormat: string;
 }) {
   if (!value) {
     return (
@@ -11003,7 +11121,7 @@ function ClaimIntelligenceExecutiveSection({
                   <div className="text-sm font-semibold text-amber-950">{displayValue(item.title ?? item.affected_prior_conclusion ?? "Assessment impact")}</div>
                   <MiniTag value={impactState.replace(/_/g, " ")} tone={impactTone} />
                 </div>
-                <p className="mt-2 text-xs leading-5 text-amber-950">{formatDisplayText(impactText)}</p>
+                <p className="mt-2 text-xs leading-5 text-amber-950">{formatDisplayText(impactText, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p>
                 {requirementIds.length ? <div className="mt-2 flex flex-wrap gap-1.5">{requirementIds.map((entry) => <MiniTag key={entry} value={`Requirement · ${labelize(entry.split(".").pop() ?? entry)}`} tone="info" />)}</div> : null}
                 <div className="mt-2 text-[11px] leading-5 text-amber-900">{eventRefs.length ? `Observed event reference(s) supplied: ${eventRefs.length}.` : "No event reference is supplied for this implication; a configured trigger or revalidation flag is not treated as proof that a change occurred."}</div>
                 <details className="mt-2 rounded-lg border border-amber-100 bg-amber-50/50 px-3 py-2">
@@ -11021,7 +11139,7 @@ function ClaimIntelligenceExecutiveSection({
             }) : revalidationPlan.length ? revalidationPlan.slice(0, 8).map((item, index) => (
               <article key={String(item.id ?? `${item.affected_dimension}-${index}`)} className="rounded-xl border border-amber-200 bg-white p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2"><div className="text-sm font-semibold text-amber-950">{displayValue(item.title ?? item.affected_dimension ?? "Decision dimension")}</div><MiniTag value="CONDITION-BASED GUIDANCE" tone="neutral" /></div>
-                <p className="mt-2 text-xs leading-5 text-amber-950">{formatDisplayText(typeof item.reason === "string" ? item.reason : "The current assessment has a recorded limitation; no detected change is inferred from this plan.")}</p>
+                <p className="mt-2 text-xs leading-5 text-amber-950">{formatDisplayText(typeof item.reason === "string" ? item.reason : "The current assessment has a recorded limitation; no detected change is inferred from this plan.", workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p>
                 {readStringArray(item.missing_evidence_classes).length ? <div className="mt-2 flex flex-wrap gap-1.5">{readStringArray(item.missing_evidence_classes).map((entry, entryIndex) => <MiniTag key={`${entry}-${entryIndex}`} value={labelize(entry)} tone="warning" />)}</div> : null}
                 <div className="mt-2 text-[11px] leading-5 text-amber-900"><span className="font-semibold">Configured condition:</span> {readStringArray(item.trigger_conditions).join(" · ") || "Review when material evidence or governed output state changes."}</div>
                 <div className="mt-2 text-[10px] text-amber-800">A configured condition is not an observed event or confirmed impact.</div>
@@ -11042,13 +11160,13 @@ function ClaimIntelligenceExecutiveSection({
               const evidenceBasis = isRecord(findingContract.evidence_basis) ? findingContract.evidence_basis : {};
               return <article key={String(item.action_id ?? item.item_id ?? index)} className="rounded-xl border border-blue-200 bg-white p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2"><div className="text-sm font-semibold text-blue-950">{displayValue(item.title ?? "Follow-up action")}</div><MiniTag value={String(item.linkage_state ?? item.status ?? "ACTION_CANDIDATE_REQUIRES_REVIEW").replace(/_/g, " ")} tone={item.linkage_state === "ACTION_LINKED_TO_REQUIREMENT" ? "info" : "warning"} /></div>
-                <p className="mt-2 text-xs font-medium leading-5 text-blue-950">{formatDisplayText(actionText)}</p>
+                <p className="mt-2 text-xs font-medium leading-5 text-blue-950">{formatDisplayText(actionText, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5"><MiniTag value={String(item.action_category ?? "ACTION_CATEGORY_NOT_CLASSIFIED").replace(/_/g, " ")} /><MiniTag value={String(item.governed_priority ?? "NOT_PRIORITIZED_BY_GOVERNED_POLICY").replace(/_/g, " ")} tone={String(item.governed_priority ?? "").toUpperCase() === "HIGH" || String(item.governed_priority ?? "").toUpperCase() === "CRITICAL" ? "warning" : "neutral"} /><MiniTag value={item.workflow_status ? `Workflow · ${String(item.workflow_status).replace(/_/g, " ")}` : "Workflow status not supplied"} /></div>
                 {linkedRequirements.length ? <div className="mt-2 flex flex-wrap gap-1.5">{linkedRequirements.map((entry) => <MiniTag key={entry} value={`Target · ${labelize(entry.split(".").pop() ?? entry)}`} tone="info" />)}</div> : <div className="mt-2 text-[10px] leading-4 text-amber-800">No exact requirement link is established; review this action's linkage before treating it as requirement-specific.</div>}
                 <details className="mt-2 rounded-lg border border-blue-100 bg-blue-50/40 px-3 py-2"><summary className="cursor-pointer text-[11px] font-semibold text-blue-950">Rationale, acceptance and ownership</summary><div className="mt-2 space-y-2 text-[11px] leading-5 text-blue-950"><div><span className="font-semibold">Expected outcome:</span> {displayValue(item.expected_outcome ?? "Not supplied")}</div><div><span className="font-semibold">Acceptance criteria:</span> {displayValue(item.acceptance_criteria ?? "Not supplied")}</div><div><span className="font-semibold">Priority basis:</span> {displayValue(item.priority_explanation ?? "Priority is not explained by supplied policy inputs.")}</div><div><span className="font-semibold">Priority policy:</span> {displayValue(item.priority_policy_version ?? "Not supplied")}</div><div><span className="font-semibold">Priority factors:</span> {displayValue(item.priority_factors ?? "Not supplied")}</div><div><span className="font-semibold">Responsible party:</span> {displayValue(item.responsible_party ?? "Unassigned / not supplied")}</div><div><span className="font-semibold">Due date:</span> {displayValue(item.due_at ?? "Not supplied")}</div><div><span className="font-semibold">Dependencies:</span> {readStringArray(item.dependency_ids).join(" · ") || "None explicitly supplied"}</div><div><span className="font-semibold">Evidence lineage:</span> {readStringArray(evidenceBasis.matched_registry_object_ids).join(" · ") || "No exact Registry object link supplied"}</div><div>{displayValue(item.action_boundary ?? "Guidance only; no action has been executed, marked complete, or treated as lifecycle authorization.")}</div></div></details>
               </article>;
             }) : actionableRevalidationPlan.length ? actionableRevalidationPlan.slice(0, 6).map((item, index) => (
-              <article key={`action-${String(item.id ?? index)}`} className="rounded-xl border border-blue-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-blue-700">{displayValue(item.affected_dimension ?? "Decision dimension")} · CONDITION-BASED GUIDANCE</div><div className="mt-1 text-xs font-semibold leading-5 text-blue-950">{formatDisplayText(typeof item.required_action === "string" ? item.required_action : "Review the affected decision dimension and its evidence basis.")}</div><div className="mt-2 text-[10px] leading-4 text-blue-800">Basis: {displayValue(item.basis ?? "Current materialized assessment")}. This is a recommendation, not an assigned workflow task, and does not change the historical snapshot.</div><details className="mt-2"><summary className="cursor-pointer text-[10px] font-semibold text-blue-800">Required outcome not yet specified</summary><p className="mt-1 text-[10px] leading-4 text-blue-800">The current plan does not provide a structured acceptance criterion, owner or verified closure state.</p></details></article>
+              <article key={`action-${String(item.id ?? index)}`} className="rounded-xl border border-blue-200 bg-white p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.13em] text-blue-700">{displayValueInTimezone(item.affected_dimension ?? "Decision dimension", workspaceTimezone, workspaceLocale, workspaceDateFormat)} · CONDITION-BASED GUIDANCE</div><div className="mt-1 text-xs font-semibold leading-5 text-blue-950">{formatDisplayText(typeof item.required_action === "string" ? item.required_action : "Review the affected decision dimension and its evidence basis.", workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div><div className="mt-2 text-[10px] leading-4 text-blue-800">Basis: {displayValueInTimezone(item.basis ?? "Current materialized assessment", workspaceTimezone, workspaceLocale, workspaceDateFormat)}. This is a recommendation, not an assigned workflow task, and does not change the historical snapshot.</div><details className="mt-2"><summary className="cursor-pointer text-[10px] font-semibold text-blue-800">Required outcome not yet specified</summary><p className="mt-1 text-[10px] leading-4 text-blue-800">The current plan does not provide a structured acceptance criterion, owner or verified closure state.</p></details></article>
             )) : recommendations.length ? recommendations.slice(0, 5).map((item, index) => <div key={`${item}-${index}`} className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs leading-5 text-blue-950">{compactNarrative(item)}<div className="mt-1 text-[10px] text-blue-700">Unlinked recommendation · not an assigned task or lifecycle authorization</div></div>) : <div className="text-sm text-blue-900">No structured next action was supplied. CEI does not invent an owner, deadline, completion status or action outcome.</div>}
           </div>
         </div>
@@ -11089,6 +11207,7 @@ function CILClaimScopeCards({
   definition: UCSClaimDefinition;
   scopeSummary: unknown;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const scope = isRecord(definition.scope) ? definition.scope : {};
   // Scope payloads may include optional selector metadata and polymorphic
   // boundary descriptors that are not present in every historical API type.
@@ -11142,12 +11261,12 @@ function CILClaimScopeCards({
       <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
         <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
           <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Observation start</div>
-          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{formatDeclaredScopeBound(typeof scope.period_start === "string" ? scope.period_start : null)}</div>
+          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{formatDeclaredScopeBound(typeof scope.period_start === "string" ? scope.period_start : null, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
           <div className="mt-1 text-[11px] leading-4 text-slate-500">Declared claim-period boundary</div>
         </div>
         <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
           <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">Observation end</div>
-          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{formatDeclaredScopeBound(typeof scope.period_end === "string" ? scope.period_end : null)}</div>
+          <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">{formatDeclaredScopeBound(typeof scope.period_end === "string" ? scope.period_end : null, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
           <div className="mt-1 text-[11px] leading-4 text-slate-500">Declared claim-period boundary</div>
         </div>
         <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -11184,6 +11303,7 @@ function CILInfoBox({ label, value }: { label: string; value: unknown }) {
 }
 
 function CILAnalyticalInputCard({ input }: { input: Record<string, unknown> }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const rawState = String(input.state ?? "NOT MATERIALIZED").trim();
   const state = rawState.toUpperCase() || "NOT MATERIALIZED";
   const isUnavailable = state === "UNAVAILABLE" || input.value == null;
@@ -11194,13 +11314,13 @@ function CILAnalyticalInputCard({ input }: { input: Record<string, unknown> }) {
   const association = displayValue(input.association_basis ?? "Explicit association not recorded");
   const value = input.value == null
     ? "Value not supplied"
-    : analyticalValueSummary(input.value, input.unit, null);
+    : analyticalValueSummary(input.value, input.unit, null, workspaceTimezone, workspaceLocale, workspaceDateFormat);
 
   const supportingDetails = (
     <>
       {input.interpretation ? (
         <p className="whitespace-normal break-words text-sm leading-6 tracking-normal text-slate-700 [word-spacing:normal]">
-          {formatDisplayText(String(input.interpretation))}
+          {formatDisplayText(String(input.interpretation), workspaceTimezone, workspaceLocale, workspaceDateFormat)}
         </p>
       ) : null}
       {input.registry_evidence_refs && Array.isArray(input.registry_evidence_refs) && input.registry_evidence_refs.length ? (
@@ -11267,6 +11387,7 @@ function CILAnalyticalInputCard({ input }: { input: Record<string, unknown> }) {
 }
 
 function CILDimensionCard({ item, state }: { item: Record<string, unknown>; state: string }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const tone = state === "SUPPORTED" ? "success" : ["SUPPORTED_WITH_LIMITATIONS", "PARTIALLY_SUPPORTED", "CONFLICTED", "NOT_SUPPORTED"].includes(state) ? "warning" : "neutral";
   const expected = readStringArray(item.expected_evidence_refs);
   const observed = readStringArray(item.observed_evidence_refs ?? item.evidence_refs);
@@ -11289,7 +11410,7 @@ function CILDimensionCard({ item, state }: { item: Record<string, unknown>; stat
           <div className="min-w-0"><div className="break-words text-sm font-semibold text-slate-950">{displayValue(item.title ?? item.dimension ?? "Decision Dimension")}</div><div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-500">{displayValue(item.dimension ?? "Dimension")}</div></div>
           <Badge value={displayValue(state)} tone={tone} />
         </div>
-        <p className="mt-3 whitespace-normal break-words text-sm leading-6 tracking-normal text-slate-700 [word-spacing:normal] [overflow-wrap:anywhere]">{formatDisplayText(String(item.interpretation ?? "No interpretation supplied."))}</p>
+        <p className="mt-3 whitespace-normal break-words text-sm leading-6 tracking-normal text-slate-700 [word-spacing:normal] [overflow-wrap:anywhere]">{formatDisplayText(String(item.interpretation ?? "No interpretation supplied."), workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p>
       </div>
       <div className="space-y-4 p-4">
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -11313,7 +11434,7 @@ function CILDimensionCard({ item, state }: { item: Record<string, unknown>; stat
         </div>
         <div className="min-w-0 rounded-xl border border-blue-200 bg-blue-50/70 p-3">
           <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-blue-800">Recommended action</div>
-          <p className="mt-1 whitespace-normal break-words text-sm leading-6 tracking-normal text-blue-950 [word-spacing:normal]">{formatDisplayText(String(item.recommendation ?? "No action supplied"))}</p>
+          <p className="mt-1 whitespace-normal break-words text-sm leading-6 tracking-normal text-blue-950 [word-spacing:normal]">{formatDisplayText(String(item.recommendation ?? "No action supplied"), workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p>
         </div>
         <section className="overflow-hidden rounded-xl border border-indigo-200 bg-indigo-50/50">
           <div className="border-b border-indigo-200 px-3 py-2.5"><div className="text-[10px] font-semibold uppercase tracking-[0.13em] text-indigo-800">Materialized analytical inputs</div><p className="mt-1 text-[10px] leading-4 text-indigo-900">Each input below is matched by an explicit decision-dimension or analytic-reference link; CIL does not recalculate its value.</p></div>
@@ -11364,13 +11485,11 @@ function CILPostureCard({ title, value, entries }: { title: string; value: Recor
   );
 }
 
-function formatAnalyticsTimestamp(value: unknown, timeZone = "Africa/Dar_es_Salaam"): string {
+function formatAnalyticsTimestamp(value: unknown, timeZone: string, locale = "en-GB", dateFormat?: string): string {
   if (typeof value !== "string" || !value.trim()) return "Not supplied";
   const raw = value.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-    const [year, month, day] = raw.split("-").map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    return `${new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(date)} (date only)`;
+    return `${formatWorkspaceDateOnly(raw, "UTC", locale, dateFormat)} (date only)`;
   }
 
   // Normalize only timezone labels explicitly supplied by a source.
@@ -11380,21 +11499,7 @@ function formatAnalyticsTimestamp(value: unknown, timeZone = "Africa/Dar_es_Sala
     .replace(/\s+UTC$/i, "Z");
   const hasExplicitZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
 
-  if (!hasExplicitZone) {
-    const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?$/);
-    if (match) {
-      const [, year, month, day, hour, minute, second = "00"] = match;
-      const wallClock = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
-      const readable = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: "UTC" }).format(wallClock);
-      return `${readable} · Timezone not provided by source`;
-    }
-    return `${formatDisplayText(raw)} · Timezone not provided by source`;
-  }
-
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return `${formatDisplayText(raw)} · Source timezone could not be normalized`;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
+  const dateTimeOptions: Intl.DateTimeFormatOptions = {
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -11402,14 +11507,27 @@ function formatAnalyticsTimestamp(value: unknown, timeZone = "Africa/Dar_es_Sala
     minute: "2-digit",
     second: "2-digit",
     hourCycle: "h23",
-    timeZoneName: "short",
-  }).formatToParts(parsed);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  const zoneName = part("timeZoneName");
+  };
+
+  if (!hasExplicitZone) {
+    const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?$/);
+    if (match) {
+      const [, year, month, day, hour, minute, second = "00"] = match;
+      const wallClock = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
+      const readable = formatWorkspaceDateTime(wallClock, "UTC", dateTimeOptions, locale, dateFormat);
+      return `${readable} · Timezone not provided by source`;
+    }
+    return `${formatDisplayText(raw, timeZone, locale, dateFormat)} · Timezone not provided by source`;
+  }
+
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return `${formatDisplayText(raw, timeZone, locale, dateFormat)} · Source timezone could not be normalized`;
+  const readable = formatWorkspaceDateTime(parsed, timeZone, { ...dateTimeOptions, timeZoneName: "short" }, locale, dateFormat);
+  // Keep the numeric UTC offset as explicit technical metadata; it is not a user-facing locale.
   const offsetParts = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(parsed);
   const rawOffset = offsetParts.find((item) => item.type === "timeZoneName")?.value ?? "";
   const offsetLabel = rawOffset.startsWith("GMT") ? rawOffset.replace(/^GMT/i, "UTC") : rawOffset;
-  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")}:${part("second")}${zoneName ? ` ${zoneName}` : ""}${offsetLabel ? ` (${offsetLabel})` : ""}`;
+  return `${readable}${offsetLabel ? ` (${offsetLabel})` : ""}`;
 }
 
 function sameAnalyticsInstant(left: unknown, right: unknown): boolean {
@@ -11423,7 +11541,7 @@ function sameAnalyticsInstant(left: unknown, right: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && a === b;
 }
 
-function formatAnalyticsPeriod(value: unknown, timeZone = "Africa/Dar_es_Salaam"): string {
+function formatAnalyticsPeriod(value: unknown, timeZone: string, locale = "en-GB", dateFormat?: string): string {
   if (typeof value === "string" && value.trim()) {
     const raw = value.trim();
     const separator = /\s*(?:→|\bto\b|\s--\s)\s*/i;
@@ -11432,19 +11550,19 @@ function formatAnalyticsPeriod(value: unknown, timeZone = "Africa/Dar_es_Salaam"
       const start = pieces[0];
       const end = pieces.slice(1).join(" → ");
       return sameAnalyticsInstant(start, end)
-        ? formatAnalyticsTimestamp(start, timeZone)
-        : `${formatAnalyticsTimestamp(start, timeZone)} → ${formatAnalyticsTimestamp(end, timeZone)}`;
+        ? formatAnalyticsTimestamp(start, timeZone, locale, dateFormat)
+        : `${formatAnalyticsTimestamp(start, timeZone, locale, dateFormat)} → ${formatAnalyticsTimestamp(end, timeZone, locale, dateFormat)}`;
     }
-    return formatAnalyticsTimestamp(raw, timeZone);
+    return formatAnalyticsTimestamp(raw, timeZone, locale, dateFormat);
   }
   if (!isRecord(value)) return "Period not supplied";
   const start = value.start ?? value.period_start ?? null;
   const end = value.end ?? value.period_end ?? null;
   if (start != null && end != null && sameAnalyticsInstant(start, end)) {
-    return formatAnalyticsTimestamp(start, timeZone);
+    return formatAnalyticsTimestamp(start, timeZone, locale, dateFormat);
   }
   if (start == null && end == null) return "Period not supplied";
-  return `${start == null ? "Start not supplied" : formatAnalyticsTimestamp(start, timeZone)} → ${end == null ? "End not supplied" : formatAnalyticsTimestamp(end, timeZone)}`;
+  return `${start == null ? "Start not supplied" : formatAnalyticsTimestamp(start, timeZone, locale, dateFormat)} → ${end == null ? "End not supplied" : formatAnalyticsTimestamp(end, timeZone, locale, dateFormat)}`;
 }
 
 function analyticsStateExplanation(item: Record<string, unknown>): string {
@@ -11470,10 +11588,14 @@ function AnalyticsIntelligenceSection({
   value,
   analytics,
   workspaceTimezone,
+  workspaceLocale,
+  workspaceDateFormat,
 }: {
   value: Record<string, unknown> | null;
   analytics?: Record<string, unknown> | null;
   workspaceTimezone: string;
+  workspaceLocale: string;
+  workspaceDateFormat: string;
 }) {
   const [expandedEngine, setExpandedEngine] = useState(false);
   const [expandedSubmitted, setExpandedSubmitted] = useState(false);
@@ -11539,7 +11661,7 @@ function AnalyticsIntelligenceSection({
             <div className="flex flex-wrap gap-2"><MiniTag value={`Declared DAS outputs · ${formatValue(declaredOutputs)}`} /><MiniTag value={`Computed DAS outputs · ${formatValue(computedOutputs)}`} tone="success" /></div>
           </div>
           <div className="grid gap-3 p-4 lg:grid-cols-2">
-            {visibleEngine.map((item,index)=><CILAnalyticsCard key={`${String(item.metric ?? item.title ?? "engine-output")}-${index}`} item={{...item, provenance_type:"ENGINE_OUTPUT", owner_system:item.owner_system ?? item.source ?? "TPS/DAS"}} workspaceTimezone={workspaceTimezone} />)}
+            {visibleEngine.map((item,index)=><CILAnalyticsCard key={`${String(item.metric ?? item.title ?? "engine-output")}-${index}`} item={{...item, provenance_type:"ENGINE_OUTPUT", owner_system:item.owner_system ?? item.source ?? "TPS/DAS"}} workspaceTimezone={workspaceTimezone} workspaceLocale={workspaceLocale} workspaceDateFormat={workspaceDateFormat} />)}
           </div>
           {engineSource.length > 6 ? <div className="border-t border-indigo-200 p-3 text-center"><button type="button" onClick={()=>setExpandedEngine((current)=>!current)} className="rounded-xl border border-indigo-300 bg-white px-4 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-50">{expandedEngine ? "Show summary outputs" : `Show all ${engineSource.length} engine interpretations`}</button></div> : null}
           {!engineSource.length ? <div className="p-4 text-sm text-slate-600">No classified TPS/DAS output interpretation was exposed by the current claim-intelligence snapshot. Check the canonical analytics output states below; no value is inferred here.</div> : null}
@@ -11556,7 +11678,7 @@ function AnalyticsIntelligenceSection({
             <CILMicroStat label="Mapped but excluded" value={excludedSourceMetrics} />
             <CILMicroStat label="Mapping metadata incomplete" value={sourceMetricIncomplete} />
           </div>
-          {visibleSubmitted.length ? <div className="grid gap-3 border-t border-amber-200 p-4 lg:grid-cols-2">{visibleSubmitted.map((item,index)=><article key={`${String(item.evidence_id ?? item.metric ?? item.title ?? "submitted")}-${index}`} className="min-w-0 rounded-xl border border-amber-200 bg-white p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="break-words text-sm font-semibold text-slate-900">{displayValue(item.title ?? item.metric ?? "Source metric")}</div><div className="mt-1 text-[10px] leading-4 text-slate-500">Source · {displayValue(item.source ?? item.source_system ?? "Not supplied")}</div></div><Badge value="SOURCE REPORTED" tone="warning" /></div><div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><div className="text-xl font-semibold text-slate-950">{item.value == null ? "Not disclosed" : analyticalValueSummary(item.value,item.unit,null)}</div>{item.unit ? <span className="text-[10px] font-semibold uppercase text-slate-500">{humanizeAnalyticsUnit(item.unit)}</span> : null}</div><div className="mt-2 grid gap-2 sm:grid-cols-2"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">Measurement period</div><div className="mt-1 break-words text-xs text-slate-700">{formatAnalyticsPeriod(item.measurement_period, workspaceTimezone)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">Methodology</div><div className="mt-1 break-words text-xs text-slate-700">{displayValue(item.methodology ?? "Methodology not supplied by source")}</div></div></div>{readStringArray(item.source_evidence_refs).length ? <div className="mt-2 break-all text-[10px] leading-4 text-slate-500">Registry references · {readStringArray(item.source_evidence_refs).length} linked record(s)</div> : null}<div className="mt-2 flex flex-wrap gap-1.5">{item.source_schema_version ? <MiniTag value="Source schema metadata supplied" /> : null}{item.source_environment ? <MiniTag value={`Environment · ${labelize(String(item.source_environment))}`} /> : null}{item.scope_eligible === true ? <MiniTag value="Within declared scope" tone="success" /> : item.scope_status ? <MiniTag value={`Scope · ${labelize(String(item.scope_status))}`} tone="warning" /> : null}</div>{item.mapping_reason ? <p className="mt-2 text-[10px] leading-4 text-amber-900">Mapping note: {formatDisplayText(String(item.mapping_reason))}</p> : null}<p className="mt-2 text-[10px] leading-4 text-amber-900">Reported by source. Verification status: {item.independently_verified === true ? "supplied metadata marks this independently verified; CIL does not re-verify the assertion" : item.independently_verified === false ? "explicitly not independently verified" : "not established by the supplied metadata"}.</p><details className="mt-2 rounded-lg border border-amber-100 bg-amber-50/40 px-2.5 py-2"><summary className="cursor-pointer text-[10px] font-semibold text-amber-950">Technical source metadata</summary><div className="mt-2 grid gap-1 text-[10px] leading-4 text-slate-600"><div><span className="font-semibold">Method version: </span>{item.methodology_version ? displayValue(item.methodology_version) : "Not supplied"}</div><div><span className="font-semibold">Schema version: </span>{item.source_schema_version ? displayValue(item.source_schema_version) : "Not supplied"}</div><div><span className="font-semibold">Source environment: </span>{item.source_environment ? displayValue(item.source_environment) : "Not supplied"}</div><div><span className="font-semibold">Registry evidence identifiers: </span>{readStringArray(item.source_evidence_refs).length ? readStringArray(item.source_evidence_refs).join(" · ") : "Not supplied"}</div></div></details></article>)}</div> : <div className="p-4 text-sm text-slate-600">No eligible, disclosed source-submitted observations were projected into this view. Use the source metric inventory below to inspect unmapped, excluded or undisclosed records and the reason for each disposition.</div>}
+          {visibleSubmitted.length ? <div className="grid gap-3 border-t border-amber-200 p-4 lg:grid-cols-2">{visibleSubmitted.map((item,index)=><article key={`${String(item.evidence_id ?? item.metric ?? item.title ?? "submitted")}-${index}`} className="min-w-0 rounded-xl border border-amber-200 bg-white p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="break-words text-sm font-semibold text-slate-900">{displayValue(item.title ?? item.metric ?? "Source metric")}</div><div className="mt-1 text-[10px] leading-4 text-slate-500">Source · {displayValue(item.source ?? item.source_system ?? "Not supplied")}</div></div><Badge value="SOURCE REPORTED" tone="warning" /></div><div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><div className="text-xl font-semibold text-slate-950">{item.value == null ? "Not disclosed" : analyticalValueSummary(item.value,item.unit,null,workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>{item.unit ? <span className="text-[10px] font-semibold uppercase text-slate-500">{humanizeAnalyticsUnit(item.unit)}</span> : null}</div><div className="mt-2 grid gap-2 sm:grid-cols-2"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">Measurement period</div><div className="mt-1 break-words text-xs text-slate-700">{formatAnalyticsPeriod(item.measurement_period, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">Methodology</div><div className="mt-1 break-words text-xs text-slate-700">{displayValueInTimezone(item.methodology ?? "Methodology not supplied by source", workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></div></div>{readStringArray(item.source_evidence_refs).length ? <div className="mt-2 break-all text-[10px] leading-4 text-slate-500">Registry references · {readStringArray(item.source_evidence_refs).length} linked record(s)</div> : null}<div className="mt-2 flex flex-wrap gap-1.5">{item.source_schema_version ? <MiniTag value="Source schema metadata supplied" /> : null}{item.source_environment ? <MiniTag value={`Environment · ${labelize(String(item.source_environment))}`} /> : null}{item.scope_eligible === true ? <MiniTag value="Within declared scope" tone="success" /> : item.scope_status ? <MiniTag value={`Scope · ${labelize(String(item.scope_status))}`} tone="warning" /> : null}</div>{item.mapping_reason ? <p className="mt-2 text-[10px] leading-4 text-amber-900">Mapping note: {formatDisplayText(String(item.mapping_reason), workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p> : null}<p className="mt-2 text-[10px] leading-4 text-amber-900">Reported by source. Verification status: {item.independently_verified === true ? "supplied metadata marks this independently verified; CIL does not re-verify the assertion" : item.independently_verified === false ? "explicitly not independently verified" : "not established by the supplied metadata"}.</p><details className="mt-2 rounded-lg border border-amber-100 bg-amber-50/40 px-2.5 py-2"><summary className="cursor-pointer text-[10px] font-semibold text-amber-950">Technical source metadata</summary><div className="mt-2 grid gap-1 text-[10px] leading-4 text-slate-600"><div><span className="font-semibold">Method version: </span>{item.methodology_version ? displayValue(item.methodology_version) : "Not supplied"}</div><div><span className="font-semibold">Schema version: </span>{item.source_schema_version ? displayValue(item.source_schema_version) : "Not supplied"}</div><div><span className="font-semibold">Source environment: </span>{item.source_environment ? displayValue(item.source_environment) : "Not supplied"}</div><div><span className="font-semibold">Registry evidence identifiers: </span>{readStringArray(item.source_evidence_refs).length ? readStringArray(item.source_evidence_refs).join(" · ") : "Not supplied"}</div></div></details></article>)}</div> : <div className="p-4 text-sm text-slate-600">No eligible, disclosed source-submitted observations were projected into this view. Use the source metric inventory below to inspect unmapped, excluded or undisclosed records and the reason for each disposition.</div>}
           {submittedSource.length > 6 ? <div className="border-t border-amber-200 p-3 text-center"><button type="button" onClick={()=>setExpandedSubmitted((current)=>!current)} className="rounded-xl border border-amber-300 bg-white px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50">{expandedSubmitted ? "Show summary observations" : `Show all ${submittedSource.length} eligible observations`}</button></div> : null}
         </section>
 
@@ -11769,6 +11891,9 @@ function formatInstitutionalStructuredObservationValue(
   outputKey: string,
   value: unknown,
   measurement: DASMeasurementDescriptor | null,
+  timeZone: string,
+  locale = "en-GB",
+  dateFormat?: string,
 ): string {
   const numericValue =
     typeof value === "number"
@@ -11788,17 +11913,23 @@ function formatInstitutionalStructuredObservationValue(
     );
   }
 
-  return formatUnknownScalar(value);
+  return formatUnknownScalar(value, timeZone, locale, dateFormat);
 }
 
 function GovernanceStructuredObservationProfile({
   value,
   measurement,
   outputKey,
+  timeZone,
+  locale,
+  dateFormat,
 }: {
   value: unknown;
   measurement: DASMeasurementDescriptor | null;
   outputKey: string;
+  timeZone: string;
+  locale: string;
+  dateFormat: string;
 }): ReactNode | null {
   const normalized = canonicalCalculatedOutputKey(outputKey);
 
@@ -11849,7 +11980,7 @@ function GovernanceStructuredObservationProfile({
                   ? count
                     ? formatCount(raw)
                     : formatAnalyticalValue(raw, statisticUnit, measurement?.currency)
-                  : formatUnknownScalar(raw);
+                  : formatUnknownScalar(raw, timeZone, locale, dateFormat);
                 return (
                   <div key={fieldKey} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
                     <div className="min-w-0 text-[9px] font-semibold uppercase tracking-[0.08em] text-slate-500">
@@ -12008,6 +12139,7 @@ function GovernanceStructuredObservationProfile({
                     outputKey,
                     row.value,
                     measurement,
+                    timeZone, locale, dateFormat,
                   )}
                 </div>
               </div>
@@ -12033,6 +12165,7 @@ function CompactAnalyticsMaterializationProfile({
   measurement: DASMeasurementDescriptor | null;
   outputKey: string;
 }): ReactNode | null {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const normalizedOutputKey = normalizeOutputKey(outputKey);
   if (institutionalStructuredOutputKey(normalizedOutputKey)) {
     return (
@@ -12040,6 +12173,9 @@ function CompactAnalyticsMaterializationProfile({
         value={value}
         measurement={measurement}
         outputKey={normalizedOutputKey}
+        timeZone={workspaceTimezone}
+        locale={workspaceLocale}
+        dateFormat={workspaceDateFormat}
       />
     );
   }
@@ -12058,8 +12194,9 @@ function CompactAnalyticsMaterializationProfile({
 
     const coverageWindow =
       validObservations.length >= 2
-        ? `${formatDateTime(validObservations[0].timestamp)} → ${formatDateTime(
+        ? `${formatDateTime(validObservations[0].timestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)} → ${formatDateTime(
             validObservations[validObservations.length - 1].timestamp,
+            workspaceTimezone, workspaceLocale, workspaceDateFormat,
           )}`
         : "Temporal range not established";
 
@@ -12111,7 +12248,7 @@ function CompactAnalyticsMaterializationProfile({
                 </div>
                 <div className="mt-1 break-words text-[9px] leading-4 text-slate-500">
                   {first.timestamp
-                    ? formatDateTime(first.timestamp)
+                    ? formatDateTime(first.timestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)
                     : "Timestamp not supplied"}
                 </div>
               </div>
@@ -12125,7 +12262,7 @@ function CompactAnalyticsMaterializationProfile({
                 </div>
                 <div className="mt-1 break-words text-[9px] leading-4 text-slate-500">
                   {latest.timestamp
-                    ? formatDateTime(latest.timestamp)
+                    ? formatDateTime(latest.timestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)
                     : "Timestamp not supplied"}
                 </div>
               </div>
@@ -12184,7 +12321,7 @@ function CompactAnalyticsMaterializationProfile({
                       </div>
                       <div className="mt-1 text-xs font-semibold text-slate-900">
                         {observation.timestamp
-                          ? formatDateTime(observation.timestamp)
+                          ? formatDateTime(observation.timestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)
                           : "Timestamp not supplied"}
                       </div>
                       <div className="mt-1 break-words text-xs text-slate-700">
@@ -12261,7 +12398,7 @@ function CompactAnalyticsMaterializationProfile({
                               {labelize(field)}
                             </div>
                             <div className="break-words text-[10px] leading-4 text-slate-700">
-                              {formatUnknownScalar(fieldValue)}
+                              {formatUnknownScalar(fieldValue, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                             </div>
                           </div>
                         ))}
@@ -12283,7 +12420,7 @@ function CompactAnalyticsMaterializationProfile({
                       {labelize(field)}
                     </div>
                     <div className="mt-1 break-words text-xs text-slate-700">
-                      {formatUnknownScalar(fieldValue)}
+                      {formatUnknownScalar(fieldValue, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                     </div>
                   </div>
                 );
@@ -12354,16 +12491,16 @@ function parseClaimScopeDisplayParts(value: unknown): ClaimScopeDisplayPart[] {
   });
 }
 
-function CILAnalyticsCard({ item, workspaceTimezone }: { item: Record<string, unknown>; workspaceTimezone: string }) {
+function CILAnalyticsCard({ item, workspaceTimezone, workspaceLocale, workspaceDateFormat }: { item: Record<string, unknown>; workspaceTimezone: string; workspaceLocale: string; workspaceDateFormat: string }) {
   const state = String(item.state ?? "NOT_STATED").toUpperCase();
   const stateLabel = displayValue(state);
   const source = displayInstitutionalSystemValue(item.source ?? "DAS");
   const relevance = displayValue(item.claim_relevance ?? (Array.isArray(item.decision_dimensions) ? item.decision_dimensions.join(" · ") : "CONTEXTUAL"));
   const population = isRecord(item.population) && Object.keys(item.population).length ? item.population : null;
   const populationParts = population ? [
-    population.TPS_trade_count != null ? `TPS ${formatUnknownScalar(population.TPS_trade_count)}` : null,
-    population.Registry_trade_count != null ? `Registry ${formatUnknownScalar(population.Registry_trade_count)}` : null,
-    population.eligible_objects != null ? `Eligible ${formatUnknownScalar(population.eligible_objects)}` : null,
+    population.TPS_trade_count != null ? `TPS ${formatUnknownScalar(population.TPS_trade_count, workspaceTimezone, workspaceLocale, workspaceDateFormat)}` : null,
+    population.Registry_trade_count != null ? `Registry ${formatUnknownScalar(population.Registry_trade_count, workspaceTimezone, workspaceLocale, workspaceDateFormat)}` : null,
+    population.eligible_objects != null ? `Eligible ${formatUnknownScalar(population.eligible_objects, workspaceTimezone, workspaceLocale, workspaceDateFormat)}` : null,
   ].filter(Boolean) : [];
   const provenance = String(item.provenance_type ?? "UNCLASSIFIED").toUpperCase();
   const verificationNote = provenance === "SOURCE_SUBMITTED"
@@ -12384,9 +12521,9 @@ function CILAnalyticsCard({ item, workspaceTimezone }: { item: Record<string, un
   const tone = state === "COMPUTED" ? ("success" as const) : ["INSUFFICIENT", "LIMITED", "CONFLICTED"].includes(state) ? ("warning" as const) : ("neutral" as const);
   const decisionImpact = item.decision_impact ? labelize(String(item.decision_impact)) : "Contextual";
   const materiality = item.materiality ? labelize(String(item.materiality)) : "Not established";
-  const interpretation = typeof item.interpretation === "string" ? compactNarrative(formatDisplayText(item.interpretation), 180) : null;
+  const interpretation = typeof item.interpretation === "string" ? compactNarrative(formatDisplayText(item.interpretation, workspaceTimezone, workspaceLocale, workspaceDateFormat), 180) : null;
   const scopeParts = parseClaimScopeDisplayParts(item.scope);
-  const basis = typeof item.calculation_basis === "string" ? compactNarrative(formatDisplayText(item.calculation_basis), 160) : null;
+  const basis = typeof item.calculation_basis === "string" ? compactNarrative(formatDisplayText(item.calculation_basis, workspaceTimezone, workspaceLocale, workspaceDateFormat), 160) : null;
   const requiredInputs = readStringArray(item.required_inputs).map(labelize);
   const missingInputs = readStringArray(item.missing_inputs).map(labelize);
   const rawMeasurementPeriod = item.measurement_period;
@@ -12402,16 +12539,16 @@ function CILAnalyticsCard({ item, workspaceTimezone }: { item: Record<string, un
     measurementPeriod.period_end,
   ].some((boundary) => boundary !== null && boundary !== undefined && String(boundary).trim() !== ""));
   const period = hasMeasurementPeriod && measurementPeriod
-    ? formatAnalyticsPeriod(measurementPeriod, workspaceTimezone)
+    ? formatAnalyticsPeriod(measurementPeriod, workspaceTimezone, workspaceLocale, workspaceDateFormat)
     : "Not supplied by owning engine";
   const stateExplanation = analyticsStateExplanation(item);
-  const conciseStateExplanation = compactNarrative(formatDisplayText(stateExplanation), 240);
+  const conciseStateExplanation = compactNarrative(formatDisplayText(stateExplanation, workspaceTimezone, workspaceLocale, workspaceDateFormat), 240);
   const owner = displayValue(item.owner_system ?? source);
   const analyticalUnit = humanizeAnalyticsUnit(item.display_unit ?? item.unit);
   const isRiskSeries = institutionalSeriesKey(String(item.metric ?? item.key ?? item.title ?? ""));
   const analyticalValue = isRiskSeries
     ? null
-    : analyticalValueSummary(item.value, item.unit ?? item.display_unit, item.currency);
+    : analyticalValueSummary(item.value, item.unit ?? item.display_unit, item.currency, workspaceTimezone, workspaceLocale, workspaceDateFormat);
 
   return (
     <article className="group min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-150 hover:shadow-md">
@@ -12446,7 +12583,7 @@ function CILAnalyticsCard({ item, workspaceTimezone }: { item: Record<string, un
                 />
               ) : (
                 <>
-                  <div className="break-words text-2xl font-semibold leading-8 tracking-tight text-slate-950">{analyticalValue ?? (item.value == null ? "Not supplied" : formatUnknownScalar(item.value))}</div>
+                  <div className="break-words text-2xl font-semibold leading-8 tracking-tight text-slate-950">{analyticalValue ?? (item.value == null ? "Not supplied" : formatUnknownScalar(item.value, workspaceTimezone, workspaceLocale, workspaceDateFormat))}</div>
                   {analyticalUnit ? <div className="mt-1 break-words text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">{analyticalUnit}</div> : null}
                   <StructuredAnalyticalValueDetails
                     value={item.value}
@@ -12511,7 +12648,7 @@ function CILAnalyticsCard({ item, workspaceTimezone }: { item: Record<string, un
               <details className="mt-2 rounded-lg border border-slate-200/80 bg-white/80 px-3 py-2">
                 <summary className="cursor-pointer text-[10px] font-semibold text-slate-700">Inspect full rationale and prerequisites</summary>
                 <div className="mt-2 space-y-2 text-xs leading-5 text-slate-700">
-                  <p className="break-words">{formatDisplayText(stateExplanation)}</p>
+                  <p className="break-words">{formatDisplayText(stateExplanation, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</p>
                   {requiredInputs.length ? <div><div className="font-semibold text-slate-600">Declared prerequisites</div><div className="mt-1 flex flex-wrap gap-1.5">{requiredInputs.map((input) => <span key={input} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px]">{input}</span>)}</div></div> : null}
                   {missingInputs.length ? <div><div className="font-semibold text-slate-600">Missing prerequisites recorded by owner</div><div className="mt-1 flex flex-wrap gap-1.5">{missingInputs.map((input) => <span key={input} className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-900">{input}</span>)}</div></div> : null}
                 </div>
@@ -12634,6 +12771,7 @@ function DASCalculatedOutputCard({
   performance?: UCSClaimResponse["state"]["performance"];
   claimType: UCSClaimType;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const key = String(output.key ?? "");
   const normalizedKey = normalizeOutputKey(key);
   const states = analytics && isRecord(analytics.domain_output_states)
@@ -12672,7 +12810,7 @@ function DASCalculatedOutputCard({
     isRecord(value) ||
     (typeof value === "string" && readSerializedObservationPairs(value).length >= 2)
   );
-  const compactSummary = formatDisplayText(compactDASOutputSummary(key, value, measurement));
+  const compactSummary = formatDisplayText(compactDASOutputSummary(key, value, measurement, workspaceTimezone, workspaceLocale, workspaceDateFormat), workspaceTimezone, workspaceLocale, workspaceDateFormat);
   const isReputationLargeProfile = claimType === "REPUTATION" && REPUTATION_LARGE_ANALYTICS_KEYS.has(normalizedKey);
   const isReputationCompactMetric = claimType === "REPUTATION" && (
     REPUTATION_COMPACT_ANALYTICS_KEYS.has(normalizedKey) || REPUTATION_PRIMARY_METRIC_KEYS.has(normalizedKey)
@@ -12801,6 +12939,7 @@ function CILFindingCategory({
   empty: string;
   tone: "success" | "warning" | "info";
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const palette = {
     success: {
       shell: "border-emerald-200 bg-emerald-50/60",
@@ -12866,7 +13005,7 @@ function CILFindingCategory({
         <div className="space-y-2">
         {visibleValues.length ? (
           visibleValues.map((item, index) => {
-            const rendered = formatDisplayText(displayInstitutionalSystemValue(item));
+            const rendered = formatDisplayText(displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat), workspaceTimezone, workspaceLocale, workspaceDateFormat);
             const summary = compactNarrative(rendered, 235);
             const hasMore = rendered.length > summary.length;
 
@@ -12925,6 +13064,7 @@ function CILObservedControlsPanel({
   claimType: string;
   values: string[];
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const isRisk = claimType === "RISK";
   const eligibleClasses = [
     "Risk Limit",
@@ -12985,7 +13125,7 @@ function CILObservedControlsPanel({
         <div className="mt-3 space-y-2">
           {values.length ? (
           values.slice(0, 12).map((item, index) => {
-            const rendered = formatDisplayText(displayInstitutionalSystemValue(item));
+            const rendered = formatDisplayText(displayInstitutionalSystemValueInTimezone(item, workspaceTimezone, workspaceLocale, workspaceDateFormat), workspaceTimezone, workspaceLocale, workspaceDateFormat);
             const summary = compactNarrative(rendered, 235);
             const hasMore = rendered.length > summary.length;
 
@@ -13041,7 +13181,7 @@ function readSerializedObservationPairs(value: string): SerializedObservation[] 
   }));
 }
 
-function formatSerializedObjectFragments(value: string): string | null {
+function formatSerializedObjectFragments(value: string, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string | null {
   const fragments = Array.from(value.matchAll(/\{([^{}]+)\}/g))
     .map((match) => match[1].trim())
     .filter(Boolean);
@@ -13061,7 +13201,7 @@ function formatSerializedObjectFragments(value: string): string | null {
       .map((match) => {
         const key = labelize(match[1].trim());
         const rawValue = (match[3] ?? match[4] ?? "").trim();
-        return `${key}: ${formatDisplayText(rawValue)}`;
+        return `${key}: ${formatDisplayText(rawValue, timeZone, locale, dateFormat)}`;
       })
       .join(" · ");
   }).filter((item): item is string => Boolean(item));
@@ -13233,7 +13373,7 @@ function AccountContextCompactCard({ value }: { value: unknown }): ReactNode {
   );
 }
 
-function compactDASOutputSummary(key: string, value: unknown, measurement: DASMeasurementDescriptor | null): string {
+function compactDASOutputSummary(key: string, value: unknown, measurement: DASMeasurementDescriptor | null, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   const normalized = normalizeOutputKey(key);
   if (normalized === "account_context" && isRecord(value)) {
     const accounts = Array.isArray(value.accounts) ? value.accounts.length : 0;
@@ -13249,7 +13389,7 @@ function compactDASOutputSummary(key: string, value: unknown, measurement: DASMe
     return parts.length ? parts.join(" · ") : "Account context materialized without inventory totals";
   }
   if (normalized === "accounts" && Array.isArray(value)) {
-    const ids = value.map((item) => formatUnknownScalar(item)).filter(Boolean);
+    const ids = value.map((item) => formatUnknownScalar(item, timeZone, locale, dateFormat)).filter(Boolean);
     if (!ids.length) return "No explicit accounts";
     return ids.length <= 4 ? `${formatCount(ids.length)} accounts · ${ids.join(" · ")}` : `${formatCount(ids.length)} accounts · ${ids.slice(0, 4).join(" · ")} · +${formatCount(ids.length - 4)} more`;
   }
@@ -13257,7 +13397,7 @@ function compactDASOutputSummary(key: string, value: unknown, measurement: DASMe
     const rows = readAnalyticalObservationRows(value);
     if (rows.length) return `${formatCount(rows.length)} explicit account operating-state observations`;
   }
-  return analyticalValueSummary(value, measurement?.unit, measurement?.currency);
+  return analyticalValueSummary(value, measurement?.unit, measurement?.currency, timeZone, locale, dateFormat);
 }
 
 
@@ -13423,6 +13563,7 @@ function ClaimAnalyticsIntelligence({
   value: Record<string, unknown> | null;
   evidence?: Record<string, unknown>;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   if (!value) return null;
 
   const families = Array.isArray(value.analytics_families)
@@ -13565,7 +13706,7 @@ function ClaimAnalyticsIntelligence({
                       <td className="px-4 py-3">
                         <Badge value={row.state} tone={row.state === "COMPUTED" ? "success" : row.state === "INSUFFICIENT" ? "warning" : "neutral"} />
                       </td>
-                      <td className="px-4 py-3 text-sm text-slate-700">{row.value == null ? "Not supplied" : analyticalValueSummary(row.value, row.unit, null)}</td>
+                      <td className="px-4 py-3 text-sm text-slate-700">{row.value == null ? "Not supplied" : analyticalValueSummary(row.value, row.unit, null, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td>
                       <td className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.1em] text-slate-500">{row.source}</td>
                       <td className="px-4 py-3 text-xs text-slate-500">{row.unit}</td>
                     </tr>
@@ -13792,6 +13933,7 @@ function MaterializedRecordSection({
   value: Record<string, unknown> | null;
   fallbackStatus?: string;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   if (!value) {
     return (
       <UnavailableNotice
@@ -13858,6 +14000,9 @@ function MaterializedRecordSection({
         <RecordFieldList
           value={value}
           excludedKeys={["materialization_status"]}
+          timeZone={workspaceTimezone}
+          locale={workspaceLocale}
+          dateFormat={workspaceDateFormat}
         />
       </div>
     );
@@ -13933,7 +14078,7 @@ function MaterializedRecordSection({
           }
         />
       </div>
-      <RecordFieldList value={value} excludedKeys={["materialization_status", "reason"]} />
+      <RecordFieldList value={value} excludedKeys={["materialization_status", "reason"]} timeZone={workspaceTimezone} locale={workspaceLocale} dateFormat={workspaceDateFormat} />
     </div>
   );
 }
@@ -13941,9 +14086,15 @@ function MaterializedRecordSection({
 function RecordFieldList({
   value,
   excludedKeys = [],
+  timeZone,
+  locale,
+  dateFormat,
 }: {
   value: Record<string, unknown>;
   excludedKeys?: readonly string[];
+  timeZone: string;
+  locale: string;
+  dateFormat: string;
 }) {
   return (
     <div className="divide-y divide-slate-100">
@@ -13958,7 +14109,7 @@ function RecordFieldList({
               {labelize(key)}
             </div>
             <div className="whitespace-pre-wrap break-words text-sm text-slate-700">
-              {renderRecordFieldValue(key, item)}
+              {renderRecordFieldValue(key, item, timeZone, locale, dateFormat)}
             </div>
           </div>
         ))}
@@ -13966,25 +14117,25 @@ function RecordFieldList({
   );
 }
 
-function renderRecordFieldValue(key: string, value: unknown): string {
+function renderRecordFieldValue(key: string, value: unknown, timeZone: string, locale = "en-GB", dateFormat?: string): string {
   if (value === null || value === undefined || value === "") {
     return "Not available";
   }
 
   if (typeof value === "string") {
     return isDateTimeField(key) || isIsoDateTimeString(value)
-      ? formatDateTime(value)
-      : displayValue(value);
+      ? formatDateTime(value, timeZone, locale, dateFormat)
+      : formatDisplayText(value, timeZone, locale, dateFormat);
   }
 
   if (Array.isArray(value)) {
     if (!value.length) {
       return "None recorded";
     }
-    return value.map((item) => renderUnknown(item)).join(" · ");
+    return value.map((item) => renderUnknown(item, timeZone, locale, dateFormat)).join(" · ");
   }
 
-  return renderUnknown(value);
+  return renderUnknown(value, timeZone, locale, dateFormat);
 }
 
 function isDateTimeField(key: string): boolean {
@@ -14514,6 +14665,9 @@ function parseAuthorityScopeRecord(
 function authorityScopeReadableValue(
   value: unknown,
   key = "",
+  timeZone = "UTC",
+  locale = "en-GB",
+  dateFormat?: string,
 ): string {
   if (value === null || value === undefined || value === "") {
     return "Not supplied";
@@ -14535,15 +14689,15 @@ function authorityScopeReadableValue(
       isDateTimeLikeString(text) &&
       /date|period|start|end|time|at/i.test(key)
     ) {
-      return formatDateTime(text);
+      return formatDateTime(text, timeZone, locale, dateFormat);
     }
 
-    return text ? displayValue(text) : "Not supplied";
+    return text ? formatDisplayText(text, timeZone, locale, dateFormat) : "Not supplied";
   }
 
   if (Array.isArray(value)) {
     return value.length
-      ? value.map((item) => authorityScopeReadableValue(item)).join(" · ")
+      ? value.map((item) => authorityScopeReadableValue(item, "", timeZone, locale, dateFormat)).join(" · ")
       : "None supplied";
   }
 
@@ -14554,6 +14708,7 @@ function authorityScopeReadableValue(
           `${labelize(nestedKey)}: ${authorityScopeReadableValue(
             nestedValue,
             nestedKey,
+            timeZone, locale, dateFormat,
           )}`,
       )
       .join(" · ");
@@ -14565,6 +14720,7 @@ function authorityScopeReadableValue(
 
 
 function AuthorityScopeFieldCard({ value }: { value: unknown }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const structuredScope = parseAuthorityScopeRecord(value);
 
   const scopeText =
@@ -14613,7 +14769,7 @@ function AuthorityScopeFieldCard({ value }: { value: unknown }) {
                   Start
                 </div>
                 <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">
-                  {authorityScopeReadableValue(periodStart, "start")}
+                  {authorityScopeReadableValue(periodStart, "start", workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </div>
               </div>
 
@@ -14622,7 +14778,7 @@ function AuthorityScopeFieldCard({ value }: { value: unknown }) {
                   End
                 </div>
                 <div className="mt-1 break-words text-sm font-semibold leading-5 text-slate-900">
-                  {authorityScopeReadableValue(periodEnd, "end")}
+                  {authorityScopeReadableValue(periodEnd, "end", workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </div>
               </div>
             </div>
@@ -14652,6 +14808,7 @@ function AuthorityScopeFieldCard({ value }: { value: unknown }) {
                           {authorityScopeReadableValue(
                             nestedValue,
                             nestedKey,
+                            workspaceTimezone, workspaceLocale, workspaceDateFormat,
                           )}
                         </div>
                       </div>
@@ -14666,7 +14823,7 @@ function AuthorityScopeFieldCard({ value }: { value: unknown }) {
                         key={`${key}-${index}`}
                         className="max-w-full break-words rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800"
                       >
-                        {authorityScopeReadableValue(item)}
+                        {authorityScopeReadableValue(item, "", workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </span>
                     ))
                   ) : (
@@ -14677,7 +14834,7 @@ function AuthorityScopeFieldCard({ value }: { value: unknown }) {
                 </div>
               ) : (
                 <div className="mt-2 break-words text-sm font-semibold leading-6 text-slate-950">
-                  {authorityScopeReadableValue(entry, key)}
+                  {authorityScopeReadableValue(entry, key, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </div>
               )}
             </div>
@@ -15100,7 +15257,7 @@ function readAnalyticalObservationRows(value: unknown): Record<string, unknown>[
   return candidates.filter(isRecord);
 }
 
-function analyticalValueSummary(value: unknown, unitValue: unknown, currencyValue: unknown): string {
+function analyticalValueSummary(value: unknown, unitValue: unknown, currencyValue: unknown, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   if (value == null || value === "") return "Not supplied";
   if (typeof value === "number" && Number.isFinite(value)) {
     return formatAnalyticalValue(value, unitValue, currencyValue);
@@ -15111,7 +15268,7 @@ function analyticalValueSummary(value: unknown, unitValue: unknown, currencyValu
     if (serializedRows.length >= 2) {
       const first = serializedRows[0];
       const last = serializedRows[serializedRows.length - 1];
-      return `${formatCount(serializedRows.length)} observations · first ${formatDateTime(first.timestamp)} = ${formatUnknownScalar(first.value)} · latest ${formatDateTime(last.timestamp)} = ${formatUnknownScalar(last.value)}`;
+      return `${formatCount(serializedRows.length)} observations · first ${formatDateTime(first.timestamp, timeZone, locale, dateFormat)} = ${formatUnknownScalar(first.value, timeZone, locale, dateFormat)} · latest ${formatDateTime(last.timestamp, timeZone, locale, dateFormat)} = ${formatUnknownScalar(last.value, timeZone, locale, dateFormat)}`;
     }
   }
 
@@ -15125,7 +15282,7 @@ function analyticalValueSummary(value: unknown, unitValue: unknown, currencyValu
     const firstValue = first.value ?? first.y ?? first.amount ?? first.count;
     const lastValue = last.value ?? last.y ?? last.amount ?? last.count;
     if (timestamps.length >= 2) {
-      return `${formatCount(rows.length)} observations · first ${formatDateTime(timestamps[0])} = ${formatUnknownScalar(firstValue)} · latest ${formatDateTime(timestamps[timestamps.length - 1])} = ${formatUnknownScalar(lastValue)}`;
+      return `${formatCount(rows.length)} observations · first ${formatDateTime(timestamps[0], timeZone, locale, dateFormat)} = ${formatUnknownScalar(firstValue, timeZone, locale, dateFormat)} · latest ${formatDateTime(timestamps[timestamps.length - 1], timeZone, locale, dateFormat)} = ${formatUnknownScalar(lastValue, timeZone, locale, dateFormat)}`;
     }
     return `${formatCount(rows.length)} structured observations`;
   }
@@ -15145,7 +15302,7 @@ function analyticalValueSummary(value: unknown, unitValue: unknown, currencyValu
     return `${formatCount(Object.keys(record).length)} structured fields`;
   }
 
-  return formatUnknownScalar(value);
+  return formatUnknownScalar(value, timeZone, locale, dateFormat);
 }
 
 function StructuredAnalyticalValueDetails({
@@ -15159,6 +15316,7 @@ function StructuredAnalyticalValueDetails({
   currency?: unknown;
   outputKey?: string | null;
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const normalizedOutputKey = normalizeOutputKey(String(outputKey ?? ""));
   if (institutionalStructuredOutputKey(normalizedOutputKey)) {
     const measurement: DASMeasurementDescriptor = {
@@ -15173,6 +15331,9 @@ function StructuredAnalyticalValueDetails({
         value={value}
         measurement={measurement}
         outputKey={normalizedOutputKey}
+        timeZone={workspaceTimezone}
+        locale={workspaceLocale}
+        dateFormat={workspaceDateFormat}
       />
     );
   }
@@ -15190,7 +15351,7 @@ function StructuredAnalyticalValueDetails({
         <div className="max-h-64 overflow-auto border-t border-slate-200">
           {preview.map((row, index) => (
             <div key={`${row.timestamp}-${index}`} className="border-b border-slate-200 px-3 py-2 last:border-b-0">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">{formatDateTime(row.timestamp)}</div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">{formatDateTime(row.timestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
               <div className="mt-1 text-xs font-semibold text-slate-900">{formatAnalyticalValue(Number(row.value), unit, currency)}</div>
             </div>
           ))}
@@ -15215,10 +15376,10 @@ function StructuredAnalyticalValueDetails({
             return (
               <div key={`${timestamp ?? "row"}-${index}`} className="border-b border-slate-200 px-3 py-2 last:border-b-0">
                 <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">
-                  {timestamp ? formatDateTime(timestamp) : `Observation ${index + 1}`}
+                  {timestamp ? formatDateTime(timestamp, workspaceTimezone, workspaceLocale, workspaceDateFormat) : `Observation ${index + 1}`}
                 </div>
                 <div className="mt-1 text-xs font-semibold text-slate-900">
-                  {typeof itemValue === "number" ? formatAnalyticalValue(itemValue, unit, currency) : formatUnknownScalar(itemValue)}
+                  {typeof itemValue === "number" ? formatAnalyticalValue(itemValue, unit, currency) : formatUnknownScalar(itemValue, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                 </div>
               </div>
             );
@@ -15250,7 +15411,7 @@ function StructuredAnalyticalValueDetails({
                     {Object.entries(item).slice(0, 8).map(([key, child]) => (
                       <div key={key} className="grid gap-1 sm:grid-cols-[110px_1fr]">
                         <div className="text-[8px] font-semibold uppercase tracking-[0.08em] text-slate-400">{labelize(key)}</div>
-                        <div className="break-words text-[10px] leading-4 text-slate-700">{formatUnknownScalar(child)}</div>
+                        <div className="break-words text-[10px] leading-4 text-slate-700">{formatUnknownScalar(child, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                       </div>
                     ))}
                   </div>
@@ -15260,7 +15421,7 @@ function StructuredAnalyticalValueDetails({
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {primitiveItems.slice(0, 24).map((item, index) => (
-                <span key={index} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[9px] text-slate-700">{formatUnknownScalar(item)}</span>
+                <span key={index} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[9px] text-slate-700">{formatUnknownScalar(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</span>
               ))}
             </div>
           )}
@@ -15376,12 +15537,12 @@ function StructuredAnalyticalValueDetails({
                 {Array.isArray(item) ? (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {item.slice(0, 8).map((entry, index) => (
-                      <span key={`${key}-${index}`} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[9px] text-slate-700">{formatUnknownScalar(entry)}</span>
+                      <span key={`${key}-${index}`} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[9px] text-slate-700">{formatUnknownScalar(entry, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</span>
                     ))}
                     {item.length > 8 ? <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[9px] text-slate-500">+{formatCount(item.length - 8)} more</span> : null}
                   </div>
                 ) : (
-                  <div className="mt-1 break-words text-xs leading-5 text-slate-700">{formatUnknownScalar(item)}</div>
+                  <div className="mt-1 break-words text-xs leading-5 text-slate-700">{formatUnknownScalar(item, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
                 )}
               </div>
             ))}
@@ -15395,7 +15556,7 @@ function StructuredAnalyticalValueDetails({
   return null;
 }
 
-function formatUnknownScalar(value: unknown): string {
+function formatUnknownScalar(value: unknown, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return "—";
@@ -15403,17 +15564,17 @@ function formatUnknownScalar(value: unknown): string {
   }
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "string") {
-    return isIsoDateTimeString(value) ? formatDateTime(value) : formatDisplayText(value);
+    return isIsoDateTimeString(value) ? formatDateTime(value, timeZone, locale, dateFormat) : formatDisplayText(value, timeZone, locale, dateFormat);
   }
-  if (Array.isArray(value)) return value.map(formatUnknownScalar).join(" · ");
+  if (Array.isArray(value)) return value.map((item) => formatUnknownScalar(item, timeZone, locale, dateFormat)).join(" · ");
   if (isRecord(value)) {
     return Object.entries(value)
       .slice(0, 8)
       .map(([key, item]) => {
         const rendered =
           (isDateTimeField(key) || (typeof item === "string" && isIsoDateTimeString(item)))
-            ? formatDateTime(String(item))
-            : formatUnknownScalar(item);
+            ? formatDateTime(String(item), timeZone, locale, dateFormat)
+            : formatUnknownScalar(item, timeZone, locale, dateFormat);
         return `${labelize(key)}: ${rendered}`;
       })
       .join(" · ");
@@ -15421,7 +15582,7 @@ function formatUnknownScalar(value: unknown): string {
   return String(value);
 }
 
-function formatDisplayText(value: string): string {
+function formatDisplayText(value: string, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   let text = value.replace(/\s+/g, " ").trim();
   // A legacy DAS funding-coverage explanation may arrive with a space between
   // every character. Normalize that known sentence at display time only; do
@@ -15435,10 +15596,10 @@ function formatDisplayText(value: string): string {
   if (serializedRows.length >= 2) {
     const first = serializedRows[0];
     const last = serializedRows[serializedRows.length - 1];
-    return `${formatCount(serializedRows.length)} observations · first ${formatDateTime(first.timestamp)} = ${formatUnknownScalar(first.value)} · latest ${formatDateTime(last.timestamp)} = ${formatUnknownScalar(last.value)}`;
+    return `${formatCount(serializedRows.length)} observations · first ${formatDateTime(first.timestamp, timeZone, locale, dateFormat)} = ${formatUnknownScalar(first.value, timeZone, locale, dateFormat)} · latest ${formatDateTime(last.timestamp, timeZone, locale, dateFormat)} = ${formatUnknownScalar(last.value, timeZone, locale, dateFormat)}`;
   }
 
-  const serializedObjects = formatSerializedObjectFragments(text);
+  const serializedObjects = formatSerializedObjectFragments(text, timeZone, locale, dateFormat);
   if (serializedObjects) {
     return serializedObjects;
   }
@@ -15453,7 +15614,7 @@ function formatDisplayText(value: string): string {
         .map((match) => {
           const key = match[1].trim();
           const rawValue = (match[3] ?? match[4] ?? "").trim();
-          return `${labelize(key)}: ${formatDisplayText(rawValue)}`;
+          return `${labelize(key)}: ${formatDisplayText(rawValue, timeZone, locale, dateFormat)}`;
         })
         .join(" · ");
       return text.replace(/\s{2,}/g, " ").trim();
@@ -15461,12 +15622,12 @@ function formatDisplayText(value: string): string {
   }
   if (!text) return "—";
 
-  text = text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?\b/g, (match) => formatDateTime(match));
+  text = text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}|\s+EAT|\s+GMT[+-]\d{1,2})?\b/g, (match) => formatDateTime(match, timeZone, locale, dateFormat));
   text = text.replace(/\{\s*['"]timestamp['"]\s*:\s*['"]([^'"]+)['"]\s*,\s*['"]value['"]\s*:\s*([^,}]+)[^}]*\}/g, (_match, timestamp, itemValue) =>
-    `Observation ${formatDateTime(String(timestamp))} · value ${formatUnknownScalar(itemValue)}`
+    `Observation ${formatDateTime(String(timestamp), timeZone, locale, dateFormat)} · value ${formatUnknownScalar(itemValue, timeZone, locale, dateFormat)}`
   );
   text = text.replace(/\{\s*['"]([^'"]+)['"]\s*:\s*['"]([^'"]*)['"]\s*\}/g, (_match, key, itemValue) =>
-    `${labelize(String(key))}: ${formatDisplayText(String(itemValue))}`
+    `${labelize(String(key))}: ${formatDisplayText(String(itemValue), timeZone, locale, dateFormat)}`
   );
 
   // Remove leftover Python/JSON delimiters from already-materialized narrative text.
@@ -15518,73 +15679,59 @@ function formatFreshnessPolicyValue(seconds: number | null | undefined, mode: st
   return "Event-driven / change-sensitive";
 }
 
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) {
-    return "Not available";
-  }
+function formatDateTime(value: string | null | undefined, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
+  if (!value) return "Not available";
 
   const trimmed = value.trim();
-  if (!trimmed) {
-    return "Not available";
-  }
+  if (!trimmed) return "Not available";
 
-  // Presentation-only normalization for common persisted timezone labels.
-  // Canonical values are never changed.
-  const withoutDisplaySuffix = trimmed.replace(/\s+EAT$/i, "");
-  const normalizedGmt = withoutDisplaySuffix.replace(
+  // Convert explicit source timezone labels into numeric offsets before parsing.
+  // The source instant remains unchanged; the selected workspace zone is used only for display.
+  const withExplicitEATOffset = trimmed.replace(
+    /(\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+EAT$/i,
+    "$1+03:00",
+  );
+  const normalized = withExplicitEATOffset.replace(
     /\s+GMT([+-])(\d{1,2})$/i,
     (_match, sign: string, hour: string) => `${sign}${hour.padStart(2, "0")}:00`,
   );
 
-  // Some Registry-derived timestamps are persisted as epoch milliseconds.
-  if (/^\d{10,13}$/.test(normalizedGmt)) {
-    const epoch = Number(normalizedGmt);
-    const millis = normalizedGmt.length === 10 ? epoch * 1000 : epoch;
+  // Date-only scope values are calendar dates, not instants. Never shift them by timezone.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return formatWorkspaceDateOnly(normalized, "UTC", locale, dateFormat);
+  }
+
+  const displayZone = timeZone || "UTC";
+  const formatInstant = (instant: Date): string => formatWorkspaceDateTime(
+    instant,
+    displayZone,
+    {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    },
+    locale,
+    dateFormat,
+  );
+
+  // Registry-derived timestamps may be epoch seconds or epoch milliseconds.
+  if (/^\d{10,13}$/.test(normalized)) {
+    const epoch = Number(normalized);
+    const millis = normalized.length === 10 ? epoch * 1000 : epoch;
     const epochDate = new Date(millis);
-    if (!Number.isNaN(epochDate.getTime())) {
-      return `${new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Africa/Nairobi",
-        year: "numeric",
-        month: "short",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      }).format(epochDate)} EAT`;
-    }
+    return Number.isNaN(epochDate.getTime()) ? formatDisplayText(trimmed, displayZone, locale, dateFormat) : formatInstant(epochDate);
   }
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedGmt)) {
-    const dateOnly = new Date(`${normalizedGmt}T00:00:00Z`);
-    if (!Number.isNaN(dateOnly.getTime())) {
-      return new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Africa/Nairobi",
-        year: "numeric",
-        month: "short",
-        day: "2-digit",
-      }).format(dateOnly);
-    }
-  }
-
-  const isoWithoutZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalizedGmt);
-  const parsed = new Date(isoWithoutZone ? `${normalizedGmt}Z` : normalizedGmt);
-  if (Number.isNaN(parsed.getTime())) {
-    return displayValue(trimmed);
-  }
-
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-
-  return `${formatter.format(parsed)} EAT`;
+  // Naive canonical ISO datetimes retain the existing UTC interpretation.
+  const isoWithoutZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalized);
+  const parsed = new Date(isoWithoutZone ? `${normalized}Z` : normalized);
+  if (Number.isNaN(parsed.getTime())) return formatDisplayText(trimmed, displayZone, locale, dateFormat);
+  return formatInstant(parsed);
 }
 
 function formatRiskMetric(
@@ -15653,6 +15800,7 @@ function ObservedScopeSummary({
   observed: ObservedScopeValue;
   declaredScope: UCSClaimDefinition["scope"];
 }) {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const observedSourceCount =
     observed.source_count ??
     (observed.source_ids?.length
@@ -15660,13 +15808,13 @@ function ObservedScopeSummary({
       : null);
 
   const entries: Array<[string, string | readonly string[]]> = [
-    ["Declared Claim Window Start", formatDeclaredScopeBound(declaredScope.period_start)],
-    ["Declared Claim Window End", formatDeclaredScopeBound(declaredScope.period_end)],
-    ["Observed Coverage Start", formatDateTime(observed.period_start)],
-    ["Observed Coverage End", formatDateTime(observed.period_end)],
+    ["Declared Claim Window Start", formatDeclaredScopeBound(declaredScope.period_start, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
+    ["Declared Claim Window End", formatDeclaredScopeBound(declaredScope.period_end, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
+    ["Observed Coverage Start", formatDateTime(observed.period_start, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
+    ["Observed Coverage End", formatDateTime(observed.period_end, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
     ["Observed Eligible Evidence Objects", formatValue(observed.evidence_count)],
     ["Observed Sources", formatValue(observedSourceCount)],
-    ["Observed Scope Projection Generated At", formatDateTime(observed.generated_at)],
+    ["Observed Scope Projection Generated At", formatDateTime(observed.generated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)],
     ["Observed Resolution", observed.resolution_status ?? "Not available"],
     ["Observed Evidence Types", observed.evidence_types ?? []],
     ["Observed Entities", observed.entity_ids ?? []],
@@ -15793,28 +15941,24 @@ function ObservedScopeSummary({
   );
 }
 
-function formatDeclaredScopeBound(value: string | null | undefined): string {
+function formatDeclaredScopeBound(value: string | null | undefined, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   if (!value) return "Not declared";
-  // Date-only claim bounds are calendar dates; do not display them as an
-  // artificial midnight timestamp in EAT.
+  // Date-only claim bounds remain calendar dates and are not shifted by workspace timezone.
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const [year, month, day] = value.split("-").map(Number);
-    return new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(new Date(Date.UTC(year, month - 1, day)));
+    return formatWorkspaceDateOnly(value, "UTC", locale, dateFormat);
   }
-  return formatDateTime(value);
+  return formatDateTime(value, timeZone, locale, dateFormat);
 }
 
 function scopePeriod(
   scope: UCSClaimDefinition["scope"],
+  timeZone = "UTC",
+  locale = "en-GB",
+  dateFormat?: string,
 ): string {
   if (!scope.period_start && !scope.period_end) return "Not defined";
-  return `${scope.period_start ? formatDateTime(scope.period_start) : "Open"} → ${
-    scope.period_end ? formatDateTime(scope.period_end) : "Open"
+  return `${scope.period_start ? formatDateTime(scope.period_start, timeZone, locale, dateFormat) : "Open"} → ${
+    scope.period_end ? formatDateTime(scope.period_end, timeZone, locale, dateFormat) : "Open"
   }`;
 }
 
@@ -18092,6 +18236,14 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
+function displayValueInTimezone(value: unknown, timeZone: string, locale = "en-GB", dateFormat?: string): string {
+  if (value == null) return "";
+  if (typeof value === "string") return formatDisplayText(value, timeZone, locale, dateFormat);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value) || isRecord(value)) return formatUnknownScalar(value, timeZone, locale, dateFormat);
+  return String(value);
+}
+
 function labelize(value: string): string {
   const text = displayValue(value)
     .replace(/[_-]+/g, " ")
@@ -18267,16 +18419,16 @@ function isDateTimeLikeString(value: string): boolean {
   );
 }
 
-function renderUnknown(value: unknown): string {
+function renderUnknown(value: unknown, timeZone = "UTC", locale = "en-GB", dateFormat?: string): string {
   if (value === null || value === undefined || value === "") {
     return "Not available";
   }
 
   if (typeof value === "string") {
     if (isIsoDateTimeString(value)) {
-      return formatDateTime(value);
+      return formatDateTime(value, timeZone, locale, dateFormat);
     }
-    return displayValue(value);
+    return formatDisplayText(value, timeZone, locale, dateFormat);
   }
 
   if (
@@ -18287,12 +18439,12 @@ function renderUnknown(value: unknown): string {
   }
 
   if (Array.isArray(value)) {
-    return value.map(renderUnknown).join(" · ");
+    return value.map((item) => renderUnknown(item, timeZone, locale, dateFormat)).join(" · ");
   }
 
   if (isRecord(value)) {
     return Object.entries(value)
-      .map(([key, item]) => `${labelize(key)}: ${renderUnknown(item)}`)
+      .map(([key, item]) => `${labelize(key)}: ${renderUnknown(item, timeZone, locale, dateFormat)}`)
       .join("\n");
   }
 

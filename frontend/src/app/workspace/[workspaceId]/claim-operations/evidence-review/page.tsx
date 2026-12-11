@@ -11,6 +11,10 @@ import ClaimOperationsPageShell, {
   Panel,
 } from "@/components/claim-operations/ClaimOperationsShell";
 import {
+  resolveClaimOperationsReadFailure,
+  type ClaimOperationsReadFailure,
+} from "@/components/claim-operations/claimOperationsPageState";
+import {
   CLAIM_PROFILES,
   EVIDENCE_STATES,
   type UcsClaimType,
@@ -110,7 +114,14 @@ export default function EvidenceReviewV2Page() {
   const [hydrating, setHydrating] = useState(false);
   const [error, setError] = useState("");
   const [snapshotError, setSnapshotError] = useState("");
+  const [readFailure, setReadFailure] =
+    useState<ClaimOperationsReadFailure | null>(null);
   const requestSequence = useRef(0);
+  const lastRequest = useRef<{
+    claimId: number;
+    claimType: UCSClaimType;
+    versionNumber: number;
+  } | null>(null);
 
   useEffect(() => {
     if (
@@ -139,6 +150,24 @@ export default function EvidenceReviewV2Page() {
     requestedType: UCSClaimType,
     requestedVersion: number
   ) {
+    const nextRequest = {
+      claimId: requestedClaimId,
+      claimType: requestedType,
+      versionNumber: requestedVersion,
+    };
+    const previousRequest = lastRequest.current;
+    const isSameRequest = Boolean(
+      previousRequest &&
+      previousRequest.claimId === nextRequest.claimId &&
+      previousRequest.claimType === nextRequest.claimType &&
+      previousRequest.versionNumber === nextRequest.versionNumber
+    );
+    lastRequest.current = nextRequest;
+
+    // Keep an existing service banner visible during a retry of the same
+    // claim/version. A new selection clears the previous request's failure.
+    if (!isSameRequest) setReadFailure(null);
+
     const requestId = requestSequence.current + 1;
     requestSequence.current = requestId;
 
@@ -181,6 +210,7 @@ export default function EvidenceReviewV2Page() {
 
         setResult(materialized);
         setSnapshotError("");
+        setReadFailure(null);
       } catch (cause) {
         if (requestId !== requestSequence.current) return;
 
@@ -188,6 +218,9 @@ export default function EvidenceReviewV2Page() {
           cause instanceof Error
             ? cause.message
             : "The materialized evidence state could not be hydrated."
+        );
+        setReadFailure(
+          resolveClaimOperationsReadFailure(cause, "Evidence Review")
         );
       } finally {
         if (requestId === requestSequence.current) {
@@ -201,12 +234,25 @@ export default function EvidenceReviewV2Page() {
       setLoading(false);
       setHydrating(false);
       setSnapshotError("");
+      setReadFailure(
+        resolveClaimOperationsReadFailure(cause, "Evidence Review")
+      );
       setError(
         cause instanceof Error
           ? cause.message
           : "Unable to load the canonical claim for evidence review."
       );
     }
+  }
+
+  function retryPageState() {
+    const request = lastRequest.current;
+    if (!request) return;
+    void loadCanonicalReview(
+      request.claimId,
+      request.claimType,
+      request.versionNumber
+    );
   }
 
   const evidence = result?.state?.evidence ?? {};
@@ -271,6 +317,19 @@ export default function EvidenceReviewV2Page() {
       eyebrow="Institutional Due Diligence"
       title="Evidence Review"
       description="Institutional review of the canonical evidence context for a single claim version. Evidence Review presents the persisted claim contract and any materialized downstream state without recalculating verification or inventing unavailable evidence."
+      pageState={
+        readFailure?.state === "authorization_restricted"
+          ? { state: "authorization_restricted" }
+          : readFailure?.state === "service_unavailable"
+            ? { state: "service_unavailable" }
+            : null
+      }
+      pageStateContext={readFailure?.context}
+      onPageStateRetry={
+        readFailure?.state === "service_unavailable"
+          ? retryPageState
+          : undefined
+      }
     >
       <Panel
         title="Open a canonical claim review"
@@ -328,6 +387,7 @@ export default function EvidenceReviewV2Page() {
                 !Number.isInteger(parsedClaimId) ||
                 parsedClaimId <= 0
               ) {
+                setReadFailure(null);
                 setError(
                   "A positive internal claim ID is required."
                 );
@@ -338,6 +398,7 @@ export default function EvidenceReviewV2Page() {
                 !Number.isInteger(parsedVersion) ||
                 parsedVersion <= 0
               ) {
+                setReadFailure(null);
                 setError(
                   "A positive version number is required."
                 );
@@ -373,7 +434,7 @@ export default function EvidenceReviewV2Page() {
             </div>
           </div>
         </div>
-      ) : error ? (
+      ) : error && !readFailure ? (
         <div className="mt-6 rounded-3xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-6 shadow-sm">
           <div className="text-sm font-semibold text-rose-900">
             Canonical evidence review unavailable

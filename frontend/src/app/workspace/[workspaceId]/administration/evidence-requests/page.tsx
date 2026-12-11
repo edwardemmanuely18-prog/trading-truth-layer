@@ -1,9 +1,13 @@
 "use client";
 
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
+
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "@/lib/workspace-time";
 import {
   api,
   type IEANEvidenceClass,
@@ -64,10 +68,9 @@ const TERMINAL = new Set([
   "DECLINED",
 ]);
 
-function dateTime(value?: string | null) {
+function dateTime(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
 }
 
 function label(value: string) {
@@ -95,7 +98,8 @@ function classTone(value: IEANEvidenceClass) {
   }
 }
 
-export default function IEANEvidenceRequestsPage() {
+function IEANEvidenceRequestsPageContent() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
 
@@ -749,11 +753,11 @@ export default function IEANEvidenceRequestsPage() {
                                 />
                                 <RecordField
                                   label="Created"
-                                  value={dateTime(request.created_at)}
+                                  value={dateTime(request.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                                 />
                                 <RecordField
                                   label="Expiry"
-                                  value={dateTime(request.expires_at)}
+                                  value={dateTime(request.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                                 />
                                 <RecordField
                                   label="Submissions"
@@ -982,5 +986,17 @@ function Notice({
     >
       {children}
     </div>
+  );
+}
+
+
+export default function IEANEvidenceRequestsPage() {
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.administration.iean.access"
+      featureLabel="IEAN evidence requests"
+    >
+      <IEANEvidenceRequestsPageContent />
+    </EntitlementPageGate>
   );
 }

@@ -1,0 +1,19 @@
+from enum import StrEnum
+class HypothesisState(StrEnum):
+    PROPOSED = "PROPOSED"
+    UNDER_EXAMINATION = "UNDER_EXAMINATION"
+    SUPPORTED = "SUPPORTED"
+    PARTIALLY_SUPPORTED = "PARTIALLY_SUPPORTED"
+    CONTRADICTED = "CONTRADICTED"
+    INCONCLUSIVE = "INCONCLUSIVE"
+    NOT_TESTABLE_WITH_AVAILABLE_EVIDENCE = "NOT_TESTABLE_WITH_AVAILABLE_EVIDENCE"
+class WorkplanStatus(StrEnum):
+    DRAFT = "DRAFT"
+    SUBMITTED = "SUBMITTED"
+    REVIEWED = "REVIEWED"
+    RETURNED = "RETURNED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    SUPERSEDED = "SUPERSEDED"
+class PlanningConflict(RuntimeError): pass
+__all__ = ["HypothesisState", "WorkplanStatus", "PlanningConflict"]

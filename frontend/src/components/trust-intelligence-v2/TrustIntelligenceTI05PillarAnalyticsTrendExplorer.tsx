@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { api, type TrustIntelligenceAnalyticalHistoryResponse } from "@/lib/api";
 
 type Row = Record<string, unknown>;
@@ -354,30 +355,21 @@ function timestampedNumericPoints(value: unknown): Point[] {
     return timestamp(point) !== null && numberValue(point.value) !== null;
   });
 }
-function formatTimestamp(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "Timestamp not supplied";
-  const parsed = typeof value === "number" ? value : Date.parse(String(value));
-  if (!Number.isFinite(parsed)) return text(value, "Timestamp not supplied");
-  const formatted = new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
-    hour12: false, timeZone: "Africa/Nairobi",
-  }).format(new Date(parsed));
-  return `${formatted} GMT+3`;
+function pointTimestampValue(point: Point): unknown {
+  return point.timestamp ?? point.observed_at ?? point.effective_at ?? point.time ?? point.date ?? point.period_end ?? point.period_start ?? point.generated_at;
 }
-function formatDateShort(value: number): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit", month: "short", year: "2-digit", timeZone: "Africa/Nairobi",
-  }).format(new Date(value));
+function formatTimestamp(value: unknown, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  return presentation.formatTimestamp(value, "Timestamp not supplied");
 }
-function formatAxisTimestamp(value: number, spanMs: number): string {
+function formatDateShort(value: number, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
+  return presentation.formatDate(value, "Date unavailable");
+}
+function formatAxisTimestamp(value: number, spanMs: number, presentation: ReturnType<typeof useTIWorkspacePresentation>): string {
   const timeDetail = spanMs <= 10 * 86400000;
-  const options: Intl.DateTimeFormatOptions = timeDetail
-    ? { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Nairobi" }
-    : { day: "2-digit", month: "short", year: "2-digit", timeZone: "Africa/Nairobi" };
-  return new Intl.DateTimeFormat("en-GB", options).format(new Date(value));
+  return presentation.formatAxisDate(value, timeDetail
+    ? { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }
+    : { day: "2-digit", month: "short", year: "numeric" });
 }
-
 function percentile(sorted: number[], fraction: number): number {
   if (!sorted.length) return 0;
   const position = (sorted.length - 1) * fraction;
@@ -410,6 +402,7 @@ function TimeSeriesChart({
   connectSeriesIds?: string[];
   connectionReason?: string;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const [pointSpacing, setPointSpacing] = useState(72);
   const [timestampAxisMode, setTimestampAxisMode] = useState<TimestampAxisMode>("observations");
   const [scaleMode, setScaleMode] = useState<"auto" | "full" | "focus">("auto");
@@ -523,9 +516,9 @@ function TimeSeriesChart({
   const y = (value: number) => pad.top + (1 - (clampYValue(value) - axisMin) / axisSpan) * (height - pad.top - pad.bottom);
   const formatX = (value: number) => {
     if (mode !== "time") return `Obs. ${Math.round(value)}`;
-    if (timestampAxisMode === "elapsed") return formatAxisTimestamp(value, xSpan);
+    if (timestampAxisMode === "elapsed") return formatAxisTimestamp(value, xSpan, presentation);
     const closest = data.reduce((best, item) => Math.abs(item.xValue - value) < Math.abs(best.xValue - value) ? item : best, data[0]);
-    return closest.time === null ? `Obs. ${Math.round(value)}` : formatAxisTimestamp(closest.time, (data[data.length - 1]?.time ?? closest.time) - (data[0]?.time ?? closest.time));
+    return closest.time === null ? `Obs. ${Math.round(value)}` : formatAxisTimestamp(closest.time, (data[data.length - 1]?.time ?? closest.time) - (data[0]?.time ?? closest.time), presentation);
   };
   const rawXTicks = [0, 1, 2, 3, 4].map((index) => viewMinX + xSpan * index / 4);
   const xTicks = rawXTicks.filter((value, index) => rawXTicks.findIndex((candidate) => formatX(candidate) === formatX(value)) === index);
@@ -634,7 +627,7 @@ function TimeSeriesChart({
             <button type="button" title="Restore full range, default axis spacing and default point spacing" onClick={() => { setPointSpacing(resetSpacing); setTimestampAxisMode("observations"); setScaleMode("auto"); setTimeZoomLevel(1); setTimeAnchor(null); setHoveredIndex(null); }} disabled={effectiveTimeZoom === 1 && effectiveSpacing === resetSpacing && scaleMode === "auto" && timestampAxisMode === "observations"} className="rounded-lg px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-35">Reset</button>
             <button type="button" title={mode === "time" && timestampAxisMode === "elapsed" ? (effectiveTimeZoom >= maxTimeZoom ? `Maximum time zoom reached for ${distinctTimestampCount} distinct timestamps` : "Zoom into elapsed time; hover a point first to focus its neighborhood") : `Increase observation spacing, bounded for ${data.length} observations`} onClick={() => { if (mode === "time" && timestampAxisMode === "elapsed") { setTimeZoomLevel((value) => Math.min(maxTimeZoom, Math.max(1, value * 1.6))); setHoveredIndex(null); } else { setPointSpacing((value) => Math.min(maxAllowedSpacing, Math.min(maxAllowedSpacing, value) + 16)); } }} disabled={mode === "time" && timestampAxisMode === "elapsed" ? effectiveTimeZoom >= maxTimeZoom : !zoomable || effectiveSpacing >= maxAllowedSpacing || width >= 36000} className="rounded-lg px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-35" aria-label={mode === "time" && timestampAxisMode === "elapsed" ? `Zoom into elapsed time, maximum ${maxTimeZoom.toFixed(1)}x` : `Increase spacing, up to ${maxAllowedSpacing}px`}>+</button>
           </div>
-          <span className="text-[11px] text-slate-400">{mode === "time" && timestampAxisMode === "elapsed" ? (distinctX < 3 ? "Time zoom requires 3+ distinct timestamps" : `${data.length} observations · elapsed-time zoom ${effectiveTimeZoom.toFixed(1)}× · ${formatAxisTimestamp(viewMinX, xSpan)}–${formatAxisTimestamp(viewMaxX, xSpan)}`) : `${data.length} observations · ${effectiveSpacing}px spacing · ${minAllowedSpacing}–${maxAllowedSpacing}px range`}</span>
+          <span className="text-[11px] text-slate-400">{mode === "time" && timestampAxisMode === "elapsed" ? (distinctX < 3 ? "Time zoom requires 3+ distinct timestamps" : `${data.length} observations · elapsed-time zoom ${effectiveTimeZoom.toFixed(1)}× · ${formatAxisTimestamp(viewMinX, xSpan, presentation)}–${formatAxisTimestamp(viewMaxX, xSpan, presentation)}`) : `${data.length} observations · ${effectiveSpacing}px spacing · ${minAllowedSpacing}–${maxAllowedSpacing}px range`}</span>
         </div>
       </div>
 
@@ -690,10 +683,10 @@ function TimeSeriesChart({
               const clipped = item.value < axisMin || item.value > axisMax;
               const activePoint = index === activeIndex;
               const cx = x(item.xValue), cy = y(item.value);
-              return <g key={`point-${item.time ?? "sequence"}-${item.sequence}-${index}`} data-point-index={index} tabIndex={0} role="button" aria-pressed={pinnedIndex === index} aria-label={`${mode === "time" ? formatTimestamp(item.time) : `Observation ${item.sequence}`} · ${numberLabel(item.value, item.point.display_unit ?? item.point.unit ?? unit, { ...metadata, ...item.point })}${pinnedIndex === index ? " · pinned" : ""}`} onFocus={() => setHoveredIndex(index)} onClick={(event) => { event.stopPropagation(); pinObservation(index); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); pinObservation(index); } }}>
+              return <g key={`point-${item.time ?? "sequence"}-${item.sequence}-${index}`} data-point-index={index} tabIndex={0} role="button" aria-pressed={pinnedIndex === index} aria-label={`${mode === "time" ? formatTimestamp(pointTimestampValue(item.point), presentation) : `Observation ${item.sequence}`} · ${numberLabel(item.value, item.point.display_unit ?? item.point.unit ?? unit, { ...metadata, ...item.point })}${pinnedIndex === index ? " · pinned" : ""}`} onFocus={() => setHoveredIndex(index)} onClick={(event) => { event.stopPropagation(); pinObservation(index); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); pinObservation(index); } }}>
                 {activePoint ? <circle cx={cx} cy={cy} r="9" fill={colorForSeries(item.seriesKey)} fillOpacity="0.14" stroke="#7dd3fc" strokeWidth="1.5" /> : null}
                 {clipped ? <path d={`M ${cx} ${cy - 7} L ${cx + 6} ${cy + 5} L ${cx - 6} ${cy + 5} Z`} fill="#fbbf24" stroke="#030817" strokeWidth="1.2" /> : <circle cx={cx} cy={cy} r={activePoint ? 4.8 : 3.7} fill={colorForSeries(item.seriesKey)} stroke="#030817" strokeWidth="1.6" />}
-                <title>{`${mode === "time" ? formatTimestamp(item.time) : `Observation ${item.sequence}`} · ${numberLabel(item.value, item.point.display_unit ?? item.point.unit ?? unit, { ...metadata, ...item.point })}`}</title>
+                <title>{`${mode === "time" ? formatTimestamp(pointTimestampValue(item.point), presentation) : `Observation ${item.sequence}`} · ${numberLabel(item.value, item.point.display_unit ?? item.point.unit ?? unit, { ...metadata, ...item.point })}`}</title>
               </g>;
             })}
           </g>
@@ -701,7 +694,7 @@ function TimeSeriesChart({
         </svg>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <span>{mode === "time" ? `${formatTimestamp(data[0].time)} — ${formatTimestamp(data[data.length - 1].time)}` : `Observation 1 — Observation ${data.length}; no timestamps supplied`}</span>
+        <span>{mode === "time" ? `${formatTimestamp(pointTimestampValue(data[0].point), presentation)} — ${formatTimestamp(pointTimestampValue(data[data.length - 1].point), presentation)}` : `Observation 1 — Observation ${data.length}; no timestamps supplied`}</span>
         <span>Hover to preview. Click a point to pin its details; click an empty plot area to clear the pin. Zoom changes the view, never the source observations.</span>
       </div>
 
@@ -713,7 +706,7 @@ function TimeSeriesChart({
                 <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-300">{pinnedIndex !== null ? "Pinned observation" : "Hover inspection"}</div>
                 {activeGroup.length > 1 ? <span className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[10px] text-amber-200">{activeGroup.length} observations at this {mode === "time" ? "timestamp" : "sequence position"}</span> : null}
               </div>
-              <div className="mt-1 text-sm font-semibold text-slate-100">{mode === "time" ? formatTimestamp(active.time) : `Observation ${active.sequence}`}</div>
+              <div className="mt-1 text-sm font-semibold text-slate-100">{mode === "time" ? formatTimestamp(pointTimestampValue(active.point), presentation) : `Observation ${active.sequence}`}</div>
             </div>
             <div className="flex items-start gap-3">
               <div className="text-right">
@@ -729,8 +722,8 @@ function TimeSeriesChart({
       </div>
 
       <div className="mt-3 grid gap-2 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-800 bg-[#0a162a] p-3"><div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">First observed</div><div className="mt-1 font-semibold text-slate-100">{numberLabel(first.value, first.point.display_unit ?? first.point.unit ?? unit, { ...metadata, ...first.point })}</div><div className="mt-1 text-xs text-slate-400">{mode === "time" ? formatTimestamp(first.time) : `Observation ${first.sequence}`}</div></div>
-        <div className="rounded-xl border border-slate-800 bg-[#0a162a] p-3"><div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">Latest observed</div><div className="mt-1 font-semibold text-slate-100">{numberLabel(latest.value, latest.point.display_unit ?? latest.point.unit ?? unit, { ...metadata, ...latest.point })}</div><div className="mt-1 text-xs text-slate-400">{mode === "time" ? formatTimestamp(latest.time) : `Observation ${latest.sequence}`}</div></div>
+        <div className="rounded-xl border border-slate-800 bg-[#0a162a] p-3"><div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">First observed</div><div className="mt-1 font-semibold text-slate-100">{numberLabel(first.value, first.point.display_unit ?? first.point.unit ?? unit, { ...metadata, ...first.point })}</div><div className="mt-1 text-xs text-slate-400">{mode === "time" ? formatTimestamp(pointTimestampValue(first.point), presentation) : `Observation ${first.sequence}`}</div></div>
+        <div className="rounded-xl border border-slate-800 bg-[#0a162a] p-3"><div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">Latest observed</div><div className="mt-1 font-semibold text-slate-100">{numberLabel(latest.value, latest.point.display_unit ?? latest.point.unit ?? unit, { ...metadata, ...latest.point })}</div><div className="mt-1 text-xs text-slate-400">{mode === "time" ? formatTimestamp(pointTimestampValue(latest.point), presentation) : `Observation ${latest.sequence}`}</div></div>
         <div className="rounded-xl border border-slate-800 bg-[#0a162a] p-3"><div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">Full observed range</div><div className="mt-1 font-semibold text-slate-100">{numberLabel(fullMin, unit, metadata)} – {numberLabel(fullMax, unit, metadata)}</div><div className="mt-1 text-xs text-slate-400">Range is descriptive, not a quality classification.</div></div>
       </div>
     </div>
@@ -738,6 +731,7 @@ function TimeSeriesChart({
 }
 
 function StateTimelineChart({ points }: { points: Point[] }) {
+  const presentation = useTIWorkspacePresentation();
   const data = points.map((point) => ({ time: timestamp(point), state: human(point.value), point }))
     .filter((item): item is { time: number; state: string; point: Point } => item.time !== null && Boolean(item.state))
     .sort((left, right) => left.time - right.time);
@@ -762,7 +756,7 @@ function StateTimelineChart({ points }: { points: Point[] }) {
   const x = (time: number) => pad.left + ((time - viewMinT) / range) * (width - pad.left - pad.right);
   const y = (state: string) => pad.top + states.indexOf(state) * 38 + 10;
   const active = activeIndex === null ? null : data[Math.min(activeIndex, data.length - 1)];
-  const formatDate = (value: number) => formatDateShort(value);
+  const formatDate = (value: number) => formatDateShort(value, presentation);
   return <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#030817] p-3 sm:p-4">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div className="text-xs text-slate-300">{data.length} retained state observations · state lanes are categorical, not a score{data.length === 1 ? " · one observation, no transition established" : oneTimestamp ? " · one timestamp, transition not established" : ""}</div><div className="flex gap-1 rounded-lg border border-slate-700 bg-[#091327] p-1"><button type="button" onClick={() => setPointSpacing((value) => Math.max(minAllowedSpacing, Math.min(maxAllowedSpacing, value) - 16))} disabled={data.length <= 1 || effectiveSpacing <= minAllowedSpacing} className="rounded px-3 py-1 text-xs text-slate-200 disabled:opacity-40" aria-label="Zoom out timeline">−</button><button type="button" onClick={() => setPointSpacing(Math.min(64, maxAllowedSpacing))} disabled={data.length <= 1 || effectiveSpacing === Math.min(64, maxAllowedSpacing)} className="rounded px-2 py-1 text-xs text-slate-300 disabled:opacity-40">Reset</button><button type="button" onClick={() => setPointSpacing((value) => Math.min(maxAllowedSpacing, Math.min(maxAllowedSpacing, value) + 16))} disabled={data.length <= 1 || effectiveSpacing >= maxAllowedSpacing} className="rounded px-3 py-1 text-xs text-slate-200 disabled:opacity-40" aria-label="Zoom in timeline">+</button></div></div>
     <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#071225]" style={{ touchAction: "pan-x" }}><svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Categorical state history timeline" className="block max-w-none" style={{ width: `${width}px`, height: `${height}px` }} onPointerMove={(event) => { const rect = event.currentTarget.getBoundingClientRect(); const localX = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * width; let best = 0, distance = Number.POSITIVE_INFINITY; data.forEach((item, index) => { const next = Math.abs(x(item.time) - localX); if (next < distance) { distance = next; best = index; } }); setActiveIndex(best); }} onPointerLeave={() => setActiveIndex(null)}>
@@ -781,10 +775,10 @@ function StateTimelineChart({ points }: { points: Point[] }) {
           return <line key={`transition-${index}`} x1={x(from.time)} y1={y(from.state)} x2={x(to.time)} y2={y(to.state)} stroke="#35c6f4" strokeWidth="2" opacity="0.75"/>;
         });
       })()}
-      {data.map((item, index) => <g key={`state-${item.time}-${index}`} tabIndex={0} role="button" aria-label={`${formatTimestamp(item.time)} · ${item.state}`} onFocus={() => setActiveIndex(index)}><circle cx={x(item.time)} cy={y(item.state)} r={index === activeIndex ? 6 : 4} fill={item.state.toUpperCase().includes("LIMITED") || item.state.toUpperCase().includes("BLOCKED") ? "#fbbf24" : "#35c6f4"} stroke="#030817" strokeWidth="1.5"><title>{`${formatTimestamp(item.time)} · ${item.state}`}</title></circle></g>)}
+      {data.map((item, index) => <g key={`state-${item.time}-${index}`} tabIndex={0} role="button" aria-label={`${formatTimestamp(pointTimestampValue(item.point), presentation)} · ${item.state}`} onFocus={() => setActiveIndex(index)}><circle cx={x(item.time)} cy={y(item.state)} r={index === activeIndex ? 6 : 4} fill={item.state.toUpperCase().includes("LIMITED") || item.state.toUpperCase().includes("BLOCKED") ? "#fbbf24" : "#35c6f4"} stroke="#030817" strokeWidth="1.5"><title>{`${formatTimestamp(pointTimestampValue(item.point), presentation)} · ${item.state}`}</title></circle></g>)}
       {[0, 1, 2, 3, 4].map((index) => { const tick = minT + range * index / 4; return <text key={`time-${index}`} x={x(tick)} y={height - 12} textAnchor={index === 0 ? "start" : index === 4 ? "end" : "middle"} fontSize="10" fill="#8fa4bf">{formatDate(tick)}</text>; })}
     </svg></div>
-    <div className="mt-3 rounded-xl border border-slate-700 bg-[#0a162a] p-3 text-sm text-slate-200" aria-live="polite">{active ? <><div className="text-[10px] uppercase tracking-wide text-cyan-300">Selected state observation</div><div className="mt-1 font-semibold">{active.state}</div><div className="mt-1 text-xs text-slate-400">{formatTimestamp(active.time)} · Claim {text(active.point.claim_id)} · Version {text(active.point.version_number)}</div></> : "Hover over the timeline to inspect the exact state observation and its retained lineage."}</div>
+    <div className="mt-3 rounded-xl border border-slate-700 bg-[#0a162a] p-3 text-sm text-slate-200" aria-live="polite">{active ? <><div className="text-[10px] uppercase tracking-wide text-cyan-300">Selected state observation</div><div className="mt-1 font-semibold">{active.state}</div><div className="mt-1 text-xs text-slate-400">{formatTimestamp(pointTimestampValue(active.point), presentation)} · Claim {text(active.point.claim_id)} · Version {text(active.point.version_number)}</div></> : "Hover over the timeline to inspect the exact state observation and its retained lineage."}</div>
   </div>;
 }
 
@@ -839,6 +833,7 @@ function MetricHistoryLoading({ metricLabel }: { metricLabel: string }) {
 }
 
 export default function TrustIntelligenceTI05PillarAnalyticsTrendExplorer({ workspaceId }: { workspaceId: number }) {
+  const presentation = useTIWorkspacePresentation();
   const [pillar, setPillar] = useState("RISK");
   const [catalog, setCatalog] = useState<Metric[]>([]);
   const [catalogResponse, setCatalogResponse] = useState<TrustIntelligenceAnalyticalHistoryResponse | null>(null);
@@ -1041,7 +1036,7 @@ export default function TrustIntelligenceTI05PillarAnalyticsTrendExplorer({ work
 
         {hasCurrentHistory ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-blue-200 border-l-4 border-l-blue-600 bg-gradient-to-br from-white to-blue-50/80 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-blue-800">Metric owner</div><div className="mt-2 font-semibold text-slate-950">{selectedMetric?.owner ?? "Not established"}</div><div className="mt-1 text-xs text-slate-600">{text(object(catalogResponse?.owners)[String(selectedMetric?.owner ?? "")], "Owner metadata not supplied")}</div></div>
-          <div className="rounded-xl border border-cyan-200 border-l-4 border-l-cyan-600 bg-gradient-to-br from-white to-cyan-50/80 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-cyan-800">Latest observed output</div><div className="mt-2 font-semibold text-slate-950">{currentValueLabel}</div><div className="mt-1 text-xs text-slate-600">{currentScalar ? formatTimestamp(timestamp(currentScalar)) : ["UNAVAILABLE", "INSUFFICIENT", "NOT_APPLICABLE", "VARIES"].includes(selectedState) ? `Canonical state: ${human(selectedState)}` : "Native output retained below when supplied"}</div></div>
+          <div className="rounded-xl border border-cyan-200 border-l-4 border-l-cyan-600 bg-gradient-to-br from-white to-cyan-50/80 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-cyan-800">Latest observed output</div><div className="mt-2 font-semibold text-slate-950">{currentValueLabel}</div><div className="mt-1 text-xs text-slate-600">{currentScalar ? formatTimestamp(pointTimestampValue(currentScalar), presentation) : ["UNAVAILABLE", "INSUFFICIENT", "NOT_APPLICABLE", "VARIES"].includes(selectedState) ? `Canonical state: ${human(selectedState)}` : "Native output retained below when supplied"}</div></div>
           <div className="rounded-xl border border-indigo-200 border-l-4 border-l-indigo-600 bg-gradient-to-br from-white to-indigo-50/70 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-indigo-800">Claim versions inspected</div><div className="mt-2 font-semibold text-slate-950">{rowsConsidered === null ? "Not established" : rowsConsidered}</div><div className="mt-1 text-xs text-slate-600">Claim-version rows are separate from points within a native series.</div></div>
           <div className="rounded-xl border border-teal-200 border-l-4 border-l-teal-600 bg-gradient-to-br from-white to-teal-50/70 p-4"><div className="text-xs font-semibold uppercase tracking-wide text-teal-800">Retained version observations</div><div className="mt-2 font-semibold text-slate-950">{observationCount === null ? "Not established" : observationCount}</div><div className="mt-1 text-xs text-slate-600">Native series points are counted separately in the chart.</div></div>
         </div> : null}
@@ -1118,7 +1113,7 @@ export default function TrustIntelligenceTI05PillarAnalyticsTrendExplorer({ work
           {!nativeSeries.some((item) => item.timestampedPoints.length >= 1 || (kind === "NUMERIC_SERIES" && item.sequencePoints.length >= 1)) && !scalarTrendEligible && !stateTimelineSeries.length && !(kind === "STRUCTURED_OUTPUT" || kind === "STRUCTURED_SERIES") ? <div className={`rounded-xl border p-4 ${["UNAVAILABLE", "INSUFFICIENT", "NOT_APPLICABLE", "VARIES"].includes(selectedState) ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"}`}><div className="font-semibold text-slate-950">{selectedState === "UNAVAILABLE" ? "Canonical metric is unavailable" : selectedState === "INSUFFICIENT" ? "Source data is insufficient" : selectedState === "NOT_APPLICABLE" ? "Metric is not applicable" : kind === "STRUCTURED_OUTPUT" || kind === "STRUCTURED_SERIES" ? "This metric is a structured output, not a numeric series" : kind === "NUMERIC_SERIES" ? "Numeric sequence supplied without time coordinates" : "No eligible chart points are available"}</div><p className="mt-1 text-sm leading-6 text-slate-700">{selectedState === "UNAVAILABLE" ? "The canonical producer marks the current output unavailable. See the source explanation above; the absence of a graph does not mean the value is zero." : selectedState === "INSUFFICIENT" ? "The producer does not have sufficient valid inputs to establish this metric. Historical trend is not substituted for the current state." : selectedState === "NOT_APPLICABLE" ? "The canonical producer marks this measure as not applicable to this claim." : kind === "PARTIALLY_TIMESTAMPED_SERIES" ? "The output contains entries without a complete set of timestamps. Only explicitly timestamped entries may be plotted, and a time trend remains unavailable unless at least two distinct valid timestamps exist." : kind === "STRUCTURED_OUTPUT" || kind === "STRUCTURED_SERIES" ? "The native structure is preserved for inspection. A numeric trend is not inferred from nested or categorical fields." : kind === "NUMERIC_SERIES" ? "The source provides numeric values without timestamps. A source-ordered sequence plot is shown when the ordering is meaningful; it is not a time trend." : "The source does not supply enough comparable points for a time series. See Chart eligibility diagnostics for timestamp, lineage, unit and methodology checks."}</p></div> : null}
 
           <div className="grid gap-4 xl:grid-cols-2">
-            <section className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm"><h4 className="font-semibold text-blue-950">Observation and lineage register</h4><p className="mt-1 text-xs text-slate-500">Each selected metric has one graph view. Incompatible source series remain isolated within that view or are withheld when a common scale cannot be established; no values are interpolated.</p><div className="mt-3 overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="border-b border-cyan-200 bg-cyan-50/70 text-xs uppercase tracking-wide text-cyan-900"><tr><th className="py-2 pr-3">Observed</th><th className="py-2 pr-3">Version</th><th className="py-2 pr-3">Value</th><th className="py-2 pr-3">State</th></tr></thead><tbody>{perSeries.flatMap(({ series, points }) => points.map((point, index) => ({ series, point, index }))).slice(-12).reverse().map(({ series, point, index }) => <tr key={`${String(series.series_id)}-${String(point.version_number)}-${index}`} className="border-b border-slate-100 last:border-0"><td className="py-2 pr-3 text-slate-600">{formatTimestamp(timestamp(point))}</td><td className="py-2 pr-3 text-slate-600">{text(point.version_number)}</td><td className="py-2 pr-3 font-medium text-slate-900">{numberValue(point.value) !== null ? numberLabel(numberValue(point.value) as number, point.display_unit ?? point.unit ?? unit, { ...selectedMetric, ...point }) : Array.isArray(point.value) ? `${point.value.length} supplied entries` : point.value && typeof point.value === "object" ? "Structured output" : text(point.value)}</td><td className="py-2 pr-3"><span className="rounded-full border border-slate-200 px-2 py-1 text-xs">{human(point.state)}</span></td></tr>)}</tbody></table></div>{perSeries.every(({ points }) => points.length === 0) ? <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">No materialized observations were returned for this metric and owner.</div> : null}</section>
+            <section className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm"><h4 className="font-semibold text-blue-950">Observation and lineage register</h4><p className="mt-1 text-xs text-slate-500">Each selected metric has one graph view. Incompatible source series remain isolated within that view or are withheld when a common scale cannot be established; no values are interpolated.</p><div className="mt-3 overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="border-b border-cyan-200 bg-cyan-50/70 text-xs uppercase tracking-wide text-cyan-900"><tr><th className="py-2 pr-3">Observed</th><th className="py-2 pr-3">Version</th><th className="py-2 pr-3">Value</th><th className="py-2 pr-3">State</th></tr></thead><tbody>{perSeries.flatMap(({ series, points }) => points.map((point, index) => ({ series, point, index }))).slice(-12).reverse().map(({ series, point, index }) => <tr key={`${String(series.series_id)}-${String(point.version_number)}-${index}`} className="border-b border-slate-100 last:border-0"><td className="py-2 pr-3 text-slate-600">{formatTimestamp(pointTimestampValue(point), presentation)}</td><td className="py-2 pr-3 text-slate-600">{text(point.version_number)}</td><td className="py-2 pr-3 font-medium text-slate-900">{numberValue(point.value) !== null ? numberLabel(numberValue(point.value) as number, point.display_unit ?? point.unit ?? unit, { ...selectedMetric, ...point }) : Array.isArray(point.value) ? `${point.value.length} supplied entries` : point.value && typeof point.value === "object" ? "Structured output" : text(point.value)}</td><td className="py-2 pr-3"><span className="rounded-full border border-slate-200 px-2 py-1 text-xs">{human(point.state)}</span></td></tr>)}</tbody></table></div>{perSeries.every(({ points }) => points.length === 0) ? <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">No materialized observations were returned for this metric and owner.</div> : null}</section>
             <section className="rounded-xl border border-cyan-200 bg-gradient-to-br from-white to-cyan-50/40 p-4 shadow-sm"><h4 className="font-semibold text-cyan-950">Source and comparability</h4><dl className="mt-3 space-y-3 text-sm"><div><dt className="text-xs uppercase tracking-wide text-slate-500">Source owner</dt><dd className="mt-1 font-medium text-slate-900">{selectedMetric.owner}</dd></div><div><dt className="text-xs uppercase tracking-wide text-slate-500">Unit</dt><dd className="mt-1 text-slate-800">{metricUnitLabel(selectedMetric, selectedMetric.display_unit ?? selectedMetric.unit_symbol ?? selectedMetric.unit_label ?? selectedMetric.measure_unit ?? selectedMetric.unit)}</dd></div><div><dt className="text-xs uppercase tracking-wide text-slate-500">Methodology</dt><dd className="mt-1 text-slate-800">{human(selectedMetric.methodology)}</dd></div><div><dt className="text-xs uppercase tracking-wide text-slate-500">Data state</dt><dd className="mt-1 text-slate-800">{human(selectedMetric.state)}</dd></div><div><dt className="text-xs uppercase tracking-wide text-slate-500">History basis</dt><dd className="mt-1 text-slate-800">{text(history.basis) === "EXPLICIT_CANONICAL_CLAIM_VERSION_ANALYTICAL_OBSERVATIONS" ? "Retained canonical claim-version observations" : human(history.basis)}</dd></div><div><dt className="text-xs uppercase tracking-wide text-slate-500">History limitations</dt><dd className="mt-1 text-slate-800">{textItems(history.limitations).join(" ") || "No history limitation text supplied."}</dd></div></dl></section>
           </div>
         </div> : null}

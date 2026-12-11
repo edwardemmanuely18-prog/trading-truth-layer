@@ -1,6 +1,9 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
+
 import { useEffect, useState } from "react";
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 import type { TrustIntelligenceSubdomainSlug } from "@/lib/api";
 import {
   useTrustIntelligenceSubdomain,
@@ -19,34 +22,67 @@ import {
   StateBadge,
 } from "./TrustIntelligencePrimitives";
 
-function formatContextTimestamp(value: unknown): string {
+function formatContextTimestamp(
+  value: unknown,
+  formatDateTime: (value: unknown, options?: Intl.DateTimeFormatOptions, fallback?: string) => string,
+): string {
   const raw = stringValue(value);
   if (!raw) return "Not available";
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return raw;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
+  return formatDateTime(raw, {
     day: "2-digit",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  return `${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")} GMT+3`;
+    timeZoneName: "short",
+  }, "Not available");
 }
 
-export default function TrustIntelligenceSubdomainPage({
+const TRUST_INTELLIGENCE_PAGE_ENTITLEMENTS: Partial<
+  Record<TrustIntelligenceSubdomainSlug, { key: string; label: string }>
+> = {
+  "composition-drivers": {
+    key: "feature.trust_intelligence.page.composition_readiness.access",
+    label: "Composition & Readiness",
+  },
+  "cross-pillar-state": {
+    key: "feature.trust_intelligence.page.cross_pillar_state.access",
+    label: "Cross-Pillar State",
+  },
+  "decision-context": {
+    key: "feature.trust_intelligence.page.decision_context.access",
+    label: "Decision Context",
+  },
+  "institutional-state": {
+    key: "feature.trust_intelligence.page.institutional_trust_state.access",
+    label: "Institutional Trust State",
+  },
+  "material-change": {
+    key: "feature.trust_intelligence.page.material_change.access",
+    label: "Material Change & Trust Events",
+  },
+  revalidation: {
+    key: "feature.trust_intelligence.page.revalidation.access",
+    label: "Revalidation",
+  },
+  "stability-trend": {
+    key: "feature.trust_intelligence.page.stability_trend.access",
+    label: "Stability & Trend",
+  },
+};
+
+function TrustIntelligenceSubdomainPageContent({
   workspaceId,
   slug,
 }: {
   workspaceId: number;
   slug: TrustIntelligenceSubdomainSlug;
 }) {
+  const presentation = useTIWorkspacePresentation();
   const [revalidationPageIndex, setRevalidationPageIndex] = useState(0);
   const { title, description } = TRUST_INTELLIGENCE_PAGE_TITLES[slug];
-  const { data, error, loading, reload } =
+  const { data, error, loading, reload, snapshotRetained } =
     useTrustIntelligenceSubdomain(workspaceId, slug, slug === "revalidation" ? revalidationPageIndex : 0);
   const payload = data ? asRecord(data) : null;
   const subdomain = data ? unwrapSubdomainData(data) : {};
@@ -101,7 +137,7 @@ export default function TrustIntelligenceSubdomainPage({
                 <div className="mt-1 text-sm font-semibold text-slate-950">Institutional Trust</div>
                 <div className="mt-1 text-xs text-slate-500">Workspace {stringValue(payload.workspace_id, String(workspaceId))}</div>
                 {(asRecord(payload.provenance).generated_at ?? asRecord(payload.metadata).generated_at) ? (
-                  <div className="mt-1 text-[11px] text-slate-400">Read model generated {formatContextTimestamp(asRecord(payload.provenance).generated_at ?? asRecord(payload.metadata).generated_at)}</div>
+                  <div className="mt-1 text-[11px] text-slate-400">Read model generated {formatContextTimestamp(asRecord(payload.provenance).generated_at ?? asRecord(payload.metadata).generated_at, presentation.formatDateTime)}</div>
                 ) : null}
               </div>
             ) : null}
@@ -122,9 +158,9 @@ export default function TrustIntelligenceSubdomainPage({
       </div>
       {loading ? <PageLoading label={`Loading ${title}…`} /> : null}
       {!loading && error ? (
-        <PageError message={error} onRetry={reload} />
+        <PageError failure={error} onRetry={reload} snapshotRetained={snapshotRetained} />
       ) : null}
-      {!loading && !error && data ? (
+      {!loading && data && (!error || snapshotRetained) ? (
         availability.materialized === false && slug !== "revalidation" ? (
           <div className="space-y-5">
             <NoCanonicalState scope={title} />
@@ -167,5 +203,23 @@ export default function TrustIntelligenceSubdomainPage({
         )
       ) : null}
     </div>
+  );
+}
+
+export default function TrustIntelligenceSubdomainPage({
+  workspaceId,
+  slug,
+}: {
+  workspaceId: number;
+  slug: TrustIntelligenceSubdomainSlug;
+}) {
+  const entitlement = TRUST_INTELLIGENCE_PAGE_ENTITLEMENTS[slug];
+  return (
+    <EntitlementPageGate
+      entitlementKey={entitlement?.key ?? "feature.trust_intelligence.advanced"}
+      featureLabel={entitlement?.label ?? "Advanced Trust Intelligence"}
+    >
+      <TrustIntelligenceSubdomainPageContent workspaceId={workspaceId} slug={slug} />
+    </EntitlementPageGate>
   );
 }

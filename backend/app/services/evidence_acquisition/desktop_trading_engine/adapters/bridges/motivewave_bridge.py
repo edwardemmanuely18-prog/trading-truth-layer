@@ -140,14 +140,29 @@ def unregister_motivewave_pairing(
     *,
     pairing_token: str | None = None,
     connection_id: str | None = None,
+    workspace_id: int | None = None,
 ) -> None:
+    """Unregister a MotiveWave pairing, optionally constrained to its workspace."""
+    expected_workspace_id = None if workspace_id is None else str(int(workspace_id))
     with _MOTIVEWAVE_SESSIONS_LOCK:
         if pairing_token:
-            _MOTIVEWAVE_PAIRINGS.pop(str(pairing_token).strip(), None)
+            token = str(pairing_token).strip()
+            context = _MOTIVEWAVE_PAIRINGS.get(token)
+            if context is not None and (
+                expected_workspace_id is None
+                or context.get("workspace_id") == expected_workspace_id
+            ):
+                _MOTIVEWAVE_PAIRINGS.pop(token, None)
         if connection_id:
             target = str(connection_id)
             for token, context in list(_MOTIVEWAVE_PAIRINGS.items()):
-                if context.get("connection_id") == target:
+                if (
+                    context.get("connection_id") == target
+                    and (
+                        expected_workspace_id is None
+                        or context.get("workspace_id") == expected_workspace_id
+                    )
+                ):
                     _MOTIVEWAVE_PAIRINGS.pop(token, None)
 
 def _motivewave_pairing_context(authorization: str | None) -> dict[str, str] | None:
@@ -654,12 +669,12 @@ def handle_motivewave_bridge_message(
         configured_token and authorization == f"Bearer {configured_token}"
     )
 
-    if configured_token and not authorized_by_global_token and pairing_context is None:
+    if not authorized_by_global_token and pairing_context is None:
         return _motivewave_error(
             request_id=str(message.get("request_id", "")),
             operation=str(message.get("operation", "unknown")),
             code="MOTIVEWAVE_BRIDGE_UNAUTHORIZED",
-            message="Invalid MotiveWave bridge authorization.",
+            message="Valid MotiveWave bridge pairing or a configured server token is required.",
         )
 
     if pairing_context is not None and authorization:

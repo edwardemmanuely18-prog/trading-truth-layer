@@ -1,28 +1,55 @@
 from __future__ import annotations
 
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 import json
+import os
 import types
 import math
 import inspect
-from time import perf_counter
+import re
+from time import perf_counter, thread_time
 from typing import Any, Mapping, Protocol, Union, get_args, get_origin, get_type_hints
 
-from sqlalchemy import and_, cast, exists, func, or_, String, text, tuple_
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import (
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    String,
+    text,
+    true,
+    tuple_,
+)
+from sqlalchemy import column
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session, load_only
 
 try:
-    from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+    from sqlalchemy.dialects.postgresql import JSONB
 except ImportError:  # pragma: no cover - SQLAlchemy/PostgreSQL is the production path
-    postgresql_insert = None
+    JSONB = None
 
 from app.models.claim_schema import ClaimSchema
 from app.models.ucs_claim import UCSClaim
 from app.models.workspace import Workspace
-from app.models.ucs_claim_snapshot import UCSClaimSnapshot
+from app.models.ucs_claim_snapshot_revision import (
+    UCSClaimSnapshotCurrent,
+    UCSClaimSnapshotAvailable,
+    UCSClaimSnapshotRevision,
+)
+
+from app.services.entitlements_v2.claim_materialization_capacity import (
+    record_successful_claim_materialization,
+)
+from app.services.data_governance_v2.claim_snapshot_context import (
+    resolve_claim_snapshot_context,
+)
 
 from .claim_engine import ClaimOperationsEngine
 from .claim_lifecycle_gate import (
@@ -76,6 +103,64 @@ from .models import (
     VersionRelationship,
     ClaimVisibility,
 )
+
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalSnapshotBundleWithProvenance(CanonicalSnapshotBundle):
+    """Read-side snapshot envelope with non-canonical revision provenance.
+
+    Provenance belongs to the selected persistence relation, not to the
+    canonical claim snapshot itself. Keeping it in a typed subclass lets
+    consumers inspect provenance without adding it to canonical JSON or hashes.
+    """
+
+    snapshot_revision_id: str | None = field(
+        default=None, compare=False, metadata={"canonical_persistence": False}
+    )
+    source_relation: str = field(
+        default="UNKNOWN", compare=False, metadata={"canonical_persistence": False}
+    )
+    provenance_status: str = field(
+        default="UNKNOWN", compare=False, metadata={"canonical_persistence": False}
+    )
+    is_current: bool = field(
+        default=False, compare=False, metadata={"canonical_persistence": False}
+    )
+    source_claim_hash: str | None = field(
+        default=None, compare=False, metadata={"canonical_persistence": False}
+    )
+    current_claim_hash: str | None = field(
+        default=None, compare=False, metadata={"canonical_persistence": False}
+    )
+
+
+def _with_snapshot_provenance(
+    bundle: CanonicalSnapshotBundle,
+    *,
+    snapshot_revision_id: str | None,
+    source_relation: str,
+    provenance_status: str,
+    is_current: bool,
+    source_claim_hash: str | None,
+    current_claim_hash: str | None,
+) -> CanonicalSnapshotBundleWithProvenance:
+    """Attach read-side provenance without changing canonical bundle fields."""
+    if not isinstance(bundle, CanonicalSnapshotBundle):
+        raise TypeError("Snapshot provenance can only be attached to a CanonicalSnapshotBundle.")
+    canonical_values = {
+        item.name: getattr(bundle, item.name)
+        for item in fields(CanonicalSnapshotBundle)
+    }
+    return CanonicalSnapshotBundleWithProvenance(
+        **canonical_values,
+        snapshot_revision_id=snapshot_revision_id,
+        source_relation=source_relation,
+        provenance_status=provenance_status,
+        is_current=is_current,
+        source_claim_hash=source_claim_hash,
+        current_claim_hash=current_claim_hash,
+    )
 
 
 
@@ -625,6 +710,704 @@ CLAIM_LIBRARY_ANALYTICAL_CAPABILITIES: dict[str, dict[str, tuple[str, ...]]] = {
 
 
 
+# Trust Intelligence materialization only consumes these bounded members from
+# each lower-pillar dependency projection. Selecting JSONB paths avoids pulling
+# the entire dedicated TI projection (which also contains large UI graphs) into
+# Python for cross-pillar synthesis.
+_TI_DEPENDENCY_ANALYTICS_FIELDS = (
+    "available",
+    "domain_outputs",
+    "domain_output_states",
+    "domain_output_metadata",
+    "analytical_coverage_ratio",
+    "analytics_version",
+    "registry_snapshot_id",
+)
+_TI_DEPENDENCY_VERIFICATION_FIELDS = (
+    "available",
+    "certificate_id",
+    "verification_state",
+    "verification_band",
+    "verified_at",
+    "generated_at",
+)
+
+
+def _ti_dependency_projection_jsonb_columns() -> tuple[Any, ...]:
+    """Select dependency fields from legacy projections or the canonical bundle.
+
+    Projection v13 stores normalized verification/Claim Intelligence context
+    and a disclosure-filtered inventory in its manifest; the remaining analytics
+    fields come from ``bundle_json``. Older snapshots (v12 and earlier) are read
+    from the legacy projection first. JSONB COALESCE keeps both generations
+    readable without hydrating either complete document into Python.
+    """
+    projection = UCSClaimSnapshotAvailable.trust_projection_json
+    bundle = UCSClaimSnapshotAvailable.bundle_json
+    analytics = projection["analytics"]
+    canonical_analytics = bundle["analytics"]
+    verification = projection["verification"]
+    canonical_verification = bundle["verification"]
+    analytics_columns = []
+    for field in _TI_DEPENDENCY_ANALYTICS_FIELDS:
+        if field == "available":
+            expression = func.coalesce(
+                analytics[field], projection["analytics_available"], canonical_analytics[field]
+            )
+        else:
+            expression = func.coalesce(analytics[field], canonical_analytics[field])
+        analytics_columns.append(expression.label(f"ti_analytics_{field}"))
+    return (
+        *analytics_columns,
+        *(
+            func.coalesce(verification[field], canonical_verification[field]).label(
+                f"ti_verification_{field}"
+            )
+            for field in _TI_DEPENDENCY_VERIFICATION_FIELDS
+        ),
+        func.coalesce(
+            projection["claim_intelligence"], bundle["claim_intelligence"]
+        ).label("ti_claim_intelligence"),
+        projection["projection_version"].label("ti_projection_version"),
+    )
+
+
+def _ti_dependency_projection_from_row(
+    row: Any,
+) -> tuple[tuple[int, int], dict[str, Any], bool]:
+    """Shape a selective PostgreSQL JSONB row and flag legacy CI absence."""
+    key = (int(row[0]), int(row[1]))
+    offset = 4
+    analytics = {
+        field: row[offset + index]
+        for index, field in enumerate(_TI_DEPENDENCY_ANALYTICS_FIELDS)
+    }
+    offset += len(_TI_DEPENDENCY_ANALYTICS_FIELDS)
+    verification = {
+        field: row[offset + index]
+        for index, field in enumerate(_TI_DEPENDENCY_VERIFICATION_FIELDS)
+    }
+    offset += len(_TI_DEPENDENCY_VERIFICATION_FIELDS)
+    claim_intelligence = row[offset]
+    projection_version = row[offset + 1]
+
+    # Keep the consumer-facing envelope identical: analytics and verification
+    # remain nested mappings, and legacy claim-intelligence fallback remains
+    # possible when the dedicated projection does not contain that object.
+    return key, {
+        "analytics": analytics,
+        "analytics_available": bool(analytics.get("available")),
+        "verification": verification,
+        "claim_intelligence": (
+            claim_intelligence if isinstance(claim_intelligence, Mapping) else {}
+        ),
+        "composite_snapshot_id": row[2],
+        "generated_at": row[3],
+        "projection_version": projection_version,
+    }, not isinstance(claim_intelligence, Mapping)
+
+
+def _persistence_payload_diagnostics_enabled() -> bool:
+    """Enable full JSON serialization diagnostics only when explicitly requested."""
+    return os.getenv("TTL_UCS_PERSISTENCE_PAYLOAD_DIAGNOSTICS", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
+def _emit_persistence_timing(operation: str, **details: Any) -> None:
+    """Emit stage timing metadata without exposing canonical payload contents."""
+    print(
+        "[UCS DEBUG][PERSISTENCE][TIMING]",
+        {"operation": operation, **details},
+        flush=True,
+    )
+
+
+_TI_PROJECTION_VERSION = 13
+_TI_PROJECTION_STORAGE_CONTRACT = "UCS_TI_CANONICAL_BUNDLE_PATHS_V1"
+
+_TI_WORKSPACE_ANALYTICS_FIELDS = (
+    "domain_outputs",
+    "domain_output_states",
+    "domain_output_metadata",
+    "analytical_coverage_ratio",
+    "analytics_version",
+    "registry_snapshot_id",
+    "domain_output_count",
+    "domain_computed_count",
+    "domain_unavailable_count",
+    "domain_insufficient_count",
+    "domain_not_applicable_count",
+    "domain_unknown_count",
+    "domains_executed",
+    "warnings",
+    "limitations",
+    "metrics",
+    "metric_contexts",
+    "analytics_families",
+    "elite_relationships",
+    "interpretation",
+    "generated_at",
+)
+
+_TI_WORKSPACE_PERFORMANCE_FIELDS = (
+    "available",
+    "version",
+    "trade_count",
+    "net_profit",
+    "gross_profit",
+    "gross_loss",
+    "profit_factor",
+    "expectancy",
+    "average_win",
+    "average_loss",
+    "payoff_ratio",
+    "winning_trades",
+    "losing_trades",
+    "win_rate",
+    "loss_rate",
+    "max_drawdown",
+    "recovery_factor",
+    "volatility",
+    "sharpe",
+    "sortino",
+    "performance_band",
+    "generated_at",
+    "derived_outputs",
+    "derived_output_states",
+    "derived_output_metadata",
+)
+
+
+_PUBLIC_CLAIM_DIRECTORY_PROJECTION_VERSION = 2
+_PUBLIC_CLAIM_DIRECTORY_PROJECTION_CONTRACT = "PTL_PUBLIC_CLAIM_DIRECTORY_V2"
+_PUBLIC_CLAIM_DIRECTORY_PROJECTION_MAX_BYTES = 64 * 1024
+_PUBLIC_CLAIM_DIRECTORY_SCOPE_FIELDS = (
+    "period_start",
+    "period_end",
+    "asset_classes",
+    "symbols",
+    "strategies",
+    "currencies",
+    "jurisdictions",
+    "evidence_types",
+)
+
+
+def _build_public_claim_directory_projection(
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+    composite_snapshot_id: str,
+    generated_at: Any,
+    canonical_payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build the compact PTL directory read model from canonical Plane-B state.
+
+    The directory consumes only nine TVS fields and six canonical evidence
+    summary fields. Never copy TVS component_details, Evidence Registry
+    capabilities/requirement maps, or other potentially large subdocuments into
+    this read model. Full authoritative data remains in bundle_json and its
+    owning domains. This projection carries values verbatim; it does not score,
+    normalize, infer, or recalculate them.
+    """
+    if workspace_id < 1 or claim_id < 1 or version_number < 1:
+        raise ValueError("Public Claims projection identity must be positive.")
+    if not composite_snapshot_id:
+        raise ValueError("Public Claims projection requires composite_snapshot_id.")
+    if not isinstance(canonical_payload, Mapping):
+        raise ValueError("Public Claims projection requires a canonical mapping.")
+
+    verification_source = canonical_payload.get("verification")
+    evidence_source = canonical_payload.get("evidence")
+    observed_scope = canonical_payload.get("observed_scope")
+    verification_source = (
+        verification_source if isinstance(verification_source, Mapping) else {}
+    )
+    evidence_source = evidence_source if isinstance(evidence_source, Mapping) else {}
+    observed_scope_value = observed_scope if isinstance(observed_scope, Mapping) else {}
+
+    def first_value(source: Mapping[str, Any], *keys: str) -> Any:
+        for key in keys:
+            value = source.get(key)
+            if value is not None:
+                return value
+        return None
+
+    def sequence_value(value: Any) -> list[Any]:
+        if isinstance(value, (list, tuple, set)):
+            return list(value)
+        return []
+
+    # These aliases feed the existing UCS TVS adapter without retaining its
+    # unused component score/detail tree. The existing adapter remains the
+    # authority for interpreting the preserved TVS values in the reader.
+    verification_value = {
+        "certificate_id": verification_source.get("certificate_id"),
+        "state": first_value(verification_source, "state", "verification_state"),
+        "band": first_value(verification_source, "band", "verification_band"),
+        "score": first_value(verification_source, "score", "verification_score"),
+        "maximum": first_value(
+            verification_source,
+            "verification_maximum",
+            "maximum_points",
+            "maximum",
+        ),
+        "version": first_value(verification_source, "version", "tvs_version"),
+        "generated_at": first_value(
+            verification_source, "generated_at", "issued_at"
+        ),
+        "limitations": sequence_value(verification_source.get("limitations")),
+        "notes": sequence_value(verification_source.get("notes")),
+    }
+
+    # Canonical UCS evidence is persisted as an envelope containing
+    # evidence_profile, observed_scope and provenance. The prior projection
+    # reader looked only at the envelope root, where these summary values do
+    # not live, and therefore wrote nulls that the PTL reader later converted
+    # into false zero counts. Read the profile at its canonical location while
+    # retaining compatibility with older direct-root evidence summaries.
+    evidence_profile_value = first_value(
+        evidence_source, "evidence_profile", "evidenceProfile", "profile"
+    )
+    evidence_profile = (
+        evidence_profile_value
+        if isinstance(evidence_profile_value, Mapping)
+        else evidence_source
+    )
+    evidence_observed_scope = evidence_source.get("observed_scope")
+    evidence_observed_scope = (
+        evidence_observed_scope
+        if isinstance(evidence_observed_scope, Mapping)
+        else {}
+    )
+    evidence_provenance = evidence_source.get("provenance")
+    evidence_provenance = (
+        evidence_provenance
+        if isinstance(evidence_provenance, Mapping)
+        else {}
+    )
+    evidence_coverage = evidence_profile.get("coverage")
+    evidence_coverage = (
+        evidence_coverage if isinstance(evidence_coverage, Mapping) else {}
+    )
+
+    evidence_count = first_value(
+        evidence_profile,
+        "registered_object_count",
+        "registered_count",
+        "total_objects",
+        "evidence_count",
+        "total_records",
+    )
+    if evidence_count is None:
+        evidence_count = first_value(
+            evidence_source,
+            "registered_object_count",
+            "registered_count",
+            "total_objects",
+            "evidence_count",
+            "total_records",
+        )
+
+    evidence_type_count = first_value(
+        evidence_profile, "evidence_type_count", "observed_class_count"
+    )
+    if evidence_type_count is None:
+        evidence_type_count = first_value(
+            evidence_source, "evidence_type_count", "observed_class_count"
+        )
+
+    source_count = first_value(evidence_observed_scope, "source_count")
+    if source_count is None:
+        source_count = first_value(evidence_provenance, "source_count")
+    if source_count is None:
+        source_count = evidence_source.get("source_count")
+
+    coverage_ratio = first_value(evidence_coverage, "coverage_ratio", "ratio")
+    if coverage_ratio is None:
+        coverage_ratio = evidence_profile.get("coverage_ratio")
+    if coverage_ratio is None:
+        coverage_ratio = evidence_source.get("coverage_ratio")
+
+    required_coverage_ratio = evidence_coverage.get(
+        "required_evidence_coverage_ratio"
+    )
+    if required_coverage_ratio is None:
+        required_coverage_ratio = evidence_profile.get(
+            "required_evidence_coverage_ratio"
+        )
+    if required_coverage_ratio is None:
+        required_coverage_ratio = evidence_source.get(
+            "required_evidence_coverage_ratio"
+        )
+
+    evidence_quality = first_value(
+        evidence_profile, "evidence_quality", "quality"
+    )
+    if evidence_quality is None:
+        evidence_quality = first_value(
+            evidence_source, "evidence_quality", "quality"
+        )
+
+    # _evidence_basis_projection consumes exactly these six bounded fields.
+    # None remains None (not a reported zero); explicit numeric zero is retained.
+    evidence_value = {
+        "evidence_count": evidence_count,
+        "evidence_type_count": evidence_type_count,
+        "source_count": source_count,
+        "coverage_ratio": coverage_ratio,
+        "required_evidence_coverage_ratio": required_coverage_ratio,
+        "evidence_quality": evidence_quality,
+    }
+
+    projection = {
+        "projection_version": _PUBLIC_CLAIM_DIRECTORY_PROJECTION_VERSION,
+        "projection_contract": _PUBLIC_CLAIM_DIRECTORY_PROJECTION_CONTRACT,
+        "workspace_id": workspace_id,
+        "claim_id": claim_id,
+        "version_number": version_number,
+        "composite_snapshot_id": composite_snapshot_id,
+        "generated_at": generated_at,
+        "certificate_id": verification_value.get("certificate_id"),
+        "verification": verification_value,
+        "evidence": evidence_value,
+        "observed_scope": {
+            key: observed_scope_value.get(key)
+            for key in _PUBLIC_CLAIM_DIRECTORY_SCOPE_FIELDS
+        },
+    }
+    projection_bytes = len(
+        json.dumps(projection, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    if projection_bytes > _PUBLIC_CLAIM_DIRECTORY_PROJECTION_MAX_BYTES:
+        raise ValueError(
+            "Public Claims directory projection exceeds the 64 KiB storage contract "
+            f"({projection_bytes} bytes). Canonical bundle data was not truncated; "
+            "review the source field sizes before retrying snapshot persistence."
+        )
+    return projection
+
+
+def _build_ti_projection_manifest(
+    *,
+    composite_snapshot_id: str,
+    generated_at: Any,
+    analytics_available: bool,
+    source_metric_inventory: Mapping[str, Any] | None,
+    verification: Mapping[str, Any] | None,
+    claim_intelligence: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a small v13 manifest; canonical analytics/TI remain in bundle_json.
+
+    The manifest retains only bounded data whose v12 read contract was normalized
+    or disclosure-filtered specifically for TI. Large canonical analytics and TI
+    structures are read from their authoritative bundle_json paths on demand.
+    """
+    inventory = (
+        dict(source_metric_inventory)
+        if isinstance(source_metric_inventory, Mapping)
+        else _compact_source_metric_inventory_for_ti_projection(None)
+    )
+    verification_value = dict(verification) if isinstance(verification, Mapping) else {}
+    claim_intelligence_value = (
+        dict(claim_intelligence) if isinstance(claim_intelligence, Mapping) else {}
+    )
+    return {
+        "projection_version": _TI_PROJECTION_VERSION,
+        "storage_contract": _TI_PROJECTION_STORAGE_CONTRACT,
+        "canonical_source": "bundle_json",
+        "composite_snapshot_id": composite_snapshot_id,
+        "generated_at": generated_at,
+        "analytics_available": bool(analytics_available),
+        # This inventory is deliberately compact and disclosure-filtered. Do not
+        # replace it with raw bundle_json.analytics.source_metric_inventory.
+        "source_metric_inventory": inventory,
+        # TVS remains the verification authority. Preserve its normalized TI
+        # transport rather than asking TI to reinterpret raw verification state.
+        "verification": verification_value,
+        # Claim Intelligence owns this compact context; retain its established
+        # consumer-facing shape in the manifest.
+        "claim_intelligence": claim_intelligence_value,
+    }
+
+
+def _workspace_ti_projection_jsonb_columns() -> tuple[Any, ...]:
+    """Select the exact workspace TI read contract from legacy projection or bundle paths.
+
+    v12 and earlier read the compact projection JSON. v13 stores a small manifest
+    and resolves canonical analytics/performance fields directly from bundle_json.
+    Source metric inventory is always read from the sanitized projection value;
+    the raw bundle inventory is intentionally never selected here.
+    """
+    projection = UCSClaimSnapshotAvailable.trust_projection_json
+    bundle = UCSClaimSnapshotAvailable.bundle_json
+    projected_analytics = projection["analytics"]
+    canonical_analytics = bundle["analytics"]
+    projected_performance = projected_analytics["performance"]
+    canonical_performance = bundle["performance"]
+
+    columns: list[Any] = [
+        UCSClaimSnapshotAvailable.claim_id,
+        UCSClaimSnapshotAvailable.version_number,
+        UCSClaimSnapshotAvailable.composite_snapshot_id,
+        UCSClaimSnapshotAvailable.generated_at,
+        func.coalesce(
+            projected_analytics["available"],
+            projection["analytics_available"],
+            canonical_analytics["available"],
+        ).label("ws_ti_analytics_available"),
+    ]
+    for field in _TI_WORKSPACE_ANALYTICS_FIELDS:
+        columns.append(
+            func.coalesce(
+                projected_analytics[field], canonical_analytics[field]
+            ).label(f"ws_ti_analytics_{field}")
+        )
+
+    # Older snapshots kept this bounded inventory inside analytics; v13 stores
+    # it at the manifest root. Never fall back to raw bundle inventory because
+    # that would bypass the existing value-disclosure and item-limit policy.
+    columns.extend(
+        (
+            func.coalesce(
+                projected_analytics["source_metric_inventory"],
+                projection["source_metric_inventory"],
+            ).label("ws_ti_source_metric_inventory"),
+            func.coalesce(
+                projection["verification"], bundle["verification"]
+            ).label("ws_ti_verification"),
+            func.coalesce(
+                projection["claim_intelligence"], bundle["claim_intelligence"]
+            ).label("ws_ti_claim_intelligence"),
+            projection["projection_version"].label("ws_ti_projection_version"),
+        )
+    )
+
+    for field in _TI_WORKSPACE_PERFORMANCE_FIELDS:
+        columns.append(
+            func.coalesce(
+                projected_performance[field], canonical_performance[field]
+            ).label(f"ws_ti_performance_{field}")
+        )
+
+    return tuple(columns)
+
+
+def _workspace_ti_projection_bounded_query_parts(
+) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+    """Build the workspace TI projection with bounded canonical JSONB lateral reads.
+
+    The legacy field-only helper above remains available as the unchanged baseline
+    contract. This query helper returns the same 55 selected columns plus two
+    single-row LATERAL aggregates that retain only the canonical fields consumed
+    by workspace monitoring. JSONB values (including JSON null) remain JSONB.
+    The disclosure-filtered source metric inventory is read only from the
+    trust-projection manifest and is never taken from the canonical bundle.
+    """
+    projection = UCSClaimSnapshotAvailable.trust_projection_json
+    bundle = UCSClaimSnapshotAvailable.bundle_json
+    projected_analytics = projection["analytics"]
+    projected_performance = projected_analytics["performance"]
+
+    def bounded_object(
+        source_expression: Any,
+        allowed_keys: tuple[str, ...],
+        alias_name: str,
+    ) -> Any:
+        # bundle_json may contain SQL NULL, JSON null, arrays, or scalars for
+        # these legacy paths. jsonb_each accepts only objects.
+        safe_source = case(
+            (func.jsonb_typeof(source_expression) == "object", source_expression),
+            else_=cast(literal("{}"), JSONB),
+        )
+        entries = func.jsonb_each(safe_source).table_valued(
+            "key", "value"
+        ).lateral()
+        # Aggregate without GROUP BY returns exactly one row for each outer
+        # snapshot, even when the object is empty or has no allowlisted keys.
+        return (
+            select(
+                func.coalesce(
+                    func.jsonb_object_agg(entries.c.key, entries.c.value),
+                    cast(literal("{}"), JSONB),
+                ).label("payload")
+            )
+            .select_from(entries)
+            .where(entries.c.key.in_(allowed_keys))
+            .lateral(name=alias_name)
+        )
+
+    canonical_analytics = bounded_object(
+        bundle["analytics"],
+        ("available", *_TI_WORKSPACE_ANALYTICS_FIELDS),
+        "ti_bounded_canonical_analytics",
+    )
+    canonical_performance = bounded_object(
+        bundle["performance"],
+        _TI_WORKSPACE_PERFORMANCE_FIELDS,
+        "ti_bounded_canonical_performance",
+    )
+
+    columns: list[Any] = [
+        UCSClaimSnapshotAvailable.claim_id,
+        UCSClaimSnapshotAvailable.version_number,
+        UCSClaimSnapshotAvailable.composite_snapshot_id,
+        UCSClaimSnapshotAvailable.generated_at,
+        func.coalesce(
+            projected_analytics["available"],
+            projection["analytics_available"],
+            canonical_analytics.c.payload["available"],
+        ).label("ws_ti_analytics_available"),
+    ]
+    for field in _TI_WORKSPACE_ANALYTICS_FIELDS:
+        columns.append(
+            func.coalesce(
+                projected_analytics[field], canonical_analytics.c.payload[field]
+            ).label(f"ws_ti_analytics_{field}")
+        )
+
+    # Preserve the existing disclosure-filtered manifest inventory. Do not
+    # select bundle_json.analytics.source_metric_inventory.
+    columns.extend(
+        (
+            func.coalesce(
+                projected_analytics["source_metric_inventory"],
+                projection["source_metric_inventory"],
+            ).label("ws_ti_source_metric_inventory"),
+            func.coalesce(
+                projection["verification"], bundle["verification"]
+            ).label("ws_ti_verification"),
+            func.coalesce(
+                projection["claim_intelligence"], bundle["claim_intelligence"]
+            ).label("ws_ti_claim_intelligence"),
+            projection["projection_version"].label("ws_ti_projection_version"),
+        )
+    )
+
+    for field in _TI_WORKSPACE_PERFORMANCE_FIELDS:
+        columns.append(
+            func.coalesce(
+                projected_performance[field], canonical_performance.c.payload[field]
+            ).label(f"ws_ti_performance_{field}")
+        )
+
+    return tuple(columns), (canonical_analytics, canonical_performance)
+
+
+def _workspace_ti_projection_from_row(
+    row: Any,
+) -> tuple[tuple[int, int], dict[str, Any]]:
+    """Reconstruct the stable workspace TI projection contract from selected paths."""
+    key = (int(row[0]), int(row[1]))
+    analytics: dict[str, Any] = {"available": bool(row[4])}
+    offset = 5
+    mapping_fields = {
+        "domain_outputs",
+        "domain_output_states",
+        "domain_output_metadata",
+        "metric_contexts",
+    }
+    sequence_fields = {
+        "domains_executed",
+        "warnings",
+        "limitations",
+        "analytics_families",
+        "elite_relationships",
+    }
+    for field in _TI_WORKSPACE_ANALYTICS_FIELDS:
+        value = row[offset]
+        offset += 1
+        if field in mapping_fields:
+            analytics[field] = dict(value) if isinstance(value, Mapping) else {}
+        elif field == "metrics":
+            analytics[field] = (
+                tuple(dict(item) for item in value if isinstance(item, Mapping))
+                if isinstance(value, (list, tuple))
+                else ()
+            )
+        elif field in sequence_fields:
+            analytics[field] = tuple(value or ()) if isinstance(value, (list, tuple)) else ()
+        else:
+            analytics[field] = value
+
+    source_inventory = row[offset]
+    offset += 1
+    analytics["source_metric_inventory"] = (
+        source_inventory
+        if isinstance(source_inventory, Mapping)
+        else _compact_source_metric_inventory_for_ti_projection(None)
+    )
+    verification = row[offset]
+    claim_intelligence = row[offset + 1]
+    projection_version = row[offset + 2]
+    offset += 3
+
+    performance: dict[str, Any] = {}
+    for index, field in enumerate(_TI_WORKSPACE_PERFORMANCE_FIELDS):
+        value = row[offset + index]
+        if field == "available":
+            performance[field] = bool(value)
+        elif field in {"derived_outputs", "derived_output_states", "derived_output_metadata"}:
+            performance[field] = dict(value) if isinstance(value, Mapping) else {}
+        else:
+            performance[field] = value
+    analytics["performance"] = performance
+
+    return key, {
+        "analytics": analytics,
+        "verification": verification if isinstance(verification, Mapping) else {},
+        "claim_intelligence": (
+            claim_intelligence if isinstance(claim_intelligence, Mapping) else {}
+        ),
+        "composite_snapshot_id": row[2],
+        "generated_at": row[3],
+        "projection_version": projection_version,
+    }
+
+
+def _build_ti_v13_materialized_projection_envelope(
+    *,
+    manifest: Mapping[str, Any],
+    canonical_trust_intelligence: Mapping[str, Any] | None,
+    elite_fallback: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Build the legacy hydration envelope from canonical bundle paths for v13."""
+    if not isinstance(canonical_trust_intelligence, Mapping):
+        return None
+
+    ti = dict(canonical_trust_intelligence)
+    raw_elite_fallback = elite_fallback if isinstance(elite_fallback, Mapping) else {}
+    compact_elite_fallback = _compact_trust_intelligence_elite_for_persistence(
+        raw_elite_fallback
+    )
+    elite = ti.get("elite_analytics")
+    if not isinstance(elite, Mapping) or not elite:
+        elite = compact_elite_fallback
+        if elite:
+            ti["elite_analytics"] = dict(elite)
+
+    subdomains = ti.get("subdomains")
+    if not isinstance(subdomains, Mapping) or not subdomains:
+        candidate = raw_elite_fallback.get("subdomains")
+        if isinstance(candidate, Mapping):
+            subdomains = _compact_ti_subdomains_for_persistence(candidate)
+            ti["subdomains"] = dict(subdomains)
+
+    return {
+        "projection_version": int(manifest.get("projection_version") or 0),
+        "trust_intelligence": ti,
+        "elite_analytics": dict(elite) if isinstance(elite, Mapping) else {},
+        "canonical_state": ti.get("canonical_state"),
+        "subdomains": subdomains,
+        "pillar_intelligence": ti.get("pillar_intelligence"),
+        "pillar_relationships": ti.get("pillar_relationships"),
+        "dependency_manifest": ti.get("dependency_manifest"),
+        "temporal_context": ti.get("temporal_context"),
+    }
+
+
 class ClaimOperationsPersistencePort(Protocol):
     """
     Application integration contract.
@@ -790,7 +1573,48 @@ class ClaimOperationsPersistencePort(Protocol):
         claim_id: int,
         version_number: int | None,
     ) -> CanonicalSnapshotBundle | None:
-        ...
+        """Load one exact-version snapshot with explicit provenance.
+
+        The availability selectable returns a latest hash-matching immutable
+        revision, or an explicitly LEGACY_HASH_UNVERIFIED baseline only when no
+        immutable revision exists for that exact workspace/claim/version. A
+        stale latest revision yields no row and never falls back to legacy.
+        """
+        if version_number is None:
+            raise ValueError("get_snapshot_bundle requires an explicit resolved version.")
+        resolved_version = int(version_number)
+        if workspace_id < 1 or claim_id < 1 or resolved_version < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        snapshot_row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(UCSClaimSnapshotAvailable)
+                .filter(
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.claim_id == claim_id,
+                    UCSClaimSnapshotAvailable.version_number == resolved_version,
+                )
+                .limit(1)
+            ),
+            label="GET_AVAILABLE_CLAIM_SNAPSHOT",
+        )
+        if snapshot_row is None:
+            return None
+        payload = snapshot_row.bundle_json
+        if not isinstance(payload, Mapping):
+            raise ValueError("Persisted UCS V2 snapshot payload is not a JSON object.")
+        bundle = _json_to_type(payload, CanonicalSnapshotBundle)
+        if not isinstance(bundle, CanonicalSnapshotBundle):
+            raise ValueError("Persisted UCS V2 snapshot did not reconstruct a CanonicalSnapshotBundle.")
+        return _with_snapshot_provenance(
+            bundle,
+            snapshot_revision_id=(str(snapshot_row.snapshot_revision_id) if snapshot_row.snapshot_revision_id else None),
+            source_relation=str(snapshot_row.source_relation),
+            provenance_status=str(snapshot_row.provenance_status),
+            is_current=bool(snapshot_row.is_current),
+            source_claim_hash=(str(snapshot_row.source_claim_hash) if snapshot_row.source_claim_hash else None),
+            current_claim_hash=(str(snapshot_row.current_claim_hash) if snapshot_row.current_claim_hash else None),
+        )
 
     def get_snapshot_projections(
         self,
@@ -814,6 +1638,7 @@ class ClaimOperationsPersistencePort(Protocol):
         self,
         *,
         workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
         """Return compact Trust Intelligence projections for every workspace claim version."""
         ...
@@ -827,84 +1652,38 @@ class ClaimOperationsPersistencePort(Protocol):
         version_number: int,
         internal_subdomain_key: str,
     ) -> Mapping[str, Any] | None:
-        """Load only the bounded JSONB children required by one TI subdomain.
+        """Return the bounded materialized read model for one TI subdomain."""
+        ...
 
-        V10 read optimization for semantic subdomain endpoints.  It deliberately
-        does not fetch the root ``trust_projection_json`` document or the large
-        projection-level ``pillar_intelligence`` map.  The Cross-Pillar State
-        endpoint only needs the canonical state, elite contract context and the
-        requested TI-01 projection.
-        """
-        if workspace_id < 1 or claim_id < 1 or version_number < 1:
-            raise ValueError(
-                "workspace_id, claim_id, and version_number must be positive."
-            )
+    def get_trust_intelligence_overview_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        ...
 
-        key = str(internal_subdomain_key or "").strip().upper()
-        if key not in {
-            "TI-01",
-            "TI-02",
-            "TI-03",
-            "TI-04",
-            "TI-05",
-            "TI-06",
-            "TI-07",
-            "TI-08",
-        }:
-            raise ValueError("Unsupported Trust Intelligence subdomain key.")
+    def get_trust_intelligence_profile_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Return only the bounded TI state and pillar/subdomain summaries for PTL profile reads."""
+        ...
 
-        started = perf_counter()
-        elite_json = UCSClaimSnapshot.trust_projection_json["elite_analytics"]
-        canonical_state_json = UCSClaimSnapshot.trust_projection_json["canonical_state"]
-        subdomain_json = UCSClaimSnapshot.trust_projection_json["subdomains"][key]
-        projection_version_json = UCSClaimSnapshot.trust_projection_json["projection_version"]
 
-        row = self._query_first_with_retry(
-            lambda: (
-                self.db.query(
-                    UCSClaimSnapshot.composite_snapshot_id,
-                    UCSClaimSnapshot.generated_at,
-                    projection_version_json,
-                    elite_json,
-                    canonical_state_json,
-                    subdomain_json,
-                )
-                .filter(
-                    UCSClaimSnapshot.workspace_id == workspace_id,
-                    UCSClaimSnapshot.claim_id == claim_id,
-                    UCSClaimSnapshot.version_number == version_number,
-                )
-            ),
-            label="GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
-        )
-
-        if row is None:
-            return None
-
-        result = {
-            "composite_snapshot_id": row[0],
-            "generated_at": row[1],
-            "projection_version": row[2],
-            "elite_analytics": row[3] if isinstance(row[3], Mapping) else {},
-            "canonical_state": row[4] if isinstance(row[4], Mapping) else {},
-            "subdomain": row[5] if isinstance(row[5], Mapping) else None,
-        }
-
-        elapsed = perf_counter() - started
-        if elapsed >= 0.25:
-            print(
-                "[UCS DEBUG][PERSISTENCE]",
-                {
-                    "operation": "GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
-                    "workspace_id": workspace_id,
-                    "claim_id": claim_id,
-                    "version_number": version_number,
-                    "subdomain": key,
-                    "elapsed_seconds": round(elapsed, 6),
-                },
-                flush=True,
-            )
-        return result
+    def get_trust_intelligence_disclosure_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        # Return only the canonical fields consumed by PTL TI disclosure.
+        ...
 
     def get_trust_intelligence_materialized_projection(
         self,
@@ -923,6 +1702,10 @@ class ClaimOperationsPersistencePort(Protocol):
         claim_id: int,
         version_number: int,
         bundle: CanonicalSnapshotBundle,
+        revision_request_id: str,
+        source_claim_hash: str,
+        actor_user_id: int | None = None,
+        lease_owner: str | None = None,
     ) -> None:
         ...
 
@@ -1208,6 +1991,7 @@ def _canonical_from_json(
     return value
 
 
+# TTL_TI_BATCH3_CORRECTIVE_HOTFIX_V1_0_4
 class SQLAlchemyUCSApplicationPersistence:
     """
     Real application persistence adapter for UCS V2.
@@ -1294,6 +2078,86 @@ class SQLAlchemyUCSApplicationPersistence:
 
         return tuple(result)
 
+    def list_claims_for_institutional_source_connections(
+        self,
+        *,
+        workspace_id: int,
+        connection_ids: tuple[str, ...],
+        limit: int = 1000,
+    ) -> tuple[tuple[CanonicalClaim, ...], bool]:
+        """Return bounded UCS claims matched by explicit INCLUDED IEC connections.
+
+        This query applies the exact canonical JSON boundary in PostgreSQL before
+        decoding claim payloads. It does not scan or hydrate the whole workspace.
+        """
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+        normalized_ids = tuple(sorted({str(value).strip() for value in connection_ids if str(value).strip()}))
+        bounded_limit = max(1, min(int(limit), 1000))
+        if not normalized_ids:
+            return (), False
+
+        boundaries = UCSClaim.canonical_json["specification"]["scope"]["boundaries"]
+        exact_boundary_filters = [
+            boundaries.contains([
+                {
+                    "boundary_type": "INSTITUTIONAL_SOURCE_CONNECTION",
+                    "mode": "INCLUDE",
+                    "values": [connection_id],
+                }
+            ])
+            for connection_id in normalized_ids
+        ]
+        rows = (
+            self.db.query(UCSClaim)
+            .filter(
+                UCSClaim.workspace_id == workspace_id,
+                or_(*exact_boundary_filters),
+            )
+            .order_by(UCSClaim.id.asc(), UCSClaim.version_number.asc())
+            .limit(bounded_limit)
+            .all()
+        )
+
+        result: list[CanonicalClaim] = []
+        for row in rows:
+            payload = row.canonical_json
+            if not isinstance(payload, Mapping):
+                raise ValueError(
+                    f"Persisted UCS claim {row.id} does not contain canonical JSON."
+                )
+            claim = _canonical_from_json(payload)
+            if claim.specification.identity.claim_number != getattr(row, "claim_number", None):
+                claim = replace(
+                    claim,
+                    specification=replace(
+                        claim.specification,
+                        identity=replace(
+                            claim.specification.identity,
+                            claim_number=getattr(row, "claim_number", None),
+                        ),
+                    ),
+                )
+            stored_hash = getattr(row, "claim_hash", None)
+            lineage_hash = getattr(claim.lineage, "claim_hash", None)
+            if stored_hash and lineage_hash != stored_hash:
+                claim = replace(
+                    claim,
+                    lineage=replace(claim.lineage, claim_hash=str(stored_hash)),
+                )
+            elif not lineage_hash:
+                claim = replace(
+                    claim,
+                    lineage=replace(
+                        claim.lineage,
+                        claim_hash=self.engine.compute_claim_hash(claim),
+                    ),
+                )
+            result.append(claim)
+
+        return tuple(result), len(rows) == bounded_limit
+
+
     def list_claim_library_rows(
         self,
         *,
@@ -1372,9 +2236,9 @@ class SQLAlchemyUCSApplicationPersistence:
         # join and never reads bundle_json.
         snapshot_exists = exists().where(
             and_(
-                UCSClaimSnapshot.workspace_id == UCSClaim.workspace_id,
-                UCSClaimSnapshot.claim_id == UCSClaim.id,
-                UCSClaimSnapshot.version_number == UCSClaim.version_number,
+                UCSClaimSnapshotAvailable.workspace_id == UCSClaim.workspace_id,
+                UCSClaimSnapshotAvailable.claim_id == UCSClaim.id,
+                UCSClaimSnapshotAvailable.version_number == UCSClaim.version_number,
             )
         )
         if materialization_state == "MATERIALIZED":
@@ -1786,15 +2650,9 @@ class SQLAlchemyUCSApplicationPersistence:
             row.authoring_contract_json = _canonical_to_json(
                 dict(authoring_contract)
             )
-            # A DRAFT edit invalidates any previously materialized snapshot
-            # for the same claim/version.  The snapshot must be rebuilt from
-            # the edited canonical definition before it can be presented as
-            # current Plane B state.
-            self.db.query(UCSClaimSnapshot).filter(
-                UCSClaimSnapshot.workspace_id == identity.workspace_id,
-                UCSClaimSnapshot.claim_id == identity.claim_id,
-                UCSClaimSnapshot.version_number == identity.version_number,
-            ).delete(synchronize_session=False)
+            # Preserve all prior legacy rows and immutable revisions. A claim
+            # hash change makes prior snapshots non-current through the
+            # availability projection; authoring must never delete history.
         row.updated_at = _parse_datetime(claim.updated_at)
         row.verified_at = _parse_datetime(claim.verified_at)
         row.published_at = _parse_datetime(claim.published_at)
@@ -2209,54 +3067,53 @@ class SQLAlchemyUCSApplicationPersistence:
         claim_id: int,
         version_number: int | None,
     ) -> CanonicalSnapshotBundle | None:
-        """Load the exact durable UCS V2 snapshot for one claim version.
+        """Resolve current immutable state or an explicitly unverified legacy baseline.
 
-        This is a bounded read-only lookup. It must not materialize, scan the
-        workspace, or recalculate Evidence/TPS/TVS state. A stale PostgreSQL
-        connection is retried once through the existing persistence retry
-        boundary.
+        A legacy row is eligible only when no immutable revision exists for the
+        exact workspace/claim/version. A stale newest revision suppresses both
+        older revisions and legacy fallback. Provenance is non-canonical bundle
+        metadata and is excluded from the canonical JSON/hash serialization.
         """
         if version_number is None:
-            raise ValueError(
-                "get_snapshot_bundle requires an explicit resolved version."
-            )
+            raise ValueError("get_snapshot_bundle requires an explicit resolved version.")
+        resolved_version = int(version_number)
+        if workspace_id < 1 or claim_id < 1 or resolved_version < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
 
-        resolved_version = version_number
-
-        snapshot_row = self._query_first_with_retry(
+        row = self._query_first_with_retry(
             lambda: (
-                self.db.query(UCSClaimSnapshot.bundle_json)
+                self.db.query(UCSClaimSnapshotAvailable)
                 .filter(
-                    UCSClaimSnapshot.workspace_id == workspace_id,
-                    UCSClaimSnapshot.claim_id == claim_id,
-                    UCSClaimSnapshot.version_number == resolved_version,
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.claim_id == claim_id,
+                    UCSClaimSnapshotAvailable.version_number == resolved_version,
                 )
+                .limit(1)
             ),
-            label="GET_SNAPSHOT_BUNDLE",
+            label="GET_AVAILABLE_CLAIM_SNAPSHOT",
         )
-
-        if snapshot_row is None:
+        if row is None:
             return None
-
-        payload = snapshot_row[0]
-
+        payload = row.bundle_json
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception as exc:
+                raise ValueError("Persisted UCS V2 snapshot payload is invalid JSON.") from exc
         if not isinstance(payload, Mapping):
-            raise ValueError(
-                "Persisted UCS V2 snapshot payload is not a JSON object."
-            )
-
-        bundle = _json_to_type(
-            payload,
-            CanonicalSnapshotBundle,
-        )
-
+            raise ValueError("Persisted UCS V2 snapshot payload is not a JSON object.")
+        bundle = _json_to_type(payload, CanonicalSnapshotBundle)
         if not isinstance(bundle, CanonicalSnapshotBundle):
-            raise ValueError(
-                "Persisted UCS V2 snapshot did not reconstruct "
-                "a CanonicalSnapshotBundle."
-            )
-
-        return bundle
+            raise ValueError("Persisted UCS V2 snapshot did not reconstruct a CanonicalSnapshotBundle.")
+        return _with_snapshot_provenance(
+            bundle,
+            snapshot_revision_id=(str(row.snapshot_revision_id) if row.snapshot_revision_id else None),
+            source_relation=str(row.source_relation),
+            provenance_status=str(row.provenance_status),
+            is_current=bool(row.is_current),
+            source_claim_hash=(str(row.source_claim_hash) if row.source_claim_hash else None),
+            current_claim_hash=(str(row.current_claim_hash) if row.current_claim_hash else None),
+        )
 
     def get_snapshot_projections(
         self,
@@ -2273,6 +3130,8 @@ class SQLAlchemyUCSApplicationPersistence:
         from dependent claims. On PostgreSQL we therefore project those JSONB
         members in one indexed query and avoid full bundle deserialization.
         """
+        from app.services.dashboard_v2.diagnostics import timed_stage
+
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
         keys = tuple(
@@ -2294,48 +3153,50 @@ class SQLAlchemyUCSApplicationPersistence:
             def factory():
                 return (
                     self.db.query(
-                        UCSClaimSnapshot.claim_id,
-                        UCSClaimSnapshot.version_number,
-                        UCSClaimSnapshot.composite_snapshot_id,
-                        UCSClaimSnapshot.generated_at,
-                        UCSClaimSnapshot.bundle_json["analytics"].label("analytics"),
-                        UCSClaimSnapshot.bundle_json["verification"].label("verification"),
+                        UCSClaimSnapshotAvailable.claim_id,
+                        UCSClaimSnapshotAvailable.version_number,
+                        UCSClaimSnapshotAvailable.composite_snapshot_id,
+                        UCSClaimSnapshotAvailable.generated_at,
+                        UCSClaimSnapshotAvailable.bundle_json["analytics"].label("analytics"),
+                        UCSClaimSnapshotAvailable.bundle_json["verification"].label("verification"),
                     )
                     .filter(
-                        UCSClaimSnapshot.workspace_id == workspace_id,
+                        UCSClaimSnapshotAvailable.workspace_id == workspace_id,
                         tuple_(
-                            UCSClaimSnapshot.claim_id,
-                            UCSClaimSnapshot.version_number,
+                            UCSClaimSnapshotAvailable.claim_id,
+                            UCSClaimSnapshotAvailable.version_number,
                         ).in_(keys),
                     )
                 )
 
-            rows = self._query_all_with_retry(
-                factory,
-                label="GET_SNAPSHOT_PROJECTIONS",
-            )
+            with timed_stage("persistence.snapshot_projection_query", requested_count=len(keys), dialect=dialect_name):
+                rows = self._query_all_with_retry(
+                    factory,
+                    label="GET_SNAPSHOT_PROJECTIONS",
+                )
         else:
             # SQLite/unit-test compatibility: still perform one bounded query,
             # but extract the two members in Python without dataclass hydration.
-            rows = self._query_all_with_retry(
-                lambda: (
-                    self.db.query(
-                        UCSClaimSnapshot.claim_id,
-                        UCSClaimSnapshot.version_number,
-                        UCSClaimSnapshot.composite_snapshot_id,
-                        UCSClaimSnapshot.generated_at,
-                        UCSClaimSnapshot.bundle_json,
-                    )
-                    .filter(
-                        UCSClaimSnapshot.workspace_id == workspace_id,
-                        tuple_(
-                            UCSClaimSnapshot.claim_id,
-                            UCSClaimSnapshot.version_number,
-                        ).in_(keys),
-                    )
-                ),
-                label="GET_SNAPSHOT_PROJECTIONS",
-            )
+            with timed_stage("persistence.snapshot_projection_query", requested_count=len(keys), dialect=dialect_name):
+                rows = self._query_all_with_retry(
+                    lambda: (
+                        self.db.query(
+                            UCSClaimSnapshotAvailable.claim_id,
+                            UCSClaimSnapshotAvailable.version_number,
+                            UCSClaimSnapshotAvailable.composite_snapshot_id,
+                            UCSClaimSnapshotAvailable.generated_at,
+                            UCSClaimSnapshotAvailable.bundle_json,
+                        )
+                        .filter(
+                            UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                            tuple_(
+                                UCSClaimSnapshotAvailable.claim_id,
+                                UCSClaimSnapshotAvailable.version_number,
+                            ).in_(keys),
+                        )
+                    ),
+                    label="GET_SNAPSHOT_PROJECTIONS",
+                )
 
         result: dict[tuple[int, int], Mapping[str, Any]] = {}
         for row in rows:
@@ -2375,13 +3236,14 @@ class SQLAlchemyUCSApplicationPersistence:
         workspace_id: int,
         claim_versions: tuple[tuple[int, int], ...],
     ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
-        """
-        Load the dedicated lightweight Trust Intelligence projection.
+        """Load only the fields consumed by TI cross-pillar synthesis.
 
-        The query never hydrates/deserializes the large canonical ``bundle_json``
-        document. It reads only the bounded TI projection and, for older snapshots,
-        a targeted JSONB subpath for Claim Intelligence so existing materializations
-        can remain readable without loading the full canonical bundle into Python.
+        PostgreSQL selects bounded JSONB subpaths instead of transferring the
+        complete trust_projection_json document, which also contains large
+        claim-scoped graphs used by TI page readers. The full projection is
+        retained for non-PostgreSQL compatibility. Older snapshots missing
+        claim_intelligence continue to use the targeted canonical-bundle
+        compatibility lookup below.
         """
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
@@ -2395,70 +3257,127 @@ class SQLAlchemyUCSApplicationPersistence:
             return {}
 
         started = perf_counter()
-        # Fast path: only the dedicated compact TI projection is read. Older
-        # snapshots that predate claim_intelligence inside the projection are
-        # handled by one narrowly-scoped compatibility query below. The old
-        # implementation selected bundle_json[claim_intelligence] on every row,
-        # forcing PostgreSQL/TOAST work even when the compact projection already
-        # contained everything TI needed.
-        rows = self._query_all_with_retry(
-            lambda: (
-                self.db.query(
-                    UCSClaimSnapshot.claim_id,
-                    UCSClaimSnapshot.version_number,
-                    UCSClaimSnapshot.composite_snapshot_id,
-                    UCSClaimSnapshot.generated_at,
-                    UCSClaimSnapshot.trust_projection_json,
-                )
-                .filter(
-                    UCSClaimSnapshot.workspace_id == workspace_id,
-                    tuple_(
-                        UCSClaimSnapshot.claim_id,
-                        UCSClaimSnapshot.version_number,
-                    ).in_(keys),
-                )
-            ),
-            label="GET_TI_DEPENDENCY_PROJECTIONS",
+        dialect_name = (
+            getattr(self.db.bind.dialect, "name", "")
+            if self.db.bind is not None
+            else ""
         )
 
-        result: dict[tuple[int, int], Mapping[str, Any]] = {}
-        missing_claim_intelligence: list[tuple[int, int]] = []
-        for row in rows:
-            projection = row[4]
-            if not isinstance(projection, Mapping):
-                projection = {}
-            analytics_projection = projection.get("analytics")
-            claim_intelligence = projection.get("claim_intelligence")
-            key = (int(row[0]), int(row[1]))
-            if not isinstance(claim_intelligence, Mapping):
-                missing_claim_intelligence.append(key)
-            result[key] = {
-                "analytics": analytics_projection,
-                "analytics_available": (
-                    bool(analytics_projection.get("available"))
-                    if isinstance(analytics_projection, Mapping)
-                    else False
+        if dialect_name == "postgresql":
+            rows = self._query_all_with_retry(
+                lambda: (
+                    self.db.query(
+                        UCSClaimSnapshotAvailable.claim_id,
+                        UCSClaimSnapshotAvailable.version_number,
+                        UCSClaimSnapshotAvailable.composite_snapshot_id,
+                        UCSClaimSnapshotAvailable.generated_at,
+                        *_ti_dependency_projection_jsonb_columns(),
+                    )
+                    .filter(
+                        UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                        tuple_(
+                            UCSClaimSnapshotAvailable.claim_id,
+                            UCSClaimSnapshotAvailable.version_number,
+                        ).in_(keys),
+                    )
                 ),
-                "verification": projection.get("verification"),
-                "claim_intelligence": claim_intelligence if isinstance(claim_intelligence, Mapping) else {},
-                "composite_snapshot_id": row[2],
-                "generated_at": row[3],
-                "projection_version": projection.get("projection_version"),
-            }
+                label="GET_TI_DEPENDENCY_PROJECTIONS",
+            )
+            result: dict[tuple[int, int], Mapping[str, Any]] = {}
+            missing_claim_intelligence: list[tuple[int, int]] = []
+            for row in rows:
+                key, value, claim_intelligence_missing = (
+                    _ti_dependency_projection_from_row(row)
+                )
+                result[key] = value
+                if claim_intelligence_missing:
+                    missing_claim_intelligence.append(key)
+        else:
+            # Non-PostgreSQL compatibility path for unit tests and local
+            # adapters. The production PostgreSQL path above is selective.
+            rows = self._query_all_with_retry(
+                lambda: (
+                    self.db.query(
+                        UCSClaimSnapshotAvailable.claim_id,
+                        UCSClaimSnapshotAvailable.version_number,
+                        UCSClaimSnapshotAvailable.composite_snapshot_id,
+                        UCSClaimSnapshotAvailable.generated_at,
+                        UCSClaimSnapshotAvailable.trust_projection_json,
+                        UCSClaimSnapshotAvailable.bundle_json,
+                    )
+                    .filter(
+                        UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                        tuple_(
+                            UCSClaimSnapshotAvailable.claim_id,
+                            UCSClaimSnapshotAvailable.version_number,
+                        ).in_(keys),
+                    )
+                ),
+                label="GET_TI_DEPENDENCY_PROJECTIONS",
+            )
+            result = {}
+            missing_claim_intelligence = []
+            for row in rows:
+                projection = row[4] if isinstance(row[4], Mapping) else {}
+                bundle_payload = row[5] if isinstance(row[5], Mapping) else {}
+                analytics_projection = projection.get("analytics")
+                if not isinstance(analytics_projection, Mapping):
+                    analytics_projection = bundle_payload.get("analytics")
+                analytics_projection = (
+                    dict(analytics_projection)
+                    if isinstance(analytics_projection, Mapping)
+                    else {}
+                )
+                manifest_analytics_available = projection.get("analytics_available")
+                if manifest_analytics_available is not None:
+                    analytics_projection["available"] = bool(manifest_analytics_available)
+                elif "available" not in analytics_projection:
+                    canonical_analytics = bundle_payload.get("analytics")
+                    analytics_projection["available"] = bool(
+                        canonical_analytics.get("available")
+                        if isinstance(canonical_analytics, Mapping)
+                        else False
+                    )
+                verification_projection = projection.get("verification")
+                if not isinstance(verification_projection, Mapping):
+                    verification_projection = bundle_payload.get("verification")
+                claim_intelligence = projection.get("claim_intelligence")
+                if not isinstance(claim_intelligence, Mapping):
+                    claim_intelligence = bundle_payload.get("claim_intelligence")
+                key = (int(row[0]), int(row[1]))
+                result[key] = {
+                    "analytics": analytics_projection,
+                    "analytics_available": (
+                        bool(analytics_projection.get("available"))
+                        if isinstance(analytics_projection, Mapping)
+                        else False
+                    ),
+                    "verification": verification_projection,
+                    "claim_intelligence": (
+                        claim_intelligence
+                        if isinstance(claim_intelligence, Mapping)
+                        else {}
+                    ),
+                    "composite_snapshot_id": row[2],
+                    "generated_at": row[3],
+                    "projection_version": projection.get("projection_version"),
+                }
+                if not isinstance(claim_intelligence, Mapping):
+                    missing_claim_intelligence.append(key)
 
         if missing_claim_intelligence:
             fallback_rows = self._query_all_with_retry(
                 lambda: (
                     self.db.query(
-                        UCSClaimSnapshot.claim_id,
-                        UCSClaimSnapshot.version_number,
-                        UCSClaimSnapshot.bundle_json["claim_intelligence"].label("claim_intelligence"),
+                        UCSClaimSnapshotAvailable.claim_id,
+                        UCSClaimSnapshotAvailable.version_number,
+                        UCSClaimSnapshotAvailable.bundle_json["claim_intelligence"].label("claim_intelligence"),
                     )
                     .filter(
-                        UCSClaimSnapshot.workspace_id == workspace_id,
+                        UCSClaimSnapshotAvailable.workspace_id == workspace_id,
                         tuple_(
-                            UCSClaimSnapshot.claim_id,
-                            UCSClaimSnapshot.version_number,
+                            UCSClaimSnapshotAvailable.claim_id,
+                            UCSClaimSnapshotAvailable.version_number,
                         ).in_(missing_claim_intelligence),
                     )
                 ),
@@ -2468,9 +3387,9 @@ class SQLAlchemyUCSApplicationPersistence:
                 key = (int(row[0]), int(row[1]))
                 existing = result.get(key)
                 if existing is not None and isinstance(row[2], Mapping):
-                    existing = dict(existing)
-                    existing["claim_intelligence"] = dict(row[2])
-                    result[key] = existing
+                    updated = dict(existing)
+                    updated["claim_intelligence"] = dict(row[2])
+                    result[key] = updated
 
         elapsed = perf_counter() - started
         if elapsed >= 0.25:
@@ -2481,6 +3400,7 @@ class SQLAlchemyUCSApplicationPersistence:
                     "claim_count": len(keys),
                     "returned_count": len(result),
                     "missing_count": max(0, len(keys) - len(result)),
+                    "selective_jsonb_paths": dialect_name == "postgresql",
                     "elapsed_seconds": round(elapsed, 6),
                 },
                 flush=True,
@@ -2491,51 +3411,67 @@ class SQLAlchemyUCSApplicationPersistence:
         self,
         *,
         workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
-        """Load all compact Trust Intelligence projections for one workspace.
+        """Load compact workspace TI inputs without hydrating full JSONB documents.
 
-        Only the dedicated projection column is read; the large canonical
-        snapshot bundle is never hydrated.
+        v13 reads bounded field paths from the canonical bundle and the sanitized
+        inventory/verification/claim-intelligence values from the manifest. Legacy
+        v12 fields remain the first COALESCE source for backward compatibility.
         """
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
 
-        started = perf_counter()
-        # Workspace monitoring only consumes three compact child projections.
-        # Do not fetch the entire trust_projection_json document for every
-        # historical lower-pillar claim/version. The TI claim itself is excluded
-        # below, so the large canonical TI projection is never touched here.
-        analytics_json = UCSClaimSnapshot.trust_projection_json["analytics"]
-        verification_json = UCSClaimSnapshot.trust_projection_json["verification"]
-        claim_intelligence_json = UCSClaimSnapshot.trust_projection_json["claim_intelligence"]
-        projection_version_json = UCSClaimSnapshot.trust_projection_json["projection_version"]
+        identity_filter = None
+        if claim_versions is not None:
+            normalized_keys: set[tuple[int, int]] = set()
+            for pair in claim_versions:
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise ValueError("claim_versions entries must be (claim_id, version_number) pairs.")
+                claim_id_value, version_value = int(pair[0]), int(pair[1])
+                if claim_id_value < 1 or version_value < 1:
+                    raise ValueError("claim_versions identifiers must be positive.")
+                normalized_keys.add((claim_id_value, version_value))
+            if len(normalized_keys) > 100:
+                raise ValueError("A compact workspace projection read may contain at most 100 claim versions.")
+            if not normalized_keys:
+                return {}
+            identity_filter = or_(
+                *(
+                    and_(
+                        UCSClaimSnapshotAvailable.claim_id == claim_id_value,
+                        UCSClaimSnapshotAvailable.version_number == version_value,
+                    )
+                    for claim_id_value, version_value in sorted(normalized_keys)
+                )
+            )
 
+        projection_columns, canonical_lateral_joins = (
+            _workspace_ti_projection_bounded_query_parts()
+        )
+        canonical_analytics_join, canonical_performance_join = canonical_lateral_joins
+
+        started = perf_counter()
         rows = self._query_all_with_retry(
             lambda: (
-                self.db.query(
-                    UCSClaimSnapshot.claim_id,
-                    UCSClaimSnapshot.version_number,
-                    UCSClaimSnapshot.composite_snapshot_id,
-                    UCSClaimSnapshot.generated_at,
-                    analytics_json,
-                    verification_json,
-                    claim_intelligence_json,
-                    projection_version_json,
-                )
+                self.db.query(*projection_columns)
                 .join(
                     UCSClaim,
                     and_(
-                        UCSClaim.id == UCSClaimSnapshot.claim_id,
-                        UCSClaim.workspace_id == UCSClaimSnapshot.workspace_id,
+                        UCSClaim.id == UCSClaimSnapshotAvailable.claim_id,
+                        UCSClaim.workspace_id == UCSClaimSnapshotAvailable.workspace_id,
                     ),
                 )
+                .join(canonical_analytics_join, true())
+                .join(canonical_performance_join, true())
                 .filter(
-                    UCSClaimSnapshot.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
                     UCSClaim.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
+                    *([identity_filter] if identity_filter is not None else []),
                 )
                 .order_by(
-                    UCSClaimSnapshot.claim_id.asc(),
-                    UCSClaimSnapshot.version_number.asc(),
+                    UCSClaimSnapshotAvailable.claim_id.asc(),
+                    UCSClaimSnapshotAvailable.version_number.asc(),
                 )
             ),
             label="GET_WORKSPACE_TI_CLAIM_PROJECTIONS",
@@ -2543,14 +3479,8 @@ class SQLAlchemyUCSApplicationPersistence:
 
         result: dict[tuple[int, int], Mapping[str, Any]] = {}
         for row in rows:
-            result[(int(row[0]), int(row[1]))] = {
-                "analytics": row[4],
-                "verification": row[5],
-                "claim_intelligence": row[6],
-                "composite_snapshot_id": row[2],
-                "generated_at": row[3],
-                "projection_version": row[7],
-            }
+            key, value = _workspace_ti_projection_from_row(row)
+            result[key] = value
 
         elapsed = perf_counter() - started
         if elapsed >= 0.25:
@@ -2560,6 +3490,9 @@ class SQLAlchemyUCSApplicationPersistence:
                     "operation": "GET_WORKSPACE_TI_CLAIM_PROJECTIONS",
                     "workspace_id": workspace_id,
                     "returned_count": len(result),
+                    "selected_analytics_fields": len(_TI_WORKSPACE_ANALYTICS_FIELDS),
+                    "selected_performance_fields": len(_TI_WORKSPACE_PERFORMANCE_FIELDS),
+                    "excluded_raw_source_metric_inventory": True,
                     "elapsed_seconds": round(elapsed, 6),
                 },
                 flush=True,
@@ -2574,37 +3507,104 @@ class SQLAlchemyUCSApplicationPersistence:
         version_number: int,
         internal_subdomain_key: str,
     ) -> Mapping[str, Any] | None:
-        """Read only the bounded JSONB children needed by one TI subdomain."""
+        """Read only the canonical state, requested subdomain and required Elite children.
+
+        The historical implementation selected the entire elite_analytics JSONB
+        object. This reader projects the graph and decision-context children used
+        by the existing route contract without hydrating the large analytics and
+        workspace-history members of elite_analytics.
+        """
         if workspace_id < 1 or claim_id < 1 or version_number < 1:
             raise ValueError("workspace_id, claim_id, and version_number must be positive.")
 
         key = str(internal_subdomain_key or "").strip().upper()
-        if key not in {
-            "TI-01", "TI-02", "TI-03", "TI-04",
-            "TI-05", "TI-06", "TI-07", "TI-08",
-        }:
+        if key not in {"TI-01", "TI-02", "TI-03", "TI-04", "TI-05", "TI-06", "TI-07", "TI-08"}:
             raise ValueError("Unsupported Trust Intelligence subdomain key.")
 
         started = perf_counter()
-        elite_json = UCSClaimSnapshot.trust_projection_json["elite_analytics"]
-        canonical_state_json = UCSClaimSnapshot.trust_projection_json["canonical_state"]
-        subdomain_json = UCSClaimSnapshot.trust_projection_json["subdomains"][key]
-        projection_version_json = UCSClaimSnapshot.trust_projection_json["projection_version"]
+        projection = UCSClaimSnapshotAvailable.trust_projection_json
+        bundle = UCSClaimSnapshotAvailable.bundle_json
+        bundle_ti = bundle["trust_intelligence"]
+        bundle_analytics_elite = bundle["analytics"]["trust_intelligence_elite"]
+        elite_json = func.coalesce(
+            projection["elite_analytics"],
+            bundle_ti["elite_analytics"],
+            bundle_analytics_elite,
+        )
+        canonical_state_json = func.coalesce(
+            projection["canonical_state"], bundle_ti["canonical_state"]
+        )
+        subdomain_json = func.coalesce(
+            projection["subdomains"][key],
+            bundle_ti["subdomains"][key],
+            bundle_analytics_elite["subdomains"][key],
+        )
+        projection_version_json = projection["projection_version"]
+
+        graph_keys = (
+            ("verification_coverage_graph", "pillar_coverage_heatmap_graph",
+             "capital_allocation_readiness_state_graph", "confidence_evidence_quality_graph")
+            if key == "TI-04"
+            else (
+                "institutional_trust_state_timeline",
+                "dependency_graph",
+                "cross_pillar_dependency_graph",
+                "trust_pillar_matrix",
+                "trust_composition_graph",
+                "trust_layer_composition_graph",
+                "trust_verification_composition_graph",
+                "trust_analytical_composition_graph",
+                "trust_driver_graph",
+                "trust_state_determination_trace_graph",
+                "trust_driver_interaction_graph",
+                "trust_layer_driver_heatmap",
+                "trust_stability_timeline",
+                "verification_coverage_graph",
+                "capital_allocation_readiness_state_graph",
+                "confidence_evidence_quality_graph",
+                "revalidation_graph",
+            )
+        )
+
+        selected_columns = [
+            UCSClaimSnapshotAvailable.composite_snapshot_id,
+            UCSClaimSnapshotAvailable.generated_at,
+            projection_version_json,
+            canonical_state_json,
+            subdomain_json,
+            elite_json["metadata"],
+            elite_json["methodology_version"],
+            elite_json["basis"],
+            elite_json["limitations"],
+        ]
+        graph_indexes: dict[str, int] = {}
+        for graph_key in graph_keys:
+            graph_indexes[graph_key] = len(selected_columns)
+            selected_columns.append(
+                func.coalesce(elite_json[graph_key], elite_json["graphs"][graph_key])
+            )
+
+        decision_context_indexes: dict[str, int] = {}
+        if key == "TI-08":
+            for field in (
+                "state_determination",
+                "institutional_confidence_index",
+                "allocation_readiness",
+                "contextual_reconsideration_signals",
+                "formal_temporal_trigger_references",
+                "formal_temporal_trigger_reasons",
+                "revalidation_plan",
+            ):
+                decision_context_indexes[field] = len(selected_columns)
+                selected_columns.append(elite_json[field])
 
         row = self._query_first_with_retry(
             lambda: (
-                self.db.query(
-                    UCSClaimSnapshot.composite_snapshot_id,
-                    UCSClaimSnapshot.generated_at,
-                    projection_version_json,
-                    elite_json,
-                    canonical_state_json,
-                    subdomain_json,
-                )
+                self.db.query(*selected_columns)
                 .filter(
-                    UCSClaimSnapshot.workspace_id == workspace_id,
-                    UCSClaimSnapshot.claim_id == claim_id,
-                    UCSClaimSnapshot.version_number == version_number,
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.claim_id == claim_id,
+                    UCSClaimSnapshotAvailable.version_number == version_number,
                 )
             ),
             label="GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
@@ -2612,13 +3612,30 @@ class SQLAlchemyUCSApplicationPersistence:
         if row is None:
             return None
 
+        elite: dict[str, Any] = {}
+        if isinstance(row[5], Mapping):
+            elite["metadata"] = dict(row[5])
+        for field, index in (("methodology_version", 6), ("basis", 7), ("limitations", 8)):
+            if row[index] is not None:
+                elite[field] = row[index]
+
+        for graph_key, index in graph_indexes.items():
+            if row[index] is not None:
+                # Coalesce direct and legacy nested locations into the canonical
+                # direct Elite key without selecting the same graph twice.
+                elite[graph_key] = row[index]
+
+        for field, index in decision_context_indexes.items():
+            if row[index] is not None:
+                elite[field] = row[index]
+
         result = {
             "composite_snapshot_id": row[0],
             "generated_at": row[1],
             "projection_version": row[2],
-            "elite_analytics": row[3] if isinstance(row[3], Mapping) else {},
-            "canonical_state": row[4] if isinstance(row[4], Mapping) else {},
-            "subdomain": row[5] if isinstance(row[5], Mapping) else None,
+            "elite_analytics": elite,
+            "canonical_state": row[3] if isinstance(row[3], Mapping) else {},
+            "subdomain": row[4] if isinstance(row[4], Mapping) else None,
         }
         elapsed = perf_counter() - started
         if elapsed >= 0.25:
@@ -2630,11 +3647,678 @@ class SQLAlchemyUCSApplicationPersistence:
                     "claim_id": claim_id,
                     "version_number": version_number,
                     "subdomain": key,
+                    "selected_graph_count": len(graph_indexes),
+                    "selected_decision_context_fields": tuple(decision_context_indexes),
                     "elapsed_seconds": round(elapsed, 6),
                 },
                 flush=True,
             )
         return result
+
+    def get_trust_intelligence_overview_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load the bounded canonical TI Overview summary without Elite graph sets.
+
+        The initial Dashboard reads the claim-scoped TI envelope, eight
+        subdomains, canonical state, provenance, temporal context and the
+        canonical analytical relationship graph. The 19 optional Elite graph
+        projections and workspace-scale analytical history remain available
+        through their owning detailed Trust Intelligence readers.
+        """
+        if workspace_id < 1 or claim_id < 1 or version_number < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        from app.services.dashboard_v2.diagnostics import emit_database_identity
+        emit_database_identity(self.db, stage="trust_intelligence.snapshot_database_identity")
+        started = perf_counter()
+        projection = UCSClaimSnapshotAvailable.trust_projection_json
+        bundle = UCSClaimSnapshotAvailable.bundle_json
+        bundle_ti = bundle["trust_intelligence"]
+        bundle_analytics_elite = bundle["analytics"]["trust_intelligence_elite"]
+        elite_json = func.coalesce(
+            projection["elite_analytics"],
+            bundle_ti["elite_analytics"],
+            bundle_analytics_elite,
+        )
+        trust_intelligence_json = func.coalesce(
+            projection["trust_intelligence"], bundle_ti
+        )
+
+        selected_columns = [
+            UCSClaimSnapshotAvailable.composite_snapshot_id,
+            UCSClaimSnapshotAvailable.generated_at,
+            projection["projection_version"],
+            func.coalesce(projection["canonical_state"], bundle_ti["canonical_state"]),
+            projection["subdomains"],
+            bundle_ti["subdomains"],
+            bundle_analytics_elite["subdomains"],
+            func.coalesce(projection["pillar_relationships"], bundle_ti["pillar_relationships"]),
+            func.coalesce(projection["dependency_manifest"], bundle_ti["dependency_manifest"]),
+            func.coalesce(projection["temporal_context"], bundle_ti["temporal_context"]),
+            elite_json["metadata"],
+            elite_json["methodology_version"],
+            elite_json["basis"],
+            elite_json["limitations"],
+        ]
+
+        trust_intelligence_indexes: dict[str, int] = {}
+        for field in (
+            "materialization_status",
+            "state",
+            "current_trust_state",
+            "historical_trust_state",
+            "trust_trend",
+            "trust_stability",
+            "revalidation_trigger_state",
+            "confidence",
+            "confidence_rating",
+            "institutional_confidence_index",
+            "capital_allocation_readiness",
+            "synthesis_status",
+            "pillar_count",
+            "established_pillar_count",
+            "limited_pillar_count",
+            "unavailable_pillar_count",
+            "trust_drivers",
+            "revalidation_triggers",
+            "revalidation_reasons",
+            "temporal_revalidation_context",
+            "revalidation_plan",
+            "diligence_delta",
+            "decision_context",
+            "dependencies",
+            "engine_metadata",
+            "analytical_relationship_graph",
+        ):
+            trust_intelligence_indexes[field] = len(selected_columns)
+            selected_columns.append(trust_intelligence_json[field])
+
+
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(*selected_columns)
+                .filter(
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.claim_id == claim_id,
+                    UCSClaimSnapshotAvailable.version_number == version_number,
+                )
+            ),
+            label="GET_TI_MATERIALIZED_OVERVIEW_PROJECTION",
+        )
+        if row is None:
+            return None
+
+        canonical_state = row[3] if isinstance(row[3], Mapping) else {}
+        subdomain_candidates = (row[4], row[5], row[6])
+        subdomains = next(
+            (candidate for candidate in subdomain_candidates
+             if isinstance(candidate, Mapping) and bool(candidate)),
+            next((candidate for candidate in subdomain_candidates if isinstance(candidate, Mapping)), {}),
+        )
+        relationships_value = row[7]
+        if isinstance(relationships_value, (list, tuple)):
+            relationships = tuple(
+                dict(item) for item in relationships_value if isinstance(item, Mapping)
+            )
+        else:
+            relationships = ()
+        dependency_manifest = row[8]
+        temporal_context = row[9]
+
+        # Keep the Elite envelope present even when a legacy snapshot omitted
+        # optional graph/metadata children; the public domain contract treats the
+        # canonical envelope and canonical_state as separate availability inputs.
+        elite: dict[str, Any] = {
+            "metadata": dict(row[10]) if isinstance(row[10], Mapping) else {},
+        }
+        for field, index in (("methodology_version", 11), ("basis", 12), ("limitations", 13)):
+            if row[index] is not None:
+                elite[field] = row[index]
+
+        trust_intelligence: dict[str, Any] = {}
+        for field, index in trust_intelligence_indexes.items():
+            value = row[index]
+            if value is not None:
+                trust_intelligence[field] = value
+        trust_intelligence["canonical_state"] = dict(canonical_state)
+        trust_intelligence["subdomains"] = dict(subdomains)
+        trust_intelligence["pillar_relationships"] = relationships
+        if isinstance(dependency_manifest, (Mapping, list, tuple)):
+            trust_intelligence["dependency_manifest"] = dependency_manifest
+        if isinstance(temporal_context, (Mapping, list, tuple)):
+            trust_intelligence["temporal_context"] = temporal_context
+        trust_intelligence["elite_analytics"] = elite
+
+        elapsed = perf_counter() - started
+        if elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_OVERVIEW_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "projection_version": row[2],
+                    "excluded_workspace_expansion": "trust_intelligence.analytical_intelligence",
+                    "selected_graph_count": 0,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+        return {
+            "trust_intelligence": trust_intelligence,
+            "composite_snapshot_id": row[0],
+            "generated_at": row[1],
+            "projection_version": row[2],
+        }
+
+    def get_trust_intelligence_profile_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Read a compact, exact-claim TI projection for the institutional profile.
+
+        PostgreSQL materializes one exact workspace/claim/version row, then
+        projects only the canonical state, 11 pillar summaries and eight small
+        subdomain summaries. The large relationship graph, full assessment
+        traces, analytics value trees and duplicate graph copies are not selected.
+        This is a read-only projection over the existing immutable snapshot.
+        """
+        if workspace_id < 1 or claim_id < 1 or version_number < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        started = perf_counter()
+        projection = UCSClaimSnapshotAvailable.trust_projection_json
+        bundle = UCSClaimSnapshotAvailable.bundle_json
+        bundle_ti = bundle["trust_intelligence"]
+        bundle_elite = bundle["analytics"]["trust_intelligence_elite"]
+        elite_json = func.coalesce(
+            projection["elite_analytics"],
+            bundle_ti["elite_analytics"],
+            bundle_elite,
+        )
+        canonical_source = func.coalesce(
+            projection["canonical_state"],
+            bundle_ti["canonical_state"],
+        )
+
+        # Keep source precedence aligned with GET_TI_MATERIALIZED_OVERVIEW_PROJECTION.
+        subdomain_candidates = (
+            projection["subdomains"],
+            bundle_ti["subdomains"],
+            bundle_elite["subdomains"],
+        )
+        subdomain_nonempty_flags = tuple(
+            case(
+                (
+                    func.jsonb_typeof(candidate) == "object",
+                    candidate != literal({}, type_=candidate.type),
+                ),
+                else_=False,
+            )
+            for candidate in subdomain_candidates
+        )
+        selected_subdomains_source = cast(
+            case(
+                (subdomain_nonempty_flags[0], subdomain_candidates[0]),
+                (subdomain_nonempty_flags[1], subdomain_candidates[1]),
+                (subdomain_nonempty_flags[2], subdomain_candidates[2]),
+                else_=cast(literal("{}"), JSONB),
+            ),
+            JSONB,
+        )
+
+        # MATERIALIZED avoids repeating the JSONB source-selection CASE in each
+        # of the small output expressions. This is supported by the platform's
+        # PostgreSQL 17 runtime and keeps the JSON projection work single-pass.
+        source = (
+            select(
+                UCSClaimSnapshotAvailable.composite_snapshot_id.label("composite_snapshot_id"),
+                UCSClaimSnapshotAvailable.generated_at.label("generated_at"),
+                projection["projection_version"].label("projection_version"),
+                canonical_source.label("canonical_state"),
+                selected_subdomains_source.label("subdomains"),
+                elite_json["methodology_version"].label("methodology_version"),
+                elite_json["basis"].label("basis"),
+                elite_json["limitations"].label("limitations"),
+            )
+            .where(
+                UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                UCSClaimSnapshotAvailable.claim_id == claim_id,
+                UCSClaimSnapshotAvailable.version_number == version_number,
+            )
+            .cte("ti_institutional_profile_source")
+            .prefix_with("MATERIALIZED", dialect="postgresql")
+        )
+
+        canonical_json = source.c.canonical_state
+        selected_subdomains = source.c.subdomains
+        # TTL_PTL_TI_PROFILE_CANONICAL_SUBDOMAIN_KEYS_V1
+        cross = func.coalesce(
+            selected_subdomains["cross-pillar-state"],
+            selected_subdomains["TI-01"],
+        )
+        institutional = func.coalesce(
+            selected_subdomains["institutional-state"],
+            selected_subdomains["TI-02"],
+        )
+        composition = func.coalesce(
+            selected_subdomains["composition-drivers"],
+            selected_subdomains["TI-03"],
+        )
+        coverage_readiness = func.coalesce(
+            selected_subdomains["coverage-confidence-readiness"],
+            selected_subdomains["TI-04"],
+        )
+        stability_trend = func.coalesce(
+            selected_subdomains["stability-trend"],
+            selected_subdomains["TI-05"],
+        )
+        material_change = func.coalesce(
+            selected_subdomains["material-change"],
+            selected_subdomains["TI-06"],
+        )
+        revalidation = func.coalesce(
+            selected_subdomains["revalidation"],
+            selected_subdomains["TI-07"],
+        )
+        decision_context = func.coalesce(
+            selected_subdomains["decision-context"],
+            selected_subdomains["TI-08"],
+        )
+
+        raw_pillars = cross["pillars"]
+        safe_pillar_array = cast(
+            case(
+                (func.jsonb_typeof(raw_pillars) == "array", raw_pillars),
+                else_=cast(literal("[]"), JSONB),
+            ),
+            JSONB,
+        )
+        pillar_rows = func.jsonb_array_elements(safe_pillar_array).table_valued(
+            column("value", JSONB)
+        ).alias("ti_profile_pillar_rows")
+        pillar = pillar_rows.c.value
+        analytical_summary = pillar["analytical_summary"]
+        pillar_summaries = (
+            select(
+                func.coalesce(
+                    func.jsonb_agg(
+                        func.jsonb_build_object(
+                            "pillar", pillar["pillar"],
+                            "claim_id", pillar["claim_id"],
+                            "version_number", pillar["version_number"],
+                            "lifecycle", pillar["lifecycle"],
+                            "snapshot_id", pillar["snapshot_id"],
+                            "snapshot_generated_at", pillar["snapshot_generated_at"],
+                            "verified_at", pillar["verified_at"],
+                            "certificate_id", pillar["certificate_id"],
+                            "pillar_posture", pillar["pillar_posture"],
+                            "verification_state", pillar["verification_state"],
+                            "verification_band", pillar["verification_band"],
+                            "coverage_state", pillar["coverage_state"],
+                            "freshness_state", pillar["freshness_state"],
+                            "analytics_state", pillar["analytics_state"],
+                            "analytics_materialized", pillar["analytics_materialized"],
+                            "limitations", pillar["limitations"],
+                            "analytical_summary", func.jsonb_build_object(
+                                "observation_count", analytical_summary["observation_count"],
+                                "computed_observation_count", analytical_summary["computed_observation_count"],
+                                "analytical_coverage_ratio", analytical_summary["analytical_coverage_ratio"],
+                            ),
+                        )
+                    ),
+                    cast(literal("[]"), JSONB),
+                )
+            )
+            .select_from(pillar_rows)
+            .scalar_subquery()
+        )
+
+        canonical_summary = func.jsonb_build_object(
+            "basis", canonical_json["basis"],
+            "owner", canonical_json["owner"],
+            "state_id", canonical_json["state_id"],
+            "current_state", canonical_json["current_state"],
+            "historical_state", canonical_json["historical_state"],
+            "confidence", canonical_json["confidence"],
+            "readiness", canonical_json["readiness"],
+            "stability", canonical_json["stability"],
+            "trend", canonical_json["trend"],
+            "coverage", canonical_json["coverage"],
+            "dependency_health", canonical_json["dependency_health"],
+            "limitations", canonical_json["limitations"],
+            "methodology_version", canonical_json["methodology_version"],
+            "snapshot_contract_version", canonical_json["snapshot_contract_version"],
+        )
+
+        profile_subdomains = func.jsonb_build_object(
+            "cross-pillar-state", func.jsonb_build_object(
+                "complete", cross["complete"],
+                "pillar_count", cross["pillar_count"],
+                "required_pillar_count", cross["required_pillar_count"],
+            ),
+            "institutional-state", func.jsonb_build_object(
+                "current_state", institutional["current_state"],
+                "confidence", institutional["confidence"],
+                "readiness", institutional["readiness"],
+            ),
+            "composition-drivers", func.jsonb_build_object(
+                "state_summary", composition["state_summary"]["current_state"],
+                "composition_mode", composition["composition_mode"],
+                "methodology_version", composition["methodology_version"],
+            ),
+            "coverage-confidence-readiness", func.jsonb_build_object(
+                "coverage", func.jsonb_build_object(
+                    "current", coverage_readiness["coverage"]["current"],
+                    "required", coverage_readiness["coverage"]["required"],
+                    "current_ratio", coverage_readiness["coverage"]["current_ratio"],
+                ),
+                "confidence", func.jsonb_build_object(
+                    "classification", coverage_readiness["confidence"]["classification"],
+                ),
+                "readiness", func.jsonb_build_object(
+                    "state", coverage_readiness["readiness"]["state"],
+                ),
+            ),
+            "stability-trend", func.jsonb_build_object(
+                "stability", stability_trend["stability"]["state"],
+                "trend", stability_trend["trend"]["trend"],
+                "current_state", stability_trend["current_state"],
+            ),
+            "material-change", func.jsonb_build_object(
+                "material_event_count", material_change["material_event_count"],
+                "analytical_change_count", material_change["analytical_change_count"],
+            ),
+            "revalidation", func.jsonb_build_object(
+                "state", revalidation["state"],
+                "status", revalidation["determination_state"],
+                "required", revalidation["required"],
+                "open_request_count", revalidation["open_request_count"],
+            ),
+            "decision-context", func.jsonb_build_object(
+                "diligence_delta_status", decision_context["diligence_delta"]["status"],
+                "institutional_use", decision_context["institutional_use"],
+            ),
+        )
+
+        selected_columns = [
+            source.c.composite_snapshot_id,
+            source.c.generated_at,
+            source.c.projection_version,
+            canonical_summary,
+            pillar_summaries,
+            profile_subdomains,
+            source.c.methodology_version,
+            source.c.basis,
+            source.c.limitations,
+        ]
+        row = self._query_first_with_retry(
+            lambda: self.db.query(*selected_columns).select_from(source),
+            label="GET_TI_INSTITUTIONAL_PROFILE_PROJECTION",
+        )
+        if row is None:
+            return None
+
+        canonical_state = row[3] if isinstance(row[3], Mapping) else {}
+        pillars = row[4] if isinstance(row[4], (list, tuple)) else []
+        subdomains = row[5] if isinstance(row[5], Mapping) else {}
+        result = {
+            "composite_snapshot_id": row[0],
+            "generated_at": row[1],
+            "projection_version": row[2],
+            "canonical_state": dict(canonical_state),
+            "pillar_summaries": list(pillars),
+            "subdomains": dict(subdomains),
+            "methodology_version": row[6],
+            "basis": row[7],
+            "limitations": row[8] if isinstance(row[8], (list, tuple)) else [],
+        }
+        elapsed = perf_counter() - started
+        print(
+            "[UCS DEBUG][PERSISTENCE]",
+            {
+                "operation": "GET_TI_INSTITUTIONAL_PROFILE_PROJECTION",
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": version_number,
+                "pillar_summary_count": len(result["pillar_summaries"]),
+                "subdomain_summary_count": len(result["subdomains"]),
+                "elapsed_seconds": round(elapsed, 6),
+            },
+            flush=True,
+        )
+        return result
+
+
+    def get_trust_intelligence_disclosure_projection(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load the minimal exact-claim TI payload consumed by PTL disclosure.
+
+        This reader is deliberately separate from the shared TI Overview
+        projection. It excludes UI graphs and all unrelated TI subdomains while
+        retaining the canonical identity, state, coverage, history, delta and
+        temporal fields used by the PTL disclosure contract.
+        """
+        if workspace_id < 1 or claim_id < 1 or version_number < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        projection = UCSClaimSnapshotAvailable.trust_projection_json
+        bundle = UCSClaimSnapshotAvailable.bundle_json
+        bundle_ti = bundle["trust_intelligence"]
+        bundle_elite = bundle["analytics"]["trust_intelligence_elite"]
+        trust_intelligence_json = func.coalesce(
+            projection["trust_intelligence"], bundle_ti
+        )
+        canonical_state_json = func.coalesce(
+            projection["canonical_state"], bundle_ti["canonical_state"]
+        )
+        elite_json = func.coalesce(
+            projection["elite_analytics"],
+            bundle_ti["elite_analytics"],
+            bundle_elite,
+        )
+        engine_metadata_json = trust_intelligence_json["engine_metadata"]
+
+        # Match the generic Overview subdomain-source precedence without loading
+        # any complete subdomain object. A non-empty projection subdomains map
+        # wins even if it has no TI-04 entry; only an empty/missing map falls
+        # through to the next canonical source.
+        subdomain_candidates = (
+            projection["subdomains"],
+            bundle_ti["subdomains"],
+            bundle_elite["subdomains"],
+        )
+        subdomain_nonempty_flags = tuple(
+            case(
+                (
+                    func.jsonb_typeof(candidate) == "object",
+                    candidate != literal({}, type_=candidate.type),
+                ),
+                else_=False,
+            )
+            for candidate in subdomain_candidates
+        )
+        # PostgreSQL requires the CASE result to be a grouped expression before
+        # applying JSONB subscripting. CAST also gives SQLAlchemy an explicit
+        # JSONB type for the selected canonical source without changing its value.
+        selected_subdomains_json = cast(
+            case(
+                (subdomain_nonempty_flags[0], subdomain_candidates[0]),
+                (subdomain_nonempty_flags[1], subdomain_candidates[1]),
+                (subdomain_nonempty_flags[2], subdomain_candidates[2]),
+                else_=None,
+            ),
+            JSONB,
+        )
+
+        selected_columns = [
+            UCSClaimSnapshotAvailable.composite_snapshot_id.label("ptl_snapshot_id"),
+            UCSClaimSnapshotAvailable.generated_at.label("ptl_snapshot_generated_at"),
+            projection["projection_version"].label("ptl_projection_version"),
+            UCSClaimSnapshotAvailable.snapshot_revision_id.label("ptl_snapshot_revision_id"),
+            UCSClaimSnapshotAvailable.source_relation.label("ptl_snapshot_source_relation"),
+            UCSClaimSnapshotAvailable.provenance_status.label("ptl_snapshot_provenance_status"),
+            UCSClaimSnapshotAvailable.is_current.label("ptl_snapshot_is_current"),
+            UCSClaimSnapshotAvailable.source_claim_hash.label("ptl_snapshot_source_claim_hash"),
+        ]
+        indexes: dict[str, int] = {}
+
+        def add(name: str, expression: Any) -> None:
+            indexes[name] = len(selected_columns)
+            selected_columns.append(expression.label(f"ptl_ti_{name}"))
+
+        for field in (
+            "owner",
+            "state_id",
+            "methodology_version",
+            "snapshot_contract_version",
+            "current_state",
+            "confidence",
+            "stability",
+            "trend",
+            "historical_state",
+            "temporal_context",
+            "diligence_delta",
+            "limitations",
+            "coverage",
+            "pillar_states",
+            "basis",
+        ):
+            add(f"canonical_{field}", canonical_state_json[field])
+        add("canonical_readiness_state", canonical_state_json["readiness"]["state"])
+        add("canonical_readiness_limitations", canonical_state_json["readiness"]["limitations"])
+
+        for field in ("current_trust_state", "diligence_delta", "temporal_context"):
+            add(f"trust_{field}", trust_intelligence_json[field])
+        add("engine_workspace_id", engine_metadata_json["workspace_id"])
+        add("engine_claim_id", engine_metadata_json["claim_id"])
+        add("engine_version_number", engine_metadata_json["version_number"])
+        add("engine_historical_states", engine_metadata_json["historical_states"])
+
+        add("subdomain_ti04_coverage", selected_subdomains_json["TI-04"]["coverage"])
+        add("subdomain_ti04_executive_coverage", selected_subdomains_json["TI-04"]["executive"]["coverage"])
+        add("elite_methodology_version", elite_json["methodology_version"])
+
+        started = perf_counter()
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(*selected_columns)
+                .filter(
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.claim_id == claim_id,
+                    UCSClaimSnapshotAvailable.version_number == version_number,
+                )
+            ),
+            label="GET_TI_MATERIALIZED_DISCLOSURE_PROJECTION",
+        )
+        elapsed = perf_counter() - started
+        if row is None:
+            return None
+
+        canonical_state: dict[str, Any] = {}
+        for field in (
+            "owner",
+            "state_id",
+            "methodology_version",
+            "snapshot_contract_version",
+            "current_state",
+            "confidence",
+            "stability",
+            "trend",
+            "historical_state",
+            "temporal_context",
+            "diligence_delta",
+            "limitations",
+            "coverage",
+            "pillar_states",
+            "basis",
+        ):
+            value = row[indexes[f"canonical_{field}"]]
+            if value is not None:
+                canonical_state[field] = value
+        readiness: dict[str, Any] = {}
+        readiness_state = row[indexes["canonical_readiness_state"]]
+        readiness_limitations = row[indexes["canonical_readiness_limitations"]]
+        if readiness_state is not None:
+            readiness["state"] = readiness_state
+        if readiness_limitations is not None:
+            readiness["limitations"] = readiness_limitations
+        if readiness:
+            canonical_state["readiness"] = readiness
+
+        trust_intelligence: dict[str, Any] = {
+            "canonical_state": canonical_state,
+        }
+        for field in ("current_trust_state", "diligence_delta", "temporal_context"):
+            value = row[indexes[f"trust_{field}"]]
+            if value is not None:
+                trust_intelligence[field] = value
+
+        engine_metadata: dict[str, Any] = {}
+        for field in ("workspace_id", "claim_id", "version_number", "historical_states"):
+            value = row[indexes[f"engine_{field}"]]
+            if value is not None:
+                engine_metadata[field] = value
+        trust_intelligence["engine_metadata"] = engine_metadata
+
+        ti04: dict[str, Any] = {}
+        ti04_coverage = row[indexes["subdomain_ti04_coverage"]]
+        ti04_executive_coverage = row[indexes["subdomain_ti04_executive_coverage"]]
+        if isinstance(ti04_coverage, Mapping):
+            ti04["coverage"] = ti04_coverage
+        if isinstance(ti04_executive_coverage, Mapping):
+            ti04["executive"] = {"coverage": ti04_executive_coverage}
+        trust_intelligence["subdomains"] = {"TI-04": ti04} if ti04 else {}
+
+        elite_methodology_version = row[indexes["elite_methodology_version"]]
+        trust_intelligence["elite_analytics"] = (
+            {"methodology_version": elite_methodology_version}
+            if elite_methodology_version is not None else {}
+        )
+
+        if elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_DISCLOSURE_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "projection_version": row[2],
+                    "selected_field_count": len(selected_columns),
+                    "selected_graph_count": 0,
+                    "selected_subdomain_count": 1,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+        return {
+            "trust_intelligence": trust_intelligence,
+            "composite_snapshot_id": row[0],
+            "generated_at": row[1],
+            "projection_version": row[2],
+            "canonical_snapshot": {
+                "snapshot_revision_id": row[3],
+                "source_relation": row[4],
+                "provenance_status": row[5],
+                "is_current": bool(row[6]),
+                "source_claim_hash": row[7],
+            },
+        }
 
     def get_trust_intelligence_materialized_projection(
         self,
@@ -2643,12 +4327,12 @@ class SQLAlchemyUCSApplicationPersistence:
         claim_id: int,
         version_number: int,
     ) -> Mapping[str, Any] | None:
-        """Load one materialized TI projection without hydrating ``bundle_json``.
+        """Load one materialized TI read model with legacy/v13 storage compatibility.
 
-        The projection is a product read model persisted inside the existing
-        ``trust_projection_json`` JSONB column. It is intentionally separate from
-        the lower-pillar dependency projection path so materialized TI reads do
-        not traverse the full UCS snapshot.
+        Legacy snapshots hydrate from the compact ``trust_projection_json`` read
+        model. Projection v13 reads the claim-scoped TI envelope and any required
+        Elite fallback from canonical ``bundle_json`` paths. Bounded Overview and
+        subdomain endpoints remain preferred when a caller needs only one surface.
         """
         if workspace_id < 1 or claim_id < 1 or version_number < 1:
             raise ValueError(
@@ -2659,14 +4343,21 @@ class SQLAlchemyUCSApplicationPersistence:
         row = self._query_first_with_retry(
             lambda: (
                 self.db.query(
-                    UCSClaimSnapshot.composite_snapshot_id,
-                    UCSClaimSnapshot.generated_at,
-                    UCSClaimSnapshot.trust_projection_json,
+                    UCSClaimSnapshotAvailable.composite_snapshot_id,
+                    UCSClaimSnapshotAvailable.generated_at,
+                    UCSClaimSnapshotAvailable.trust_projection_json,
+                    UCSClaimSnapshotAvailable.bundle_json["trust_intelligence"].label("canonical_trust_intelligence"),
+                    UCSClaimSnapshotAvailable.bundle_json["analytics"]["trust_intelligence_elite"].label("canonical_ti_elite_fallback"),
+                    UCSClaimSnapshotAvailable.snapshot_revision_id,
+                    UCSClaimSnapshotAvailable.source_relation,
+                    UCSClaimSnapshotAvailable.provenance_status,
+                    UCSClaimSnapshotAvailable.is_current,
+                    UCSClaimSnapshotAvailable.source_claim_hash,
                 )
                 .filter(
-                    UCSClaimSnapshot.workspace_id == workspace_id,
-                    UCSClaimSnapshot.claim_id == claim_id,
-                    UCSClaimSnapshot.version_number == version_number,
+                    UCSClaimSnapshotAvailable.workspace_id == workspace_id,
+                    UCSClaimSnapshotAvailable.claim_id == claim_id,
+                    UCSClaimSnapshotAvailable.version_number == version_number,
                 )
             ),
             label="GET_TI_MATERIALIZED_PROJECTION",
@@ -2679,12 +4370,22 @@ class SQLAlchemyUCSApplicationPersistence:
         if not isinstance(projection, Mapping):
             return None
 
+        projection_version = int(projection.get("projection_version") or 0)
+        if projection_version >= 13:
+            projection = _build_ti_v13_materialized_projection_envelope(
+                manifest=projection,
+                canonical_trust_intelligence=(
+                    row[3] if isinstance(row[3], Mapping) else None
+                ),
+                elite_fallback=(row[4] if isinstance(row[4], Mapping) else None),
+            )
+            if projection is None:
+                return None
+
         trust_intelligence = projection.get("trust_intelligence")
         if not isinstance(trust_intelligence, Mapping):
             return None
         trust_intelligence = dict(trust_intelligence)
-
-        projection_version = int(projection.get("projection_version") or 0)
         if projection_version >= 7:
             trust_intelligence = _hydrate_ti_materialized_projection(projection)
             for key in (
@@ -2731,6 +4432,13 @@ class SQLAlchemyUCSApplicationPersistence:
             "composite_snapshot_id": row[0],
             "generated_at": row[1],
             "projection_version": projection.get("projection_version"),
+            "canonical_snapshot": {
+                "snapshot_revision_id": row[5],
+                "source_relation": row[6],
+                "provenance_status": row[7],
+                "is_current": bool(row[8]),
+                "source_claim_hash": row[9],
+            },
         }
 
     def save_snapshot_bundle(
@@ -2740,16 +4448,18 @@ class SQLAlchemyUCSApplicationPersistence:
         claim_id: int,
         version_number: int,
         bundle: CanonicalSnapshotBundle,
+        revision_request_id: str,
+        source_claim_hash: str,
+        actor_user_id: int | None = None,
+        lease_owner: str | None = None,
     ) -> None:
         """
         Persist one exact claim/version snapshot.
 
-        The caller has already resolved the canonical claim before entering the
-        materialization path, so a second claim-existence query is unnecessary.
-        PostgreSQL uses a single INSERT .. ON CONFLICT statement instead of an
-        existence read followed by ORM hydration/update. This removes a round
-        trip and, importantly, never loads the previous large JSONB bundle while
-        replacing a snapshot.
+        Append one immutable revision for the durable request in the caller-owned
+        transaction. The canonical bundle, read projections, request completion
+        event, and successful-materialization quota event are persisted together.
+        No legacy snapshot row is updated or deleted.
         """
         if workspace_id < 1 or claim_id < 1 or version_number < 1:
             raise ValueError("workspace_id, claim_id, and version_number must be positive.")
@@ -2760,7 +4470,11 @@ class SQLAlchemyUCSApplicationPersistence:
                 "for durable persistence."
             )
 
+        method_started = perf_counter()
+        preparation_started = perf_counter()
+        canonical_serialize_started = perf_counter()
         payload = _canonical_to_json(bundle)
+        canonical_serialize_seconds = perf_counter() - canonical_serialize_started
         if not isinstance(payload, Mapping):
             raise ValueError(
                 "CanonicalSnapshotBundle serialization must produce a mapping."
@@ -2772,12 +4486,14 @@ class SQLAlchemyUCSApplicationPersistence:
         # lower-pillar projections and is intentionally treated as a workspace
         # read model. This is the critical boundary that prevents a single TI
         # snapshot from becoming tens of megabytes.
+        ti_compaction_started = perf_counter()
         payload = dict(payload)
         raw_persisted_ti = payload.get("trust_intelligence")
         if isinstance(raw_persisted_ti, Mapping):
             payload["trust_intelligence"] = _compact_trust_intelligence_for_persistence(
                 raw_persisted_ti
             )
+        ti_compaction_seconds = perf_counter() - ti_compaction_started
 
         evidence_snapshot_id = (
             bundle.evidence_meta.snapshot_id
@@ -2795,9 +4511,14 @@ class SQLAlchemyUCSApplicationPersistence:
             else None
         )
 
-        try:
-            serialized_bytes = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-        except Exception:
+        payload_diagnostics_enabled = _persistence_payload_diagnostics_enabled()
+        payload_diagnostics_started = perf_counter()
+        if payload_diagnostics_enabled:
+            try:
+                serialized_bytes = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            except Exception:
+                serialized_bytes = None
+        else:
             serialized_bytes = None
         if serialized_bytes is not None and serialized_bytes > 2_000_000:
             component_sizes: dict[str, int] = {}
@@ -2808,292 +4529,83 @@ class SQLAlchemyUCSApplicationPersistence:
                     component_sizes[str(component_key)] = -1
             dominant_components = dict(sorted(component_sizes.items(), key=lambda item: item[1], reverse=True)[:8])
             print("[UCS DEBUG][PERSISTENCE][LARGE_SNAPSHOT]", {"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number, "bytes": serialized_bytes, "dominant_components": dominant_components}, flush=True)
+        payload_diagnostics_seconds = perf_counter() - payload_diagnostics_started if payload_diagnostics_enabled else 0.0
 
+        # Projection v13 is a manifest, not a second copy of canonical data.
+        # Analytics, verification, claim intelligence and TI graph values remain
+        # complete in bundle_json. Legacy v12 snapshots remain readable through
+        # COALESCE-backed JSONB path readers above.
         raw_analytics = payload.get("analytics")
-        raw_performance = payload.get("performance")
         raw_verification = payload.get("verification")
         raw_claim_intelligence = payload.get("claim_intelligence")
-        raw_trust_intelligence = payload.get("trust_intelligence")
-        raw_trust_intelligence_elite = (
-            raw_trust_intelligence.get("elite_analytics")
-            if isinstance(raw_trust_intelligence, Mapping)
-            else None
-        )
-        if not isinstance(raw_trust_intelligence_elite, Mapping):
-            raw_trust_intelligence_elite = (
-                raw_analytics.get("trust_intelligence_elite")
-                if isinstance(raw_analytics, Mapping)
-                else None
-            )
-        raw_subdomains = (
-            raw_trust_intelligence.get("subdomains")
-            if isinstance(raw_trust_intelligence, Mapping)
-            else None
-        )
-        if not isinstance(raw_subdomains, Mapping):
-            raw_subdomains = (
-                raw_trust_intelligence_elite.get("subdomains")
-                if isinstance(raw_trust_intelligence_elite, Mapping)
-                else {}
-            )
-        raw_analytics_available = (
+        analytics_available = (
             bool(raw_analytics.get("available"))
             if isinstance(raw_analytics, Mapping)
             else False
         )
-        if not raw_analytics_available and isinstance(raw_analytics, Mapping):
-            raw_analytics_available = bool(
+        if not analytics_available and isinstance(raw_analytics, Mapping):
+            analytics_available = bool(
                 raw_analytics.get("domain_outputs")
                 or raw_analytics.get("domain_output_states")
                 or raw_analytics.get("domain_output_metadata")
                 or raw_analytics.get("analytical_coverage_ratio") is not None
                 or raw_analytics.get("analytics_version")
             )
-        compact_ti = _compact_trust_intelligence_for_persistence(raw_trust_intelligence)
-        compact_elite = _compact_trust_intelligence_elite_for_persistence(
-            raw_trust_intelligence_elite
+        ti_manifest_started = perf_counter()
+        trust_projection_json = _build_ti_projection_manifest(
+            composite_snapshot_id=bundle.composite_snapshot_id,
+            generated_at=payload.get("generated_at"),
+            analytics_available=analytics_available,
+            source_metric_inventory=_compact_source_metric_inventory_for_ti_projection(
+                raw_analytics.get("source_metric_inventory") if isinstance(raw_analytics, Mapping) else None
+            ),
+            verification=_compact_verification_for_ti_projection(raw_verification),
+            claim_intelligence=_compact_claim_intelligence_for_ti_projection(raw_claim_intelligence),
         )
-        compact_canonical_state = _compact_ti_canonical_state_for_persistence(
-            compact_ti.get("canonical_state")
+        ti_manifest_seconds = perf_counter() - ti_manifest_started
+
+        public_directory_projection_started = perf_counter()
+        public_claim_directory_projection_json = _build_public_claim_directory_projection(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            composite_snapshot_id=bundle.composite_snapshot_id,
+            generated_at=payload.get("generated_at"),
+            canonical_payload=payload,
         )
-        compact_subdomains = _compact_ti_subdomains_for_persistence(
-            compact_ti.get("subdomains") if isinstance(compact_ti, Mapping) else {}
-        )
-        compact_engine_metadata = (
-            dict(compact_ti.get("engine_metadata"))
-            if isinstance(compact_ti.get("engine_metadata"), Mapping)
-            else {}
+        public_directory_projection_seconds = (
+            perf_counter() - public_directory_projection_started
         )
 
-        # The v5 projection intentionally stores one copy of each claim-scoped
-        # read model. Workspace monitoring is not persisted here; the TI domain
-        # resolver reconstructs that workspace-level view from the compact
-        # lower-pillar projections when it is needed by an institutional surface.
-        compact_trust_intelligence = {
-            key: compact_ti.get(key)
-            for key in (
-                "materialization_status",
-                "state",
-                "current_trust_state",
-                "historical_trust_state",
-                "trust_trend",
-                "trust_stability",
-                "revalidation_trigger_state",
-                "confidence",
-                "confidence_rating",
-                "institutional_confidence_index",
-                "capital_allocation_readiness",
-                "synthesis_status",
-                "pillar_count",
-                "established_pillar_count",
-                "limited_pillar_count",
-                "unavailable_pillar_count",
-                "trust_drivers",
-                "revalidation_triggers",
-                "revalidation_reasons",
-                "temporal_revalidation_context",
-                "revalidation_plan",
-                "diligence_delta",
-                "decision_context",
-                "dependencies",
-                "analytical_intelligence",
-                "analytical_relationship_graph",
+        projection_diagnostics_seconds = 0.0
+        if payload_diagnostics_enabled:
+            projection_diagnostics_started = perf_counter()
+            projection_bytes = len(
+                json.dumps(trust_projection_json, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             )
-            if key in compact_ti
-        }
-        compact_trust_intelligence["engine_metadata"] = compact_engine_metadata
-
-        trust_projection_json = {
-            "projection_version": 12,
-            "composite_snapshot_id": bundle.composite_snapshot_id,
-            "generated_at": payload.get("generated_at"),
-            # Canonical TVS verification context.  This is a bounded transport
-            # of already-produced TVS state; it is not recalculated by UCS/TI.
-            # TI dependency reads already expect this member from the compact
-            # projection, so persist it here instead of falling back to the
-            # full bundle_json on normal reads.
-            "verification": _compact_verification_for_ti_projection(
-                raw_verification
-            ),
-            "analytics": {
-                "available": raw_analytics_available,
-                "domain_outputs": (
-                    dict(raw_analytics.get("domain_outputs"))
-                    if isinstance(raw_analytics, Mapping) and isinstance(raw_analytics.get("domain_outputs"), Mapping)
-                    else {}
-                ),
-                "domain_output_states": (
-                    dict(raw_analytics.get("domain_output_states"))
-                    if isinstance(raw_analytics, Mapping) and isinstance(raw_analytics.get("domain_output_states"), Mapping)
-                    else {}
-                ),
-                "domain_output_metadata": (
-                    dict(raw_analytics.get("domain_output_metadata"))
-                    if isinstance(raw_analytics, Mapping) and isinstance(raw_analytics.get("domain_output_metadata"), Mapping)
-                    else {}
-                ),
-                "analytical_coverage_ratio": (
-                    raw_analytics.get("analytical_coverage_ratio")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "analytics_version": (
-                    raw_analytics.get("analytics_version")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                # IEC source-native reported metrics are transported separately
-                # from computed TPS/DAS observations and are never added to the
-                # specialist-computed analytics denominator.
-                "source_metric_inventory": _compact_source_metric_inventory_for_ti_projection(
-                    raw_analytics.get("source_metric_inventory") if isinstance(raw_analytics, Mapping) else None
-                ),
-                "registry_snapshot_id": (
-                    raw_analytics.get("registry_snapshot_id")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domain_output_count": (
-                    raw_analytics.get("domain_output_count")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domain_computed_count": (
-                    raw_analytics.get("domain_computed_count")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domain_unavailable_count": (
-                    raw_analytics.get("domain_unavailable_count")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domain_insufficient_count": (
-                    raw_analytics.get("domain_insufficient_count")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domain_not_applicable_count": (
-                    raw_analytics.get("domain_not_applicable_count")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domain_unknown_count": (
-                    raw_analytics.get("domain_unknown_count")
-                    if isinstance(raw_analytics, Mapping)
-                    else None
-                ),
-                "domains_executed": raw_analytics.get("domains_executed") if isinstance(raw_analytics, Mapping) else (),
-                "warnings": raw_analytics.get("warnings") if isinstance(raw_analytics, Mapping) else (),
-                "limitations": raw_analytics.get("limitations") if isinstance(raw_analytics, Mapping) else (),
-                "metrics": (
-                    tuple(dict(item) for item in (raw_analytics.get("metrics") or ()) if isinstance(item, Mapping))
-                    if isinstance(raw_analytics, Mapping)
-                    else ()
-                ),
-                "metric_contexts": (
-                    dict(raw_analytics.get("metric_contexts"))
-                    if isinstance(raw_analytics, Mapping) and isinstance(raw_analytics.get("metric_contexts"), Mapping)
-                    else {}
-                ),
-                "analytics_families": tuple(raw_analytics.get("analytics_families") or ()) if isinstance(raw_analytics, Mapping) else (),
-                "elite_relationships": tuple(raw_analytics.get("elite_relationships") or ()) if isinstance(raw_analytics, Mapping) else (),
-                "interpretation": raw_analytics.get("interpretation") if isinstance(raw_analytics, Mapping) else None,
-                "generated_at": raw_analytics.get("generated_at") if isinstance(raw_analytics, Mapping) else None,
-                # Bounded TPS performance transport for Trust Intelligence.
-                # Preserve governed scalar/derived outputs without persisting
-                # large historical time-series payloads in the TI projection.
-                "performance": (
-                    {
-                        "available": bool(raw_performance.get("available")) if isinstance(raw_performance, Mapping) else False,
-                        "version": raw_performance.get("version") if isinstance(raw_performance, Mapping) else None,
-                        "trade_count": raw_performance.get("trade_count") if isinstance(raw_performance, Mapping) else None,
-                        "net_profit": raw_performance.get("net_profit") if isinstance(raw_performance, Mapping) else None,
-                        "gross_profit": raw_performance.get("gross_profit") if isinstance(raw_performance, Mapping) else None,
-                        "gross_loss": raw_performance.get("gross_loss") if isinstance(raw_performance, Mapping) else None,
-                        "profit_factor": raw_performance.get("profit_factor") if isinstance(raw_performance, Mapping) else None,
-                        "expectancy": raw_performance.get("expectancy") if isinstance(raw_performance, Mapping) else None,
-                        "average_win": raw_performance.get("average_win") if isinstance(raw_performance, Mapping) else None,
-                        "average_loss": raw_performance.get("average_loss") if isinstance(raw_performance, Mapping) else None,
-                        "payoff_ratio": raw_performance.get("payoff_ratio") if isinstance(raw_performance, Mapping) else None,
-                        "winning_trades": raw_performance.get("winning_trades") if isinstance(raw_performance, Mapping) else None,
-                        "losing_trades": raw_performance.get("losing_trades") if isinstance(raw_performance, Mapping) else None,
-                        "win_rate": raw_performance.get("win_rate") if isinstance(raw_performance, Mapping) else None,
-                        "loss_rate": raw_performance.get("loss_rate") if isinstance(raw_performance, Mapping) else None,
-                        "max_drawdown": raw_performance.get("max_drawdown") if isinstance(raw_performance, Mapping) else None,
-                        "recovery_factor": raw_performance.get("recovery_factor") if isinstance(raw_performance, Mapping) else None,
-                        "volatility": raw_performance.get("volatility") if isinstance(raw_performance, Mapping) else None,
-                        "sharpe": raw_performance.get("sharpe") if isinstance(raw_performance, Mapping) else None,
-                        "sortino": raw_performance.get("sortino") if isinstance(raw_performance, Mapping) else None,
-                        "performance_band": raw_performance.get("performance_band") if isinstance(raw_performance, Mapping) else None,
-                        "generated_at": raw_performance.get("generated_at") if isinstance(raw_performance, Mapping) else None,
-                        "derived_outputs": dict(raw_performance.get("derived_outputs") or {}) if isinstance(raw_performance, Mapping) and isinstance(raw_performance.get("derived_outputs"), Mapping) else {},
-                        "derived_output_states": dict(raw_performance.get("derived_output_states") or {}) if isinstance(raw_performance, Mapping) and isinstance(raw_performance.get("derived_output_states"), Mapping) else {},
-                        "derived_output_metadata": dict(raw_performance.get("derived_output_metadata") or {}) if isinstance(raw_performance, Mapping) and isinstance(raw_performance.get("derived_output_metadata"), Mapping) else {},
-                    }
-                ),
-            },
-            "claim_intelligence": _compact_claim_intelligence_for_ti_projection(raw_claim_intelligence),
-            "trust_intelligence": compact_trust_intelligence,
-            "elite_analytics": compact_elite,
-            "canonical_state": compact_canonical_state,
-            "subdomains": compact_subdomains,
-            "pillar_intelligence": (
-                dict(compact_ti.get("pillar_intelligence"))
-                if isinstance(compact_ti.get("pillar_intelligence"), Mapping)
-                else {}
-            ),
-            "pillar_relationships": (
-                tuple(dict(item) for item in (compact_ti.get("pillar_relationships") or ()) if isinstance(item, Mapping))
-                if isinstance(compact_ti.get("pillar_relationships"), (list, tuple))
-                else ()
-            ),
-            "dependency_manifest": compact_ti.get("dependency_manifest", ()),
-            "temporal_context": compact_ti.get("temporal_context", {}),
-            "workspace_claim_monitoring": {},
-        }
-
-        try:
-            persisted_projection_bytes = len(
-                json.dumps(
-                    trust_projection_json,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-            )
-        except Exception:
-            persisted_projection_bytes = None
-        if persisted_projection_bytes is not None and persisted_projection_bytes > 2_000_000:
-            component_sizes: dict[str, int] = {}
-            for key, value in trust_projection_json.items():
-                try:
-                    component_sizes[str(key)] = len(
-                        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                    )
-                except Exception:
-                    component_sizes[str(key)] = -1
-            nested_sizes: dict[str, int] = {}
-            for key, value in compact_elite.items():
-                try:
-                    nested_sizes[str(key)] = len(
-                        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                    )
-                except Exception:
-                    nested_sizes[str(key)] = -1
             print(
-                "[UCS DEBUG][PERSISTENCE][LARGE_TI_PROJECTION]",
+                "[UCS DEBUG][PERSISTENCE][TI_PROJECTION_MANIFEST]",
                 {
                     "workspace_id": workspace_id,
                     "claim_id": claim_id,
                     "version_number": version_number,
-                    "bytes": persisted_projection_bytes,
-                    "projection_version": 12,
-                    "dominant_components": dict(sorted(component_sizes.items(), key=lambda item: item[1], reverse=True)[:12]),
-                    "elite_components": dict(sorted(nested_sizes.items(), key=lambda item: item[1], reverse=True)[:10]),
+                    "projection_version": _TI_PROJECTION_VERSION,
+                    "bytes": projection_bytes,
+                    "storage_contract": _TI_PROJECTION_STORAGE_CONTRACT,
                 },
                 flush=True,
             )
+            projection_diagnostics_seconds = perf_counter() - projection_diagnostics_started
 
+        # Resolve the exact workspace's CLAIM_SNAPSHOT classification on the
+        # existing verified RLS transaction. This metadata sidecar is separate
+        # from the canonical bundle and all consumer-specific projections.
+        data_governance_context_json = resolve_claim_snapshot_context(
+            self.db,
+            workspace_id=workspace_id,
+        )
+
+        values_started = perf_counter()
         values = {
             "workspace_id": workspace_id,
             "claim_id": claim_id,
@@ -3104,49 +4616,112 @@ class SQLAlchemyUCSApplicationPersistence:
             "verification_snapshot_id": verification_snapshot_id,
             "generated_at": _parse_datetime(bundle.generated_at),
             "trust_projection_json": trust_projection_json,
+            "public_claim_directory_projection_json": public_claim_directory_projection_json,
+            "data_governance_context_json": data_governance_context_json,
             "bundle_json": payload,
         }
+        values_assembly_seconds = perf_counter() - values_started
 
-        dialect_name = getattr(self.db.bind.dialect, "name", "") if self.db.bind is not None else ""
-        if dialect_name == "postgresql" and postgresql_insert is not None:
-            stmt = postgresql_insert(UCSClaimSnapshot).values(**values)
-            stmt = stmt.on_conflict_do_update(
-                constraint="uq_ucs_claim_snapshots_workspace_claim_version",
-                set_={
-                    "composite_snapshot_id": stmt.excluded.composite_snapshot_id,
-                    "evidence_snapshot_id": stmt.excluded.evidence_snapshot_id,
-                    "performance_snapshot_id": stmt.excluded.performance_snapshot_id,
-                    "verification_snapshot_id": stmt.excluded.verification_snapshot_id,
-                    "generated_at": stmt.excluded.generated_at,
-                    "trust_projection_json": stmt.excluded.trust_projection_json,
-                    "bundle_json": stmt.excluded.bundle_json,
+        preparation_elapsed = perf_counter() - preparation_started
+        if preparation_elapsed >= 0.25:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "PREPARE_SNAPSHOT_BUNDLE",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "elapsed_seconds": round(preparation_elapsed, 6),
+                    "payload_diagnostics_enabled": _persistence_payload_diagnostics_enabled(),
+                    "top_level_component_count": len(payload),
+                    "ti_projection_version": trust_projection_json.get("projection_version"),
+                    "ti_projection_component_count": len(trust_projection_json),
                 },
+                flush=True,
             )
-            self._execute_with_retry(stmt, label="UPSERT_SNAPSHOT_BUNDLE")
-            return
 
-        # SQLite/unit-test compatibility path. It is only used outside the
-        # production PostgreSQL dialect and preserves existing semantics.
-        existing = self._query_first_with_retry(
-            lambda: self.db.query(UCSClaimSnapshot).filter(
-                UCSClaimSnapshot.workspace_id == workspace_id,
-                UCSClaimSnapshot.claim_id == claim_id,
-                UCSClaimSnapshot.version_number == version_number,
-            ),
-            label="GET_EXISTING_SNAPSHOT",
+        from .snapshot_revision_repository import append_snapshot_revision
+
+        if not str(revision_request_id or "").strip():
+            raise ValueError("Immutable snapshot persistence requires a durable revision_request_id.")
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", str(source_claim_hash or "").strip()):
+            raise ValueError("Immutable snapshot persistence requires the captured 64-character source_claim_hash.")
+
+        try:
+            revision = append_snapshot_revision(
+                self.db,
+                workspace_id=int(workspace_id),
+                request_id=str(revision_request_id),
+                source_claim_hash=str(source_claim_hash),
+                bundle_json=payload,
+                trust_projection_json=trust_projection_json,
+                public_claim_directory_projection_json=public_claim_directory_projection_json,
+                data_governance_context_json=data_governance_context_json,
+                evidence_snapshot_id=evidence_snapshot_id,
+                performance_snapshot_id=performance_snapshot_id,
+                verification_snapshot_id=verification_snapshot_id,
+                generated_at=_parse_datetime(bundle.generated_at),
+                actor_user_id=actor_user_id,
+                lease_owner=lease_owner,
+            )
+            record_successful_claim_materialization(
+                self.db,
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                snapshot_revision_id=revision.snapshot_revision_id,
+                actor_user_id=actor_user_id,
+            )
+        except Exception:
+            self._rollback_failed_transaction()
+            raise
+
+        _emit_persistence_timing(
+            "SNAPSHOT_REVISION_WRITE_STAGES",
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            snapshot_revision_id=revision.snapshot_revision_id,
+            composite_snapshot_id=revision.composite_snapshot_id,
+            canonical_serialize_seconds=round(canonical_serialize_seconds, 6),
+            ti_compaction_seconds=round(ti_compaction_seconds, 6),
+            payload_bytes=serialized_bytes,
+            preparation_total_seconds=round(preparation_elapsed, 6),
+            method_total_seconds=round(perf_counter() - method_started, 6),
+            canonical_hash_computed=False,
+            canonical_hash_seconds=None,
+            commit_boundary="caller-owned revision + request completion + quota transaction",
         )
-        if existing is None:
-            self.db.add(UCSClaimSnapshot(**values))
-        else:
-            for key, value in values.items():
-                setattr(existing, key, value)
-        self.db.flush()
+        return
+
+
+    def _rollback_failed_transaction(self) -> None:
+        """Recover this Session after a non-retryable SQLAlchemy DBAPI failure."""
+        try:
+            self.db.rollback()
+        except Exception:
+            try:
+                self.db.invalidate()
+            except Exception:
+                pass
 
     def _query_all_with_retry(self, factory, *, label: str = "SQL_QUERY_ALL"):
-        """Execute one bounded SQLAlchemy query returning all selected rows, retrying once on OperationalError."""
+        # Preserve the existing single OperationalError retry; emit timings only for a Dashboard request.
+        from app.services.dashboard_v2.diagnostics import emit_event, timed_stage
+
         started = perf_counter()
         try:
+            attempt_started = perf_counter()
             result = factory().all()
+            attempt_elapsed = perf_counter() - attempt_started
+            emit_event(
+                "persistence.query_attempt",
+                "completed",
+                operation=label,
+                attempt=1,
+                outcome="success",
+                duration_ms=attempt_elapsed * 1000.0,
+            )
             elapsed = perf_counter() - started
             if elapsed >= 0.25:
                 print(
@@ -3156,12 +4731,55 @@ class SQLAlchemyUCSApplicationPersistence:
                 )
             return result
         except OperationalError as exc:
-            self.db.rollback()
-            self.db.invalidate()
+            first_attempt_elapsed = perf_counter() - started
+            emit_event(
+                "persistence.query_attempt",
+                "failed",
+                operation=label,
+                attempt=1,
+                outcome="error",
+                duration_ms=first_attempt_elapsed * 1000.0,
+                error_class=type(exc).__name__,
+                connection_invalidated=bool(getattr(exc, "connection_invalidated", False)),
+            )
+            recovery_started = perf_counter()
+            with timed_stage("persistence.connection_recovery", operation=label):
+                self.db.rollback()
+                self.db.invalidate()
+            emit_event(
+                "persistence.connection_recovery",
+                "completed",
+                operation=label,
+                duration_ms=(perf_counter() - recovery_started) * 1000.0,
+                outcome="success",
+            )
+            retry_started = perf_counter()
             try:
                 result = factory().all()
-            except OperationalError:
-                raise exc
+            except DBAPIError as retry_exc:
+                self._rollback_failed_transaction()
+                emit_event(
+                    "persistence.query_attempt",
+                    "failed",
+                    operation=label,
+                    attempt=2,
+                    outcome="error",
+                    duration_ms=(perf_counter() - retry_started) * 1000.0,
+                    total_duration_ms=(perf_counter() - started) * 1000.0,
+                    error_class=type(retry_exc).__name__,
+                    connection_invalidated=bool(getattr(retry_exc, "connection_invalidated", False)),
+                )
+                raise
+            retry_elapsed = perf_counter() - retry_started
+            emit_event(
+                "persistence.query_attempt",
+                "completed",
+                operation=label,
+                attempt=2,
+                outcome="success",
+                duration_ms=retry_elapsed * 1000.0,
+                total_duration_ms=(perf_counter() - started) * 1000.0,
+            )
             elapsed = perf_counter() - started
             if elapsed >= 0.25:
                 print(
@@ -3170,12 +4788,141 @@ class SQLAlchemyUCSApplicationPersistence:
                     flush=True,
                 )
             return result
+        except DBAPIError as exc:
+            emit_event(
+                "persistence.query_attempt",
+                "failed",
+                operation=label,
+                attempt=1,
+                outcome="error",
+                duration_ms=(perf_counter() - started) * 1000.0,
+                error_class=type(exc).__name__,
+                connection_invalidated=bool(getattr(exc, "connection_invalidated", False)),
+            )
+            self._rollback_failed_transaction()
+            raise
 
-    def _execute_with_retry(self, statement: Any, *, label: str) -> None:
-        """Execute one bounded DML statement with the existing DB retry policy."""
-        started = perf_counter()
+
+    def _capture_snapshot_upsert_backend_context(self) -> dict[str, Any]:
+        """Capture PostgreSQL identity from the Session connection used by the UPSERT.
+
+        Session.connection() returns the connection enlisted in this SQLAlchemy
+        Session transaction. The following Session.execute() therefore uses the
+        same backend PID. This is read-only and does not change session settings.
+        """
+        result = None
+        try:
+            connection = self.db.connection()
+            result = connection.execute(
+                text(
+                    """
+                    SELECT
+                        pg_backend_pid() AS backend_pid,
+                        current_database() AS database_name,
+                        current_user AS database_user,
+                        inet_server_addr()::text AS server_address,
+                        inet_server_port() AS server_port,
+                        current_setting('application_name', true) AS application_name,
+                        current_setting('transaction_isolation') AS transaction_isolation,
+                        current_setting('transaction_read_only') AS transaction_read_only
+                    """
+                )
+            )
+            row = result.mappings().one()
+            return {
+                "backend_context_status": "AVAILABLE",
+                "backend_pid": int(row["backend_pid"]),
+                "database_name": row["database_name"],
+                "database_user": row["database_user"],
+                "server_address": row["server_address"],
+                "server_port": row["server_port"],
+                "application_name": row["application_name"],
+                "transaction_isolation": row["transaction_isolation"],
+                "transaction_read_only": row["transaction_read_only"],
+            }
+        except Exception as exc:  # telemetry must never become a persistence failure
+            return {
+                "backend_context_status": "UNAVAILABLE",
+                "backend_context_error": type(exc).__name__,
+            }
+        finally:
+            if result is not None:
+                try:
+                    result.close()
+                except Exception:
+                    pass
+
+    def _execute_snapshot_upsert_attempt(
+        self,
+        statement: Any,
+        *,
+        attempt: int,
+        diagnostic_context: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Log the exact backend PID and wall/thread-CPU timing for one UPSERT attempt."""
+        identity = self._capture_snapshot_upsert_backend_context()
+        context = dict(diagnostic_context or {})
+        _emit_persistence_timing(
+            "SNAPSHOT_UPSERT_CONNECTION",
+            attempt=attempt,
+            **context,
+            **identity,
+            connection_capture_is_read_only=True,
+            connection_capture_uses_same_session=True,
+        )
+
+        wall_started = perf_counter()
+        thread_cpu_started = thread_time()
         try:
             self.db.execute(statement)
+        except Exception as exc:
+            wall_seconds = perf_counter() - wall_started
+            thread_cpu_seconds = thread_time() - thread_cpu_started
+            _emit_persistence_timing(
+                "SNAPSHOT_UPSERT_ATTEMPT",
+                attempt=attempt,
+                **context,
+                **identity,
+                outcome="FAILED",
+                error_type=type(exc).__name__,
+                wall_seconds=round(wall_seconds, 6),
+                thread_cpu_seconds=round(thread_cpu_seconds, 6),
+                non_cpu_wall_seconds=round(max(0.0, wall_seconds - thread_cpu_seconds), 6),
+            )
+            raise
+
+        wall_seconds = perf_counter() - wall_started
+        thread_cpu_seconds = thread_time() - thread_cpu_started
+        _emit_persistence_timing(
+            "SNAPSHOT_UPSERT_ATTEMPT",
+            attempt=attempt,
+            **context,
+            **identity,
+            outcome="SUCCEEDED",
+            wall_seconds=round(wall_seconds, 6),
+            thread_cpu_seconds=round(thread_cpu_seconds, 6),
+            non_cpu_wall_seconds=round(max(0.0, wall_seconds - thread_cpu_seconds), 6),
+        )
+
+    def _execute_with_retry(
+        self,
+        statement: Any,
+        *,
+        label: str,
+        diagnostic_context: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Execute bounded DML; add connection forensics only to the V2 snapshot UPSERT."""
+        started = perf_counter()
+        instrument_snapshot_upsert = label == "UPSERT_SNAPSHOT_BUNDLE"
+        try:
+            if instrument_snapshot_upsert:
+                self._execute_snapshot_upsert_attempt(
+                    statement,
+                    attempt=1,
+                    diagnostic_context=diagnostic_context,
+                )
+            else:
+                self.db.execute(statement)
             elapsed = perf_counter() - started
             if elapsed >= 0.25:
                 print(
@@ -3187,13 +4934,28 @@ class SQLAlchemyUCSApplicationPersistence:
             try:
                 self.db.rollback()
                 self.db.invalidate()
-            finally:
-                pass
+            except Exception:
+                self._rollback_failed_transaction()
             try:
-                self.db.execute(statement)
-            except OperationalError:
+                if instrument_snapshot_upsert:
+                    # A retry may acquire a different PostgreSQL backend. Capture
+                    # and log its PID separately rather than reusing attempt 1.
+                    self._execute_snapshot_upsert_attempt(
+                        statement,
+                        attempt=2,
+                        diagnostic_context=diagnostic_context,
+                    )
+                else:
+                    self.db.execute(statement)
+            except DBAPIError:
+                self._rollback_failed_transaction()
                 raise exc
-
+        except DBAPIError:
+            # RLS/permission/programming errors are deterministic and must not
+            # be retried. Roll back the failed transaction, then preserve the
+            # original exception for the materialization error boundary.
+            self._rollback_failed_transaction()
+            raise
     def release_read_connection(self) -> None:
         """
         End a read-only transaction so long-running UCS work does not pin a
@@ -3378,6 +5140,58 @@ class ClaimOperationsService:
             self._release_read_connection()
 
 
+    def list_claims_for_institutional_source_connections(
+        self,
+        *,
+        workspace_id: int,
+        connection_ids: tuple[str, ...],
+        limit: int = 1000,
+    ) -> tuple[tuple[CanonicalClaim, ...], bool]:
+        """Load only claims explicitly including exact IEC source connections.
+
+        The JSONB boundary predicate runs in the database before canonical claim
+        hydration. The result is bounded and the boolean reports whether the
+        candidate limit was reached. No name matching or workspace-wide inventory
+        fallback is permitted.
+        """
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires a persistence port for institutional claim reads."
+            )
+
+        normalized_ids = tuple(sorted({str(value).strip() for value in connection_ids if str(value).strip()}))
+        bounded_limit = max(1, min(int(limit), 1000))
+        if not normalized_ids:
+            return (), False
+
+        loader = getattr(self.persistence, "list_claims_for_institutional_source_connections", None)
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support exact institutional source-connection reads."
+            )
+
+        try:
+            claims, truncated = loader(
+                workspace_id=workspace_id,
+                connection_ids=normalized_ids,
+                limit=bounded_limit,
+            )
+            claims = tuple(claims)
+            for claim in claims:
+                identity = claim.specification.identity
+                self.claim_cache.put(
+                    workspace_id=identity.workspace_id,
+                    claim_id=identity.claim_id,
+                    version_number=identity.version_number,
+                    claim=claim,
+                )
+            return claims, bool(truncated)
+        finally:
+            self._release_read_connection()
+
+
     def list_claims_for_types(
         self,
         *,
@@ -3465,6 +5279,8 @@ class ClaimOperationsService:
         claim_versions: tuple[tuple[int, int], ...],
     ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
         """Load minimal persisted cross-pillar analytics/TVS state in one bounded read."""
+        from app.services.dashboard_v2.diagnostics import emit_event, timed_stage
+
         if self.persistence is None:
             raise RuntimeError(
                 "ClaimOperationsService requires a persistence port for snapshot projection loads."
@@ -3476,11 +5292,19 @@ class ClaimOperationsService:
             )
         started = perf_counter()
         try:
-            result = loader(
-                workspace_id=workspace_id,
-                claim_versions=claim_versions,
-            )
+            with timed_stage("ucs.snapshot_projection_service_loader", requested_count=len(claim_versions)):
+                result = loader(
+                    workspace_id=workspace_id,
+                    claim_versions=claim_versions,
+                )
             elapsed = perf_counter() - started
+            emit_event(
+                "ucs.snapshot_projection_service_loader",
+                "result",
+                duration_ms=elapsed * 1000.0,
+                requested_count=len(claim_versions),
+                returned_count=len(result) if isinstance(result, Mapping) else 0,
+            )
             if elapsed >= 0.25:
                 print(
                     "[UCS DEBUG][LOAD_PROJECTIONS]",
@@ -3497,6 +5321,7 @@ class ClaimOperationsService:
             releaser = getattr(self.persistence, "release_read_connection", None)
             if callable(releaser):
                 releaser()
+
 
     def load_trust_intelligence_dependency_projections(
         self,
@@ -3542,6 +5367,7 @@ class ClaimOperationsService:
         self,
         *,
         workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
         """Load compact Trust Intelligence projections for every workspace claim version."""
         if self.persistence is None:
@@ -3559,7 +5385,23 @@ class ClaimOperationsService:
             )
         started = perf_counter()
         try:
-            result = loader(workspace_id=workspace_id)
+            if claim_versions is None:
+                result = loader(workspace_id=workspace_id)
+            else:
+                normalized_set = set()
+                for pair in claim_versions:
+                    if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                        raise ValueError("claim_versions entries must be (claim_id, version_number) pairs.")
+                    claim_id_value, version_value = int(pair[0]), int(pair[1])
+                    if claim_id_value < 1 or version_value < 1:
+                        raise ValueError("claim_versions identifiers must be positive.")
+                    normalized_set.add((claim_id_value, version_value))
+                if not normalized_set:
+                    return {}
+                if len(normalized_set) > 100:
+                    raise ValueError("claim_versions must contain at most 100 identities.")
+                normalized_keys = tuple(sorted(normalized_set))
+                result = loader(workspace_id=workspace_id, claim_versions=normalized_keys)
             print(
                 "[UCS DEBUG][LOAD_WORKSPACE_TI_PROJECTIONS]",
                 {
@@ -3622,6 +5464,161 @@ class ClaimOperationsService:
                     },
                     flush=True,
                 )
+
+    def load_materialized_trust_intelligence_overview(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load the bounded TI Overview projection and release its read connection."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires persistence for Trust Intelligence Overview reads."
+            )
+
+        loader = getattr(
+            self.persistence,
+            "get_trust_intelligence_overview_projection",
+            None,
+        )
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support "
+                "bounded Trust Intelligence Overview reads."
+            )
+
+        started = perf_counter()
+        try:
+            result = loader(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+            print(
+                "[UCS DEBUG][LOAD_TI_OVERVIEW]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "available": result is not None,
+                    "has_canonical_state": bool(
+                        isinstance(result, Mapping)
+                        and isinstance(result.get("trust_intelligence"), Mapping)
+                        and isinstance(result.get("trust_intelligence", {}).get("canonical_state"), Mapping)
+                    ),
+                    "subdomain_count": len(
+                        result.get("trust_intelligence", {}).get("subdomains", {})
+                    ) if isinstance(result, Mapping) and isinstance(result.get("trust_intelligence"), Mapping) and isinstance(result.get("trust_intelligence", {}).get("subdomains"), Mapping) else 0,
+                    "elapsed_seconds": round(perf_counter() - started, 6),
+                },
+                flush=True,
+            )
+            return result
+        finally:
+            releaser = getattr(self.persistence, "release_read_connection", None)
+            if callable(releaser):
+                releaser()
+
+    def load_materialized_trust_intelligence_profile(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load the database-bounded TI projection used only by institutional PTL profiles."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires persistence for institutional TI profile reads."
+            )
+        loader = getattr(self.persistence, "get_trust_intelligence_profile_projection", None)
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support bounded TI profile projections."
+            )
+        started = perf_counter()
+        try:
+            result = loader(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+            elapsed = perf_counter() - started
+            print(
+                "[UCS DEBUG][LOAD_TI_PROFILE]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "available": result is not None,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+            return result
+        finally:
+            releaser = getattr(self.persistence, "release_read_connection", None)
+            if callable(releaser):
+                releaser()
+
+
+    def load_materialized_trust_intelligence_disclosure(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Load the PTL-specific TI disclosure projection and release its read connection."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires persistence for Trust Intelligence disclosure reads."
+            )
+
+        loader = getattr(
+            self.persistence,
+            "get_trust_intelligence_disclosure_projection",
+            None,
+        )
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support "
+                "the PTL-specific Trust Intelligence disclosure projection."
+            )
+
+        started = perf_counter()
+        try:
+            result = loader(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+            trust_intelligence = (
+                result.get("trust_intelligence")
+                if isinstance(result, Mapping) else None
+            )
+            print(
+                "[UCS DEBUG][LOAD_TI_DISCLOSURE]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "available": result is not None,
+                    "has_canonical_state": bool(
+                        isinstance(trust_intelligence, Mapping)
+                        and isinstance(trust_intelligence.get("canonical_state"), Mapping)
+                    ),
+                    "elapsed_seconds": round(perf_counter() - started, 6),
+                },
+                flush=True,
+            )
+            return result
+        finally:
+            releaser = getattr(self.persistence, "release_read_connection", None)
+            if callable(releaser):
+                releaser()
 
     def load_materialized_trust_intelligence_projection(
         self,
@@ -3954,7 +5951,7 @@ class ClaimOperationsService:
         version_number: int,
         temporal_state: Any | None = None,
         governance_history: Any | None = None,
-        persist: bool = True,
+        persist: bool = False,
     ) -> CanonicalSnapshotBundle | None:
         """Refresh lifecycle-sensitive downstream state without re-running upstream engines.
 
@@ -3970,6 +5967,11 @@ class ClaimOperationsService:
         if self.persistence is None:
             raise RuntimeError(
                 "ClaimOperationsService requires a persistence port for lifecycle snapshot refresh."
+            )
+        if persist:
+            raise RuntimeError(
+                "Direct lifecycle snapshot persistence is disabled. Use the durable lifecycle request, "
+                "post-transition hash event, and immutable revision writer."
             )
 
         started = perf_counter()
@@ -4094,26 +6096,10 @@ class ClaimOperationsService:
             generated_at=generated_at,
         )
 
+        # This compatibility recomposition is deliberately non-persistent and
+        # does not publish to the shared cache. Any current persisted lifecycle
+        # state must be written by the durable revision workflow above.
         persist_elapsed = 0.0
-        if persist:
-            persist_started = perf_counter()
-            self.save_snapshot(
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=version_number,
-                bundle=refreshed,
-            )
-            persist_elapsed = perf_counter() - persist_started
-        else:
-            # Lifecycle transitions change canonical Plane A governance state,
-            # not the already-materialized evidence/calculation snapshot. Keep
-            # the refreshed read model hot without rewriting the large JSONB row.
-            self.snapshot_cache.put(
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=version_number,
-                bundle=refreshed,
-            )
 
         print(
             "[UCS DEBUG][LIFECYCLE_REFRESH]",
@@ -4142,37 +6128,72 @@ class ClaimOperationsService:
         claim_id: int,
         version_number: int,
         bundle: CanonicalSnapshotBundle,
-    ) -> None:
-        """
-        Persist one exact claim/version snapshot and populate the hot cache.
-        """
+        revision_request_id: str,
+        source_claim_hash: str,
+        actor_user_id: int | None = None,
+        lease_owner: str | None = None,
+    ) -> CanonicalSnapshotBundle:
+        """Append one immutable revision, commit it, then publish the hot cache."""
         if self.persistence is None:
-            raise RuntimeError(
-                "ClaimOperationsService requires a persistence port "
-                "for snapshot persistence."
-            )
+            raise RuntimeError("ClaimOperationsService requires a persistence port for snapshot persistence.")
+        from .snapshot_revision_repository import derive_snapshot_revision_id
+        revision_id = derive_snapshot_revision_id(revision_request_id)
+        composite_id = f"ucs-v2r:{int(claim_id)}:{int(version_number)}:{revision_id}"
+        revision_bundle = replace(bundle, composite_snapshot_id=composite_id)
 
+        save_started = perf_counter()
+        persistence_call_started = perf_counter()
         self.persistence.save_snapshot_bundle(
             workspace_id=workspace_id,
             claim_id=claim_id,
             version_number=version_number,
-            bundle=bundle,
+            bundle=revision_bundle,
+            revision_request_id=revision_request_id,
+            source_claim_hash=source_claim_hash,
+            actor_user_id=actor_user_id,
+            lease_owner=lease_owner,
         )
+        persistence_call_seconds = perf_counter() - persistence_call_started
 
-        # Materialization is a durable command. Commit before returning so the
-        # snapshot cannot be lost to the request dependency's teardown/rollback
-        # and so database failures surface inside the materialization route's
-        # controlled error boundary.
+        # Request completion, immutable revision and quota event are in this
+        # same SQLAlchemy transaction. Commit before any cache publication.
         commit = getattr(self.persistence, "commit", None)
-        if callable(commit):
-            commit()
+        if not callable(commit):
+            raise RuntimeError("ClaimOperationsService persistence adapter has no commit boundary.")
+        commit_started = perf_counter()
+        commit()
+        commit_seconds = perf_counter() - commit_started
 
+        published_bundle = _with_snapshot_provenance(
+            revision_bundle,
+            snapshot_revision_id=revision_id,
+            source_relation="REVISION",
+            provenance_status="CURRENT_HASH_MATCH",
+            is_current=True,
+            source_claim_hash=str(source_claim_hash).casefold(),
+            current_claim_hash=str(source_claim_hash).casefold(),
+        )
+        cache_put_started = perf_counter()
         self.snapshot_cache.put(
             workspace_id=workspace_id,
             claim_id=claim_id,
             version_number=version_number,
-            bundle=bundle,
+            bundle=published_bundle,
         )
+        hot_cache_put_seconds = perf_counter() - cache_put_started
+        _emit_persistence_timing(
+            "SNAPSHOT_SAVE_BOUNDARY",
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            snapshot_revision_id=revision_id,
+            persistence_call_seconds=round(persistence_call_seconds, 6),
+            commit_seconds=round(commit_seconds, 6),
+            hot_cache_put_seconds=round(hot_cache_put_seconds, 6),
+            total_seconds=round(perf_counter() - save_started, 6),
+            commit_boundary="immutable revision + request completion + quota commit before cache put",
+        )
+        return published_bundle
 
 
 
@@ -4184,6 +6205,7 @@ class ClaimOperationsService:
         audit_event: Any | None = None,
         audit_source_event_id: str | None = None,
         invalidate_snapshot_cache: bool = True,
+        commit_transaction: bool = True,
     ) -> CanonicalClaim:
         if self.persistence is None:
             raise RuntimeError(
@@ -4227,13 +6249,18 @@ class ClaimOperationsService:
                     source_event_id=audit_source_event_id,
                 )
 
-        commit = getattr(self.persistence, "commit", None)
-        if not callable(commit):
-            raise RuntimeError(
-                "The configured UCS persistence adapter does not support transaction commit."
-            )
-        commit()
+        if commit_transaction:
+            commit = getattr(self.persistence, "commit", None)
+            if not callable(commit):
+                raise RuntimeError(
+                    "The configured UCS persistence adapter does not support transaction commit."
+                )
+            commit()
         identity = updated.specification.identity
+        if not commit_transaction:
+            # The lifecycle caller will append the post-transition hash event
+            # and immutable revision before committing this same transaction.
+            return updated
         # Draft edits can invalidate Plane B because the claim definition
         # changed. Lifecycle transitions only mutate canonical governance state;
         # the evidence/calculation snapshot remains valid. The lifecycle route
@@ -4253,6 +6280,27 @@ class ClaimOperationsService:
         )
         return updated
 
+
+    def publish_claim_cache_after_commit(
+        self,
+        claim: CanonicalClaim,
+        *,
+        invalidate_snapshot_cache: bool = False,
+    ) -> None:
+        """Publish claim cache state only after its owning DB transaction committed."""
+        identity = claim.specification.identity
+        if invalidate_snapshot_cache:
+            self.snapshot_cache.invalidate(
+                workspace_id=identity.workspace_id,
+                claim_id=identity.claim_id,
+                version_number=identity.version_number,
+            )
+        self.claim_cache.put(
+            workspace_id=identity.workspace_id,
+            claim_id=identity.claim_id,
+            version_number=identity.version_number,
+            claim=claim,
+        )
 
     def get_claim_authoring_contract(
         self,

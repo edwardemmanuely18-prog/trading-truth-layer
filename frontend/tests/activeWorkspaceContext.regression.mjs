@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
+const helper = read("src/lib/active-workspace-context.ts");
+const api = read("src/lib/api.ts");
+const workspaceApi = read("src/lib/active-workspace-api.ts");
+const login = read("src/app/login/page.tsx");
+const mfa = read("src/app/mfa/page.tsx");
+const register = read("src/app/register/page.tsx");
+const home = read("src/app/page.tsx");
+const layout = read("src/app/workspace/[workspaceId]/layout.tsx");
+const navbar = read("src/components/Navbar.tsx");
+const selector = read("src/app/workspaces/select/page.tsx");
+
+let checks = 0;
+function check(condition, message) {
+  assert.ok(condition, message);
+  checks += 1;
+}
+
+check(helper.includes("normalizeSafeInternalRedirect"), "safe internal redirect normalizer exists");
+check(helper.includes('candidate.startsWith("//")'), "protocol-relative redirect rejected");
+check(helper.includes('candidate.includes("\\\\")'), "backslash redirect rejected");
+check(helper.includes("PENDING_INVITE_SESSION_KEY"), "pending invitation key is centralized");
+check(helper.includes("POST_AUTH_REDIRECT_SESSION_KEY"), "MFA redirect key is centralized");
+check(helper.indexOf("if (options?.pendingInvite)") < helper.indexOf("const redirect = normalizeSafeInternalRedirect"), "pending invite has destination precedence");
+check(helper.includes('reason: "workspace_selection"'), "multiple workspaces route to explicit selector");
+check(helper.includes('reason: "single_workspace"'), "single workspace retains direct entry");
+check(helper.includes("formatWorkspaceRelationship"), "workspace relationship display formatter exists");
+check(workspaceApi.includes("getMyWorkspaceAuthorizationV2"), "frontend exposes existing V2 current-context endpoint in an isolated client");
+check(workspaceApi.includes("/authorization/me") && !workspaceApi.includes("/members/authorization/me"), "V2 context method uses the exact existing read-only authorization endpoint");
+check(workspaceApi.includes("context.workspace_id !== workspaceId") && workspaceApi.includes("context.assignment_id < 1"), "workspace activation requires matching workspace and active V2 assignment context");
+check(api.includes("createBillingCheckoutSession") && api.includes("getWorkspaceEntitlements"), "existing billing and entitlement API client remains intact");
+check(login.includes("resolvePostAuthenticationDestination"), "login uses canonical post-auth destination resolver");
+check(login.includes("storePostAuthRedirect(window.sessionStorage, safeRedirect)"), "login preserves intended destination across MFA");
+check(login.includes("PENDING_INVITE_SESSION_KEY"), "login preserves pending-invitation precedence");
+check(mfa.includes("readPostAuthRedirect(window.sessionStorage)"), "MFA restores intended destination after successful verification");
+check(mfa.includes("resolvePostAuthenticationDestination"), "MFA uses same workspace destination resolver");
+check(register.includes("resolvePostAuthenticationDestination"), "already-authenticated registration route uses workspace selector rule");
+check(register.includes("PENDING_INVITE_SESSION_KEY"), "registration preserves invitation acceptance routing");
+check(home.includes('"/workspaces/select"'), "authenticated home CTA selects among multiple workspaces");
+check(home.includes('"Choose Workspace"'), "home CTA labels multi-workspace selection clearly");
+check(layout.includes('router.replace("/workspaces/select")'), "invalid workspace route does not silently select first workspace for multi-workspace users");
+check(layout.includes("getStoredActiveWorkspaceId"), "URL-validated workspace context updates last-used preference only");
+check(navbar.includes("getMyWorkspaceAuthorizationV2(nextWorkspaceId)"), "navbar preflights workspace change through Authorization V2");
+check(navbar.includes('import { getMyWorkspaceAuthorizationV2 } from "../lib/active-workspace-api";'), "navbar imports the isolated Authorization V2 context client");
+check(navbar.includes("setStoredActiveWorkspaceId(nextWorkspaceId)"), "navbar stores preference only after V2 preflight");
+check(navbar.includes("routeMatch = currentPath.match(/^\\/workspace"), "navbar resolves current route workspace before other hints");
+check(!/return workspaces\[0\]\.workspace_id;/.test(navbar), "navbar no longer assumes first workspace is active");
+check(navbar.includes("Workspace relationship only."), "navbar explains relationship badge is not effective permission source");
+check(selector.includes("getMyWorkspaceAuthorizationV2(workspaceId)"), "selector requires V2 preflight before workspace activation");
+check(selector.includes("setStoredActiveWorkspaceId(workspaceId)"), "selector writes last-used workspace only after successful preflight");
+check(selector.includes("PENDING_INVITE_SESSION_KEY"), "selector respects pending invitation flow");
+check(!read("src/components/AuthProvider.tsx").includes("POST_AUTH_REDIRECT_SESSION_KEY"), "AuthProvider session/security lifecycle remains untouched");
+
+console.log(`TTL active-workspace context source regression: PASS (${checks} assertions)`);

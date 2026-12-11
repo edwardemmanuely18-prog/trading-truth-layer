@@ -7,6 +7,11 @@ legacy claim-acquisition route remains separately guarded for synthetic staging.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
+from sqlalchemy import text
+
+from app.api.workspace_rls_scope import with_workspace_rls_context
 from dataclasses import asdict, is_dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -21,12 +26,25 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.authorization_v2_deps import (
+    require_v2_capability_and_optional_entitlement,
+    require_v2_capability,
+    require_v2_optional_mapped_entitlement,
+    get_v2_workspace_authorization,
+)
+from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ, EVIDENCE_ACQUISITION_MANAGE
+from app.services.entitlements_v2.usage import (
+    commit_quota_reservation,
+    reserve_quota,
+)
+from app.services.entitlements_v2.contracts import EntitlementError
 from app.api.deps import (
     get_current_user,
     require_workspace_member as _check_workspace_member,
     require_workspace_operator_or_owner as _check_workspace_operator,
 )
 from app.core.db import SessionLocal, get_db
+from app.core.config import settings
 from app.models.user import User
 from app.services.provider_source_context import provider_source_context_service
 from app.services.provider_source_context.models.domain import (
@@ -104,11 +122,73 @@ def _require_workspace_operator(
     _check_workspace_operator(workspace_id, current_user, db)
 
 
-# Every endpoint is authenticated and workspace-scoped by default.
+_IEC_PAGE_ACCESS = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.institutional_connectivity.access"
+)
+_IEC_MANAGE = require_v2_capability(EVIDENCE_ACQUISITION_MANAGE)
+
+# Fine-grained commercial checks for durable IEC control-plane operations.
+# Router-level workspace membership, IEC page access and capability checks
+# remain independently mandatory.
+_IEC_INSTITUTION_REGISTER = require_v2_optional_mapped_entitlement(
+    "feature.iec.institution.register", "operation", "iec.institutional_profile.create"
+)
+_IEC_SOURCE_TOPOLOGY_MANAGE = require_v2_optional_mapped_entitlement(
+    "feature.iec.source_topology.manage", "operation", "iec.source_node.attach"
+)
+_IEC_RELATIONSHIPS_MANAGE = require_v2_optional_mapped_entitlement(
+    "feature.iec.relationships.manage", "operation", "iec.source_relationship.manage"
+)
+_IEC_AUTHORIZATION_GRANTS_MANAGE = require_v2_optional_mapped_entitlement(
+    "feature.iec.authorization_grants.manage", "operation", "iec.authorization_grant.manage"
+)
+_IEC_INTERNAL_SYSTEMS_REGISTER = require_v2_optional_mapped_entitlement(
+    "feature.iec.internal_systems.register", "operation", "iec.institutional_system.register"
+)
+_IEC_PROVIDER_CONNECTORS = require_v2_optional_mapped_entitlement(
+    "feature.iec.provider_connectors",
+    "operation",
+    "iec.provider_connector.attach",
+)
+_IEC_MULTI_INSTITUTION = require_v2_optional_mapped_entitlement(
+    "feature.iec.multi_institution",
+    "operation",
+    "iec.institutional_profile.register.additional",
+)
+
+
+def _require_multi_institution_if_needed(
+    workspace_id: int,
+    access: Any = Depends(get_v2_workspace_authorization),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Require the multi-institution feature only for the second active profile.
+
+    The first profile is the baseline IEC registration capability. Subsequent
+    active profiles require the explicit multi-institution entitlement; quota
+    capacity remains a separate control and is still enforced transactionally.
+    """
+    if not bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)):
+        return access
+    active_count = db.execute(
+        text(
+            "SELECT count(*) FROM public.iec_institutional_profiles "
+            "WHERE workspace_id = :workspace_id AND lifecycle_status = 'ACTIVE'"
+        ),
+        {"workspace_id": int(workspace_id)},
+    ).scalar()
+    if int(active_count or 0) >= 1:
+        return _IEC_MULTI_INSTITUTION(access, db)
+    return access
+_IEC_AUDIT_READ = require_v2_optional_mapped_entitlement(
+    "feature.iec.audit.read", "operation", "iec.audit.events.read"
+)
+
+# Every endpoint is authenticated, workspace-scoped and commercially gated.
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/institutional-evidence-connectivity",
     tags=["Institutional Evidence Connectivity"],
-    dependencies=[Depends(_require_workspace_member)],
+    dependencies=[Depends(_require_workspace_member), Depends(_IEC_PAGE_ACCESS)],
 )
 
 
@@ -167,6 +247,11 @@ class GrantRevokeRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=2000)
 
 
+class LifecycleTransitionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=3, max_length=2000)
+
+
 def _jsonable(value: Any) -> Any:
     if is_dataclass(value):
         return _jsonable(asdict(value))
@@ -209,10 +294,90 @@ def _authorized_and_release(
     _release_db(db)
 
 
+def _persist_iec_capacity_operation(
+    *,
+    workspace_id: int,
+    actor_user_id: int,
+    capacities: tuple[tuple[str, str, str], ...],
+    persist,
+):
+    """Persist IEC capacity resources and quota settlements atomically.
+
+    This helper runs only inside routes decorated with ``with_workspace_rls_context``.
+    The fresh SessionLocal session inherits that already-verified RLS identity via
+    the database session hook. It does not authenticate or broaden workspace scope.
+    ``capacities`` entries are (quota_key, operation_key, operation_reference).
+    """
+    entitlements_enabled = bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False))
+    metering_enabled = bool(getattr(settings, "TTL_USAGE_METERING_V2_ENABLED", False))
+    if not entitlements_enabled and not metering_enabled:
+        return persist(None)
+    if not (entitlements_enabled and metering_enabled):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "iec_capacity_metering_configuration_invalid",
+                "message": "IEC capacity metering requires both Entitlements V2 and Usage Metering V2 to be enabled.",
+            },
+        )
+
+    operation_time = datetime.now(timezone.utc)
+    db = SessionLocal()
+    try:
+        reservations: list[tuple[str, str]] = []
+        # Keep a deterministic lock acquisition order when one IEC operation
+        # consumes more than one independent capacity quota.
+        for quota_key, operation_key, operation_reference in sorted(capacities):
+            reservation = reserve_quota(
+                db,
+                workspace_id=int(workspace_id),
+                quota_key=quota_key,
+                requested_quantity=1,
+                idempotency_key=f"{operation_key}:{operation_reference}",
+                operation_key=operation_key,
+                operation_reference=operation_reference,
+                actor_user_id=int(actor_user_id),
+                effective_at=operation_time,
+            )
+            reservations.append((quota_key, str(reservation["usage_reservation_id"])))
+
+        result = persist(db)
+        for quota_key, reservation_id in reservations:
+            commit_quota_reservation(
+                db,
+                workspace_id=int(workspace_id),
+                reservation_id=reservation_id,
+                committed_quantity=1,
+                actor_user_id=int(actor_user_id),
+                occurred_at=operation_time,
+                usage_occurred_at=operation_time,
+            )
+        db.commit()
+        return result
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def _profile_or_404(workspace_id: int, profile_id: str) -> InstitutionalProfile:
     profile = topology_repository.get_profile(workspace_id, profile_id)
     if profile is None:
         raise HTTPException(status_code=404, detail="Institutional profile not found in this workspace")
+    return profile
+
+
+def _require_active_profile(workspace_id: int, profile_id: str) -> InstitutionalProfile:
+    profile = _profile_or_404(workspace_id, profile_id)
+    if profile.lifecycle_status != "ACTIVE":
+        raise HTTPException(status_code=409, detail="Institutional profile is retired; topology and system operations are read-only.")
     return profile
 
 
@@ -265,6 +430,7 @@ def _record_event(
 
 
 @router.get("/profiles", summary="List IEC institutional profiles")
+@with_workspace_rls_context
 def list_profiles(
     workspace_id: int,
     db: Session = Depends(get_db),
@@ -277,7 +443,8 @@ def list_profiles(
     }
 
 
-@router.post("/profiles", status_code=201, summary="Create an IEC institutional profile", dependencies=[Depends(_require_workspace_operator)])
+@router.post("/profiles", status_code=201, summary="Create an IEC institutional profile", dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE), Depends(_IEC_INSTITUTION_REGISTER), Depends(_require_multi_institution_if_needed)])
+@with_workspace_rls_context
 def create_profile(
     workspace_id: int,
     request: InstitutionalProfileCreate,
@@ -298,7 +465,18 @@ def create_profile(
             created_at=now,
             updated_at=now,
         )
-        topology_repository.put_profile(profile)
+        _persist_iec_capacity_operation(
+            workspace_id=workspace_id,
+            actor_user_id=int(current_user.id),
+            capacities=((
+                "quota.iec.institutions",
+                "iec.institutional_profile.create",
+                profile.institutional_profile_id,
+            ),),
+            persist=lambda operation_db: topology_repository.put_profile(
+                profile, **({"db": operation_db} if operation_db is not None else {})
+            ),
+        )
         _record_event(
             workspace_id=workspace_id, profile_id=profile.institutional_profile_id,
             event_type="INSTITUTIONAL_PROFILE_CREATED", actor_id=str(current_user.id),
@@ -310,7 +488,41 @@ def create_profile(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post(
+    "/profiles/{profile_id}/retire",
+    summary="Retire an IEC institutional profile without deleting its history",
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
+)
+@with_workspace_rls_context
+def retire_institutional_profile(
+    workspace_id: int,
+    profile_id: str,
+    request: LifecycleTransitionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _authorized_and_release(workspace_id, db, current_user, operator=True)
+    _require_active_profile(workspace_id, profile_id)
+    try:
+        retired = topology_repository.retire_profile(
+            workspace_id,
+            profile_id,
+            retired_by=str(current_user.id),
+            reason=request.reason,
+            retired_at=datetime.now(timezone.utc),
+        )
+    except ContractValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if retired is None:
+        raise HTTPException(status_code=404, detail="Institutional profile not found in this workspace")
+    # The database transition trigger creates the canonical IEC event and AUDIT
+    # outbox intent atomically. Do not call _record_event() here: that would
+    # create a duplicate lifecycle event.
+    return {"profile": _jsonable(retired), "retired": True, "history_retained": True}
+
+
 @router.get("/profiles/{profile_id}", summary="Get an IEC institutional profile and source topology")
+@with_workspace_rls_context
 def get_profile_topology(
     workspace_id: int,
     profile_id: str,
@@ -346,7 +558,8 @@ class InstitutionalTopologyView:
         )
 
 
-@router.post("/profiles/{profile_id}/sources", status_code=201, summary="Attach an existing PSC to an institutional profile", dependencies=[Depends(_require_workspace_operator)])
+@router.post("/profiles/{profile_id}/sources", status_code=201, summary="Attach an existing PSC to an institutional profile", dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE), Depends(_IEC_SOURCE_TOPOLOGY_MANAGE), Depends(_IEC_PROVIDER_CONNECTORS)])
+@with_workspace_rls_context
 def attach_source(
     workspace_id: int,
     profile_id: str,
@@ -355,7 +568,7 @@ def attach_source(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
+    _require_active_profile(workspace_id, profile_id)
     try:
         psc = provider_source_context_service.get(workspace_id=workspace_id, psc_id=request.psc_id)
     except KeyError as exc:
@@ -378,7 +591,18 @@ def attach_source(
         )
         if request.parent_source_node_id and topology_repository.get_node(workspace_id, profile_id, request.parent_source_node_id) is None:
             raise HTTPException(status_code=422, detail="Parent source node does not exist in this profile")
-        topology_repository.put_node(node)
+        _persist_iec_capacity_operation(
+            workspace_id=workspace_id,
+            actor_user_id=int(current_user.id),
+            capacities=((
+                "quota.iec.provider_sources",
+                "iec.source_node.attach",
+                node.source_node_id,
+            ),),
+            persist=lambda operation_db: topology_repository.put_node(
+                node, **({"db": operation_db} if operation_db is not None else {})
+            ),
+        )
         _record_event(
             workspace_id=workspace_id, profile_id=profile_id, event_type="SOURCE_ATTACHED_TO_PROFILE",
             actor_id=str(current_user.id), reason="Existing PSC attached to the IEC institutional topology.",
@@ -391,6 +615,7 @@ def attach_source(
 
 
 @router.get("/profiles/{profile_id}/sources/{source_node_id}/capabilities", summary="Read PSC-declared capabilities for a topology source")
+@with_workspace_rls_context
 def source_capabilities(
     workspace_id: int,
     profile_id: str,
@@ -434,7 +659,8 @@ def source_capabilities(
     }
 
 
-@router.post("/profiles/{profile_id}/relationships", status_code=201, summary="Record a relationship between existing source nodes", dependencies=[Depends(_require_workspace_operator)])
+@router.post("/profiles/{profile_id}/relationships", status_code=201, summary="Record a relationship between existing source nodes", dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE), Depends(_IEC_RELATIONSHIPS_MANAGE)])
+@with_workspace_rls_context
 def create_relationship(
     workspace_id: int,
     profile_id: str,
@@ -443,7 +669,7 @@ def create_relationship(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
+    _require_active_profile(workspace_id, profile_id)
     now = request.effective_from or datetime.now(timezone.utc)
     try:
         relation = SourceRelationship(
@@ -473,7 +699,8 @@ def create_relationship(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/profiles/{profile_id}/authorization-grants", status_code=201, summary="Create a scoped read-only source grant", dependencies=[Depends(_require_workspace_operator)])
+@router.post("/profiles/{profile_id}/authorization-grants", status_code=201, summary="Create a scoped read-only source grant", dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE), Depends(_IEC_AUTHORIZATION_GRANTS_MANAGE)])
+@with_workspace_rls_context
 def create_authorization_grant(
     workspace_id: int,
     profile_id: str,
@@ -482,7 +709,7 @@ def create_authorization_grant(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
+    _require_active_profile(workspace_id, profile_id)
     for node_id in request.source_node_ids:
         if topology_repository.get_node(workspace_id, profile_id, node_id) is None:
             raise HTTPException(status_code=422, detail=f"Source node is not attached to this profile: {node_id}")
@@ -565,7 +792,18 @@ def create_authorization_grant(
             consent_reference=request.consent_reference,
             metadata=grant_metadata,
         )
-        grant_repository.save(grant)
+        _persist_iec_capacity_operation(
+            workspace_id=workspace_id,
+            actor_user_id=int(current_user.id),
+            capacities=((
+                "quota.iec.active_grants",
+                "iec.authorization_grant.create",
+                grant.grant_id,
+            ),),
+            persist=lambda operation_db: grant_repository.save(
+                grant, **({"db": operation_db} if operation_db is not None else {})
+            ),
+        )
         _record_event(
             workspace_id=workspace_id, profile_id=profile_id, event_type="AUTHORIZATION_GRANT_CREATED",
             actor_id=str(current_user.id), reason="Scoped read-only source grant created.", grant_id=grant.grant_id,
@@ -605,7 +843,8 @@ def _grant_response(grant: AuthorizationGrant) -> dict[str, Any]:
     }
 
 
-@router.get("/profiles/{profile_id}/authorization-grants", summary="List grants with secret references redacted", dependencies=[Depends(_require_workspace_operator)])
+@router.get("/profiles/{profile_id}/authorization-grants", summary="List grants with secret references redacted", dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)])
+@with_workspace_rls_context
 def list_authorization_grants(
     workspace_id: int,
     profile_id: str,
@@ -617,7 +856,8 @@ def list_authorization_grants(
     return {"grants": [_grant_response(grant) for grant in grant_repository.list(workspace_id, profile_id)]}
 
 
-@router.post("/profiles/{profile_id}/authorization-grants/{grant_id}/revoke", summary="Revoke a source grant", dependencies=[Depends(_require_workspace_operator)])
+@router.post("/profiles/{profile_id}/authorization-grants/{grant_id}/revoke", summary="Revoke a source grant", dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE), Depends(_IEC_AUTHORIZATION_GRANTS_MANAGE)])
+@with_workspace_rls_context
 def revoke_authorization_grant(
     workspace_id: int,
     profile_id: str,
@@ -627,7 +867,7 @@ def revoke_authorization_grant(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
+    _require_active_profile(workspace_id, profile_id)
     grant = grant_repository.get(workspace_id, profile_id, grant_id)
     if grant is None:
         raise HTTPException(status_code=404, detail="Authorization grant not found in this workspace/profile")
@@ -644,7 +884,8 @@ def revoke_authorization_grant(
     return _grant_response(revoked)
 
 
-@router.get("/profiles/{profile_id}/events", summary="List IEC material-change events")
+@router.get("/profiles/{profile_id}/events", summary="List IEC material-change events", dependencies=[Depends(_IEC_AUDIT_READ)])
+@with_workspace_rls_context
 def list_events(
     workspace_id: int,
     profile_id: str,
@@ -732,6 +973,14 @@ def _institutional_system_model_or_404(workspace_id: int, profile_id: str, conne
     row = institutional_system_repository.get_model(workspace_id, profile_id, connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Institutional system connection not found in this workspace/profile.")
+    return row
+
+
+def _active_institutional_system_model_or_409(workspace_id: int, profile_id: str, connection_id: str):
+    _require_active_profile(workspace_id, profile_id)
+    row = _institutional_system_model_or_404(workspace_id, profile_id, connection_id)
+    if row.lifecycle_status != "ACTIVE":
+        raise HTTPException(status_code=409, detail="Institutional system is decommissioned and retained as read-only history.")
     return row
 
 
@@ -987,6 +1236,7 @@ def _discover_parent_child_catalog(
 
 
 @router.get("/profiles/{profile_id}/institutional-sources", summary="List institution-owned system connection profiles")
+@with_workspace_rls_context
 def list_institutional_systems(
     workspace_id: int,
     profile_id: str,
@@ -1017,10 +1267,46 @@ def list_institutional_systems(
 
 
 @router.post(
+    "/profiles/{profile_id}/institutional-sources/{system_connection_id}/decommission",
+    summary="Decommission an IEC internal system while retaining its history",
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
+)
+@with_workspace_rls_context
+def decommission_institutional_system(
+    workspace_id: int,
+    profile_id: str,
+    system_connection_id: str,
+    request: LifecycleTransitionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _authorized_and_release(workspace_id, db, current_user, operator=True)
+    _active_institutional_system_model_or_409(workspace_id, profile_id, system_connection_id)
+    try:
+        decommissioned = institutional_system_repository.decommission(
+            workspace_id,
+            profile_id,
+            system_connection_id,
+            actor_id=str(current_user.id),
+            reason=request.reason,
+            decommissioned_at=datetime.now(timezone.utc),
+        )
+    except ContractValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if decommissioned is None:
+        raise HTTPException(status_code=404, detail="Institutional system connection not found in this workspace/profile.")
+    # The database transition trigger creates the canonical IEC event and AUDIT
+    # outbox intent atomically. Do not call _record_event() here: that would
+    # create a duplicate lifecycle event.
+    return {"system": decommissioned, "decommissioned": True, "history_retained": True, "acquisition_enabled": False}
+
+
+@router.post(
     "/profiles/{profile_id}/institutional-sources/{parent_system_connection_id}/discover-child-systems",
     summary="Discover child APIs declared by a connected institutional parent",
-    dependencies=[Depends(_require_workspace_operator)],
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
 )
+@with_workspace_rls_context
 def discover_institutional_child_systems(
     workspace_id: int,
     profile_id: str,
@@ -1030,8 +1316,8 @@ def discover_institutional_child_systems(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    profile = _profile_or_404(workspace_id, profile_id)
-    parent_row = _institutional_system_model_or_404(workspace_id, profile_id, parent_system_connection_id)
+    profile = _require_active_profile(workspace_id, profile_id)
+    parent_row = _active_institutional_system_model_or_409(workspace_id, profile_id, parent_system_connection_id)
     catalog = _discover_parent_child_catalog(
         workspace_id=workspace_id,
         profile_id=profile_id,
@@ -1063,8 +1349,9 @@ def discover_institutional_child_systems(
 @router.patch(
     "/profiles/{profile_id}/institutional-sources/{system_connection_id}/configuration",
     summary="Edit an existing institution-owned API connection configuration",
-    dependencies=[Depends(_require_workspace_operator)],
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
 )
+@with_workspace_rls_context
 def update_institutional_system_configuration(
     workspace_id: int,
     profile_id: str,
@@ -1081,8 +1368,8 @@ def update_institutional_system_configuration(
     Credentials are never returned, audited, or logged as values.
     """
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
-    row = _institutional_system_model_or_404(workspace_id, profile_id, system_connection_id)
+    _require_active_profile(workspace_id, profile_id)
+    row = _active_institutional_system_model_or_409(workspace_id, profile_id, system_connection_id)
     node = topology_repository.get_node(workspace_id, profile_id, row.source_node_id)
     if node is None:
         raise HTTPException(status_code=409, detail="Institutional connection has no matching source topology node.")
@@ -1268,8 +1555,9 @@ def update_institutional_system_configuration(
     "/profiles/{profile_id}/institutional-sources",
     status_code=201,
     summary="Register an institution-owned HTTP(S) JSON API source",
-    dependencies=[Depends(_require_workspace_operator)],
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE), Depends(_IEC_INTERNAL_SYSTEMS_REGISTER), Depends(_IEC_PROVIDER_CONNECTORS)],
 )
+@with_workspace_rls_context
 def create_institutional_system(
     workspace_id: int,
     profile_id: str,
@@ -1279,12 +1567,12 @@ def create_institutional_system(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    profile = _profile_or_404(workspace_id, profile_id)
+    profile = _require_active_profile(workspace_id, profile_id)
     parent_row = None
     parent_source_node_id = None
     parent_catalog_entry = None
     if request.parent_system_connection_id:
-        parent_row = _institutional_system_model_or_404(
+        parent_row = _active_institutional_system_model_or_409(
             workspace_id, profile_id, request.parent_system_connection_id
         )
         parent_catalog = _discover_parent_child_catalog(
@@ -1448,8 +1736,7 @@ def create_institutional_system(
             created_at=now,
             updated_at=now,
         )
-        topology_repository.put_node(node)
-        stored = institutional_system_repository.create({
+        system_values = {
             "system_connection_id": connection_id,
             "workspace_id": workspace_id,
             "institutional_profile_id": profile_id,
@@ -1481,7 +1768,30 @@ def create_institutional_system(
             "created_by": str(current_user.id),
             "created_at": now,
             "updated_at": now,
-        })
+        }
+
+        def persist_system_records(operation_db):
+            session_kwargs = {"db": operation_db} if operation_db is not None else {}
+            topology_repository.put_node(node, **session_kwargs)
+            return institutional_system_repository.create(system_values, **session_kwargs)
+
+        stored = _persist_iec_capacity_operation(
+            workspace_id=workspace_id,
+            actor_user_id=int(current_user.id),
+            capacities=(
+                (
+                    "quota.iec.internal_systems",
+                    "iec.institutional_system.register",
+                    connection_id,
+                ),
+                (
+                    "quota.iec.provider_sources",
+                    "iec.source_node.register_for_internal_system",
+                    node_id,
+                ),
+            ),
+            persist=persist_system_records,
+        )
         _record_event(
             workspace_id=workspace_id,
             profile_id=profile_id,
@@ -1527,8 +1837,9 @@ def create_institutional_system(
 @router.post(
     "/profiles/{profile_id}/institutional-sources/{system_connection_id}/test",
     summary="Test authorized connectivity to an institutional source",
-    dependencies=[Depends(_require_workspace_operator)],
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
 )
+@with_workspace_rls_context
 def test_institutional_system(
     workspace_id: int,
     profile_id: str,
@@ -1539,8 +1850,8 @@ def test_institutional_system(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
-    row = _institutional_system_model_or_404(workspace_id, profile_id, system_connection_id)
+    _require_active_profile(workspace_id, profile_id)
+    row = _active_institutional_system_model_or_409(workspace_id, profile_id, system_connection_id)
     tested_at = datetime.now(timezone.utc)
     reason = "Institutional JSON API health check succeeded."
     try:
@@ -1645,8 +1956,9 @@ def test_institutional_system(
 @router.post(
     "/profiles/{profile_id}/institutional-sources/{system_connection_id}/discover",
     summary="Discover declared capabilities from an institutional source",
-    dependencies=[Depends(_require_workspace_operator)],
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
 )
+@with_workspace_rls_context
 def discover_institutional_system_capabilities(
     workspace_id: int,
     profile_id: str,
@@ -1657,8 +1969,8 @@ def discover_institutional_system_capabilities(
     current_user: User = Depends(get_current_user),
 ):
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
-    row = _institutional_system_model_or_404(workspace_id, profile_id, system_connection_id)
+    _require_active_profile(workspace_id, profile_id)
+    row = _active_institutional_system_model_or_409(workspace_id, profile_id, system_connection_id)
     if row.state not in {"HEALTHY", "CAPABILITIES_DISCOVERED"}:
         raise HTTPException(status_code=409, detail="Run a successful connection test before capability discovery.")
     discovered_at = datetime.now(timezone.utc)
@@ -1870,6 +2182,7 @@ def discover_institutional_system_capabilities(
     "/profiles/{profile_id}/institutional-sources/{system_connection_id}/capabilities/inspection",
     summary="Inspect the persisted institutional source capability declaration",
 )
+@with_workspace_rls_context
 def inspect_institutional_system_capabilities(
     workspace_id: int,
     profile_id: str,
@@ -1953,8 +2266,9 @@ def inspect_institutional_system_capabilities(
 @router.post(
     "/profiles/{profile_id}/institutional-sources/{system_connection_id}/capabilities/selection",
     summary="Save workspace-selected source capability families",
-    dependencies=[Depends(_require_workspace_operator)],
+    dependencies=[Depends(_require_workspace_operator), Depends(_IEC_MANAGE)],
 )
+@with_workspace_rls_context
 def select_institutional_system_capabilities(
     workspace_id: int,
     profile_id: str,
@@ -1969,8 +2283,8 @@ def select_institutional_system_capabilities(
     an independent active scoped authorization grant is required for acquisition.
     """
     _authorized_and_release(workspace_id, db, current_user, operator=True)
-    _profile_or_404(workspace_id, profile_id)
-    row = _institutional_system_model_or_404(workspace_id, profile_id, system_connection_id)
+    _require_active_profile(workspace_id, profile_id)
+    row = _active_institutional_system_model_or_409(workspace_id, profile_id, system_connection_id)
     snapshot = row.discovered_capabilities_json or {}
     if row.state != "CAPABILITIES_DISCOVERED" or not isinstance(snapshot, dict) or not snapshot:
         raise HTTPException(
@@ -2003,6 +2317,7 @@ def select_institutional_system_capabilities(
                 IECInstitutionalSystemConnectionModel.workspace_id == workspace_id,
                 IECInstitutionalSystemConnectionModel.institutional_profile_id == profile_id,
                 IECInstitutionalSystemConnectionModel.system_connection_id == system_connection_id,
+                IECInstitutionalSystemConnectionModel.lifecycle_status == "ACTIVE",
             )
             .with_for_update()
             .first()

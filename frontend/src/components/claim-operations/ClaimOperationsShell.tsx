@@ -2,6 +2,9 @@
 
 import type { ReactNode } from "react";
 import Navbar from "@/components/Navbar";
+import WorkspacePageStateBanner, {
+  type WorkspacePageState,
+} from "@/components/WorkspacePageStateBanner";
 import { UCS_CHAPTERS } from "./ucsV2Model";
 
 type Subdomain =
@@ -10,7 +13,8 @@ type Subdomain =
   | "library"
   | "evidence-review"
   | "schema-registry"
-  | "templates";
+  | "templates"
+  | "governance";
 
 const SUBDOMAIN_LABELS: Record<Subdomain, string> = {
   overview: "Overview",
@@ -19,6 +23,7 @@ const SUBDOMAIN_LABELS: Record<Subdomain, string> = {
   "evidence-review": "Evidence Review",
   "schema-registry": "Schema Registry",
   templates: "Templates",
+  governance: "Governance",
 };
 
 const SUBDOMAIN_CONTEXT: Record<Subdomain, string> = {
@@ -28,6 +33,7 @@ const SUBDOMAIN_CONTEXT: Record<Subdomain, string> = {
   "evidence-review": "Evidence Control",
   "schema-registry": "Canonical Schema",
   templates: "Governed Templates",
+  governance: "Governance Control",
 };
 
 export default function ClaimOperationsPageShell({
@@ -36,6 +42,9 @@ export default function ClaimOperationsPageShell({
   eyebrow,
   title,
   description,
+  pageState,
+  pageStateContext,
+  onPageStateRetry,
   children,
 }: {
   workspaceId: number;
@@ -43,6 +52,9 @@ export default function ClaimOperationsPageShell({
   eyebrow: string;
   title: string;
   description: string;
+  pageState?: WorkspacePageState | null;
+  pageStateContext?: string;
+  onPageStateRetry?: () => void;
   children: ReactNode;
 }) {
   const currentLabel = SUBDOMAIN_LABELS[current];
@@ -95,7 +107,21 @@ export default function ClaimOperationsPageShell({
           </div>
         </header>
 
-        <div className="pt-6">{children}</div>
+        <div className="pt-6">
+          {pageState ? (
+            <div className="mb-6">
+              <WorkspacePageStateBanner
+                state={
+                  pageState.state === "service_unavailable"
+                    ? { ...pageState, onRetry: onPageStateRetry }
+                    : pageState
+                }
+                context={pageStateContext}
+              />
+            </div>
+          ) : null}
+          {children}
+        </div>
       </main>
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 
 type Row = Record<string, unknown>;
 type AxisMode = "ELAPSED_TIME" | "OBSERVATION_SPACING";
@@ -62,19 +63,16 @@ function parseTimestamp(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function dateLabel(value: unknown, withTime = false): string {
+function dateLabel(value: unknown, withTime = false, format?: (value: unknown, options?: Intl.DateTimeFormatOptions, fallback?: string) => string): string {
   const parsed = typeof value === "number" ? value : parseTimestamp(value);
   if (parsed === null) return "Timestamp not supplied";
-  try {
-    return new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Africa/Dar_es_Salaam",
-      day: "2-digit",
-      month: "short",
-      ...(withTime ? { year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" as const } : {}),
-    }).format(new Date(parsed));
-  } catch {
-    return new Date(parsed).toISOString();
-  }
+  const instant = new Date(parsed);
+  return format
+    ? format(instant, {
+        day: "2-digit", month: "short",
+        ...(withTime ? { year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" as const } : {}),
+      }, "Timestamp not supplied")
+    : instant.toISOString();
 }
 
 function humanize(value: unknown): string {
@@ -144,6 +142,8 @@ function localDateBoundary(value: string, endOfDay: boolean): number | null {
 }
 
 export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ graph }: Props) {
+  const presentation = useTIWorkspacePresentation();
+  const dateLabelForWorkspace = (value: unknown, withTime = false) => dateLabel(value, withTime, presentation.formatDateTime);
   const source = asRecord(graph);
   const series = asRows(source.series);
   const manifest = asRecord(source.history_manifest);
@@ -348,7 +348,7 @@ export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ grap
     if (viewMin === null || viewMax === null) return [];
     return Array.from({ length: 6 }, (_, index) => {
       const value = viewMin! + ((viewMax! - viewMin!) * index) / 5;
-      return { x: PLOT_LEFT + (index / 5) * PLOT_WIDTH, label: dateLabel(value) };
+      return { x: PLOT_LEFT + (index / 5) * PLOT_WIDTH, label: dateLabelForWorkspace(value) };
     });
   }, [axisMode, visibleStatePoints, viewMin, viewMax]);
 
@@ -416,7 +416,7 @@ export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ grap
           <div className="rounded-lg border border-cyan-800 bg-cyan-950/60 px-3 py-2 text-[10px] text-cyan-100">Categorical state · not a numeric trust score</div>
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard label="Observations in selected period" value={periodReady ? historyCount : "Not established"} detail={periodReady ? `${dateLabel(periodStart ?? null)} — ${dateLabel(periodEnd ?? null)}` : "Select a valid custom date range"} />
+          <SummaryCard label="Observations in selected period" value={periodReady ? historyCount : "Not established"} detail={periodReady ? `${dateLabelForWorkspace(periodStart ?? null)} — ${dateLabelForWorkspace(periodEnd ?? null)}` : "Select a valid custom date range"} />
           <SummaryCard label="Stability" value={humanize(windowStabilityStatus)} detail={windowComparisonReady ? `${stableIntervalCount} of ${comparisonCount} comparisons stable` : "Selected-period comparison basis"} accent="green" />
           <SummaryCard label="State trend" value={humanize(windowTrendStatus)} detail={trendDetail} accent="violet" />
           <SummaryCard label="Eligible comparisons" value={intervalCountLabel} detail={windowComparisonReady ? `${changedIntervalCount} state changes` : "Requires two eligible observations"} accent="amber" />
@@ -496,7 +496,7 @@ export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ grap
                 const y = laneY(point.state, effectiveLanes);
                 const isPinned = pinned?.id === point.id && pinned.kind === "OBSERVATION";
                 return (
-                  <g key={point.id} role="button" tabIndex={0} aria-label={`${point.state} observation ${point.sequenceIndex + 1} at ${dateLabel(point.timestamp, true)}; click to pin`} onMouseEnter={() => setHovered({ id: point.id, kind: "OBSERVATION", record: point.record })} onMouseLeave={() => setHovered(null)} onFocus={() => setHovered({ id: point.id, kind: "OBSERVATION", record: point.record })} onBlur={() => setHovered(null)} onClick={(event) => { event.stopPropagation(); pinObservation(point.record, `state-${index + 1}`); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pinObservation(point.record, `state-${index + 1}`); } }} className="cursor-pointer outline-none">
+                  <g key={point.id} role="button" tabIndex={0} aria-label={`${point.state} observation ${point.sequenceIndex + 1} at ${dateLabelForWorkspace(point.timestamp, true)}; click to pin`} onMouseEnter={() => setHovered({ id: point.id, kind: "OBSERVATION", record: point.record })} onMouseLeave={() => setHovered(null)} onFocus={() => setHovered({ id: point.id, kind: "OBSERVATION", record: point.record })} onBlur={() => setHovered(null)} onClick={(event) => { event.stopPropagation(); pinObservation(point.record, `state-${index + 1}`); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pinObservation(point.record, `state-${index + 1}`); } }} className="cursor-pointer outline-none">
                     {isPinned ? <circle cx={x} cy={y} r="13" fill="none" stroke="#f8fafc" strokeWidth="1.5" /> : null}
                     {point.isCurrent ? <polygon points={`${x},${y - 8} ${x + 8},${y} ${x},${y + 8} ${x - 8},${y}`} fill="#fbbf24" stroke="#fff7ed" strokeWidth="1.2" /> : <circle cx={x} cy={y} r="6.5" fill="#22d3ee" stroke="#cffafe" strokeWidth="1.2" />}
                     <circle cx={x} cy={y} r="13" fill="transparent" />
@@ -556,7 +556,7 @@ export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ grap
               <div>
                 <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-cyan-300">{currentInspection.kind === "INTERVAL" ? `Stability interval · ${asText(currentInspection.record.interval_id, currentInspection.id)}` : currentInspection.record.is_current_snapshot === true || currentInspection.record.current_snapshot_merged === true ? "Current canonical snapshot · retained observation" : "Retained TI observation"}</div>
                 <div className="mt-1 text-sm font-semibold">{currentInspection.kind === "INTERVAL" ? humanize(currentInspection.record.status) : humanize(currentInspection.record.state)}</div>
-                <div className="mt-1 text-xs text-slate-300">{currentInspection.kind === "INTERVAL" ? `${dateLabel(currentInspection.record.from_timestamp, true)} → ${dateLabel(currentInspection.record.to_timestamp, true)}` : dateLabel(currentInspection.record.timestamp, true)}</div>
+                <div className="mt-1 text-xs text-slate-300">{currentInspection.kind === "INTERVAL" ? `${dateLabelForWorkspace(currentInspection.record.from_timestamp, true)} → ${dateLabelForWorkspace(currentInspection.record.to_timestamp, true)}` : dateLabelForWorkspace(currentInspection.record.timestamp, true)}</div>
               </div>
               {pinned ? <button type="button" onClick={() => setPinned(null)} className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800">Unpin</button> : null}
             </div>
@@ -580,7 +580,7 @@ export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ grap
                 <DetailField label="Methodology version" value={currentInspection.record.methodology_version}/>
                 <DetailField label="Timestamp basis" value={humanize(currentInspection.record.timestamp_basis)}/>
                 <DetailField label="Determination owner" value={currentInspection.record.owner}/>
-                <DetailField label="Ledger recorded at" value={currentInspection.record.ledger_recorded_at ? dateLabel(currentInspection.record.ledger_recorded_at, true) : "Not supplied"}/>
+                <DetailField label="Ledger recorded at" value={currentInspection.record.ledger_recorded_at ? dateLabelForWorkspace(currentInspection.record.ledger_recorded_at, true) : "Not supplied"}/>
               </div>
             )}
           </div>
@@ -600,7 +600,7 @@ export default function TrustIntelligenceInstitutionalStabilityTrendGraph({ grap
           <details className="rounded-xl border border-slate-700 bg-slate-900 p-3">
             <summary className="cursor-pointer text-xs font-semibold text-slate-100">Inspect observations not placed on the time axis ({unplacedCount})</summary>
             <div className="mt-3 space-y-2">
-              {excludedStatePoints.map((record, index) => <div key={stableId(record, `unplaced-state-${index}`)} className="rounded-lg border border-slate-700 bg-slate-950 p-2 text-[10px] text-slate-300"><strong>{humanize(record.state)}</strong> · {asText(record.observation_id)} · {dateLabel(record.timestamp, true)}<div className="mt-1">{Array.isArray(record.time_axis_exclusion_reasons) ? record.time_axis_exclusion_reasons.map(humanize).join(" · ") : "Canonical time or state not established"}</div></div>)}
+              {excludedStatePoints.map((record, index) => <div key={stableId(record, `unplaced-state-${index}`)} className="rounded-lg border border-slate-700 bg-slate-950 p-2 text-[10px] text-slate-300"><strong>{humanize(record.state)}</strong> · {asText(record.observation_id)} · {dateLabelForWorkspace(record.timestamp, true)}<div className="mt-1">{Array.isArray(record.time_axis_exclusion_reasons) ? record.time_axis_exclusion_reasons.map(humanize).join(" · ") : "Canonical time or state not established"}</div></div>)}
             </div>
           </details>
         ) : null}

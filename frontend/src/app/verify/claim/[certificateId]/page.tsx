@@ -5,6 +5,8 @@ import {
   V2AnalyticalVisualizationGallery,
 } from "@/components/claim-operations/V2AnalyticalVisualizations";
 import PublicRelationshipIntelligence from "@/components/public-verification/PublicRelationshipIntelligence";
+import PublicArtifactIntegrityCheck from "@/components/public-verification/PublicArtifactIntegrityCheck";
+import { formatPublicDateValue, normalizePublicLabelSource } from "@/lib/ptl-public-display";
 
 interface PageProps {
   params: Promise<{ certificateId: string }>;
@@ -302,6 +304,22 @@ type VerificationResponse = {
     signature_status: string;
     canonical_artifact_hash: string | null;
   };
+  artifact_integrity: {
+    verification_status: string;
+    signature_valid: boolean;
+    signing_key_trusted_at_issuance: boolean;
+    signature_algorithm: string;
+    manifest_sha256: string;
+    content_sha256: string | null;
+    byte_length: number | null;
+    media_type: string | null;
+    artifact_role: string;
+    artifact_type?: string;
+    artifact_version?: number;
+    created_at: string | null;
+    scope_notice: string;
+  } | null;
+  artifact_integrity_proofs?: Array<NonNullable<VerificationResponse["artifact_integrity"]>>;
   qr_gateway: {
     url: string;
     path: string;
@@ -344,8 +362,7 @@ async function loadVerification(certificateId: string): Promise<VerificationResp
 
 function display(value: unknown): string {
   if (value === null || value === undefined || value === "") return "Not available";
-  return String(value)
-    .replace(/\bV2\s+SCORE\s+READY\b/gi, "SCORE READY")
+  return normalizePublicLabelSource(value)
     .replace(/\b(TVS|TPS|UCS|DAS)(?:[_ -]?V2)\b/gi, "$1")
     .replace(/\bTVS2[-_]/gi, "TVS-")
     .replace(/_/g, " ")
@@ -354,26 +371,8 @@ function display(value: unknown): string {
 }
 
 function dateValue(value: string | null): string {
-  if (!value) return "Not available";
-
-  const raw = String(value).trim();
-  const numeric = Number(raw);
-  const parsed = Number.isFinite(numeric) && raw !== ""
-    ? new Date(Math.abs(numeric) < 1e11 ? numeric * 1000 : numeric)
-    : new Date(raw);
-
-  if (Number.isNaN(parsed.getTime())) return value;
-
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Nairobi",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(parsed) + " EAT";
+  const formatted = formatPublicDateValue(value);
+  return formatted === "Not supplied" ? "Not available" : formatted;
 }
 
 function observedPeriodValue(
@@ -1753,7 +1752,7 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
     verification.certificate_id,
   )}`;
   const publicVerificationUrl = `${PUBLIC_SITE_ORIGIN}${verificationPath}`;
-  const qrImageUrl = `${API_BASE_URL}/public/verify/ucs/${encodeURIComponent(
+  const qrImageUrl = `/api/public/verify/ucs/${encodeURIComponent(
     verification.certificate_id,
   )}/qr`;
 
@@ -2061,7 +2060,7 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                         <div>
                           <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Already-materialized metric values</div>
                           <h3 className="mt-1 text-lg font-semibold tracking-tight text-slate-950">Computed outputs for this claim version</h3>
-                          <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-600">These values are read directly from the locked claim's canonical DAS/TPS output projection. TTL does not recompute them here; missing values are not replaced with zeros or inferred from source-reported observations.</p>
+                          <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-600">These values are read directly from the locked claim&apos;s canonical DAS/TPS output projection. TTL does not recompute them here; missing values are not replaced with zeros or inferred from source-reported observations.</p>
                         </div>
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.13em] text-emerald-800">{claimOutputs.computed.length} computed outputs</span>
                       </div>
@@ -2301,6 +2300,10 @@ export default async function PublicClaimVerificationPage({ params }: PageProps)
                   </div>
                 </div>
               </div>
+              <PublicArtifactIntegrityCheck
+                proof={verification.artifact_integrity ?? null}
+                proofs={verification.artifact_integrity_proofs ?? []}
+              />
             </section>
 
             <section>

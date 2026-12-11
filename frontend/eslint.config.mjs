@@ -14,6 +14,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Retained V1 / historical backup artifacts; not part of the active V2 UI.
+    "src/components/Navbar.phase1.backup.tsx",
+    "src/components/Navbar.pre-institutional.tsx",
+    "src/hooks/useWorkspaceEntitlements.ts",
   ]),
 ]);
 

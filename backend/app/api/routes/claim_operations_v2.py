@@ -1,6 +1,8 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
+import logging
 from dataclasses import fields, is_dataclass, replace
 from enum import Enum
 from time import perf_counter
@@ -12,12 +14,15 @@ from uuid import uuid4
 import traceback
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Header
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError
+
+from app.services.entitlements_v2.contracts import EntitlementError
+from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement, get_entitlement_value
 
 from app.api.deps import (
     get_current_user,
@@ -28,16 +33,44 @@ from app.api.deps import (
 from app.api.authorization_v2_deps import (
     V2WorkspaceAuthorization,
     require_v2_workspace_access,
+    require_v2_capability_and_optional_entitlement,
+    assert_v2_elevated_permission,
+    require_v2_resource_domain_access,
+    require_v2_elevated_permission,
 )
 
 from app.services.claim_operations_v2.claim_governance import (
     ClaimGovernanceError,
     ClaimGovernanceService,
 )
+from app.services.claim_operations_v2.notifications import (
+    publish_claim_governance_record_notification,
+    publish_claim_governance_status_notification,
+    publish_claim_lifecycle_notification,
+)
 
 from app.core.db import get_db
+from app.core.config import settings
+from app.core.rls_context import set_rls_workspace_context, verified_workspace_rls_scope
 from app.models.user import User
 from app.models.claim_governance import UCSClaimGovernanceRecord
+from app.models.ucs_claim_snapshot_revision import (
+    UCSClaimSnapshotRequest,
+    UCSClaimSnapshotRequestEvent,
+    UCSClaimSnapshotRevision,
+)
+from app.services.claim_operations_v2.snapshot_revision_repository import (
+    SnapshotRevisionRequestConflict,
+    SnapshotRevisionSourceChanged,
+    SnapshotRevisionResolutionError,
+    reserve_snapshot_request,
+    transition_snapshot_request,
+    load_snapshot_request,
+    record_lifecycle_transition,
+    lock_and_assert_claim_source_hash,
+    assert_snapshot_request_lease,
+    renew_snapshot_request_lease,
+)
 from app.services.claim_operations_v2.models import AuthorityApplicability, PILLAR_DEFINITIONS
 from app.services.claim_operations_v2.requirement_policy import (
     REQUIREMENT_POLICY_VERSION,
@@ -75,6 +108,7 @@ from app.services.claim_operations_v2.claim_materialization import (
     ClaimMaterializationService,
 )
 from app.services.temporal_trust_v2 import TemporalTrustService
+from app.services.workspace_settings_v2.service import get_workspace_time_context
 from app.services.claim_operations_v2.source_metric_intelligence import (
     REQUIREMENT_METRIC_ALTERNATIVE_POLICY_VERSION,
 )
@@ -83,6 +117,310 @@ from app.services.claim_operations_v2.evidence_taxonomy import canonical_evidenc
 router = APIRouter(
     tags=["UCS V2"],
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+
+_SHA256_CLAIM_HASH = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _claim_source_hash(claim: Any) -> str:
+    lineage = getattr(claim, "lineage", None)
+    value = str(getattr(lineage, "claim_hash", None) or "").strip()
+    if not _SHA256_CLAIM_HASH.fullmatch(value):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "claim_source_hash_unavailable", "message": "The canonical claim hash is unavailable; immutable materialization cannot be reserved."},
+        )
+    return value.casefold()
+
+
+def _reserve_durable_snapshot_request(
+    db: Session,
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+    operation_code: str,
+    idempotency_key: str | None,
+    semantic_request: Mapping[str, Any],
+    actor_user_id: int,
+):
+    key = str(idempotency_key or "").strip() or f"ttl-ui-{uuid4()}"
+    try:
+        reservation = reserve_snapshot_request(
+            db,
+            workspace_id=int(workspace_id),
+            claim_id=int(claim_id),
+            version_number=int(version_number),
+            operation_code=operation_code,
+            idempotency_key=key,
+            semantic_request=dict(semantic_request),
+            requested_by_user_id=int(actor_user_id),
+        )
+        # The QUEUED intent must survive process loss before a worker is submitted.
+        db.commit()
+        return reservation
+    except SnapshotRevisionRequestConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"code": "idempotency_conflict", "message": str(exc)}) from exc
+    except (SnapshotRevisionSourceChanged, SnapshotRevisionResolutionError, ValueError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"code": "snapshot_request_rejected", "message": str(exc)}) from exc
+
+
+SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=15)
+SNAPSHOT_REQUEST_HEARTBEAT_SECONDS = 300
+
+
+def _start_durable_snapshot_request(
+    db: Session,
+    *,
+    workspace_id: int,
+    request_id: str,
+    actor_user_id: int,
+    lease_owner: str,
+) -> str:
+    """Acquire a distinct worker-attempt lease or reject an active owner."""
+    token = str(lease_owner or "").strip()
+    if not token:
+        raise ValueError("A unique worker-attempt lease token is required.")
+    now = datetime.now(timezone.utc)
+    transition_snapshot_request(
+        db,
+        workspace_id=int(workspace_id),
+        request_id=str(request_id),
+        target_status="RUNNING",
+        actor_user_id=int(actor_user_id),
+        lease_owner=token,
+        lease_expires_at=now + SNAPSHOT_REQUEST_LEASE_DURATION,
+        event_payload={"worker_kind": "CLAIM_OPERATIONS_V2", "lease_duration_seconds": int(SNAPSHOT_REQUEST_LEASE_DURATION.total_seconds())},
+    )
+    db.commit()
+    return token
+
+
+def _try_claim_durable_snapshot_request(
+    db: Session,
+    *,
+    workspace_id: int,
+    request_id: str,
+    actor_user_id: int,
+) -> str | None:
+    """Claim a queued/failed request or recover an expired RUNNING lease.
+
+    Each request invocation gets a fresh token. Two concurrent retries cannot
+    share an owner identity, and an unexpired owner cannot be displaced.
+    """
+    lease_owner = str(uuid4())
+    try:
+        return _start_durable_snapshot_request(
+            db,
+            workspace_id=workspace_id,
+            request_id=request_id,
+            actor_user_id=actor_user_id,
+            lease_owner=lease_owner,
+        )
+    except SnapshotRevisionResolutionError:
+        db.rollback()
+        return None
+
+
+def _latest_snapshot_request_lease_owner(db: Session, request_id: str) -> str | None:
+    """Read the durable owner token from the latest REQUEST_RUNNING event."""
+    event = (
+        db.query(UCSClaimSnapshotRequestEvent)
+        .filter(
+            UCSClaimSnapshotRequestEvent.request_id == str(request_id),
+            UCSClaimSnapshotRequestEvent.event_type == "REQUEST_RUNNING",
+        )
+        .order_by(UCSClaimSnapshotRequestEvent.sequence_number.desc())
+        .limit(1)
+        .one_or_none()
+    )
+    if event is None:
+        return None
+    payload = event.event_payload_json
+    if isinstance(payload, str):
+        try:
+            import json
+            payload = json.loads(payload)
+        except Exception:
+            return None
+    if not isinstance(payload, Mapping):
+        return None
+    owner = str(payload.get("lease_owner") or "").strip()
+    return owner or None
+
+
+def _fail_durable_snapshot_request(
+    db: Session,
+    *,
+    workspace_id: int,
+    request_id: str,
+    actor_user_id: int | None,
+    failure_code: str,
+    lease_owner: str | None,
+) -> bool:
+    """Fail only the still-active attempt that owns this request lease."""
+    if not lease_owner:
+        return False
+    try:
+        db.rollback()
+        row = (
+            db.query(UCSClaimSnapshotRequest)
+            .filter(
+                UCSClaimSnapshotRequest.id == str(request_id),
+                UCSClaimSnapshotRequest.workspace_id == int(workspace_id),
+            )
+            .with_for_update()
+            .one_or_none()
+        )
+        if row is None or str(row.status).upper() != "RUNNING":
+            db.rollback()
+            return False
+        if str(row.lease_owner or "") != str(lease_owner):
+            db.rollback()
+            return False
+        # Row-lock + exact owner equality is sufficient for failure recording.
+        # An expired attempt may mark itself failed only while no newer attempt
+        # has replaced its owner token. Snapshot writes remain stricter and
+        # require an unexpired lease through assert_snapshot_request_lease().
+        transition_snapshot_request(
+            db,
+            workspace_id=int(workspace_id),
+            request_id=str(request_id),
+            target_status="FAILED",
+            actor_user_id=actor_user_id,
+            failure_code=failure_code,
+            event_payload={"lease_owner": str(lease_owner)},
+        )
+        db.commit()
+        return True
+    except Exception:
+        db.rollback()
+        _LOGGER.warning("Unable to fail snapshot request for current worker attempt", exc_info=True)
+        return False
+
+
+def _start_snapshot_request_lease_heartbeat(
+    *,
+    workspace_id: int,
+    request_id: str,
+    actor_user_id: int,
+    lease_owner: str,
+    interval_seconds: int = SNAPSHOT_REQUEST_HEARTBEAT_SECONDS,
+):
+    """Renew a lease on a separate RLS-scoped Session while a worker runs."""
+    stop_event = threading.Event()
+    lease_lost_event = threading.Event()
+
+    def _heartbeat_loop() -> None:
+        while not stop_event.wait(max(1, int(interval_seconds))):
+            generator = get_db()
+            heartbeat_db: Session | None = None
+            scope = None
+            renewed = False
+            try:
+                heartbeat_db = next(generator)
+                set_rls_workspace_context(heartbeat_db, actor_user_id, workspace_id)
+                scope = ExitStack()
+                scope.enter_context(
+                    verified_workspace_rls_scope(heartbeat_db, workspace_id=workspace_id)
+                )
+                renewed = renew_snapshot_request_lease(
+                    heartbeat_db,
+                    workspace_id=workspace_id,
+                    request_id=request_id,
+                    lease_owner=lease_owner,
+                    actor_user_id=actor_user_id,
+                    lease_duration=SNAPSHOT_REQUEST_LEASE_DURATION,
+                )
+                if renewed:
+                    heartbeat_db.commit()
+                else:
+                    heartbeat_db.rollback()
+                    lease_lost_event.set()
+                    return
+            except Exception as exc:
+                if heartbeat_db is not None:
+                    heartbeat_db.rollback()
+                _LOGGER.warning(
+                    "Snapshot request lease heartbeat failed; retrying before lease expiry: request_id=%s error_type=%s",
+                    request_id,
+                    type(exc).__name__,
+                )
+            finally:
+                if scope is not None:
+                    try:
+                        scope.close()
+                    except Exception:
+                        _LOGGER.debug("Lease heartbeat RLS scope close failed", exc_info=True)
+                if heartbeat_db is not None:
+                    try:
+                        heartbeat_db.close()
+                    except Exception:
+                        _LOGGER.debug("Lease heartbeat Session close failed", exc_info=True)
+                try:
+                    next(generator)
+                except StopIteration:
+                    pass
+                except Exception:
+                    pass
+
+    thread = threading.Thread(
+        target=_heartbeat_loop,
+        name=f"ucs-snapshot-lease-{str(request_id)[:8]}",
+        daemon=True,
+    )
+    thread.start()
+    return stop_event, lease_lost_event, thread
+
+
+def _stop_snapshot_request_lease_heartbeat(control) -> None:
+    if not control:
+        return
+    stop_event, _lease_lost_event, thread = control
+    stop_event.set()
+    if thread.is_alive():
+        thread.join(timeout=2.0)
+
+
+def _durable_request_response_fields(db: Session, request: Any) -> dict[str, Any]:
+    revision = None
+    if getattr(request, "snapshot_revision_id", None):
+        revision = db.query(UCSClaimSnapshotRevision).filter(
+            UCSClaimSnapshotRevision.snapshot_revision_id == request.snapshot_revision_id,
+            UCSClaimSnapshotRevision.workspace_id == request.workspace_id,
+        ).one_or_none()
+    return {
+        "request_id": str(request.id),
+        "snapshot_revision_id": str(request.snapshot_revision_id) if request.snapshot_revision_id else None,
+        "snapshot_id": str(revision.composite_snapshot_id) if revision is not None else None,
+        "durable_status": str(request.status),
+    }
+
+
+def _publish_claim_notification_best_effort(
+    db: Session, publisher, *, workspace_id: int, event_label: str, **publisher_kwargs,
+) -> None:
+    """Publish after the source commit without reversing a successful source action."""
+    try:
+        published = publisher(db, workspace_id=workspace_id, **publisher_kwargs)
+        if published is None:
+            return
+        db.commit()
+        _LOGGER.info(
+            "Claim Operations notification processed: workspace_id=%s event_type=%s",
+            int(workspace_id), event_label,
+        )
+    except Exception as exc:
+        db.rollback()
+        _LOGGER.warning(
+            "Claim Operations action persisted but Notifications V2 publication failed: "
+            "workspace_id=%s event_type=%s error_type=%s",
+            int(workspace_id), event_label, type(exc).__name__,
+        )
 
 _MATERIALIZATION_EXECUTOR = ThreadPoolExecutor(
     max_workers=2,
@@ -149,6 +487,15 @@ def _metric_alternative_policy_ready_for_missing_requirements(
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+def _resolve_workspace_reporting_currency(db: Session, workspace_id: int) -> str:
+    """Read the current Settings V2 reporting denomination in the caller's RLS Session."""
+    context = get_workspace_time_context(db, workspace_id=int(workspace_id))
+    raw_currency = context.get("currency") if isinstance(context, Mapping) else None
+    currency = str(raw_currency or "").strip().upper()
+    if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+        raise RuntimeError("Workspace Settings V2 did not provide a valid reporting currency.")
+    return currency
+
 
 def _set_materialization_progress(
     operation_id: str,
@@ -209,6 +556,132 @@ class UCSClaimLifecycleProgressResponse(BaseModel):
 
 
 
+_CLAIM_OPERATIONS_PAGE_KEY = "feature.claim_operations.access"
+_READ_CLAIM_OPERATIONS_ACCESS = require_v2_capability_and_optional_entitlement(
+    "claims.read", _CLAIM_OPERATIONS_PAGE_KEY
+)
+_MANAGE_CLAIM_OPERATIONS_ACCESS = require_v2_capability_and_optional_entitlement(
+    "claims.manage", _CLAIM_OPERATIONS_PAGE_KEY
+)
+_CLAIM_RESOURCE_OPERATING_ACCESS = require_v2_resource_domain_access(
+    "claim_operations", "operating",
+    scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id",
+)
+_CLAIM_APPROVE_ACTION = require_v2_elevated_permission(
+    "claim_operations", "approve", scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id"
+)
+_CLAIM_PUBLISH_ACTION = require_v2_elevated_permission(
+    "claim_operations", "publish", scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id"
+)
+_CLAIM_LOCK_ACTION = require_v2_elevated_permission(
+    "claim_operations", "lock", scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id"
+)
+
+
+def _require_plan_feature_entitlement(
+    db: Session,
+    *,
+    workspace_id: int,
+    entitlement_key: str,
+) -> None:
+    """Enforce a feature grant after the rollout flag is enabled.
+
+    Until the Entitlements V2 flag is enabled, actor Authorization V2 checks
+    remain active but proposed plan values do not alter existing workspaces.
+    Once enabled, missing, proposed, unmapped or false grants fail closed.
+    """
+    if not bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)):
+        return
+    try:
+        from app.services.entitlements_v2.resource_mappings import require_validated_resource_mapping
+        normalized_key = str(entitlement_key).strip().lower()
+        require_validated_resource_mapping(
+            db,
+            entitlement_key=normalized_key,
+            resource_type="operation",
+            resource_key=normalized_key,
+        )
+        decision = evaluate_feature_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            entitlement_key=normalized_key,
+        )
+    except EntitlementError as exc:
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "workspace_entitlement_denied",
+                "entitlement_key": str(entitlement_key),
+            },
+        )
+
+
+def _claim_pillar_entitlement_key(claim_type: Any) -> str:
+    raw = getattr(claim_type, "value", claim_type)
+    slug = str(raw or "").strip().lower()
+    allowed = {item.value.lower() for item in ClaimType}
+    if slug not in allowed:
+        raise HTTPException(status_code=422, detail={"code": "unsupported_claim_pillar"})
+    return f"feature.claims.pillar.{slug}"
+
+
+def _require_claim_operation_entitlements(
+    db: Session,
+    *,
+    workspace_id: int,
+    operation_key: str,
+    claim_type: Any,
+) -> None:
+    if not bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)):
+        return
+
+    # Batch 1.3 explicitly defines Sandbox as sandbox_isolated and says its
+    # claims must never reach production TVS, publication or locking. Until
+    # G-03's separate sandbox persistence/verification path is implemented,
+    # these production claim-operation endpoints fail closed for Sandbox.
+    try:
+        execution_scope = get_entitlement_value(
+            db,
+            workspace_id=int(workspace_id),
+            entitlement_key="configuration.claims.execution_scope",
+            expected_type="configuration",
+        ).get("value")
+    except EntitlementError as exc:
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    if execution_scope == "sandbox_isolated":
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "sandbox_claim_isolation_not_available",
+                "message": "Sandbox claim operations are unavailable until the isolated claim and verification workflow is implemented.",
+            },
+        )
+    if execution_scope != "production_eligible":
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "claim_execution_scope_unavailable"},
+        )
+
+    _require_plan_feature_entitlement(
+        db,
+        workspace_id=workspace_id,
+        entitlement_key=operation_key,
+    )
+    _require_plan_feature_entitlement(
+        db,
+        workspace_id=workspace_id,
+        entitlement_key=_claim_pillar_entitlement_key(claim_type),
+    )
+
+
 def require_ucs_workspace_access(
     access: V2WorkspaceAuthorization = Depends(
         require_v2_workspace_access,
@@ -251,6 +724,7 @@ def _lifecycle_progress_response(progress: Mapping[str, Any]) -> "UCSClaimLifecy
         metadata={
             "operation": f"LIFECYCLE_{str(progress.get('action') or '').upper()}",
             "progress_transport": "PROCESS_LOCAL",
+            **(dict(progress.get("metadata") or {}) if isinstance(progress.get("metadata"), Mapping) else {}),
         },
     )
 
@@ -310,8 +784,12 @@ def _materialization_progress_response(
 def _run_materialization_operation(
     *,
     operation_id: str,
+    revision_request_id: str,
+    source_claim_hash: str,
+    lease_owner: str,
     claim: Any,
     workspace_id: int,
+    authorized_user_id: int,
     claim_id: int,
     version_number: int,
     claim_type: ClaimType,
@@ -319,11 +797,43 @@ def _run_materialization_operation(
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
+    workspace_scope = None
+    lease_heartbeat = None
+    lease_lost_event = None
     try:
         db = next(db_generator)
+        # The HTTP request's SQLAlchemy Session and transaction-local settings
+        # are not shared with this ThreadPoolExecutor worker. Re-establish the
+        # already-authorized principal/workspace pair on the worker Session.
+        set_rls_workspace_context(db, authorized_user_id, workspace_id)
+        workspace_scope = ExitStack()
+        workspace_scope.enter_context(
+            verified_workspace_rls_scope(db, workspace_id=workspace_id)
+        )
+        print(
+            "[UCS DEBUG][RLS][WORKER_CONTEXT_ESTABLISHED]",
+            {"worker": "materialization", "workspace_id": workspace_id, "user_id": authorized_user_id},
+            flush=True,
+        )
+        assert_snapshot_request_lease(
+            db,
+            workspace_id=workspace_id,
+            request_id=revision_request_id,
+            lease_owner=lease_owner,
+        )
+        db.commit()
+        lease_heartbeat = _start_snapshot_request_lease_heartbeat(
+            workspace_id=workspace_id,
+            request_id=revision_request_id,
+            actor_user_id=authorized_user_id,
+            lease_owner=lease_owner,
+        )
+        lease_lost_event = lease_heartbeat[1]
         claim_service = get_ucs_service(db=db)
 
         def on_progress(event: Mapping[str, Any]) -> None:
+            if lease_lost_event.is_set():
+                raise SnapshotRevisionResolutionError("Snapshot materialization worker lost its durable lease.")
             _set_materialization_progress(
                 operation_id,
                 {
@@ -340,12 +850,17 @@ def _run_materialization_operation(
             governance_service=ClaimGovernanceService(db),
             temporal_trust_service=TemporalTrustService(db),
             investigation_service=InvestigationCenterService(db),
+            reporting_currency_resolver=lambda target_workspace_id: _resolve_workspace_reporting_currency(db, target_workspace_id),
         )
         materialized = materializer.materialize(
             claim=claim,
             workspace=None,
             claim_type=claim_type,
             scope=scope,
+            revision_request_id=revision_request_id,
+            source_claim_hash=source_claim_hash,
+            actor_user_id=authorized_user_id,
+            lease_owner=lease_owner,
             progress_callback=on_progress,
             require_temporal_trust=False,
         )
@@ -376,11 +891,42 @@ def _run_materialization_operation(
         )
     except Exception as exc:
         traceback.print_exc()
+        failure_recorded = False
+        if db is not None:
+            failure_recorded = _fail_durable_snapshot_request(
+                db, workspace_id=workspace_id, request_id=revision_request_id,
+                actor_user_id=authorized_user_id, failure_code="MATERIALIZATION_FAILED",
+                lease_owner=lease_owner,
+            )
         current = _get_materialization_progress(operation_id) or {}
+        durable = None
+        if db is not None:
+            try:
+                durable = db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == revision_request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one_or_none()
+            except Exception:
+                db.rollback()
+        if not failure_recorded:
+            latest_owner = (
+                _latest_snapshot_request_lease_owner(db, revision_request_id)
+                if db is not None and durable is not None else None
+            )
+            if (
+                durable is None
+                or str(durable.status).upper() == "RUNNING"
+                or latest_owner != str(lease_owner)
+            ):
+                _LOGGER.warning(
+                    "Materialization worker could not confirm current durable ownership; progress was left unchanged: request_id=%s",
+                    revision_request_id,
+                )
+                return
         _set_materialization_progress(
             operation_id,
             {
-                "status": "FAILED",
+                "status": "COMPLETED_WITH_WARNINGS" if durable is not None and str(durable.status).upper() == "COMPLETED" else "FAILED",
                 "progress_percent": int(current.get("progress_percent", 0) or 0),
                 "phase": current.get("phase", "failed"),
                 "stage": "Materialization failed",
@@ -389,6 +935,14 @@ def _run_materialization_operation(
             },
         )
     finally:
+        _stop_snapshot_request_lease_heartbeat(lease_heartbeat)
+        # Deactivate the verified ContextVar before closing the worker Session;
+        # nested Sessions created during this operation must not outlive the job.
+        if workspace_scope is not None:
+            try:
+                workspace_scope.close()
+            except Exception:
+                traceback.print_exc()
         try:
             if db is not None:
                 db.close()
@@ -404,9 +958,13 @@ def _run_materialization_operation(
 def _run_lifecycle_operation(
     *,
     operation_id: str,
+    revision_request_id: str,
+    source_claim_hash: str,
+    lease_owner: str,
     action: str,
     claim: Any,
     workspace_id: int,
+    authorized_user_id: int,
     claim_id: int,
     version_number: int,
     claim_type: ClaimType,
@@ -416,11 +974,43 @@ def _run_lifecycle_operation(
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
+    workspace_scope = None
+    lease_heartbeat = None
+    lease_lost_event = None
     try:
         db = next(db_generator)
+        # Lifecycle jobs run in a worker thread with a fresh Session. Carry
+        # forward only the identity/workspace pair verified by the request's
+        # V2 authorization dependency, never the request Session itself.
+        set_rls_workspace_context(db, authorized_user_id, workspace_id)
+        workspace_scope = ExitStack()
+        workspace_scope.enter_context(
+            verified_workspace_rls_scope(db, workspace_id=workspace_id)
+        )
+        print(
+            "[UCS DEBUG][RLS][WORKER_CONTEXT_ESTABLISHED]",
+            {"worker": "lifecycle", "workspace_id": workspace_id, "user_id": authorized_user_id},
+            flush=True,
+        )
+        assert_snapshot_request_lease(
+            db,
+            workspace_id=workspace_id,
+            request_id=revision_request_id,
+            lease_owner=lease_owner,
+        )
+        db.commit()
+        lease_heartbeat = _start_snapshot_request_lease_heartbeat(
+            workspace_id=workspace_id,
+            request_id=revision_request_id,
+            actor_user_id=authorized_user_id,
+            lease_owner=lease_owner,
+        )
+        lease_lost_event = lease_heartbeat[1]
         claim_service = get_ucs_service(db=db)
 
         def emit(**payload: Any) -> None:
+            if lease_lost_event.is_set():
+                raise SnapshotRevisionResolutionError("Lifecycle worker lost its durable request lease.")
             _set_lifecycle_progress(operation_id, {
                 "workspace_id": workspace_id,
                 "claim_id": claim_id,
@@ -583,9 +1173,19 @@ def _run_lifecycle_operation(
             ),
         )
 
+        # Legacy compatibility rows remain resolvable for historical review,
+        # but cannot satisfy lifecycle gates as current canonical Plane-B state.
+        # Require a governed materialization to append the first hash-bound
+        # immutable revision before verify/publish/lock proceeds.
+        snapshot_provenance_current = bool(
+            snapshot_bundle is not None
+            and getattr(snapshot_bundle, "is_current", False) is True
+            and str(getattr(snapshot_bundle, "provenance_status", "")).upper() == "CURRENT_HASH_MATCH"
+        )
         needs_full_materialization = (
             temporal_revalidation_required
             or snapshot_bundle is None
+            or not snapshot_provenance_current
             or snapshot_marked_stale
             or snapshot_revalidation_required
             or snapshot_requirement_policy_version != REQUIREMENT_POLICY_VERSION
@@ -602,6 +1202,10 @@ def _run_lifecycle_operation(
                 "version_number": version_number,
                 "claim_type": claim_type.value,
                 "snapshot_present": snapshot_bundle is not None,
+                "snapshot_source_relation": getattr(snapshot_bundle, "source_relation", None),
+                "snapshot_provenance_status": getattr(snapshot_bundle, "provenance_status", None),
+                "snapshot_is_current": getattr(snapshot_bundle, "is_current", None),
+                "snapshot_provenance_current": snapshot_provenance_current,
                 "snapshot_marked_stale": snapshot_marked_stale,
                 "metadata_revalidation_required": metadata_revalidation_required,
                 "snapshot_revalidation_required": snapshot_revalidation_required,
@@ -665,15 +1269,56 @@ def _run_lifecycle_operation(
                 governance_service=ClaimGovernanceService(db),
                 temporal_trust_service=TemporalTrustService(db),
                 investigation_service=InvestigationCenterService(db),
+            reporting_currency_resolver=lambda target_workspace_id: _resolve_workspace_reporting_currency(db, target_workspace_id),
             )
-            materialized = materializer.materialize(
-                claim=preflight_claim,
-                workspace=None,
-                claim_type=claim_type,
-                scope=scope,
-                progress_callback=preflight_progress_callback,
-                require_temporal_trust=True,
+            materialized = None
+            preflight_reservation = reserve_snapshot_request(
+                db,
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                operation_code="MATERIALIZE",
+                idempotency_key=f"lifecycle-preflight:{revision_request_id}",
+                semantic_request={
+                    "source_claim_hash": source_claim_hash,
+                    "parent_lifecycle_request_id": revision_request_id,
+                    "purpose": "LIFECYCLE_PREFLIGHT",
+                },
+                requested_by_user_id=authorized_user_id,
             )
+            db.commit()
+            if preflight_reservation.status != "COMPLETED":
+                preflight_lease_owner = _try_claim_durable_snapshot_request(
+                    db,
+                    workspace_id=workspace_id,
+                    request_id=preflight_reservation.request_id,
+                    actor_user_id=authorized_user_id,
+                )
+                if preflight_lease_owner is None:
+                    raise SnapshotRevisionResolutionError(
+                        "Lifecycle preflight materialization is already owned by another active worker."
+                    )
+                preflight_heartbeat = _start_snapshot_request_lease_heartbeat(
+                    workspace_id=workspace_id,
+                    request_id=preflight_reservation.request_id,
+                    actor_user_id=authorized_user_id,
+                    lease_owner=preflight_lease_owner,
+                )
+                try:
+                    materialized = materializer.materialize(
+                        claim=preflight_claim,
+                        workspace=None,
+                        claim_type=claim_type,
+                        scope=scope,
+                        revision_request_id=preflight_reservation.request_id,
+                        source_claim_hash=source_claim_hash,
+                        actor_user_id=authorized_user_id,
+                        lease_owner=preflight_lease_owner,
+                        progress_callback=preflight_progress_callback,
+                        require_temporal_trust=False,
+                    )
+                finally:
+                    _stop_snapshot_request_lease_heartbeat(preflight_heartbeat)
 
             # save_snapshot() is the canonical persistence/cache boundary. Reload
             # the exact version again so the subsequent lifecycle gate sees the
@@ -789,6 +1434,24 @@ def _run_lifecycle_operation(
                 snapshot_id=getattr(snapshot_bundle, "snapshot_id", None),
             )
 
+        # The HTTP reservation captured the pre-transition claim hash. Preflight
+        # may have spent time materializing a child revision, so re-check the
+        # exact live canonical row and hold a row lock immediately before
+        # transition_fn. This prevents a concurrent authoring edit from being
+        # silently incorporated into an already-reserved lifecycle request.
+        reloaded_pre_transition_hash = _claim_source_hash(claim)
+        if reloaded_pre_transition_hash.casefold() != source_claim_hash.casefold():
+            raise SnapshotRevisionSourceChanged(
+                "Canonical claim changed between lifecycle reservation and worker preflight."
+            )
+        lock_and_assert_claim_source_hash(
+            db,
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            expected_source_claim_hash=source_claim_hash,
+        )
+
         transition_fn = getattr(claim_service, action)
         transition_result = transition_fn(claim, actor_id=actor_id, reason=reason)
         transitioned = transition_result.claim
@@ -809,6 +1472,20 @@ def _run_lifecycle_operation(
             audit_event=audit_event,
             audit_source_event_id=audit_source_event_id,
             invalidate_snapshot_cache=False,
+            commit_transaction=False,
+        )
+        post_transition_hash = _claim_source_hash(persisted)
+        record_lifecycle_transition(
+            db,
+            workspace_id=workspace_id,
+            request_id=revision_request_id,
+            pre_transition_source_claim_hash=source_claim_hash,
+            post_transition_source_claim_hash=post_transition_hash,
+            action=action,
+            actor_user_id=authorized_user_id,
+            audit_source_event_id=audit_source_event_id,
+            reason=reason,
+            lease_owner=lease_owner,
         )
         emit(
             status="RUNNING", progress_percent=50, stage="Lifecycle state persisted", stage_index=3, stage_count=5,
@@ -859,6 +1536,7 @@ def _run_lifecycle_operation(
             governance_service=ClaimGovernanceService(db),
             temporal_trust_service=TemporalTrustService(db),
             investigation_service=InvestigationCenterService(db),
+            reporting_currency_resolver=lambda target_workspace_id: _resolve_workspace_reporting_currency(db, target_workspace_id),
         )
         materialized = materializer.materialize(
             claim=persisted,
@@ -866,10 +1544,15 @@ def _run_lifecycle_operation(
             claim_type=claim_type,
             scope=scope,
             snapshot_id=getattr(lifecycle_source_bundle, "composite_snapshot_id", None),
+            revision_request_id=revision_request_id,
+            source_claim_hash=post_transition_hash,
+            actor_user_id=authorized_user_id,
+            lease_owner=lease_owner,
             progress_callback=progress_callback,
-            require_temporal_trust=True,
+            require_temporal_trust=False,
             **reuse_inputs,
         )
+        claim_service.publish_claim_cache_after_commit(persisted, invalidate_snapshot_cache=False)
         if materialized.tvs_certificate is None:
             raise RuntimeError(
                 "Lifecycle rematerialization completed without producing a fresh TVS certificate; "
@@ -942,6 +1625,21 @@ def _run_lifecycle_operation(
         final_claim = claim_service.load_claim_state(
             workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, load_snapshot=False
         ).claim or persisted
+        if audit_source_event_id:
+            _publish_claim_notification_best_effort(
+                db,
+                publish_claim_lifecycle_notification,
+                workspace_id=workspace_id,
+                event_label=f"CLAIM_{str(action).upper()}",
+                claim_id=claim_id,
+                version_number=version_number,
+                claim_type=final_claim.specification.claim_type,
+                lifecycle=final_claim.lifecycle.lifecycle,
+                visibility=final_claim.lifecycle.visibility,
+                action=action,
+                audit_source_event_id=audit_source_event_id,
+                actor_user_id=authorized_user_id,
+            )
         emit(
             status="COMPLETED", progress_percent=100, stage=f"{action.title()} complete", stage_index=5, stage_count=5,
             message=lifecycle_message,
@@ -950,9 +1648,74 @@ def _run_lifecycle_operation(
         )
     except Exception as exc:
         traceback.print_exc()
+        durable = None
+        failure_recorded = False
+        if db is not None:
+            failure_recorded = _fail_durable_snapshot_request(
+                db, workspace_id=workspace_id, request_id=revision_request_id,
+                actor_user_id=authorized_user_id, failure_code=f"LIFECYCLE_{action.upper()}_FAILED",
+                lease_owner=lease_owner,
+            )
+            try:
+                durable = db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == revision_request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one_or_none()
+            except Exception:
+                db.rollback()
+            if not failure_recorded:
+                latest_owner = (
+                    _latest_snapshot_request_lease_owner(db, revision_request_id)
+                    if durable is not None else None
+                )
+                if (
+                    durable is None
+                    or str(durable.status).upper() == "RUNNING"
+                    or latest_owner != str(lease_owner)
+                ):
+                    _LOGGER.warning(
+                        "Lifecycle worker could not confirm current durable ownership; progress was left unchanged: request_id=%s",
+                        revision_request_id,
+                    )
+                    return
+            # Snapshot/revision commits precede independently committed Temporal
+            # Trust observations. If a downstream stage fails after the durable
+            # request completed, publish the already-committed canonical claim
+            # into its hot cache so readers do not retain the pre-transition
+            # claim state. Never publish on an uncompleted/rolled-back request.
+            if durable is not None and str(durable.status).upper() == "COMPLETED":
+                completed_claim = locals().get("persisted")
+                completed_service = locals().get("claim_service")
+                publish_cache = getattr(completed_service, "publish_claim_cache_after_commit", None)
+                if completed_claim is not None and callable(publish_cache):
+                    try:
+                        publish_cache(completed_claim, invalidate_snapshot_cache=False)
+                    except Exception as cache_exc:
+                        print(
+                            "[UCS DEBUG][LIFECYCLE][POST_COMMIT_CACHE_WARNING]",
+                            {"error_type": type(cache_exc).__name__, "error": str(cache_exc)[:300]},
+                            flush=True,
+                        )
+        if (
+            durable is not None
+            and str(durable.status).upper() == "RUNNING"
+            and str(durable.lease_owner or "")
+            and str(durable.lease_owner) != str(lease_owner)
+        ):
+            _LOGGER.warning(
+                "Superseded lifecycle worker did not overwrite current progress: request_id=%s",
+                revision_request_id,
+            )
+            return
         current = _get_lifecycle_progress(operation_id) or {}
-        _set_lifecycle_progress(operation_id, {**current, "status": "FAILED", "progress_percent": int(current.get("progress_percent", 0) or 0), "stage": f"{action.title()} failed", "message": str(exc), "error": str(exc), "stage_count": 5})
+        _set_lifecycle_progress(operation_id, {**current, "status": "COMPLETED_WITH_WARNINGS" if durable is not None and str(durable.status).upper() == "COMPLETED" else "FAILED", "progress_percent": int(current.get("progress_percent", 0) or 0), "stage": f"{action.title()} {'completed with warnings' if durable is not None and str(durable.status).upper() == 'COMPLETED' else 'failed'}", "message": str(exc), "error": str(exc), "stage_count": 5})
     finally:
+        _stop_snapshot_request_lease_heartbeat(lease_heartbeat)
+        if workspace_scope is not None:
+            try:
+                workspace_scope.close()
+            except Exception:
+                traceback.print_exc()
         if db is not None:
             try: db.close()
             except Exception: pass
@@ -966,10 +1729,30 @@ def _run_lifecycle_operation(
 )
 def get_ucs_claim_lifecycle_status(
     workspace_id: int, claim_id: int, operation_id: str, version_number: int | None = Query(default=None, ge=1),
-    _: Any = Depends(require_ucs_workspace_access),
+    _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
+    db: Session = Depends(get_db),
 ) -> UCSClaimLifecycleProgressResponse:
     progress = _get_lifecycle_progress(operation_id)
-    if progress is None or int(progress.get("workspace_id", -1)) != workspace_id or int(progress.get("claim_id", -1)) != claim_id:
+    if progress is None:
+        durable = db.query(UCSClaimSnapshotRequest).filter(
+            UCSClaimSnapshotRequest.operation_id == operation_id,
+            UCSClaimSnapshotRequest.workspace_id == workspace_id,
+            UCSClaimSnapshotRequest.claim_id == claim_id,
+        ).one_or_none()
+        if durable is None:
+            raise HTTPException(status_code=404, detail="Lifecycle operation not found")
+        progress = {
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": durable.version_number, "claim_type": "UNKNOWN",
+            "action": str(durable.operation_code).replace("LIFECYCLE_", "").lower(),
+            "status": durable.status, "operation_id": durable.operation_id,
+            "progress_percent": 100 if durable.status == "COMPLETED" else 1,
+            "stage": "Lifecycle complete" if durable.status == "COMPLETED" else "Durable lifecycle request",
+            "stage_index": 5 if durable.status == "COMPLETED" else 1, "stage_count": 5,
+            "message": durable.failure_code or "Durable lifecycle request status recovered from the request ledger.",
+            "metadata": _durable_request_response_fields(db, durable),
+        }
+    if int(progress.get("workspace_id", -1)) != workspace_id or int(progress.get("claim_id", -1)) != claim_id:
         raise HTTPException(status_code=404, detail="Lifecycle operation not found")
     if version_number is not None and int(progress.get("version_number", -1)) != version_number:
         raise HTTPException(status_code=404, detail="Lifecycle operation not found")
@@ -986,8 +1769,9 @@ def start_ucs_claim_lifecycle_async(
     action: str,
     version_number: int | None = Query(default=None, ge=1),
     reason: str | None = Query(default=None),
-    current_user: User = Depends(get_current_user),
-    _: Any = Depends(require_ucs_workspace_access),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    access: V2WorkspaceAuthorization = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
+    _resource_access: V2WorkspaceAuthorization = Depends(_CLAIM_RESOURCE_OPERATING_ACCESS),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     db: Session = Depends(get_db),
 ) -> UCSClaimLifecycleProgressResponse:
@@ -1005,13 +1789,69 @@ def start_ucs_claim_lifecycle_async(
         raise HTTPException(status_code=404, detail="Claim not found")
 
     claim = result.claim
+    elevated_action = {"verify": "approve", "publish": "publish", "lock": "lock"}[action]
+    assert_v2_elevated_permission(
+        access, "claim_operations", elevated_action,
+        scope_kind="claim", resource_kind="claim", resource_id=claim_id,
+    )
+    action_entitlement = {
+        "verify": "feature.claims.verification.submit",
+        "publish": "feature.claims.publish",
+        "lock": "feature.claims.lock",
+    }[action]
+    _require_claim_operation_entitlements(
+        db,
+        workspace_id=workspace_id,
+        operation_key=action_entitlement,
+        claim_type=claim.specification.claim_type,
+    )
     canonical_version = claim.specification.identity.version_number
-    # Do not perform the Temporal Trust preflight synchronously on the click
-    # request. The lifecycle worker already performs this same governed check
-    # before executing the transition. Keeping the preflight only in the worker
-    # makes the POST an immediate queue acknowledgement while preserving the
-    # fail-closed lifecycle decision.
-    operation_id = f"lifecycle-{action}-{uuid4().hex}"
+    # Durable intent is reserved before worker submission. Retrying the same
+    # Idempotency-Key returns the same operation and cannot execute a duplicate
+    # lifecycle transition.
+    source_hash = _claim_source_hash(claim)
+    reservation = _reserve_durable_snapshot_request(
+        db,
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=canonical_version,
+        operation_code=f"LIFECYCLE_{action.upper()}",
+        idempotency_key=idempotency_key,
+        semantic_request={"source_claim_hash": source_hash, "action": action, "reason": str(reason or "")[:500]},
+        actor_user_id=access.user_id,
+    )
+    operation_id = reservation.operation_id
+    if reservation.status == "COMPLETED":
+        return _lifecycle_progress_response({
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "action": action, "status": "COMPLETED", "operation_id": operation_id,
+            "progress_percent": 100, "stage": f"{action.title()} complete",
+            "stage_index": 5, "stage_count": 5,
+            "message": "This idempotent lifecycle request has already completed.",
+            "metadata": {"request_id": reservation.request_id, "snapshot_revision_id": reservation.snapshot_revision_id},
+        })
+    existing_progress = _get_lifecycle_progress(operation_id)
+    if reservation.source_claim_hash and reservation.source_claim_hash.casefold() != source_hash.casefold():
+        raise HTTPException(status_code=409, detail={"code": "snapshot_request_source_changed", "message": "The canonical claim changed after this lifecycle request was reserved; submit a new operation with a new Idempotency-Key."})
+    source_hash = reservation.source_claim_hash or source_hash
+    lease_owner = _try_claim_durable_snapshot_request(
+        db,
+        workspace_id=workspace_id,
+        request_id=reservation.request_id,
+        actor_user_id=access.user_id,
+    )
+    if lease_owner is None:
+        return _lifecycle_progress_response(existing_progress or {
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "action": action, "status": "RUNNING", "operation_id": operation_id,
+            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 5,
+            "message": "The durable lifecycle request is owned by an active worker lease.",
+            "metadata": {"request_id": reservation.request_id},
+        })
     queued = {
         "workspace_id": workspace_id,
         "claim_id": claim_id,
@@ -1024,21 +1864,37 @@ def start_ucs_claim_lifecycle_async(
         "stage_index": 0,
         "stage_count": 5,
         "message": f"{action.title()} has been queued.",
+        "metadata": {"request_id": reservation.request_id},
     }
     _set_lifecycle_progress(operation_id, queued)
-    _LIFECYCLE_EXECUTOR.submit(
-        _run_lifecycle_operation,
+    try:
+        _LIFECYCLE_EXECUTOR.submit(
+            _run_lifecycle_operation,
         operation_id=operation_id,
+        revision_request_id=reservation.request_id,
+        source_claim_hash=source_hash,
+        lease_owner=lease_owner,
         action=action,
         claim=claim,
         workspace_id=workspace_id,
+        authorized_user_id=access.user_id,
         claim_id=claim_id,
         version_number=canonical_version,
         claim_type=claim.specification.claim_type,
         scope=claim.specification.scope,
-        actor_id=str(current_user.id),
-        reason=reason,
-    )
+        actor_id=str(access.user_id),
+            reason=reason,
+        )
+    except Exception as exc:
+        _fail_durable_snapshot_request(
+            db,
+            workspace_id=workspace_id,
+            request_id=reservation.request_id,
+            actor_user_id=access.user_id,
+            failure_code="LIFECYCLE_WORKER_SUBMISSION_FAILED",
+            lease_owner=lease_owner,
+        )
+        raise HTTPException(status_code=503, detail="The lifecycle worker could not be submitted; retry using the same Idempotency-Key.") from exc
     return _lifecycle_progress_response({**queued, "operation_id": operation_id})
 
 
@@ -1759,8 +2615,9 @@ def materialize_ucs_claim(
         default=False,
         description="When true, queue the canonical materialization and expose stage progress.",
     ),
-    _: Any = Depends(
-        require_ucs_workspace_access
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    access: V2WorkspaceAuthorization = Depends(
+        _MANAGE_CLAIM_OPERATIONS_ACCESS
     ),
     ucs: ClaimOperationsService = Depends(
         get_ucs_service
@@ -1807,6 +2664,64 @@ def materialize_ucs_claim(
         )
 
     claim = result.claim
+    _require_claim_operation_entitlements(
+        db,
+        workspace_id=workspace_id,
+        operation_key="feature.claims.materialize",
+        claim_type=claim.specification.claim_type,
+    )
+
+    canonical_version = claim.specification.identity.version_number
+    source_hash = _claim_source_hash(claim)
+    reservation = _reserve_durable_snapshot_request(
+        db,
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=canonical_version,
+        operation_code="MATERIALIZE",
+        idempotency_key=idempotency_key,
+        semantic_request={
+            "source_claim_hash": source_hash,
+            "claim_type": claim.specification.claim_type.value,
+        },
+        actor_user_id=access.user_id,
+    )
+    if reservation.status == "COMPLETED":
+        revision = db.query(UCSClaimSnapshotRevision).filter(
+            UCSClaimSnapshotRevision.snapshot_revision_id == reservation.snapshot_revision_id,
+            UCSClaimSnapshotRevision.workspace_id == workspace_id,
+        ).one_or_none()
+        return _materialization_progress_response({
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "status": "COMPLETED", "operation_id": reservation.operation_id,
+            "progress_percent": 100, "stage": "Materialization complete",
+            "stage_index": 13, "stage_count": 13,
+            "message": "This idempotent materialization request has already completed.",
+            "snapshot_id": revision.composite_snapshot_id if revision is not None else None,
+            "generated_at": revision.generated_at.isoformat() if revision is not None and revision.generated_at is not None else None,
+            "metadata": {"request_id": reservation.request_id, "snapshot_revision_id": reservation.snapshot_revision_id, "provenance_status": "CURRENT_HASH_MATCH"},
+        })
+    if reservation.source_claim_hash and reservation.source_claim_hash.casefold() != source_hash.casefold():
+        raise HTTPException(status_code=409, detail={"code": "snapshot_request_source_changed", "message": "The canonical claim changed after this materialization request was reserved; submit a new operation with a new Idempotency-Key."})
+    source_hash = reservation.source_claim_hash or source_hash
+    lease_owner = _try_claim_durable_snapshot_request(
+        db,
+        workspace_id=workspace_id,
+        request_id=reservation.request_id,
+        actor_user_id=access.user_id,
+    )
+    if lease_owner is None:
+        existing_progress = _get_materialization_progress(reservation.operation_id)
+        return _materialization_progress_response(existing_progress or {
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": canonical_version, "claim_type": claim.specification.claim_type.value,
+            "status": "RUNNING", "operation_id": reservation.operation_id,
+            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
+            "message": "The durable materialization request is owned by an active worker lease.",
+            "metadata": {"request_id": reservation.request_id},
+        })
 
     materialization_started = perf_counter()
     print(
@@ -1825,16 +2740,7 @@ def materialize_ucs_claim(
 
     try:
         if async_materialization:
-            canonical_version = claim.specification.identity.version_number
-            existing = _find_running_materialization(
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=canonical_version,
-            )
-            if existing is not None:
-                return _materialization_progress_response(existing)
-
-            operation_id = f"mat-{uuid4().hex}"
+            operation_id = reservation.operation_id
             queued = {
                 "workspace_id": workspace_id,
                 "claim_id": claim_id,
@@ -1848,14 +2754,20 @@ def materialize_ucs_claim(
                 "stage_count": 13,
                 "message": "Materialization has been queued.",
                 "started_at": _now_iso(),
+                "metadata": {"request_id": reservation.request_id},
             }
             _set_materialization_progress(operation_id, queued)
 
-            _MATERIALIZATION_EXECUTOR.submit(
-                _run_materialization_operation,
+            try:
+                _MATERIALIZATION_EXECUTOR.submit(
+                    _run_materialization_operation,
                 operation_id=operation_id,
+                revision_request_id=reservation.request_id,
+                source_claim_hash=source_hash,
+                lease_owner=lease_owner,
                 claim=claim,
                 workspace_id=workspace_id,
+                authorized_user_id=access.user_id,
                 claim_id=claim_id,
                 version_number=canonical_version,
                 claim_type=(
@@ -1863,17 +2775,34 @@ def materialize_ucs_claim(
                     if claim_type is None
                     else claim_type
                 ),
-                scope=claim.specification.scope,
-            )
+                    scope=claim.specification.scope,
+                )
+            except Exception as exc:
+                _fail_durable_snapshot_request(
+                    db,
+                    workspace_id=workspace_id,
+                    request_id=reservation.request_id,
+                    actor_user_id=access.user_id,
+                    failure_code="MATERIALIZATION_WORKER_SUBMISSION_FAILED",
+                    lease_owner=lease_owner,
+                )
+                raise HTTPException(status_code=503, detail="The materialization worker could not be submitted; retry using the same Idempotency-Key.") from exc
             return _materialization_progress_response(
                 {**queued, "operation_id": operation_id},
             )
 
+        sync_lease_heartbeat = _start_snapshot_request_lease_heartbeat(
+            workspace_id=workspace_id,
+            request_id=reservation.request_id,
+            actor_user_id=access.user_id,
+            lease_owner=lease_owner,
+        )
         materializer = ClaimMaterializationService(
             claim_service=ucs,
             governance_service=ClaimGovernanceService(db),
             temporal_trust_service=TemporalTrustService(db),
             investigation_service=InvestigationCenterService(db),
+            reporting_currency_resolver=lambda target_workspace_id: _resolve_workspace_reporting_currency(db, target_workspace_id),
         )
 
         print(
@@ -1895,7 +2824,12 @@ def materialize_ucs_claim(
                 else claim_type
             ),
             scope=claim.specification.scope,
+            revision_request_id=reservation.request_id,
+            source_claim_hash=source_hash,
+            actor_user_id=access.user_id,
+            lease_owner=lease_owner,
         )
+        _stop_snapshot_request_lease_heartbeat(sync_lease_heartbeat)
 
         service_finished = perf_counter()
         print(
@@ -1915,12 +2849,24 @@ def materialize_ucs_claim(
         )
 
     except ClaimMaterializationError as exc:
+        _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
+        _fail_durable_snapshot_request(
+            db, workspace_id=workspace_id, request_id=reservation.request_id,
+            actor_user_id=access.user_id, failure_code="MATERIALIZATION_FAILED",
+            lease_owner=lease_owner,
+        )
         raise HTTPException(
             status_code=409,
             detail=str(exc),
         ) from exc
 
     except ValueError as exc:
+        _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
+        _fail_durable_snapshot_request(
+            db, workspace_id=workspace_id, request_id=reservation.request_id,
+            actor_user_id=access.user_id, failure_code="MATERIALIZATION_INVALID",
+            lease_owner=lease_owner,
+        )
         print(
             "[UCS DEBUG][MATERIALIZE][VALUE_ERROR]",
             flush=True,
@@ -1932,6 +2878,12 @@ def materialize_ucs_claim(
         ) from exc
 
     except RuntimeError as exc:
+        _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
+        _fail_durable_snapshot_request(
+            db, workspace_id=workspace_id, request_id=reservation.request_id,
+            actor_user_id=access.user_id, failure_code="MATERIALIZATION_RUNTIME_FAILED",
+            lease_owner=lease_owner,
+        )
         print(
             "[UCS DEBUG][MATERIALIZE][RUNTIME_ERROR]",
             {
@@ -1950,6 +2902,12 @@ def materialize_ucs_claim(
         ) from exc
 
     except OperationalError as exc:
+        _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
+        _fail_durable_snapshot_request(
+            db, workspace_id=workspace_id, request_id=reservation.request_id,
+            actor_user_id=access.user_id, failure_code="MATERIALIZATION_DATABASE_FAILED",
+            lease_owner=lease_owner,
+        )
         print(
             "[UCS DEBUG][MATERIALIZE][OPERATIONAL_ERROR]",
             {
@@ -2086,9 +3044,12 @@ def materialize_ucs_claim(
             "ucs_version": ucs.VERSION,
             "route_version": "1.0",
             "operation": "MATERIALIZE_CLAIM",
-            "snapshot_id": (
-                materialized.composite_snapshot_id
-            ),
+            "snapshot_id": materialized.composite_snapshot_id,
+            "metadata": {
+                "request_id": reservation.request_id,
+                "snapshot_revision_id": reservation.deterministic_revision_id,
+                "provenance_status": "CURRENT_HASH_MATCH",
+            },
             **dict(
                 materialized.metadata
             ),
@@ -2105,11 +3066,33 @@ def get_ucs_claim_materialization_status(
     claim_id: int,
     operation_id: str,
     version_number: int | None = Query(default=None, ge=1),
-    _: Any = Depends(require_ucs_workspace_access),
+    _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
+    db: Session = Depends(get_db),
 ):
     progress = _get_materialization_progress(operation_id)
     if progress is None:
-        raise HTTPException(status_code=404, detail="Materialization operation not found.")
+        durable = db.query(UCSClaimSnapshotRequest).filter(
+            UCSClaimSnapshotRequest.operation_id == operation_id,
+            UCSClaimSnapshotRequest.workspace_id == workspace_id,
+            UCSClaimSnapshotRequest.claim_id == claim_id,
+            UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+        ).one_or_none()
+        if durable is None:
+            raise HTTPException(status_code=404, detail="Materialization operation not found.")
+        request_fields = _durable_request_response_fields(db, durable)
+        progress = {
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": durable.version_number, "claim_type": "UNKNOWN",
+            "status": durable.status, "operation_id": durable.operation_id,
+            "progress_percent": 100 if durable.status == "COMPLETED" else 1,
+            "phase": "completed" if durable.status == "COMPLETED" else "durable_request",
+            "stage": "Materialization complete" if durable.status == "COMPLETED" else "Durable materialization request",
+            "stage_index": 13 if durable.status == "COMPLETED" else 1,
+            "stage_count": 13,
+            "message": durable.failure_code or "Durable materialization status recovered from the request ledger.",
+            "snapshot_id": request_fields.get("snapshot_id"),
+            "metadata": request_fields,
+        }
     if (
         int(progress.get("workspace_id", -1)) != workspace_id
         or int(progress.get("claim_id", -1)) != claim_id
@@ -2129,7 +3112,7 @@ def get_ucs_claim_materialization_status(
 )
 def list_ucs_claims(
     workspace_id: int,
-    _: Any = Depends(require_ucs_workspace_access),
+    _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
 ):
     """
@@ -2189,7 +3172,7 @@ def list_ucs_claim_library(
     sort: str = Query(default="NEWEST", pattern="^(NEWEST|OLDEST)$"),
     page_size: int = Query(default=50, ge=1, le=100),
     cursor: str | None = Query(default=None, max_length=64),
-    _: Any = Depends(require_ucs_workspace_access),
+    _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
 ):
     """
@@ -2347,11 +3330,12 @@ def create_ucs_draft_claim(
     payload: UCSCreateDraftClaimRequest,
     current_user: User = Depends(get_current_user),
     _: Any = Depends(
-        require_ucs_workspace_access,
+        _MANAGE_CLAIM_OPERATIONS_ACCESS,
     ),
     ucs: ClaimOperationsService = Depends(
         get_ucs_service,
     ),
+    db: Session = Depends(get_db),
 ):
     """
     Create one canonical UCS V2 draft claim.
@@ -2362,6 +3346,13 @@ def create_ucs_draft_claim(
         service command
         bounded response serialization
     """
+
+    _require_claim_operation_entitlements(
+        db,
+        workspace_id=workspace_id,
+        operation_key="feature.claims.create",
+        claim_type=payload.claim_type,
+    )
 
     temporal = payload.temporal_scope
 
@@ -2697,8 +3688,9 @@ def update_ucs_draft_claim(
     claim_id: int,
     payload: UCSUpdateDraftClaimRequest,
     current_user: User = Depends(get_current_user),
-    _: Any = Depends(require_ucs_workspace_access),
+    _: Any = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
+    db: Session = Depends(get_db),
 ):
     """Update an existing DRAFT without changing lifecycle/version identity."""
     started = perf_counter()
@@ -2725,6 +3717,12 @@ def update_ucs_draft_claim(
         raise HTTPException(status_code=404, detail="Claim not found")
 
     claim = result.claim
+    _require_claim_operation_entitlements(
+        db,
+        workspace_id=workspace_id,
+        operation_key="feature.claims.edit",
+        claim_type=claim.specification.claim_type,
+    )
     if claim.lifecycle.lifecycle is not ClaimLifecycle.DRAFT:
         print(
             "[UCS DEBUG][UPDATE]",
@@ -3005,146 +4003,161 @@ def _apply_ucs_lifecycle_transition(
     ucs: ClaimOperationsService,
     db: Session,
     action: str,
+    authorized_user_id: int,
+    idempotency_key: str | None = None,
     actor_id: str | None = None,
     reason: str | None = None,
 ) -> UCSClaimLifecycleResponse:
+    """Compatibility sync route backed by the durable revision workflow."""
+    normalized_action = str(action or "").strip().lower()
+    if normalized_action not in {"verify", "publish", "lock"}:
+        raise HTTPException(status_code=422, detail="Unsupported claim lifecycle action.")
+
     result = ucs.load_claim_state(
         workspace_id=workspace_id,
         claim_id=claim_id,
         version_number=version_number,
+        load_snapshot=False,
     )
     if not result.found or result.claim is None:
         raise HTTPException(status_code=404, detail="Claim not found")
 
     claim = result.claim
-
-    temporal_snapshot = TemporalTrustService(db).get_claim_temporal_state(
+    canonical_version = claim.specification.identity.version_number
+    source_hash = _claim_source_hash(claim)
+    reservation = _reserve_durable_snapshot_request(
+        db,
         workspace_id=workspace_id,
         claim_id=claim_id,
-        version_number=claim.specification.identity.version_number,
+        version_number=canonical_version,
+        operation_code=f"LIFECYCLE_{normalized_action.upper()}",
+        idempotency_key=idempotency_key,
+        semantic_request={
+            "source_claim_hash": source_hash,
+            "action": normalized_action,
+            "reason": str(reason or "")[:500],
+        },
+        actor_user_id=authorized_user_id,
     )
-    if temporal_snapshot.revalidation_required and action in {"verify", "publish", "lock"}:
+
+    if reservation.status != "COMPLETED":
+        if reservation.source_claim_hash and reservation.source_claim_hash.casefold() != source_hash.casefold():
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "snapshot_request_source_changed",
+                    "message": "The canonical claim changed after this lifecycle request was reserved; submit a new operation with a new Idempotency-Key.",
+                },
+            )
+        lease_owner = _try_claim_durable_snapshot_request(
+            db,
+            workspace_id=workspace_id,
+            request_id=reservation.request_id,
+            actor_user_id=authorized_user_id,
+        )
+        if lease_owner is None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "lifecycle_request_in_progress",
+                    "message": "The durable lifecycle request is owned by an active worker lease.",
+                    "operation_id": reservation.operation_id,
+                    "request_id": reservation.request_id,
+                },
+            )
+        _run_lifecycle_operation(
+            operation_id=reservation.operation_id,
+            revision_request_id=reservation.request_id,
+            source_claim_hash=reservation.source_claim_hash or source_hash,
+            lease_owner=lease_owner,
+            action=normalized_action,
+            claim=claim,
+            workspace_id=workspace_id,
+            authorized_user_id=authorized_user_id,
+            claim_id=claim_id,
+            version_number=canonical_version,
+            claim_type=claim.specification.claim_type,
+            scope=claim.specification.scope,
+            actor_id=str(actor_id or authorized_user_id),
+            reason=reason,
+        )
+
+    db.rollback()
+    durable = (
+        db.query(UCSClaimSnapshotRequest)
+        .filter(
+            UCSClaimSnapshotRequest.id == reservation.request_id,
+            UCSClaimSnapshotRequest.workspace_id == workspace_id,
+            UCSClaimSnapshotRequest.claim_id == claim_id,
+        )
+        .one_or_none()
+    )
+    if durable is None:
+        raise HTTPException(status_code=503, detail="The durable lifecycle result could not be recovered.")
+
+    if str(durable.status or "").upper() != "COMPLETED":
+        progress = _get_lifecycle_progress(reservation.operation_id) or {}
         raise HTTPException(
             status_code=409,
             detail={
-                "message": "Lifecycle transition blocked by Temporal Trust revalidation requirement.",
-                "current_state": temporal_snapshot.current_state,
-                "revalidation_required": True,
-                "stale_since": temporal_snapshot.stale_since,
-                "reasons": list(temporal_snapshot.reasons),
-                "open_requests": [
-                    {
-                        "request_id": item.request_id,
-                        "event_id": item.event_id,
-                        "scope": item.scope,
-                        "status": item.status,
-                    }
-                    for item in temporal_snapshot.open_requests
-                ],
+                "code": "lifecycle_transition_not_completed",
+                "message": str(progress.get("message") or durable.failure_code or "The lifecycle operation did not complete."),
+                "operation_id": reservation.operation_id,
+                "request_id": reservation.request_id,
+                "status": str(durable.status or "").upper(),
             },
         )
 
-    transition_started = perf_counter()
-
-    try:
-        transition_fn = getattr(ucs, action)
-        transition_result = transition_fn(
-            claim,
-            actor_id=actor_id,
-            reason=reason,
+    revision = (
+        db.query(UCSClaimSnapshotRevision)
+        .filter(
+            UCSClaimSnapshotRevision.request_id == reservation.request_id,
+            UCSClaimSnapshotRevision.workspace_id == workspace_id,
+            UCSClaimSnapshotRevision.claim_id == claim_id,
+            UCSClaimSnapshotRevision.version_number == canonical_version,
         )
-        transitioned = transition_result.claim
+        .one_or_none()
+    )
+    if revision is None:
+        raise HTTPException(status_code=503, detail="Lifecycle request is complete but its immutable revision is unavailable.")
 
-        # Persist Plane A first. ClaimOperationsService deliberately invalidates
-        # the previous Plane B snapshot/cache because it is now stale for the
-        # transitioned claim hash/lifecycle.
-        audit_event = getattr(
-            transition_result,
-            "audit_event",
-            None,
-        )
-        audit_source_event_id = None
-        if audit_event is not None:
-            audit_source_event_id = (
-                f"{getattr(audit_event, 'event_type', 'claim_lifecycle')}:"
-                f"{workspace_id}:{claim_id}:"
-                f"{getattr(transitioned.specification.identity, 'version_number', 'unknown')}:"
-                f"{getattr(audit_event, 'claim_hash', None) or transitioned.lineage.claim_hash or 'UNHASHED'}"
-            )
+    final_result = ucs.load_claim_state(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=canonical_version,
+        load_snapshot=False,
+    )
+    final_claim = final_result.claim if final_result.found and final_result.claim is not None else claim
+    identity = final_claim.specification.identity
+    lifecycle = final_claim.lifecycle
+    completed_progress = _get_lifecycle_progress(reservation.operation_id) or {}
 
-        persisted = ucs.persist_claim(
-            claim=transitioned,
-            audit_event=audit_event,
-            audit_source_event_id=audit_source_event_id,
-        )
-        after_persist = perf_counter()
-
-        # A successful lifecycle operation is not complete until the exact new
-        # lifecycle state has its own materialized Plane B snapshot. Reuse the
-        # canonical materialization pipeline; do not calculate TPS/TVS here.
-        materializer = ClaimMaterializationService(
-            claim_service=ucs,
-            governance_service=ClaimGovernanceService(db),
-            temporal_trust_service=TemporalTrustService(db),
-            investigation_service=InvestigationCenterService(db),
-        )
-        materialized = materializer.materialize(
-            claim=persisted,
-            workspace=None,
-            claim_type=persisted.specification.claim_type,
-            scope=persisted.specification.scope,
-        )
-        materialization_finished = perf_counter()
-
-    except ClaimMaterializationError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"{action.upper()} transition persisted, but the new canonical "
-                f"Plane B snapshot could not be materialized: {exc}"
-            ),
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except OperationalError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Claim lifecycle persistence/materialization is temporarily unavailable. "
-                "Retry after the database connection is healthy."
-            ),
-        ) from exc
-
-    identity = persisted.specification.identity
-    lifecycle = persisted.lifecycle
-    transition_finished = perf_counter()
     return UCSClaimLifecycleResponse(
         workspace_id=workspace_id,
         claim_id=identity.claim_id,
         version_number=identity.version_number,
-        claim_type=persisted.specification.claim_type.value,
+        claim_type=final_claim.specification.claim_type.value,
         lifecycle=lifecycle.lifecycle.value,
         visibility=lifecycle.visibility.value,
         mutable=lifecycle.mutable,
         terminal=lifecycle.terminal,
-        claim_hash=getattr(persisted.lineage, "claim_hash", None),
-        verified_at=persisted.verified_at,
-        published_at=persisted.published_at,
-        locked_at=persisted.locked_at,
+        claim_hash=getattr(final_claim.lineage, "claim_hash", None),
+        verified_at=final_claim.verified_at,
+        published_at=final_claim.published_at,
+        locked_at=final_claim.locked_at,
         navigation={"internal_claim_path": f"/workspace/{workspace_id}/ucs/{identity.claim_id}"},
         metadata={
             "ucs_version": ucs.VERSION,
-            "operation": action.upper(),
+            "operation": normalized_action.upper(),
             "persisted": True,
             "materialized": True,
-            "snapshot_id": materialized.composite_snapshot_id,
-            "materialization_elapsed_seconds": materialized.elapsed_seconds,
-            "phase_seconds": dict(materialized.metadata.get("phase_seconds", {})),
-            "transition_route_elapsed_seconds": transition_finished - transition_started,
-            "persist_elapsed_seconds": after_persist - transition_started,
-            "materialization_route_elapsed_seconds": materialization_finished - after_persist,
+            "snapshot_id": revision.composite_snapshot_id,
+            "snapshot_revision_id": revision.snapshot_revision_id,
+            "provenance_status": "CURRENT_HASH_MATCH",
+            "request_id": reservation.request_id,
+            "operation_id": reservation.operation_id,
+            "materialization_elapsed_seconds": completed_progress.get("elapsed_seconds"),
+            "transition_route_elapsed_seconds": completed_progress.get("elapsed_seconds"),
         },
     )
 
@@ -3158,8 +4171,11 @@ def verify_ucs_claim(
     claim_id: int,
     version_number: int | None = Query(default=None, ge=1),
     reason: str | None = Query(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: User = Depends(get_current_user),
-    _: Any = Depends(require_ucs_workspace_access),
+    access: V2WorkspaceAuthorization = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
+    _resource_access: V2WorkspaceAuthorization = Depends(_CLAIM_RESOURCE_OPERATING_ACCESS),
+    _elevated_action: V2WorkspaceAuthorization = Depends(_CLAIM_APPROVE_ACTION),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     db: Session = Depends(get_db),
 ):
@@ -3170,7 +4186,9 @@ def verify_ucs_claim(
         ucs=ucs,
         db=db,
         action="verify",
-        actor_id=str(current_user.id),
+        authorized_user_id=access.user_id,
+        idempotency_key=idempotency_key,
+        actor_id=str(access.user_id),
         reason=reason,
     )
 
@@ -3184,8 +4202,11 @@ def publish_ucs_claim(
     claim_id: int,
     version_number: int | None = Query(default=None, ge=1),
     reason: str | None = Query(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: User = Depends(get_current_user),
-    _: Any = Depends(require_ucs_workspace_access),
+    access: V2WorkspaceAuthorization = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
+    _resource_access: V2WorkspaceAuthorization = Depends(_CLAIM_RESOURCE_OPERATING_ACCESS),
+    _elevated_action: V2WorkspaceAuthorization = Depends(_CLAIM_PUBLISH_ACTION),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     db: Session = Depends(get_db),
 ):
@@ -3196,7 +4217,9 @@ def publish_ucs_claim(
         ucs=ucs,
         db=db,
         action="publish",
-        actor_id=str(current_user.id),
+        authorized_user_id=access.user_id,
+        idempotency_key=idempotency_key,
+        actor_id=str(access.user_id),
         reason=reason,
     )
 
@@ -3210,8 +4233,11 @@ def lock_ucs_claim(
     claim_id: int,
     version_number: int | None = Query(default=None, ge=1),
     reason: str | None = Query(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: User = Depends(get_current_user),
-    _: Any = Depends(require_ucs_workspace_access),
+    access: V2WorkspaceAuthorization = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
+    _resource_access: V2WorkspaceAuthorization = Depends(_CLAIM_RESOURCE_OPERATING_ACCESS),
+    _elevated_action: V2WorkspaceAuthorization = Depends(_CLAIM_LOCK_ACTION),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     db: Session = Depends(get_db),
 ):
@@ -3222,7 +4248,9 @@ def lock_ucs_claim(
         ucs=ucs,
         db=db,
         action="lock",
-        actor_id=str(current_user.id),
+        authorized_user_id=access.user_id,
+        idempotency_key=idempotency_key,
+        actor_id=str(access.user_id),
         reason=reason,
     )
 
@@ -3252,7 +4280,7 @@ def get_ucs_claim(
         ),
     ),
     _: Any = Depends(
-        require_ucs_workspace_access
+        _READ_CLAIM_OPERATIONS_ACCESS
     ),
     db: Session = Depends(get_db),
     ucs: ClaimOperationsService = Depends(
@@ -3513,6 +4541,21 @@ def _create_governance_record(
     lifecycle, canonical_claim_id, canonical_version = (
         _governance_claim_context(claim)
     )
+    if str(record_type).upper() == "REVIEW":
+        _require_claim_operation_entitlements(
+            db,
+            workspace_id=workspace_id,
+            operation_key="feature.claims.review.team",
+            claim_type=claim.specification.claim_type,
+        )
+        # The team-review entitlement selects the reviewer capability tier;
+        # the workflow entitlement is a separate plan gate for creating the
+        # governed review record itself.
+        _require_plan_feature_entitlement(
+            db,
+            workspace_id=workspace_id,
+            entitlement_key="feature.claims.review.workflow",
+        )
 
     service = ClaimGovernanceService(db)
     structured_payload = dict(payload.payload or {})
@@ -3635,6 +4678,14 @@ def _create_governance_record(
         }
         record = creators[record_type](**common)
         db.commit()
+        _publish_claim_notification_best_effort(
+            db,
+            publish_claim_governance_record_notification,
+            workspace_id=workspace_id,
+            event_label=f"CLAIM_{str(record_type).upper()}_RECORDED",
+            record=record,
+            actor_user_id=int(current_user.id),
+        )
         return record
     except ClaimGovernanceError as exc:
         db.rollback()
@@ -3645,29 +4696,29 @@ def _create_governance_record(
 
 
 @router.get("/workspaces/{workspace_id}/claims/{claim_id}/ucs/governance/history")
-def get_ucs_claim_governance_history(workspace_id: int, claim_id: int, version_number: int | None = Query(default=None, ge=1), _: Any = Depends(require_ucs_workspace_access), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
+def get_ucs_claim_governance_history(workspace_id: int, claim_id: int, version_number: int | None = Query(default=None, ge=1), _: Any = Depends(_READ_CLAIM_OPERATIONS_ACCESS), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
     claim = _load_v2_governed_claim(ucs=ucs, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
     _, canonical_claim_id, canonical_version = _governance_claim_context(claim)
     return ClaimGovernanceService(db).list_history(workspace_id=workspace_id, claim_id=canonical_claim_id, version_number=canonical_version)
 
 
 @router.post("/workspaces/{workspace_id}/claims/{claim_id}/ucs/governance/reviews")
-def create_ucs_claim_review(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(require_ucs_workspace_access), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
+def create_ucs_claim_review(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
     return _create_governance_record("REVIEW", workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, payload=payload, current_user=current_user, db=db, ucs=ucs)
 
 
 @router.post("/workspaces/{workspace_id}/claims/{claim_id}/ucs/governance/disputes")
-def create_ucs_claim_dispute(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(require_ucs_workspace_access), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
+def create_ucs_claim_dispute(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
     return _create_governance_record("DISPUTE", workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, payload=payload, current_user=current_user, db=db, ucs=ucs)
 
 
 @router.post("/workspaces/{workspace_id}/claims/{claim_id}/ucs/governance/challenges")
-def create_ucs_claim_challenge(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(require_ucs_workspace_access), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
+def create_ucs_claim_challenge(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
     return _create_governance_record("CHALLENGE", workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, payload=payload, current_user=current_user, db=db, ucs=ucs)
 
 
 @router.post("/workspaces/{workspace_id}/claims/{claim_id}/ucs/governance/approvals")
-def create_ucs_claim_approval(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(require_ucs_workspace_access), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
+def create_ucs_claim_approval(workspace_id: int, claim_id: int, payload: UCSClaimGovernanceRequest, version_number: int | None = Query(default=None, ge=1), current_user: User = Depends(get_current_user), _: Any = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS), db: Session = Depends(get_db), ucs: ClaimOperationsService = Depends(get_ucs_service)):
     return _create_governance_record("APPROVAL", workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, payload=payload, current_user=current_user, db=db, ucs=ucs)
 
 
@@ -3678,7 +4729,7 @@ def update_ucs_claim_governance_record(
     record_id: int,
     payload: UCSClaimGovernanceStatusRequest,
     current_user: User = Depends(get_current_user),
-    _: Any = Depends(require_ucs_workspace_access),
+    _: Any = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
     db: Session = Depends(get_db),
 ):
     require_workspace_operator_or_owner(
@@ -3706,6 +4757,7 @@ def update_ucs_claim_governance_record(
         )
 
     try:
+        previous_status = str(row.status or "").strip().upper()
         result = service.update_status(
             record_id=record_id,
             workspace_id=workspace_id,
@@ -3714,7 +4766,21 @@ def update_ucs_claim_governance_record(
             outcome=payload.outcome,
             reason=payload.reason,
         )
+        notification_audit_source_event_id = result.pop(
+            "_notification_audit_source_event_id", None,
+        )
         db.commit()
+        if notification_audit_source_event_id and previous_status != str(result.get("status") or "").strip().upper():
+            _publish_claim_notification_best_effort(
+                db,
+                publish_claim_governance_status_notification,
+                workspace_id=workspace_id,
+                event_label="CLAIM_GOVERNANCE_STATUS_CHANGED",
+                record=result,
+                old_status=previous_status,
+                audit_source_event_id=notification_audit_source_event_id,
+                actor_user_id=int(current_user.id),
+            )
         return result
 
     except ClaimGovernanceError as exc:

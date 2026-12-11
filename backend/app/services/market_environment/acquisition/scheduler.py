@@ -5,10 +5,37 @@ from sqlalchemy import select
 from app.services.market_environment.models import MarketEnvironmentDataset, MarketEnvironmentAcquisitionRun, MarketEnvironmentSource, MarketEnvironmentSeries
 from app.services.market_environment.acquisition.execution import fingerprint_request
 
+
+def _positive_scope_id(value, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a positive integer")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a positive integer") from exc
+    if parsed <= 0 or str(parsed) != str(value).strip():
+        raise ValueError(f"{label} must be a positive integer")
+    return parsed
+
+
 class MarketEnvironmentScheduler:
     """Durable due-run planner. Invoke from a process scheduler/worker; no in-process timer is assumed."""
     def __init__(self, db): self.db=db
-    def plan_due_runs(self, *, limit: int = 25):
+    def plan_due_runs(
+        self,
+        *,
+        workspace_id: int,
+        requested_by_user_id: int,
+        limit: int = 25,
+    ):
+        """Persist scheduled runs under the already-authorized API workspace and actor.
+
+        Dataset schedules are global, so the existing one-pending-run-per-dataset
+        guard remains global. The durable run itself must still carry the workspace
+        and requester used by the worker queue locator and RLS policies.
+        """
+        workspace_id = _positive_scope_id(workspace_id, "workspace_id")
+        requested_by_user_id = _positive_scope_id(requested_by_user_id, "requested_by_user_id")
         now=datetime.now(timezone.utc)
         datasets=self.db.execute(select(MarketEnvironmentDataset).where(
             MarketEnvironmentDataset.enabled.is_(True),
@@ -28,7 +55,7 @@ class MarketEnvironmentScheduler:
             ).limit(1)).first()
             if pending is None and source and source.enabled and codes:
                 fp=fingerprint_request(ds.dataset_code,codes,None,None)
-                run=MarketEnvironmentAcquisitionRun(id=str(uuid4()),source_id=source.id,dataset_id=ds.id,
+                run=MarketEnvironmentAcquisitionRun(id=str(uuid4()),requested_workspace_id=workspace_id,requested_by_user_id=requested_by_user_id,source_id=source.id,dataset_id=ds.id,
                     status="PENDING",requested_series_codes=codes,
                     request_fingerprint=hashlib.sha256(f"{fp}|{slot}".encode()).hexdigest(),
                     run_metadata={"trigger":"SCHEDULED","scheduled_slot":slot})

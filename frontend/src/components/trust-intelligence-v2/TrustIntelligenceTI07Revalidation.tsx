@@ -1,5 +1,6 @@
 "use client";
 
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import dynamic from "next/dynamic";
@@ -12,7 +13,6 @@ import {
 } from "./TrustIntelligencePrimitives";
 import {
   asRecord,
-  formatTimestamp,
   stringValue,
   titleCase,
 } from "./TrustIntelligenceUtils";
@@ -318,6 +318,7 @@ function TriggerImpactExplorer({
   event: Row | null;
   requests: Row[];
 }) {
+  const presentation = useTIWorkspacePresentation();
   if (!event) {
     return <EmptyInline title="Select a trigger to inspect impact" description="Choose a recorded Temporal Trust event from the register. Only canonical event resolutions and persisted request references are used to draw relationships." />;
   }
@@ -348,7 +349,7 @@ function TriggerImpactExplorer({
           <StatusPill value={event.materiality ?? "Materiality not established"} />
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <Field label="Effective or observed at" value={formatTimestamp(eventTime(event), "Timestamp not supplied")} />
+          <Field label="Effective or observed at" value={presentation.formatTimestamp(eventTime(event), "Timestamp not supplied")} />
           <Field label="Source owner" value={event.source_type ?? "Not established"} />
           <Field label="Source reference" value={event.source_reference ?? event.dependency_key ?? "Not established"} />
         </div>
@@ -391,6 +392,7 @@ export default function TrustIntelligenceTI07Revalidation({
   pageIndex = 0,
   onPageChange,
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("all");
   const [eventSearch, setEventSearch] = useState("");
   const [eventMateriality, setEventMateriality] = useState("all");
@@ -667,7 +669,7 @@ export default function TrustIntelligenceTI07Revalidation({
                   const claimCount = new Set(resolutions.map(rowIdentity)).size;
                   const scopeCount = new Set(resolutions.map((row) => String(row.scope_key ?? row.minimum_scope ?? "unknown"))).size;
                   return <tr key={eventId} className={selected ? "bg-cyan-50/70" : "hover:bg-slate-50"}>
-                    <td className="max-w-[310px] px-4 py-3"><div className="font-semibold text-slate-950">{display(event.event_type, "Temporal event")}</div><div className="mt-1 text-xs text-slate-500">{formatTimestamp(eventTime(event), "Timestamp not supplied")}</div><div className="mt-1 break-all text-[10px] text-slate-400">{eventId || "Event reference not supplied"}</div></td>
+                    <td className="max-w-[310px] px-4 py-3"><div className="font-semibold text-slate-950">{display(event.event_type, "Temporal event")}</div><div className="mt-1 text-xs text-slate-500">{presentation.formatTimestamp(eventTime(event), "Timestamp not supplied")}</div><div className="mt-1 break-all text-[10px] text-slate-400">{eventId || "Event reference not supplied"}</div></td>
                     <td className="px-4 py-3"><div className="font-medium text-slate-800">{display(event.trigger_family ?? event.event_type)}</div></td>
                     <td className="px-4 py-3"><div className="font-medium text-slate-800">{display(event.source_type)}</div><div className="mt-1 max-w-[180px] break-words text-xs text-slate-500">{display(event.source_reference ?? event.dependency_key)}</div>{testOriginLabel(event) ? <div className="mt-2 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-amber-900">{testOriginLabel(event)}</div> : null}</td>
                     <td className="px-4 py-3">{event.priority ? <StatusPill value={event.priority} /> : <span className="text-xs text-slate-400">Not supplied</span>}</td>
@@ -707,7 +709,7 @@ export default function TrustIntelligenceTI07Revalidation({
             {caseRows.map((item) => (
               <article key={String(item.case_reference)} className="rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="text-sm font-semibold text-slate-950">{display(item.event_type, "Temporal event")}</div><div className="mt-1 break-all text-[10px] text-slate-500">Originating event: {String(item.case_reference)}</div></div><StatusPill value="DERIVED_EVENT_GROUPING_ONLY" /></div>
-                <div className="mt-3 grid grid-cols-2 gap-2"><Field label="Materiality" value={item.materiality} /><Field label="Effective at" value={formatTimestamp(item.effective_at, "Not supplied")} /><Field label="Recorded scope relationships" value={item.affected_scope_count} /><Field label="Requests on page" value={item.request_count_on_page} /><Field label="Canonical case persistence" value={item.canonical_case_persisted === true ? "ESTABLISHED" : "NOT PERSISTED"} /><Field label="Case lifecycle" value="NOT ESTABLISHED" /></div>
+                <div className="mt-3 grid grid-cols-2 gap-2"><Field label="Materiality" value={item.materiality} /><Field label="Effective at" value={presentation.formatTimestamp(item.effective_at, "Not supplied")} /><Field label="Recorded scope relationships" value={item.affected_scope_count} /><Field label="Requests on page" value={item.request_count_on_page} /><Field label="Canonical case persistence" value={item.canonical_case_persisted === true ? "ESTABLISHED" : "NOT PERSISTED"} /><Field label="Case lifecycle" value="NOT ESTABLISHED" /></div>
                 <div className="mt-2 text-[10px] leading-5 text-slate-500">This is a read-model grouping by event identity, not a separately governed case record.</div>
               </article>
             ))}
@@ -751,7 +753,7 @@ export default function TrustIntelligenceTI07Revalidation({
             <div><span className="mb-1.5 block text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Request state</span><div className="flex flex-wrap gap-1.5">{(["open", "completed", "other", "all"] as RequestFilter[]).map((filter) => <button key={filter} type="button" onClick={() => setRequestFilter(filter)} aria-pressed={requestFilter === filter} className={`rounded-lg border px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide ${requestFilter === filter ? "border-slate-950 bg-slate-950 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{filter === "all" ? "All" : filter}</button>)}</div></div>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">{["OPEN", "COMPLETED", "CANCELLED", "FAILED", "EXPIRED", "SUPERSEDED"].map((status) => <div key={status} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[8px] font-semibold uppercase tracking-[0.12em] text-slate-500">{display(status)}</div><div className="mt-1 text-lg font-semibold tabular-nums text-slate-950">{Number(statusCounts[status] ?? requestRows.filter((item) => rawState(item.status) === status).length)}</div></div>)}</div>
-          {filteredRequests.length ? <div className="mt-4 max-h-[450px] space-y-2 overflow-auto pr-1">{filteredRequests.map((request) => <article key={String(request.request_id)} className="rounded-xl border border-slate-200 bg-white p-3.5 transition hover:border-cyan-200 hover:shadow-sm"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="break-all text-xs font-semibold text-slate-950">{String(request.request_id ?? "Request ID not supplied")}</div><div className="mt-1 text-xs text-slate-500">Claim {String(request.claim_id ?? "—")} · Version {String(request.version_number ?? "—")}</div></div><StatusPill value={request.status} /></div><div className="mt-3 grid gap-2 sm:grid-cols-2"><Field label="Minimum scope" value={request.scope} /><Field label="Dependency" value={`${display(asRecord(request.metadata).dependency_type)} · ${display(asRecord(request.metadata).dependency_key)}`} /><Field label="Created" value={formatTimestamp(request.created_at, "Timestamp not supplied")} /><Field label="Scope identity" value={request.scope_key ?? asRecord(request.metadata).scope_key} /></div>{request.completed_at ? <div className="mt-2"><Field label="Completed" value={formatTimestamp(request.completed_at, "Timestamp not supplied")} /></div> : null}{Array.isArray(request.reasons) && request.reasons.length ? <p className="mt-3 text-xs leading-5 text-slate-600">{request.reasons.map((reason) => display(reason)).join(" · ")}</p> : null}</article>)}</div> : <div className="mt-4"><EmptyInline title="No matching revalidation requests" description="No persisted request matches this state filter, search and history window. A planned scope without a request remains a planned scope, not an issued work item." /></div>}
+          {filteredRequests.length ? <div className="mt-4 max-h-[450px] space-y-2 overflow-auto pr-1">{filteredRequests.map((request) => <article key={String(request.request_id)} className="rounded-xl border border-slate-200 bg-white p-3.5 transition hover:border-cyan-200 hover:shadow-sm"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="break-all text-xs font-semibold text-slate-950">{String(request.request_id ?? "Request ID not supplied")}</div><div className="mt-1 text-xs text-slate-500">Claim {String(request.claim_id ?? "—")} · Version {String(request.version_number ?? "—")}</div></div><StatusPill value={request.status} /></div><div className="mt-3 grid gap-2 sm:grid-cols-2"><Field label="Minimum scope" value={request.scope} /><Field label="Dependency" value={`${display(asRecord(request.metadata).dependency_type)} · ${display(asRecord(request.metadata).dependency_key)}`} /><Field label="Created" value={presentation.formatTimestamp(request.created_at, "Timestamp not supplied")} /><Field label="Scope identity" value={request.scope_key ?? asRecord(request.metadata).scope_key} /></div>{request.completed_at ? <div className="mt-2"><Field label="Completed" value={presentation.formatTimestamp(request.completed_at, "Timestamp not supplied")} /></div> : null}{Array.isArray(request.reasons) && request.reasons.length ? <p className="mt-3 text-xs leading-5 text-slate-600">{request.reasons.map((reason) => display(reason)).join(" · ")}</p> : null}</article>)}</div> : <div className="mt-4"><EmptyInline title="No matching revalidation requests" description="No persisted request matches this state filter, search and history window. A planned scope without a request remains a planned scope, not an issued work item." /></div>}
         </SectionCard>
       </div>
 
@@ -768,7 +770,7 @@ export default function TrustIntelligenceTI07Revalidation({
                 <tbody className="divide-y divide-slate-100">
                   {visibleTimeline.map((item) => (
                     <tr key={item.key} className="align-top hover:bg-slate-50">
-                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">{formatTimestamp(item.timestamp, "Timestamp not supplied")}</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">{presentation.formatTimestamp(item.timestamp, "Timestamp not supplied")}</td>
                       <td className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-slate-600">{item.type === "event" ? "Temporal event" : "Request"}</td>
                       <td className="min-w-[180px] px-3 py-3 text-xs font-semibold text-slate-950">{item.title}</td>
                       <td className="min-w-[180px] px-3 py-3 text-xs leading-5 text-slate-600">{item.detail}</td>
@@ -799,8 +801,8 @@ export default function TrustIntelligenceTI07Revalidation({
                       <td className="px-3 py-3 text-xs text-slate-700">{display(item.observed_state)}</td>
                       <td className={item.prior_snapshot_id ? "max-w-[180px] break-all px-3 py-3 text-[10px] text-slate-600" : "whitespace-nowrap px-3 py-3 text-[10px] text-slate-600"}>{display(item.prior_snapshot_id)}</td>
                       <td className="max-w-[180px] break-all px-3 py-3 text-[10px] text-slate-600">{display(item.resulting_snapshot_id)}</td>
-                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">{formatTimestamp(item.effective_at, "Not supplied")}</td>
-                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">{formatTimestamp(item.observed_at, "Not supplied")}</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">{presentation.formatTimestamp(item.effective_at, "Not supplied")}</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">{presentation.formatTimestamp(item.observed_at, "Not supplied")}</td>
                       <td className="whitespace-nowrap px-3 py-3 text-[10px] text-slate-600">{Number(item.affected_scope_count ?? 0)} scope · {Array.isArray(item.request_ids_on_page) ? item.request_ids_on_page.length : 0} requests</td>
                     </tr>
                   ))}
@@ -817,7 +819,7 @@ export default function TrustIntelligenceTI07Revalidation({
           {selectedEvent ? (
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2"><Field label="Prior source state" value={asRecord(selectedEvent.before_state).current_state ?? asRecord(selectedEvent.before_state).state ?? asRecord(selectedEvent.before_state).verification_state} /><Field label="After source state" value={asRecord(selectedEvent.after_state).current_state ?? asRecord(selectedEvent.after_state).state ?? asRecord(selectedEvent.after_state).verification_state} /></div>
-              <div className="grid gap-3 sm:grid-cols-2"><Field label="Source event timestamp" value={formatTimestamp(eventTime(selectedEvent), "Timestamp not supplied")} /><Field label="Materiality determination" value={selectedEvent.materiality} /></div>
+              <div className="grid gap-3 sm:grid-cols-2"><Field label="Source event timestamp" value={presentation.formatTimestamp(eventTime(selectedEvent), "Timestamp not supplied")} /><Field label="Materiality determination" value={selectedEvent.materiality} /></div>
               <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3.5 text-sm leading-6 text-blue-950">The selected event records a source transition. A new current verification state is established only when the canonical verification and materialization path supplies it.</div>
             </div>
           ) : (
@@ -831,7 +833,7 @@ export default function TrustIntelligenceTI07Revalidation({
             <Field label="Canonical owner" value="Temporal Trust" />
             <Field label="Operational read mode" value={operations.read_mode ?? "Materialized view only"} />
             <Field label="Latest formal event reference" value={eventRows.length ? eventRows[eventRows.length - 1].event_id : baseData.last_event_id} />
-            <Field label="Latest formal event effective at" value={eventRows.length ? formatTimestamp(eventTime(eventRows[eventRows.length - 1]), "Timestamp not supplied") : "Not established"} />
+            <Field label="Latest formal event effective at" value={eventRows.length ? presentation.formatTimestamp(eventTime(eventRows[eventRows.length - 1]), "Timestamp not supplied") : "Not established"} />
             <Field label="Formal event records in ledger" value={asRecord(operations.event_ledger_diagnostics).formal_event_count ?? 0} />
             <Field label="State observations retained" value={asRecord(operations.event_ledger_diagnostics).state_observation_count ?? 0} />
             <Field label="Analytical observations excluded" value={asRecord(operations.event_ledger_diagnostics).analytical_observation_count ?? 0} detail="Includes event types explicitly classified as observation registration; they are not formal revalidation triggers." />

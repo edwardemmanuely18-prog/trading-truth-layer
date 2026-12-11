@@ -1,0 +1,120 @@
+{
+  "documentKey": "refund_policy",
+  "title": "Refund Policy",
+  "version": "1.0.1",
+  "locale": "en",
+  "jurisdictionScope": "GLOBAL_PLATFORM_SCOPE",
+  "routePath": "/refund",
+  "lifecycleStatus": "EFFECTIVE",
+  "publishedAt": "2026-11-18T00:00:00Z",
+  "effectiveAt": "2026-11-18T00:00:00Z",
+  "lastUpdatedAt": "2026-11-18T00:00:00Z",
+  "draftPreparedOn": "2026-11-18",
+  "acceptanceType": "NONE",
+  "requiredContexts": [],
+  "requiresReacceptance": false,
+  "supersedesVersion": "1.0.0",
+  "approvalReference": "TTL-OWNER-PUBLICATION-DECISION-2026-11-18-PATCH-01",
+  "sourceDisposition": "OWNER_ISSUED_ARCHITECTURE_AND_WORKFLOW_ALIGNMENT_PATCH; BASED_ON_OWNER_SUPPLIED_HOME_AND_HOW_IT_WORKS_SOURCE; NO_EXTERNAL_LEGAL_REVIEW_OR_REGULATORY_CERTIFICATION_IS_ASSERTED",
+  "summary": "How refund requests and subscription cancellations are handled for paid access to enabled TTL infrastructure capabilities.",
+  "introduction": [
+    {
+      "type": "paragraph",
+      "text": "The Trading Truth Layer (TTL) team operates TTL as institutional trading evidence, verification and trust infrastructure. Paid subscriptions and purchases provide access to the software capabilities and capacity stated in the applicable purchase flow or written commercial order. Depending on the offer, release and configuration, those capabilities may relate to evidence acquisition and governance, claims and claim-specific verification, market context, Trust Intelligence, investigation, reporting, workspace administration or controlled external disclosure."
+    },
+    {
+      "type": "paragraph",
+      "text": "This Policy governs refund requests and subscription cancellation. A purchase does not guarantee that a particular claim will be verified, that a particular assessment or investigation conclusion will result, or that any investment, trading or commercial outcome will occur. The price, plan, service scope and billing cadence applicable to a transaction are the details shown in the purchase flow or agreed in the relevant written order. Mandatory rights under laws applicable to the customer are not excluded by this Policy."
+    }
+  ],
+  "sections": [
+    {
+      "id": "refund-window",
+      "title": "1. Refund Request Period",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Customers may request a refund within fourteen (14) days of the original purchase date. This is the refund request period currently offered by TTL. A request should be submitted as soon as reasonably possible within that period."
+        },
+        {
+          "type": "paragraph",
+          "text": "To request a refund, email support@tradingtruthlayer.com and provide the account email address, workspace name (if applicable), order or transaction reference and a short description of the request. Do not include full payment-card numbers, security codes, passwords or payment authentication credentials."
+        }
+      ]
+    },
+    {
+      "id": "review-processing",
+      "title": "2. Review and Payment Processing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "TTL will review the request against the relevant purchase record and this Policy and will communicate the outcome through the contact channel provided. Where a refund is approved, it will be returned to the original payment method used for the transaction, unless that method is unavailable or applicable law requires another method."
+        },
+        {
+          "type": "paragraph",
+          "text": "The time for a refund to appear in an account depends on the payment provider, bank, card issuer and payment network. TTL does not promise a processing time controlled by those external parties."
+        }
+      ]
+    },
+    {
+      "id": "cancellation",
+      "title": "3. Subscription Cancellation",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Customers may request cancellation of a subscription at any time using the cancellation method made available for the account or by contacting support@tradingtruthlayer.com. A completed cancellation prevents future renewal charges for that subscription."
+        },
+        {
+          "type": "paragraph",
+          "text": "Unless the purchase terms or applicable law require otherwise, access to paid services continues until the end of the current billing period. Cancellation stops future renewal; it does not by itself submit or guarantee a refund for a charge already made. A refund request must be submitted separately under this Policy."
+        }
+      ]
+    },
+    {
+      "id": "commercial-terms",
+      "title": "4. Purchase Details and Applicable Rights",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The plan, price, billing frequency, service capacity and applicable purchase conditions are displayed before payment or set out in a written commercial order. This Policy does not change the description or capacity of any plan."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where a transaction-specific term provides a more favourable refund right, that right applies to the relevant transaction. Nothing in this Policy limits a consumer or other mandatory right that cannot lawfully be excluded under the law applicable to the customer."
+        },
+        {
+          "type": "paragraph",
+          "text": "A plan or payment does not buy a more favourable verification result, a higher Trust Intelligence score or band, a reduced evidence standard or a particular investigative conclusion. TTL applies the relevant evidence requirements and methods according to the defined claim, subject, scope, source material and applicable methodology, not the amount paid."
+        }
+      ]
+    },
+    {
+      "id": "free-services",
+      "title": "5. Free Services",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "A free plan or trial for which no payment was made does not create a payment amount to refund. This does not affect any non-waivable right or remedy that may apply under law."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "6. Contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For refund, cancellation or billing questions, contact the Trading Truth Layer (TTL) team:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Email: support@tradingtruthlayer.com"
+        },
+        {
+          "type": "paragraph",
+          "text": "Website: https://www.tradingtruthlayer.com"
+        }
+      ]
+    }
+  ]
+}

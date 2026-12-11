@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "../../../../components/Navbar";
+import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime, formatWorkspaceDateOnly } from "../../../../lib/workspace-time";
 import {
   apiFetch,
 } from "../../../../lib/api";
@@ -63,10 +65,13 @@ function normalizeText(value?: string | null) {
   return String(value || "").trim().toLowerCase();
 }
 
-function formatDate(value?: string | null) {
+function formatDate(value: string | null | undefined, timezone: string, locale: string, dateFormat: string) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleString();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+      return formatWorkspaceDateOnly(value, timezone, locale, dateFormat);
+    }
+    return formatWorkspaceDateTime(value, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
   } catch {
     return value;
   }
@@ -155,6 +160,7 @@ async function fetchWorkspacePublicClaims(
 }
 
 export default function WorkspacePublicRecordsPage() {
+  const { timezone: workspaceTimezone, locale: workspaceLocale, dateFormat: workspaceDateFormat } = useWorkspaceTime();
   const params = useParams();
   const { user, workspaces, loading: authLoading } = useAuth();
 
@@ -524,11 +530,11 @@ export default function WorkspacePublicRecordsPage() {
                       </div>
                       <div className="mt-2">
                         <span className="font-medium text-slate-900">Period Start:</span>{" "}
-                        {formatDate(row.scope?.period_start)}
+                        {formatDate(row.scope?.period_start, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </div>
                       <div className="mt-2">
                         <span className="font-medium text-slate-900">Period End:</span>{" "}
-                        {formatDate(row.scope?.period_end)}
+                        {formatDate(row.scope?.period_end, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </div>
                       <div className="mt-2">
                         <span className="font-medium text-slate-900">Version:</span>{" "}
@@ -539,15 +545,15 @@ export default function WorkspacePublicRecordsPage() {
                     <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
                       <div>
                         <span className="font-medium text-slate-900">Verified At:</span>{" "}
-                        {formatDate(row.lifecycle?.verified_at)}
+                        {formatDate(row.lifecycle?.verified_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </div>
                       <div className="mt-2">
                         <span className="font-medium text-slate-900">Published At:</span>{" "}
-                        {formatDate(row.lifecycle?.published_at)}
+                        {formatDate(row.lifecycle?.published_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </div>
                       <div className="mt-2">
                         <span className="font-medium text-slate-900">Locked At:</span>{" "}
-                        {formatDate(row.lifecycle?.locked_at)}
+                        {formatDate(row.lifecycle?.locked_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
                       </div>
                       <div className="mt-2">
                         <span className="font-medium text-slate-900">Active Disputes:</span>{" "}

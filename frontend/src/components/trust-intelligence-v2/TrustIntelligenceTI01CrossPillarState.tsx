@@ -1,4 +1,5 @@
 "use client";
+import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   Limitations,
@@ -10,7 +11,6 @@ import TrustIntelligenceAnalyticalProfile from "./TrustIntelligenceAnalyticalPro
 import {
   arrayStrings,
   asRecord,
-  formatTimestamp,
   pick,
   recordArray,
   stringValue,
@@ -55,9 +55,9 @@ function pillarKey(value: unknown): string {
 function displayPillar(value: unknown): string {
   return titleCase(pillarKey(value).replace(/_/g, " "), stringValue(value, "Unknown pillar"));
 }
-function compactDate(value: unknown): string {
+function compactDate(value: unknown, formatTs: (value: unknown, fallback?: string) => string): string {
   if (!value) return "Not supplied";
-  return formatTimestamp(value, "Not supplied");
+  return formatTs(value, "Not supplied");
 }
 function statusColor(value: unknown): string {
   const normalized = pillarKey(value);
@@ -443,6 +443,7 @@ export default function TrustIntelligenceTI01CrossPillarState({
   canonicalState = {},
   graphs = {},
 }: Props) {
+  const presentation = useTIWorkspacePresentation();
   const pillars = useMemo(() => pillarRecords(data), [data]);
   const relationships = useMemo(() => relationshipList(data), [data]);
   const [selectedPillar, setSelectedPillar] = useState<string | null>(null);
@@ -543,7 +544,7 @@ export default function TrustIntelligenceTI01CrossPillarState({
             <div className="min-w-[240px] rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-4 backdrop-blur">
               <div className="text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">Projection basis</div>
               <div className="mt-2 text-sm font-semibold text-white">{titleCase(data.basis, "Canonical Cross Pillar Projection")}</div>
-              <div className="mt-1 text-xs text-slate-400">{generatedAt ? `Generated ${compactDate(generatedAt)}` : "Materialized governed read model"}</div>
+              <div className="mt-1 text-xs text-slate-400">{generatedAt ? `Generated ${compactDate(generatedAt, presentation.formatTimestamp)}` : "Materialized governed read model"}</div>
             </div>
           </div>
         </div>
@@ -639,17 +640,17 @@ export default function TrustIntelligenceTI01CrossPillarState({
           </div>
           <div className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">Latest source observation</div>
-            <div className="mt-1 text-sm font-semibold text-slate-950">{compactDate(continuity.latest_observed_at)}</div>
+            <div className="mt-1 text-sm font-semibold text-slate-950">{compactDate(continuity.latest_observed_at, presentation.formatTimestamp)}</div>
             <div className="mt-1 text-[11px] leading-5 text-slate-500">Temporal Trust observation time only</div>
           </div>
           <div className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">Latest claim-record timestamp</div>
-            <div className="mt-1 text-sm font-semibold text-slate-950">{compactDate(continuity.latest_record_at)}</div>
+            <div className="mt-1 text-sm font-semibold text-slate-950">{compactDate(continuity.latest_record_at, presentation.formatTimestamp)}</div>
             <div className="mt-1 text-[11px] leading-5 text-slate-500">Basis: {titleCase(continuity.latest_record_timestamp_basis, "Not supplied")}</div>
           </div>
           <div className="min-w-0 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">Latest snapshot generated</div>
-            <div className="mt-1 text-sm font-semibold text-slate-950">{compactDate(continuity.latest_snapshot_generated_at)}</div>
+            <div className="mt-1 text-sm font-semibold text-slate-950">{compactDate(continuity.latest_snapshot_generated_at, presentation.formatTimestamp)}</div>
             <div className="mt-1 text-[11px] leading-5 text-slate-500">Projection materialization time; not observation time</div>
           </div>
         </div>
@@ -680,7 +681,7 @@ export default function TrustIntelligenceTI01CrossPillarState({
                       <span className="rounded-full border border-slate-200 bg-white px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-600">{observationCount} observations</span>
                     </div>
                     <div className="mt-1 text-[10px] leading-5 text-slate-500">Current versions: {currentCount} · Earlier versions: {historicalCount}</div>
-                    <div className="text-[10px] leading-5 text-slate-500">Latest source observation: {compactDate(group.latest_observed_at)} · Latest claim-record timestamp: {compactDate(group.latest_record_at)} ({titleCase(group.latest_record_timestamp_basis, "Basis not supplied")}) · Snapshot: {compactDate(group.latest_snapshot_generated_at)}</div>
+                    <div className="text-[10px] leading-5 text-slate-500">Latest source observation: {compactDate(group.latest_observed_at, presentation.formatTimestamp)} · Latest claim-record timestamp: {compactDate(group.latest_record_at, presentation.formatTimestamp)} ({titleCase(group.latest_record_timestamp_basis, "Basis not supplied")}) · Snapshot: {compactDate(group.latest_snapshot_generated_at, presentation.formatTimestamp)}</div>
                   </div>
                   <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">{expanded ? "Collapse" : "Expand"}</span>
                 </button>
@@ -702,9 +703,9 @@ export default function TrustIntelligenceTI01CrossPillarState({
                                 <div className="mt-1 text-[11px] font-medium uppercase tracking-[0.08em] text-slate-700">{item.connected ? "Version-linked progression" : "Independent claim root"}</div>
                               </div>
                               <div className="text-right text-[10px] leading-5 text-slate-500">
-                                <div>Source observation: {compactDate(item.latestObservedAt)}</div>
-                                <div>Claim-record timestamp: {compactDate(item.latestRecordAt)} · {titleCase(item.latestRecordTimestampBasis, "Basis not supplied")}</div>
-                                <div>Snapshot generated: {compactDate(item.latestSnapshotGeneratedAt)}</div>
+                                <div>Source observation: {compactDate(item.latestObservedAt, presentation.formatTimestamp)}</div>
+                                <div>Claim-record timestamp: {compactDate(item.latestRecordAt, presentation.formatTimestamp)} · {titleCase(item.latestRecordTimestampBasis, "Basis not supplied")}</div>
+                                <div>Snapshot generated: {compactDate(item.latestSnapshotGeneratedAt, presentation.formatTimestamp)}</div>
                               </div>
                             </div>
                             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -928,7 +929,7 @@ export default function TrustIntelligenceTI01CrossPillarState({
             <FieldCard label="Coverage" value={titleCase(selected.coverage_state)} />
             <FieldCard label="Claim authority requirement" value={titleCase(selected.authority_state)} />
             <FieldCard label="Revalidation" value={titleCase(selected.revalidation_state)} />
-            <FieldCard label="Snapshot generated" value={compactDate(pick(selected, "snapshot_generated_at", "generated_at"))} />
+            <FieldCard label="Snapshot generated" value={compactDate(pick(selected, "snapshot_generated_at", "generated_at"), presentation.formatTimestamp)} />
             <FieldCard label="Snapshot" value={stringValue(selected.snapshot_id, "Not supplied")} className="xl:col-span-2" />
             <FieldCard label="Certificate" value={stringValue(selected.certificate_id, "Not supplied")} className="xl:col-span-2" />
           </div>
@@ -989,28 +990,28 @@ export default function TrustIntelligenceTI01CrossPillarState({
                             </div>
                             <div className="min-w-0">
                               <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-700 xl:hidden">Source observation</div>
-                              <div className="mt-1 text-[13px] font-bold text-slate-950">{compactDate(point.observation_timestamp ?? point.timestamp)}</div>
+                              <div className="mt-1 text-[13px] font-bold text-slate-950">{compactDate(point.observation_timestamp ?? point.timestamp, presentation.formatTimestamp)}</div>
                               <div className="mt-1 text-[11px] leading-5 text-slate-700">Basis: {titleCase(point.timestamp_basis, 'Not supplied')}</div>
                             </div>
                             <div className="min-w-0">
                               <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-700 xl:hidden">Claim record</div>
-                              <div className="mt-1 text-[13px] font-bold text-slate-950">{compactDate(point.record_timestamp)}</div>
+                              <div className="mt-1 text-[13px] font-bold text-slate-950">{compactDate(point.record_timestamp, presentation.formatTimestamp)}</div>
                               <div className="mt-1 text-[11px] leading-5 text-slate-700">Basis: {titleCase(point.record_timestamp_basis, 'Not supplied')}</div>
                             </div>
                             <div className="min-w-0">
                               <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-slate-700 xl:hidden">Snapshot projection</div>
-                              <div className="mt-1 text-[13px] font-bold text-slate-950">{compactDate(point.projection_generated_at)}</div>
+                              <div className="mt-1 text-[13px] font-bold text-slate-950">{compactDate(point.projection_generated_at, presentation.formatTimestamp)}</div>
                               <div className="mt-1 break-all text-[11px] leading-5 text-slate-700">{stringValue(point.snapshot_id, 'Snapshot ID not supplied')}</div>
                             </div>
                             <details className="min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 sm:col-span-2 xl:col-span-5">
                               <summary className="cursor-pointer text-xs font-bold text-slate-800">Additional claim lifecycle timestamps and resolution context</summary>
                               <div className="mt-3 grid gap-x-4 gap-y-2 text-xs leading-5 text-slate-800 sm:grid-cols-2 xl:grid-cols-3">
-                                <div>Claim effective at: <b className="font-bold text-slate-950">{compactDate(point.claim_effective_at)}</b></div>
-                                <div>Claim created at: <b className="font-bold text-slate-950">{compactDate(point.claim_created_at)}</b></div>
-                                <div>Claim updated at: <b className="font-bold text-slate-950">{compactDate(point.claim_updated_at)}</b></div>
-                                <div>Claim verified at: <b className="font-bold text-slate-950">{compactDate(point.claim_verified_at)}</b></div>
-                                <div>Claim published at: <b className="font-bold text-slate-950">{compactDate(point.claim_published_at)}</b></div>
-                                <div>Claim locked at: <b className="font-bold text-slate-950">{compactDate(point.claim_locked_at)}</b></div>
+                                <div>Claim effective at: <b className="font-bold text-slate-950">{compactDate(point.claim_effective_at, presentation.formatTimestamp)}</b></div>
+                                <div>Claim created at: <b className="font-bold text-slate-950">{compactDate(point.claim_created_at, presentation.formatTimestamp)}</b></div>
+                                <div>Claim updated at: <b className="font-bold text-slate-950">{compactDate(point.claim_updated_at, presentation.formatTimestamp)}</b></div>
+                                <div>Claim verified at: <b className="font-bold text-slate-950">{compactDate(point.claim_verified_at, presentation.formatTimestamp)}</b></div>
+                                <div>Claim published at: <b className="font-bold text-slate-950">{compactDate(point.claim_published_at, presentation.formatTimestamp)}</b></div>
+                                <div>Claim locked at: <b className="font-bold text-slate-950">{compactDate(point.claim_locked_at, presentation.formatTimestamp)}</b></div>
                                 {point.resolution_reason ? <div className="sm:col-span-2 xl:col-span-3">Resolution reason: <b className="font-bold text-slate-950">{stringValue(point.resolution_reason)}</b></div> : null}
                               </div>
                             </details>
@@ -1079,7 +1080,7 @@ export default function TrustIntelligenceTI01CrossPillarState({
                   <MatrixStackCell label="Governance & temporal" items={[
                     { label: "Claim authority", value: pillar.authority_state },
                     { label: "Revalidation", value: pillar.revalidation_state },
-                    { label: "Snapshot generated", value: compactDate(pick(pillar, "snapshot_generated_at", "generated_at")) },
+                    { label: "Snapshot generated", value: compactDate(pick(pillar, "snapshot_generated_at", "generated_at"), presentation.formatTimestamp) },
                   ]} />
                 </button>
               );

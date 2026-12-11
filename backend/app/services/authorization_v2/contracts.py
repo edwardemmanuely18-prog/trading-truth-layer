@@ -13,6 +13,7 @@ def utcnow() -> datetime:
 class PrincipalKind(StrEnum):
     INTERNAL_USER = "internal_user"
     EXTERNAL_PARTICIPANT = "external_participant"
+    API_CLIENT = "api_client"
     SYSTEM = "system"
 
 
@@ -23,6 +24,7 @@ class ResourceKind(StrEnum):
     IEAN_REQUEST = "iean_request"
     IEAN_INVITATION = "iean_invitation"
     IEAN_SUBMISSION = "iean_submission"
+    API_OPERATION = "api_operation"
 
 
 class ScopeKind(StrEnum):
@@ -32,6 +34,14 @@ class ScopeKind(StrEnum):
     EVIDENCE_CLASS = "evidence_class"
     REQUEST = "request"
     SUBMISSION = "submission"
+    # Administration V2 contextual scopes. These are generic, canonical
+    # subject/resource boundaries; each caller must still validate ownership.
+    INSTITUTION = "institution"
+    FUND = "fund"
+    STRATEGY = "strategy"
+    ACCOUNT = "account"
+    INVESTIGATION = "investigation"
+    RECORD = "record"
 
 
 class GrantStatus(StrEnum):
@@ -76,6 +86,8 @@ class ResourceScope:
     evidence_class: str | None = None
     request_id: str | None = None
     submission_id: str | None = None
+    scope_resource_kind: str | None = None
+    scope_resource_id: str | None = None
     expires_at: datetime | None = None
 
     def __post_init__(self) -> None:
@@ -109,6 +121,20 @@ class ResourceScope:
                 raise ValueError(
                     "submission_id is required for submission scope."
                 )
+
+        extended_scope_kinds = {
+            ScopeKind.INSTITUTION,
+            ScopeKind.FUND,
+            ScopeKind.STRATEGY,
+            ScopeKind.ACCOUNT,
+            ScopeKind.INVESTIGATION,
+            ScopeKind.RECORD,
+        }
+        if self.scope_kind in extended_scope_kinds:
+            if not str(self.scope_resource_kind or "").strip():
+                raise ValueError("scope_resource_kind is required for this scope.")
+            if not str(self.scope_resource_id or "").strip():
+                raise ValueError("scope_resource_id is required for this scope.")
 
 
 @dataclass(frozen=True, slots=True)

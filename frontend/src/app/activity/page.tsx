@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, type AuditEvent } from "../../lib/api";
 import { useAuth } from "../../components/AuthProvider";
+import LogoutButton from "../../components/LogoutButton";
 
 function formatDate(value?: string | null) {
   if (!value) return "—";
@@ -24,7 +25,7 @@ function parseJson(value?: string | null) {
 }
 
 export default function ActivityPage() {
-  const { user, workspaces, loading: authLoading, logout } = useAuth();
+  const { user, workspaces, loading: authLoading } = useAuth();
 
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,7 +43,9 @@ export default function ActivityPage() {
       try {
         setLoading(true);
         setError(null);
-        const result = await api.getLatestAuditEvents(50);
+        const result = firstWorkspace
+          ? await api.getLatestAuditEvents(firstWorkspace.workspace_id, 50)
+          : [];
         if (!active) return;
         setEvents(Array.isArray(result) ? result : []);
       } catch (err) {
@@ -60,7 +63,7 @@ export default function ActivityPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [firstWorkspace?.workspace_id, authLoading]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -68,7 +71,7 @@ export default function ActivityPage() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-5">
           <div>
             <div className="text-lg font-bold tracking-tight">Trading Truth Layer</div>
-            <div className="text-sm text-slate-500">Platform Activity Feed</div>
+            <div className="text-sm text-slate-500">Workspace Activity Feed</div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -99,12 +102,10 @@ export default function ActivityPage() {
                   Open Workspace
                 </Link>
 
-                <button
-                  onClick={() => logout()}
+                <LogoutButton
+                  label="Sign Out"
                   className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 transition hover:bg-slate-50"
-                >
-                  Sign Out
-                </button>
+                />
               </>
             ) : (
               <Link
@@ -121,10 +122,10 @@ export default function ActivityPage() {
       <main className="mx-auto max-w-5xl space-y-6 px-6 py-10">
         <div>
           <div className="text-sm text-slate-500">Trading Truth Layer · Activity Feed</div>
-          <h1 className="mt-2 text-4xl font-bold">Platform Activity</h1>
+          <h1 className="mt-2 text-4xl font-bold">Workspace Activity</h1>
           <p className="mt-3 max-w-3xl text-slate-600">
             Lifecycle log of claim creation, verification, publishing, locking, and governance
-            events across the platform.
+            events recorded within the selected workspace.
           </p>
         </div>
 

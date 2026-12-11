@@ -13,6 +13,8 @@ verification endpoint; it is not the cryptographic proof of an artifact.
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
+from time import perf_counter
 from io import BytesIO
 import os
 import math
@@ -24,9 +26,24 @@ from qrcode.constants import ERROR_CORRECT_H
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.rls_context import set_rls_public_verification_context
 from .models import CanonicalClaim, ClaimStateSnapshot, ClaimLifecycle
 from .claim_service import ClaimOperationsService
 from .claim_governance import ClaimGovernanceService
+
+_PERF_LOGGER = logging.getLogger("uvicorn.error")
+
+
+def _timed_public_verification_resolve_stage(stage: str, operation):
+    started = perf_counter()
+    try:
+        return operation()
+    finally:
+        _PERF_LOGGER.info(
+            "ttl.public_verification.resolve stage=%s elapsed_ms=%.2f",
+            stage,
+            (perf_counter() - started) * 1000.0,
+        )
 
 
 class PublicVerificationNotFound(LookupError):
@@ -106,7 +123,8 @@ class PublicClaimVerificationService:
     def build_verification_url(cls, certificate_id: str) -> str:
         return f"{cls._base_url()}{cls.build_verification_path(certificate_id)}"
 
-    def resolve(self, certificate_id: str) -> PublicVerificationRecord:
+    def validate_public_locator(self, certificate_id: str) -> None:
+        """Validate an eligible locked/public certificate without building its full projection."""
         value = str(certificate_id or "").strip()
         if not value:
             raise PublicVerificationNotFound("Verification certificate is required.")
@@ -117,12 +135,27 @@ class PublicClaimVerificationService:
                 "The requested TTL verification record could not be located."
             )
 
+    def resolve(self, certificate_id: str) -> PublicVerificationRecord:
+        value = str(certificate_id or "").strip()
+        if not value:
+            raise PublicVerificationNotFound("Verification certificate is required.")
+
+        located = _timed_public_verification_resolve_stage(
+            "certificate_locator", lambda: self._locate_snapshot(value)
+        )
+        if located is None:
+            raise PublicVerificationNotFound(
+                "The requested TTL verification record could not be located."
+            )
+
         workspace_id, claim_id, version_number = located
-        result = self.ucs.load_claim_state(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            load_snapshot=True,
+        result = _timed_public_verification_resolve_stage(
+            "claim_state_and_snapshot_load", lambda: self.ucs.load_claim_state(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                load_snapshot=True,
+            )
         )
 
         if not result.found or result.claim is None or result.snapshot_bundle is None:
@@ -136,10 +169,12 @@ class PublicClaimVerificationService:
         # Plane-A institutional question in the immutable authoring contract.
         # Public verification exposes only that single question field rather than
         # the complete private authoring contract.
-        authoring_contract = self.ucs.get_claim_authoring_contract(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
+        authoring_contract = _timed_public_verification_resolve_stage(
+            "authoring_contract_load", lambda: self.ucs.get_claim_authoring_contract(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
         )
 
         # Prefer the durable compact canonical Plane B state. The internal UCS
@@ -154,12 +189,16 @@ class PublicClaimVerificationService:
         if isinstance(canonical_state, ClaimStateSnapshot):
             snapshot = canonical_state
         else:
-            snapshot = self.ucs.assemble_from_snapshot_bundle(
-                claim,
-                bundle=result.snapshot_bundle,
+            snapshot = _timed_public_verification_resolve_stage(
+                "snapshot_bundle_assembly", lambda: self.ucs.assemble_from_snapshot_bundle(
+                    claim,
+                    bundle=result.snapshot_bundle,
+                )
             )
 
-        self._assert_public_locked(claim, snapshot, value)
+        _timed_public_verification_resolve_stage(
+            "public_locked_lifecycle_assertion", lambda: self._assert_public_locked(claim, snapshot, value)
+        )
 
         certificate = snapshot.verification
         actual_certificate_id = str(certificate.certificate_id or "").strip()
@@ -172,10 +211,12 @@ class PublicClaimVerificationService:
         evidence = snapshot.evidence
         public_trust = snapshot.public_trust
 
-        governance_history = self._public_governance_history(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
+        governance_history = _timed_public_verification_resolve_stage(
+            "governance_history_load_and_projection", lambda: self._public_governance_history(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
         )
 
         verification_url = self.build_verification_url(value)
@@ -185,14 +226,24 @@ class PublicClaimVerificationService:
             "to be supplied through a supported artifact-verification workflow."
         )
 
-        return PublicVerificationRecord(
+        claim_payload = _timed_public_verification_resolve_stage(
+            "claim_public_projection", lambda: self._claim_payload(claim, authoring_contract=authoring_contract)
+        )
+        claim_outputs = _timed_public_verification_resolve_stage(
+            "claim_outputs_projection", lambda: self._claim_outputs_payload(claim=claim, snapshot=snapshot)
+        )
+        claim_intelligence = _timed_public_verification_resolve_stage(
+            "claim_intelligence_projection", lambda: self._public_claim_intelligence(snapshot)
+        )
+        relationships = _timed_public_verification_resolve_stage(
+            "relationships_projection", lambda: self._public_relationships(snapshot)
+        )
+        _record_projection_started = perf_counter()
+        record = PublicVerificationRecord(
             certificate_id=value,
             verification_record_status="CANONICAL VERIFICATION RECORD LOCATED",
             artifact_verification_status="VALIDATION INCONCLUSIVE",
-            claim=self._claim_payload(
-                claim,
-                authoring_contract=authoring_contract,
-            ),
+            claim=claim_payload,
             lifecycle=self._lifecycle_payload(claim),
             scope={
                 "period_start": observed.period_start,
@@ -242,12 +293,9 @@ class PublicClaimVerificationService:
                 "signature_status": "NOT_ASSESSED",
                 "canonical_artifact_hash": None,
             },
-            claim_outputs=self._claim_outputs_payload(
-                claim=claim,
-                snapshot=snapshot,
-            ),
-            claim_intelligence=self._public_claim_intelligence(snapshot),
-            relationships=self._public_relationships(snapshot),
+            claim_outputs=claim_outputs,
+            claim_intelligence=claim_intelligence,
+            relationships=relationships,
             governance_history=governance_history,
             qr_gateway={
                 "url": verification_url,
@@ -261,6 +309,11 @@ class PublicClaimVerificationService:
                 "A historically authentic artifact may later have a different current institutional status; historical issuance state is not rewritten.",
             ),
         )
+        _PERF_LOGGER.info(
+            "ttl.public_verification.resolve stage=record_assembly elapsed_ms=%.2f",
+            (perf_counter() - _record_projection_started) * 1000.0,
+        )
+        return record
 
     def _public_governance_history(
         self,
@@ -354,27 +407,49 @@ class PublicClaimVerificationService:
         self,
         certificate_id: str,
     ) -> tuple[int, int, int] | None:
-        """Locate the exact snapshot by the top-level TVS certificate identity.
+        """Resolve one eligible public certificate through the narrow DB capability.
 
-        The certificate ID is intentionally used as the QR/public locator because
-        the claim hash changes with lifecycle transitions while the TVS certificate
-        identity remains tied to the issued verification record.
+        The SECURITY DEFINER locator checks LOCKED/PUBLIC lifecycle and requires
+        the bundle and both PTL projection certificate identities to match. It
+        returns only the internal identity for this exact claim version. The
+        subsequent repository reads receive a request-local, exact-claim RLS
+        context; the endpoint never receives a general workspace scope.
         """
         row = self.db.execute(
             text(
                 """
-                SELECT workspace_id, claim_id, version_number
-                FROM ucs_claim_snapshots
-                WHERE bundle_json -> 'verification' ->> 'certificate_id' = :certificate_id
-                ORDER BY version_number DESC
-                LIMIT 1
+                SELECT workspace_id, claim_id, version_number, composite_snapshot_id
+                FROM public.ttl_resolve_public_ucs_certificate(:certificate_id)
                 """
             ),
             {"certificate_id": certificate_id},
         ).first()
         if row is None:
             return None
-        return int(row[0]), int(row[1]), int(row[2])
+
+        workspace_id = int(row[0])
+        claim_id = int(row[1])
+        version_number = int(row[2])
+        composite_snapshot_id = str(row[3] or "").strip()
+        if not composite_snapshot_id:
+            raise PublicVerificationUnavailable(
+                "The canonical public verification identity is incomplete."
+            )
+
+        try:
+            set_rls_public_verification_context(
+                self.db,
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                certificate_id=certificate_id,
+            )
+        except (RuntimeError, ValueError) as exc:
+            raise PublicVerificationUnavailable(
+                "The public verification read scope could not be established."
+            ) from exc
+
+        return workspace_id, claim_id, version_number
 
     @staticmethod
     def _assert_public_locked(
