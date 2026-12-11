@@ -87,6 +87,15 @@ SUPPORTED_PAGE_ACCESS_DOMAINS = {
     "feature.trust_intelligence.advanced": "trust_intelligence",
     "feature.trust_intelligence.market_context": "trust_intelligence",
     "feature.trust_intelligence.custom_analysis": "trust_intelligence",
+    # TI subdomain page gates: these exact keys remain separate from actor capability checks.
+    "feature.trust_intelligence.page.overview.access": "trust_intelligence",
+    "feature.trust_intelligence.page.composition_readiness.access": "trust_intelligence",
+    "feature.trust_intelligence.page.cross_pillar_state.access": "trust_intelligence",
+    "feature.trust_intelligence.page.decision_context.access": "trust_intelligence",
+    "feature.trust_intelligence.page.institutional_trust_state.access": "trust_intelligence",
+    "feature.trust_intelligence.page.material_change.access": "trust_intelligence",
+    "feature.trust_intelligence.page.revalidation.access": "trust_intelligence",
+    "feature.trust_intelligence.page.stability_trend.access": "trust_intelligence",
     # Institutional Investigation Centre page gates. These are commercial
     # projections only; the IIS API and case-level policy independently enforce
     # Authorization V2 capabilities, assignments, purpose and case boundaries.

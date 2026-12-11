@@ -45,6 +45,24 @@ def test_dashboard_domain_has_exact_known_mapping():
     assert KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS["feature.dashboard.access"] == expected
 
 
+def test_trust_intelligence_page_keys_are_in_backend_route_allowlist():
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+    expected_keys = {
+        "feature.trust_intelligence.page.overview.access",
+        "feature.trust_intelligence.page.composition_readiness.access",
+        "feature.trust_intelligence.page.cross_pillar_state.access",
+        "feature.trust_intelligence.page.decision_context.access",
+        "feature.trust_intelligence.page.institutional_trust_state.access",
+        "feature.trust_intelligence.page.material_change.access",
+        "feature.trust_intelligence.page.revalidation.access",
+        "feature.trust_intelligence.page.stability_trend.access",
+    }
+    for key in expected_keys:
+        assert f'"{key}": "trust_intelligence"' in route_source
+
+
 def test_dashboard_page_access_key_is_in_backend_route_allowlist():
     route_source = (
         BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
