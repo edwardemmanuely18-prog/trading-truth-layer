@@ -49,6 +49,11 @@ class MT5Adapter(BaseDesktopAdapter):
         • Business Logic
     """
 
+    @staticmethod
+    def _require_runtime() -> None:
+        if mt5 is None:
+            raise RuntimeError(_MT5_UNAVAILABLE_MESSAGE)
+
     def __init__(
         self,
         *,
@@ -57,9 +62,6 @@ class MT5Adapter(BaseDesktopAdapter):
         server: Optional[str] = None,
         path: Optional[str] = None,
     ) -> None:
-        if mt5 is None:
-            raise RuntimeError(_MT5_UNAVAILABLE_MESSAGE)
-
         self.login_id = login
         self.password = password
         self.server = server
@@ -79,6 +81,9 @@ class MT5Adapter(BaseDesktopAdapter):
 
     @property
     def provider_version(self) -> str:
+        if mt5 is None:
+            return "unavailable"
+
         version = mt5.version()
 
         if version:
@@ -94,6 +99,8 @@ class MT5Adapter(BaseDesktopAdapter):
         """
         Initialize the MT5 terminal.
         """
+
+        self._require_runtime()
 
         if not mt5.initialize(path=self.path):
             raise RuntimeError(
@@ -116,14 +123,15 @@ class MT5Adapter(BaseDesktopAdapter):
         Shutdown MT5.
         """
 
-        mt5.shutdown()
+        if mt5 is not None:
+            mt5.shutdown()
 
     def is_connected(self) -> bool:
         """
         Determine whether MT5 is connected.
         """
 
-        return mt5.terminal_info() is not None
+        return mt5 is not None and mt5.terminal_info() is not None
 
     # ------------------------------------------------------------------
     # Verification
@@ -139,6 +147,8 @@ class MT5Adapter(BaseDesktopAdapter):
         Verification decisions remain in the shared
         Desktop Verification Engine.
         """
+
+        self._require_runtime()
 
         terminal = mt5.terminal_info()
         account = mt5.account_info()
@@ -971,6 +981,8 @@ class MT5Adapter(BaseDesktopAdapter):
         symbols, or other evidence families. MT5's history API returns native
         deal rows, so downstream IEC must project authorized fields before UEA.
         """
+        self._require_runtime()
+
         if not isinstance(account_id, str) or not account_id.strip():
             raise ValueError("account_id must be explicitly supplied")
         if not isinstance(start_time, datetime) or not isinstance(end_time, datetime):
@@ -1186,6 +1198,8 @@ class MT5Adapter(BaseDesktopAdapter):
         The returned payload remains broker-independent and follows the
         canonical Desktop Trading Engine acquisition contract.
         """
+
+        self._require_runtime()
 
         end_time = datetime.now(UTC)
 

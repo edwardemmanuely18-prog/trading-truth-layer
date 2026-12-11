@@ -305,7 +305,7 @@ def _locate_public_verification_records(
 
     started = perf_counter()
     certificate_expression = (
-        UCSClaimSnapshotAvailable.public_claim_directory_projection_json["certificate_id"].astext
+        UCSClaimSnapshotAvailable.public_claim_directory_projection_json["certificate_id"].as_string()
     )
     rows = (
         db.query(
