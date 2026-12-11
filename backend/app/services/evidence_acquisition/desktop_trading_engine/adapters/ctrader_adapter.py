@@ -25,6 +25,10 @@ class CTraderAuthorizationError(RuntimeError):
     """A safe, user-actionable cTrader account authorization failure."""
 
 
+class CTraderSdkUnavailableError(RuntimeError):
+    """The official cTrader Open API SDK is unavailable in this runtime."""
+
+
 class _CTraderReauthorizationPlaceholderClient:
     """Disconnected runtime placeholder for a connection awaiting OAuth reauthorization.
 
@@ -52,6 +56,36 @@ class _CTraderReauthorizationPlaceholderClient:
     @staticmethod
     def is_connected() -> bool:
         return False
+
+
+class _CTraderSdkUnavailablePlaceholderClient:
+    """Read-only placeholder used when the official cTrader SDK is absent.
+
+    It preserves configured connections in hosted read paths, reports a
+    disconnected/unavailable state, and fails closed for every SDK operation.
+    """
+
+    _ttl_reauthorization_placeholder = False
+    _ttl_sdk_unavailable = True
+    version = "unavailable"
+
+    def __init__(self, message: str) -> None:
+        self.message = message or (
+            "cTrader integration requires the official 'ctrader-open-api' package."
+        )
+
+    def connect(self) -> None:
+        raise CTraderSdkUnavailableError(self.message)
+
+    def disconnect(self) -> None:
+        return None
+
+    @staticmethod
+    def is_connected() -> bool:
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        raise CTraderSdkUnavailableError(self.message)
 
 
 class _CTraderOpenApiClient:
@@ -123,9 +157,9 @@ class _CTraderOpenApiClient:
             from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATradeSide
             from twisted.internet import reactor
         except ImportError as exc:
-            raise RuntimeError(
+            raise CTraderSdkUnavailableError(
                 "cTrader integration requires the official 'ctrader-open-api' "
-                "package. Install it in the TTL backend environment."
+                "package. Install it in a Python runtime supported by the SDK."
             ) from exc
 
         self.Client = Client
@@ -1938,16 +1972,20 @@ class CTraderAdapter(BaseDesktopAdapter):
             )
 
         # The actual official cTrader Open API client construction
-        # is intentionally isolated here.
-        client = cls._build_open_api_client(
-            client_id=str(client_id),
-            client_secret=str(client_secret),
-            access_token=(str(access_token) if access_token else None),
-            account_id=(str(account_id) if account_id else None),
-            environment=environment,
-            refresh_token=(str(refresh_token) if refresh_token else None),
-            token_expires_at=(str(token_expires_at) if token_expires_at else None),
-        )
+        # is intentionally isolated here. A missing SDK must not prevent
+        # read-only connection registry hydration on a hosted runtime.
+        try:
+            client = cls._build_open_api_client(
+                client_id=str(client_id),
+                client_secret=str(client_secret),
+                access_token=(str(access_token) if access_token else None),
+                account_id=(str(account_id) if account_id else None),
+                environment=environment,
+                refresh_token=(str(refresh_token) if refresh_token else None),
+                token_expires_at=(str(token_expires_at) if token_expires_at else None),
+            )
+        except CTraderSdkUnavailableError as exc:
+            client = _CTraderSdkUnavailablePlaceholderClient(str(exc))
 
         return cls(
             client=client,
