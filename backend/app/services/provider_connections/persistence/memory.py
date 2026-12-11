@@ -182,6 +182,47 @@ class MemoryConnectionPersistence(BaseConnectionPersistence):
                         bucket["latest_connection_record_updated_at"] = updated_at
         return [grouped[key] for key in sorted(grouped)]
 
+    def workspace_connections_readonly(
+        self,
+        workspace_id: int,
+        *,
+        db=None,
+    ) -> list[dict[str, object]]:
+        """Return safe workspace-scoped display fields without runtime hydration."""
+        if isinstance(workspace_id, bool):
+            raise ValueError("workspace_id must be a positive integer.")
+        normalized_workspace_id = int(workspace_id)
+        if normalized_workspace_id <= 0:
+            raise ValueError("workspace_id must be a positive integer.")
+        result: list[dict[str, object]] = []
+        with self._lock:
+            rows = [
+                connection for connection in self._connections.values()
+                if int(connection.workspace_id) == normalized_workspace_id
+            ]
+            for connection in rows:
+                configuration = connection.configuration if isinstance(connection.configuration, dict) else {}
+                bridge = configuration.get("bridge") if isinstance(configuration.get("bridge"), dict) else {}
+                mode = bridge.get("mode")
+                result.append({
+                    "id": connection.id,
+                    "workspace_id": int(connection.workspace_id),
+                    "connection_name": connection.connection_name,
+                    "provider": connection.provider,
+                    "engine": connection.engine,
+                    "environment": getattr(connection.environment, "value", connection.environment),
+                    "status": getattr(connection.status, "value", connection.status),
+                    "health": getattr(connection.health, "value", connection.health),
+                    "connected": bool(connection.connected),
+                    "verified": bool(connection.verified),
+                    "provider_source_context_id": configuration.get("provider_source_context_id"),
+                    "bridge_required": mode in {"local_bridge", "pairing_agent"},
+                    "bridge_mode": mode,
+                    "bridge_name": bridge.get("name"),
+                    "bridge_version": bridge.get("version"),
+                    "bridge_pairing_state": bridge.get("pairing_state") or "not_applicable",
+                })
+        return result
     def workspace_connections(
         self,
         workspace_id: int,

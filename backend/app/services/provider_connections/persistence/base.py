@@ -100,6 +100,14 @@ class BaseConnectionPersistence(ABC):
         Return all Provider Connections for a workspace.
         """
 
+    def workspace_connections_readonly(
+        self,
+        workspace_id: int,
+        *,
+        db,
+    ) -> list[dict[str, object]]:
+        """Return safe connection display fields using the caller's RLS-bound Session."""
+        raise NotImplementedError("Read-only workspace connection listing is not supported.")
     def transform_configuration_for_workspace(
         self,
         *,

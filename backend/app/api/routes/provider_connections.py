@@ -200,7 +200,7 @@ def _connection_is_entitled(db: Session, workspace_id: int, connection: dict[str
 
 
 def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
-    rows = service.connections(workspace_id)
+    rows = service.workspace_connections_readonly(workspace_id, db=db)
     if not entitlements_v2_enabled():
         return rows
     return [row for row in rows if _connection_is_entitled(db, workspace_id, row)]
@@ -291,7 +291,8 @@ def overview(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.overview.read")),
 ):
 
-    overview = service.overview(workspace_id)
+    visible_connections = _filtered_connections(service, db, workspace_id)
+    overview = service.overview(workspace_id, connections=visible_connections)
     if not entitlements_v2_enabled():
         return overview
     data = asdict(overview) if is_dataclass(overview) else dict(overview)
@@ -300,7 +301,6 @@ def overview(
         "gateway": "gateway",
         "financial": "financial",
     }
-    visible_connections = _filtered_connections(service, db, workspace_id)
     original_engines = data.get("engines") or {}
     visible_engines: dict[str, dict[str, Any]] = {}
     for display_key, engine_key in engine_aliases.items():
@@ -361,7 +361,8 @@ def engines(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.engines.read")),
 ):
 
-    rows = service.engines(workspace_id)
+    readonly_connections = service.workspace_connections_readonly(workspace_id, db=db)
+    rows = service.engines(workspace_id, connections=readonly_connections)
     if not entitlements_v2_enabled():
         return rows
     visible = []
@@ -417,8 +418,6 @@ def activity(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.activity.read")),
 ):
 
-    if not entitlements_v2_enabled():
-        return service.activity(workspace_id)
     rows = _filtered_connections(service, db, workspace_id)
     return {
         "total": len(rows),

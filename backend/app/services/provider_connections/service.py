@@ -3140,6 +3140,8 @@ class ProviderConnectionsService:
     def overview(
         self,
         workspace_id: int,
+        *,
+        connections: list[dict[str, Any]] | None = None,
     ) -> ProviderConnectionsOverview:
         """
         Return the institutional Provider Connections overview.
@@ -3149,39 +3151,43 @@ class ProviderConnectionsService:
         implementations.
         """
 
-        self._load_workspace_connections(
-            workspace_id,
-        )
+        if connections is None:
+            self._load_workspace_connections(workspace_id)
+            connection_rows = connections_for_workspace(
+                self.registry.connections(),
+                workspace_id,
+            )
+        else:
+            connection_rows = connections
 
+        def connection_value(item: Any, name: str) -> Any:
+            value = item.get(name) if isinstance(item, Mapping) else getattr(item, name, None)
+            return getattr(value, "value", value)
+
+        connections = connection_rows
         desktop_runtime = self._desktop_runtime()
-
         desktop_statistics = desktop_runtime.statistics
-
-        connections = connections_for_workspace(
-            self.registry.connections(),
-            workspace_id,
-        )
 
         desktop_connections = [
             c
             for c in connections
-            if c.engine == "desktop_trading_engine"
+            if connection_value(c, "engine") == "desktop_trading_engine"
         ]
 
         configured_connections = len(desktop_connections)
 
         active_connections = sum(
-            c.connected
+            bool(connection_value(c, "connected"))
             for c in desktop_connections
         )
 
         healthy_connections = sum(
-            c.health == ConnectionHealth.HEALTHY
+            str(connection_value(c, "health") or "").lower() == "healthy"
             for c in desktop_connections
         )
 
         synchronizing_connections = sum(
-            c.status == ConnectionStatus.SYNCHRONIZING
+            str(connection_value(c, "status") or "").lower() == "synchronizing"
             for c in desktop_connections
         )
 
@@ -3219,7 +3225,7 @@ class ProviderConnectionsService:
         gateway_connections = [
             c
             for c in connections
-            if c.engine == "gateway_trading_engine"
+            if connection_value(c, "engine") == "gateway_trading_engine"
         ]
 
         gateway_configured_connections = len(
@@ -3227,17 +3233,17 @@ class ProviderConnectionsService:
         )
 
         gateway_active_connections = sum(
-            c.connected
+            bool(connection_value(c, "connected"))
             for c in gateway_connections
         )
 
         gateway_healthy_connections = sum(
-            c.health == ConnectionHealth.HEALTHY
+            str(connection_value(c, "health") or "").lower() == "healthy"
             for c in gateway_connections
         )
 
         gateway_synchronizing_connections = sum(
-            c.status == ConnectionStatus.SYNCHRONIZING
+            str(connection_value(c, "status") or "").lower() == "synchronizing"
             for c in gateway_connections
         )
 
@@ -3276,7 +3282,7 @@ class ProviderConnectionsService:
         financial_connections = [
             c
             for c in connections
-            if c.engine == "financial_engine"
+            if connection_value(c, "engine") == "financial_engine"
         ]
 
         financial_configured_connections = len(
@@ -3284,17 +3290,17 @@ class ProviderConnectionsService:
         )
 
         financial_active_connections = sum(
-            bool(c.connected)
+            bool(bool(connection_value(c, "connected")))
             for c in financial_connections
         )
 
         financial_healthy_connections = sum(
-            c.health == ConnectionHealth.HEALTHY
+            str(connection_value(c, "health") or "").lower() == "healthy"
             for c in financial_connections
         )
 
         financial_synchronizing_connections = sum(
-            c.status == ConnectionStatus.SYNCHRONIZING
+            str(connection_value(c, "status") or "").lower() == "synchronizing"
             for c in financial_connections
         )
 
@@ -3362,7 +3368,7 @@ class ProviderConnectionsService:
             ),
 
             "verified_connections": sum(
-                bool(c.verified)
+                bool(bool(connection_value(c, "verified")))
                 for c in connections
             ),
 
@@ -3399,13 +3405,15 @@ class ProviderConnectionsService:
     def engines(
         self,
         workspace_id: int,
+        *,
+        connections: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Return every acquisition engine currently managed by the
         Provider Connections domain.
         """
 
-        overview = self.overview(workspace_id)
+        overview = self.overview(workspace_id, connections=connections)
 
         desktop = overview.engines["desktop"]
 
@@ -3541,6 +3549,32 @@ class ProviderConnectionsService:
             raise TypeError("Provider Connection read-only summary returned an invalid result.")
         return rows
 
+    def workspace_connections_readonly(
+        self,
+        workspace_id: int,
+        *,
+        db: Any,
+    ) -> list[dict[str, Any]]:
+        """Read safe connection display fields without provider hydration or lifecycle repair.
+
+        The supplied request Session carries the authenticated workspace RLS context.
+        Credential/configuration documents and provider adapters are not loaded.
+        """
+        if isinstance(workspace_id, bool):
+            raise ValueError("workspace_id must be a positive integer.")
+        try:
+            normalized_workspace_id = int(workspace_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("workspace_id must be a positive integer.") from exc
+        if normalized_workspace_id <= 0:
+            raise ValueError("workspace_id must be a positive integer.")
+        reader = getattr(self.persistence, "workspace_connections_readonly", None)
+        if not callable(reader):
+            raise RuntimeError("provider_connection_readonly_listing_unavailable")
+        rows = reader(normalized_workspace_id, db=db)
+        if not isinstance(rows, list):
+            raise TypeError("Provider Connection read-only listing returned an invalid result.")
+        return rows
     def connections(
         self,
         workspace_id: int,

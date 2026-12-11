@@ -702,6 +702,72 @@ class DatabaseConnectionPersistence(BaseConnectionPersistence):
             for row in rows
         ]
 
+    def workspace_connections_readonly(
+        self,
+        workspace_id: int,
+        *,
+        db: Session,
+    ) -> list[dict[str, object]]:
+        """Return workspace-scoped display fields without loading credentials or provider runtimes.
+
+        Uses the request Session so its verified workspace RLS context remains active.
+        The query selects individual JSON display keys, never the configuration document.
+        """
+        if isinstance(workspace_id, bool):
+            raise ValueError("workspace_id must be a positive integer.")
+        normalized_workspace_id = self._require_workspace_id(workspace_id)
+        configuration = ProviderConnectionModel.configuration
+        bridge_mode = configuration["bridge"]["mode"].as_string()
+        bridge_name = configuration["bridge"]["name"].as_string()
+        bridge_version = configuration["bridge"]["version"].as_string()
+        bridge_pairing_state = configuration["bridge"]["pairing_state"].as_string()
+        provider_source_context_id = configuration["provider_source_context_id"].as_string()
+
+        with db.no_autoflush:
+            rows = (
+                db.query(
+                    ProviderConnectionModel.id.label("id"),
+                    ProviderConnectionModel.workspace_id.label("workspace_id"),
+                    ProviderConnectionModel.connection_name.label("connection_name"),
+                    ProviderConnectionModel.provider.label("provider"),
+                    ProviderConnectionModel.engine.label("engine"),
+                    ProviderConnectionModel.environment.label("environment"),
+                    ProviderConnectionModel.status.label("status"),
+                    ProviderConnectionModel.health.label("health"),
+                    ProviderConnectionModel.connected.label("connected"),
+                    ProviderConnectionModel.verified.label("verified"),
+                    provider_source_context_id.label("provider_source_context_id"),
+                    bridge_mode.label("bridge_mode"),
+                    bridge_name.label("bridge_name"),
+                    bridge_version.label("bridge_version"),
+                    bridge_pairing_state.label("bridge_pairing_state"),
+                )
+                .filter(ProviderConnectionModel.workspace_id == normalized_workspace_id)
+                .order_by(ProviderConnectionModel.created_at.asc())
+                .all()
+            )
+
+        return [
+            {
+                "id": row.id,
+                "workspace_id": int(row.workspace_id),
+                "connection_name": row.connection_name,
+                "provider": row.provider,
+                "engine": row.engine,
+                "environment": row.environment,
+                "status": row.status,
+                "health": row.health,
+                "connected": bool(row.connected),
+                "verified": bool(row.verified),
+                "provider_source_context_id": row.provider_source_context_id,
+                "bridge_required": row.bridge_mode in {"local_bridge", "pairing_agent"},
+                "bridge_mode": row.bridge_mode,
+                "bridge_name": row.bridge_name,
+                "bridge_version": row.bridge_version,
+                "bridge_pairing_state": row.bridge_pairing_state or "not_applicable",
+            }
+            for row in rows
+        ]
     def workspace_connections(
         self,
         workspace_id: int,
