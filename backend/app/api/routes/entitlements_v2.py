@@ -36,6 +36,8 @@ router = APIRouter(prefix="/entitlements/v2", tags=["entitlements-v2"])
 # UI uses EntitlementPageGate for engine-specific navigation; backend operations
 # independently enforce the same operation entitlement and adapter validation.
 SUPPORTED_PAGE_ACCESS_DOMAINS = {
+    # Dashboard root: page-level commercial grant, with actor/domain checks still enforced below.
+    "feature.dashboard.access": "dashboard",
     # Claim Operations
     "feature.claim_operations.access": "claim_operations",
     "feature.claim_operations.page.overview.access": "claim_operations",

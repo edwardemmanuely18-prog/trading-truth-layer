@@ -45,6 +45,13 @@ def test_dashboard_domain_has_exact_known_mapping():
     assert KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS["feature.dashboard.access"] == expected
 
 
+def test_dashboard_page_access_key_is_in_backend_route_allowlist():
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+    assert '"feature.dashboard.access": "dashboard"' in route_source
+
+
 def test_trust_intelligence_page_mappings_match_canonical_subdomains():
     for key, expected in EXPECTED_TI_PAGE_MAPPINGS.items():
         assert PAGE_ACCESS_ENTITLEMENT_RESOURCE_MAPPINGS[key] == expected
