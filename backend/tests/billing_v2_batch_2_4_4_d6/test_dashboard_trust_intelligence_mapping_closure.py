@@ -63,6 +63,13 @@ def test_trust_intelligence_page_keys_are_in_backend_route_allowlist():
         assert f'"{key}": "trust_intelligence"' in route_source
 
 
+def test_acquisition_diagnostics_page_key_is_in_backend_route_allowlist():
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+    assert '"feature.evidence.acquisition.diagnostics.read": "evidence_acquisition"' in route_source
+
+
 def test_dashboard_page_access_key_is_in_backend_route_allowlist():
     route_source = (
         BACKEND_ROOT / "app/api/routes/entitlements_v2.py"

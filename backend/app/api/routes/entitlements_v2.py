@@ -51,6 +51,7 @@ SUPPORTED_PAGE_ACCESS_DOMAINS = {
     "feature.evidence.acquisition.access": "evidence_acquisition",
     "feature.evidence.acquisition.sources.read": "evidence_acquisition",
     "feature.evidence.acquisition.provider_connections.access": "evidence_acquisition",
+    "feature.evidence.acquisition.diagnostics.read": "evidence_acquisition",
     "feature.evidence.acquisition.adapter_registry.read": "evidence_acquisition",
     "feature.evidence.acquisition.institutional_connectivity.access": "evidence_acquisition",
     "feature.evidence.acquisition.engine.desktop_trading": "evidence_acquisition",
