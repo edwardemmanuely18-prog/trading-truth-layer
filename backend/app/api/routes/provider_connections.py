@@ -227,6 +227,41 @@ def _configured_provider_type_count(connections: list[dict[str, Any]]) -> int:
     return len(provider_types)
 
 
+def _ensure_connection_read_access(
+    db: Session,
+    workspace_id: int,
+    service: ProviderConnectionsService,
+    connection_id: str,
+) -> dict[str, Any]:
+    """Allow reading a persisted connection with its engine grant alone."""
+    connection = service.get_connection(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
+    engine_key = _connection_engine_key(connection)
+    if not engine_key:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "acquisition_connection_engine_unknown",
+                "message": "The persisted provider connection has no recognized engine.",
+            },
+        )
+    if entitlements_v2_enabled() and not is_acquisition_engine_entitled(
+        db,
+        workspace_id=workspace_id,
+        engine_key=engine_key,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "acquisition_engine_entitlement_denied",
+                "message": "The workspace does not have an effective entitlement for this connection engine.",
+            },
+        )
+    return connection
+
+
 def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
     connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
     engine_key = _connection_engine_key(connection)
@@ -503,10 +538,14 @@ def get_connection(
 ):
 
     try:
-        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
         if entitlements_v2_enabled():
-            _ensure_connection_engine(db, workspace_id, service, connection_id)
-        return connection
+            return _ensure_connection_read_access(
+                db, workspace_id, service, connection_id
+            )
+        return service.get_connection(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+        )
 
     except KeyError as exc:
         raise HTTPException(
