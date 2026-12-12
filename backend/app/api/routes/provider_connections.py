@@ -807,7 +807,7 @@ def test_gateway_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_test.manage")),
 ):
-    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
+    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
     """
@@ -860,7 +860,7 @@ def create_gateway_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
-    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
+    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
     """
@@ -1120,15 +1120,33 @@ def verify_provider_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
         )
-        # Authorize the persisted connection's engine before accepting optional
-        # token-bootstrap material. This prevents a denied request from mutating
-        # provider credentials or token state.
-        if entitlements_v2_enabled():
-            _ensure_connection_engine_entitlement(db, workspace_id, service, connection_id)
+        engine = str(
+            connection.get(
+                "engine",
+                "",
+            )
+        ).strip().lower()
 
+        # Desktop connection verification must be reachable before the
+        # Desktop adapter has a certification record: this is the controlled
+        # operation that establishes real provider connectivity. Gateway
+        # verification performs synchronization, and Financial remains
+        # reserved, so those paths retain the strict operational gate.
+        if entitlements_v2_enabled():
+            if engine in {"desktop", "desktop_trading_engine"}:
+                _ensure_connection_engine_entitlement(
+                    db, workspace_id, service, connection_id
+                )
+            else:
+                _ensure_connection_engine(
+                    db, workspace_id, service, connection_id
+                )
+
+        # Authorize before accepting optional token-bootstrap material so a
+        # denied request cannot mutate provider credentials or token state.
         if ctrader_tokens is not None:
-            if str(connection.get("provider", "")).strip().lower() != "ctrader":
-                raise HTTPException(status_code=400, detail="OAuth token bootstrap is supported only for cTrader connections.")
+            if engine not in {"desktop", "desktop_trading_engine"} or str(connection.get("provider", "")).strip().lower() != "ctrader":
+                raise HTTPException(status_code=400, detail="OAuth token bootstrap is supported only for cTrader Desktop connections.")
             service.set_ctrader_oauth_tokens(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection_id),
@@ -1137,13 +1155,6 @@ def verify_provider_connection(
                 expires_in=int(ctrader_tokens.expires_in),
                 user_id=int(current_user.id),
             )
-
-        engine = str(
-            connection.get(
-                "engine",
-                "",
-            )
-        ).strip().lower()
 
         if engine in {
             "gateway",
