@@ -409,11 +409,14 @@ def test_connection_lifecycle_uses_engine_entitlement_before_adapter_certificati
 
     # Provider verification must authorize the engine before any optional
     # credential mutation, so an unentitled request cannot alter token state.
-    verify_calls = [
-        (node.lineno, ast.unparse(node.func))
-        for node in ast.walk(functions["verify_provider_connection"])
-        if isinstance(node, ast.Call)
-    ]
+    verify_calls = sorted(
+        [
+            (node.lineno, ast.unparse(node.func))
+            for node in ast.walk(functions["verify_provider_connection"])
+            if isinstance(node, ast.Call)
+        ],
+        key=lambda item: item[0],
+    )
     entitlement_line = next(
         line for line, call in verify_calls
         if call == "_ensure_connection_engine_entitlement"
@@ -488,4 +491,24 @@ def test_gateway_test_and_create_keep_strict_adapter_readiness():
         rendered = ast.unparse(functions[name])
         assert "ensure_acquisition_adapter_access(" in rendered, name
         assert "ensure_acquisition_engine_entitlement(" not in rendered, name
+
+
+
+def test_verification_maps_missing_provider_runtimes_to_structured_503():
+    from pathlib import Path
+
+    route_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    source = route_path.read_text(encoding="utf-8")
+    verify_source = source[
+        source.index("def verify_provider_connection("):
+        source.index("# Multi-tenant cTrader OAuth authorization")
+    ]
+
+    assert "except ProviderDependencyUnavailable as exc:" in verify_source
+    assert "detail=exc.as_detail()" in verify_source
+    assert '"code": "ctrader_sdk_unavailable"' in verify_source
+    assert '"code": "mt5_desktop_runtime_unavailable"' in verify_source
 
