@@ -67,6 +67,10 @@ from app.services.provider_connections.ctrader_token_lifecycle import (
 )
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
     CTraderAuthorizationError,
+    CTraderSdkUnavailableError,
+)
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapter import (
+    MT5RuntimeUnavailableError,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
@@ -1224,6 +1228,27 @@ def verify_provider_connection(
             status_code=404,
             detail="Provider connection not found",
         ) from exc
+    except ProviderDependencyUnavailable as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.as_detail(),
+        ) from exc
+    except CTraderSdkUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ctrader_sdk_unavailable",
+                "message": str(exc),
+            },
+        ) from None
+    except MT5RuntimeUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "mt5_desktop_runtime_unavailable",
+                "message": str(exc),
+            },
+        ) from None
 
 
     except MT4BridgeError as exc:
