@@ -412,9 +412,15 @@ def engines(
         provider_codes = available_acquisition_providers(
             db, workspace_id=workspace_id, engine_key=engine_key
         )
+        engine_connections = [
+            connection
+            for connection in readonly_connections
+            if normalize_engine_key(connection.get("engine")) == engine_key
+        ]
         visible.append({
             **row,
             "supported_providers": len(provider_codes),
+            "configured_provider_types": _configured_provider_type_count(engine_connections),
             "operational_ready": bool(provider_codes) and engine_key != "financial",
             "operational_status": (
                 "reserved"
