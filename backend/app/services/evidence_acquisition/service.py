@@ -142,30 +142,51 @@ class EvidenceAcquisitionService:
         if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
             raise ValueError("A positive integer workspace_id is required.")
 
-        # The source register is derived from durable workspace connections,
-        # not the process-local provider registry. A deployment restart or an
-        # unavailable optional adapter must never erase a persisted source.
+        # Provider registry metadata and persisted workspace connections are
+        # separate facts. Merge them without adapter construction or hydration.
+        provider_registry: dict[tuple[str, str], dict[str, Any]] = {}
+        for provider in self.runtime.providers.providers():
+            name = str(getattr(provider, "name", "") or "").strip()
+            engine = self._overview_engine_key(getattr(provider, "engine", None))
+            if not name:
+                continue
+            provider_registry[(engine, name.casefold())] = {
+                "name": name,
+                "engine": engine,
+                "provider_type": str(
+                    getattr(provider, "metadata", {}).get("provider_type", "Trading provider")
+                    if isinstance(getattr(provider, "metadata", {}), dict)
+                    else "Trading provider"
+                ),
+                "registry_registered": True,
+                "certified": bool(getattr(provider, "certified", False)),
+                "registry_state": str(
+                    getattr(getattr(provider, "state", None), "value", getattr(provider, "state", "unknown"))
+                ),
+            }
+
         connection_rows = provider_connections_service.workspace_connection_summary_readonly(
             workspace_id,
             db=db,
         )
-        provider_definitions: list[dict[str, str]] = []
-        seen_definitions: set[tuple[str, str]] = set()
-        for item in connection_rows:
-            name = str(item.get("provider") or "").strip()
-            engine = self._overview_engine_key(item.get("engine"))
-            key = (engine, name.casefold())
-            if not name or key in seen_definitions:
-                continue
-            seen_definitions.add(key)
-            provider_definitions.append({"name": name, "engine": engine})
         normalized_connections: list[dict[str, Any]] = []
         for item in connection_rows:
             if not isinstance(item, dict):
                 raise TypeError("Provider Connection aggregate row is invalid.")
+            engine = self._overview_engine_key(item.get("engine"))
+            provider_name = str(item.get("provider") or "").strip()
+            key = (engine, provider_name.casefold())
+            provider_registry.setdefault(key, {
+                "name": provider_name,
+                "engine": engine,
+                "provider_type": "Trading provider",
+                "registry_registered": False,
+                "certified": False,
+                "registry_state": "not_registered",
+            })
             normalized_connections.append({
-                "engine": self._overview_engine_key(item.get("engine")),
-                "provider": str(item.get("provider") or "").strip(),
+                "engine": engine,
+                "provider": provider_name,
                 "configured_connections": int(item.get("configured_connections") or 0),
                 "connected_connections": int(item.get("connected_connections") or 0),
                 "healthy_connections": int(item.get("healthy_connections") or 0),
@@ -179,8 +200,9 @@ class EvidenceAcquisitionService:
                 "latest_synchronization": item.get("latest_synchronization"),
                 "latest_connection_record_updated_at": item.get("latest_connection_record_updated_at"),
             })
-        # Evidence Registry counters are read on the same authorized request
-        # Session and workspace scope. No evidence payloads are loaded.
+
+        # A bounded aggregate from the canonical V2 Registry. Only counts and
+        # lifecycle distributions are selected; evidence payloads are never read.
         with db.no_autoflush:
             evidence_row = (
                 db.query(
@@ -196,24 +218,26 @@ class EvidenceAcquisitionService:
                 .one()
             )
 
-        evidence_registry = {
-            "registered_records": int(evidence_row.registered_records or 0),
-            "synchronization_batches": int(evidence_row.synchronization_batches or 0),
-            "synchronization_sessions": int(evidence_row.synchronization_sessions or 0),
-            "latest_registered_at": evidence_row.latest_registered_at,
-            "lifecycle_counts": {
-                "registered": int(evidence_row.registered_lifecycle or 0),
-                "verified": int(evidence_row.verified_lifecycle or 0),
-                "published": int(evidence_row.published_lifecycle or 0),
+        return {
+            "workspace_id": workspace_id,
+            "provider_definitions": sorted(
+                provider_registry.values(),
+                key=lambda item: (item["engine"], item["name"].casefold()),
+            ),
+            "workspace_connections": normalized_connections,
+            "evidence_registry": {
+                "registered_records": int(evidence_row.registered_records or 0),
+                "synchronization_batches": int(evidence_row.synchronization_batches or 0),
+                "synchronization_sessions": int(evidence_row.synchronization_sessions or 0),
+                "latest_registered_at": evidence_row.latest_registered_at,
+                "lifecycle_counts": {
+                    "registered": int(evidence_row.registered_lifecycle or 0),
+                    "verified": int(evidence_row.verified_lifecycle or 0),
+                    "published": int(evidence_row.published_lifecycle or 0),
+                },
             },
         }
 
-        return {
-            "workspace_id": workspace_id,
-            "provider_definitions": provider_definitions,
-            "workspace_connections": normalized_connections,
-            "evidence_registry": evidence_registry,
-        }
 
     def overview(self) -> OverviewSummary:
         """
