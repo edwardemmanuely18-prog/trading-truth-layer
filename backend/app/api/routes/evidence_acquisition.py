@@ -137,7 +137,6 @@ def _workspace_projection(
     Engine entitlement controls read visibility. Adapter certification remains
     enforced by the existing verification and synchronization action routes.
     """
-    projection = service.overview_sources_readonly(workspace_id, db=db)
     entitled: dict[str, bool] = {}
     for bucket, engine_key in (
         ("desktop", "desktop_trading"),
@@ -154,14 +153,22 @@ def _workspace_projection(
             else True
         )
 
-    visible_connections = [
-        row for row in projection.get("workspace_connections", [])
-        if entitled.get(_engine_bucket(row.get("engine")) or "", False)
-    ]
-    visible_providers = [
-        provider for provider in projection.get("provider_definitions", [])
-        if entitled.get(_engine_bucket(provider.get("engine")) or "", False)
-    ]
+    allowed_engine_keys = {
+        engine_key
+        for bucket, engine_key in (
+            ("desktop", "desktop_trading"),
+            ("gateway", "gateway"),
+            ("financial", "financial"),
+        )
+        if entitled[bucket]
+    }
+    projection = service.overview_sources_readonly(
+        workspace_id,
+        db=db,
+        allowed_engine_keys=allowed_engine_keys,
+    )
+    visible_connections = projection.get("workspace_connections", [])
+    visible_providers = projection.get("provider_definitions", [])
     visible_engines = {
         key for key, allowed in entitled.items() if allowed
     }
@@ -195,8 +202,23 @@ def overview(
     service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
     db: Session = Depends(get_db),
 ):
-    runtime_overview = service.overview()
-    data = asdict(runtime_overview) if is_dataclass(runtime_overview) else dict(runtime_overview)
+    try:
+        runtime_overview = service.overview()
+        data = asdict(runtime_overview) if is_dataclass(runtime_overview) else dict(runtime_overview)
+    except Exception:
+        # Runtime process metadata is best-effort. A restart or optional runtime
+        # failure must not hide persisted workspace connections or Registry facts.
+        data = {
+            "runtime": {
+                "state": "unavailable",
+                "registered_engines": 0,
+                "running_engines": 0,
+                "active_connections": 0,
+                "synchronization_jobs": 0,
+            },
+            "engines": {},
+            "bridge": {"healthy": False},
+        }
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connection_rows = projection["workspace_connections"]
     provider_definitions = projection["provider_definitions"]
@@ -215,7 +237,13 @@ def overview(
         1 for row in connection_rows
         if int(row.get("connected_connections") or 0) > 0
     )
-    provider_total = len(provider_definitions)
+    provider_total = len({
+        (
+            str(row.get("engine") or "").strip().lower(),
+            str(row.get("provider") or "").strip().casefold(),
+        )
+        for row in connection_rows
+    })
     active_providers = sum(
         1 for row in connection_rows
         if int(row.get("connected_connections") or 0) > 0
