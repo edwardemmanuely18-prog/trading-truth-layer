@@ -322,13 +322,17 @@ def test_hosted_sierra_chart_guard_rejects_implicit_loopback_dtc(monkeypatch):
 def test_hosted_mt5_requires_a_native_windows_runtime_but_read_hydration_can_construct(monkeypatch):
     monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
 
-    with pytest.raises(ProviderRuntimeUnavailable, match="Windows MetaTrader 5 terminal runtime"):
+    with pytest.raises(ProviderRuntimeUnavailable) as captured:
         _service()._resolve_desktop_adapter(
             provider="MetaTrader 5",
             environment="live",
             credentials={"login": "12345"},
             require_runtime=True,
         )
+
+    detail = captured.value.as_detail()
+    assert detail["runtime"] == "Windows MetaTrader 5 terminal runtime"
+    assert "official Windows MetaTrader5 Python API" in detail["message"]
 
     # Passive registry/list hydration can still construct an inert adapter.
     adapter = _service()._resolve_desktop_adapter(
