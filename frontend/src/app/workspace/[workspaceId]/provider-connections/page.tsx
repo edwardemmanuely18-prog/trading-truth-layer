@@ -1132,7 +1132,7 @@ function ConnectionEngineCard({
     title: string;
     providers: string;
     connections: string;
-    healthy: number;
+    healthy: string;
     adapterValidation: string;
     status: string;
     href: string;
@@ -1196,7 +1196,7 @@ function ConnectionEngineCard({
 
                 <EngineMetric
                     label="Healthy Connections"
-                    value={healthy}
+                    value={String(healthy)}
                 />
 
                 <EngineMetric
