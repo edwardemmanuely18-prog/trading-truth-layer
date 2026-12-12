@@ -200,11 +200,11 @@ def _filtered_connections(service: ProviderConnectionsService, db: Session, work
         engine_key: is_acquisition_engine_entitled(
             db, workspace_id=workspace_id, engine_key=engine_key
         )
-        for engine_key in {
+        for engine_key in sorted({
             _connection_engine_key(row)
             for row in rows
             if _connection_engine_key(row)
-        }
+        })
     }
     return [
         row for row in rows
