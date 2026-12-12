@@ -155,7 +155,14 @@ class MemoryConnectionPersistence(BaseConnectionPersistence):
                     "configured_connections": 0,
                     "connected_connections": 0,
                     "healthy_connections": 0,
+                    "synchronizing_connections": 0,
+                    "failed_connections": 0,
                     "verified_connections": 0,
+                    "synchronization_count": 0,
+                    "successful_synchronizations": 0,
+                    "failed_synchronizations": 0,
+                    "evidence_packages": 0,
+                    "latest_synchronization": None,
                     "latest_connection_record_updated_at": None,
                 })
                 bucket["configured_connections"] = int(bucket["configured_connections"]) + 1
@@ -163,6 +170,22 @@ class MemoryConnectionPersistence(BaseConnectionPersistence):
                 health = getattr(connection.health, "value", connection.health)
                 bucket["healthy_connections"] = int(bucket["healthy_connections"]) + int(str(health).lower() == "healthy")
                 bucket["verified_connections"] = int(bucket["verified_connections"]) + int(bool(connection.verified))
+                status = getattr(connection.status, "value", connection.status)
+                bucket["synchronizing_connections"] = int(bucket["synchronizing_connections"]) + int(str(status).lower() == "synchronizing")
+                bucket["failed_connections"] = int(bucket["failed_connections"]) + int(str(status).lower() == "failed")
+                statistics = connection.statistics
+                for key in (
+                    "synchronization_count",
+                    "successful_synchronizations",
+                    "failed_synchronizations",
+                    "evidence_packages",
+                ):
+                    bucket[key] = int(bucket[key]) + int(getattr(statistics, key, 0) or 0)
+                last_sync = getattr(statistics, "last_synchronization", None)
+                if last_sync is not None:
+                    current_sync = bucket["latest_synchronization"]
+                    if current_sync is None or last_sync > current_sync:
+                        bucket["latest_synchronization"] = last_sync
                 updated_at = connection.updated_at
                 current = bucket["latest_connection_record_updated_at"]
                 if updated_at is not None:
