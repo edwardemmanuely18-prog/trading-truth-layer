@@ -76,6 +76,14 @@ function engineLabel(engine: string): string {
     return engine.replaceAll("_", " ");
 }
 
+function providerLabel(provider: string): string {
+    const normalized = provider.trim().toLowerCase();
+    if (normalized === "interactive_broker" || normalized === "interactive_brokers") {
+        return "Interactive Brokers";
+    }
+    return provider;
+}
+
 function statusTone(status: "positive" | "warning" | "neutral" | "danger"): string {
     switch (status) {
         case "positive":
@@ -225,7 +233,7 @@ function SourceRow({ row }: { row: EvidenceAcquisitionConnectionAggregate }) {
                 <p className="text-[10px] font-semibold capitalize text-slate-500">{engineLabel(row.engine)}</p>
             </td>
             <td className="px-3 py-3">
-                <p className="text-xs font-semibold text-slate-950">{row.provider}</p>
+                <p className="text-xs font-semibold text-slate-950">{providerLabel(row.provider)}</p>
                 <p className="mt-1 text-[9px] text-slate-400">{registryStatus}</p>
             </td>
             <td className="px-3 py-3 text-right text-xs tabular-nums text-slate-700">{count(row.configured_connections)}</td>
@@ -352,10 +360,6 @@ export default function EvidenceAcquisitionOverviewPage() {
 
     const { summary, runtime, providers, engines, evidence_registry: registry } = overview;
     const connections = overview.workspace_connections ?? [];
-    const engineCount = overview.entitled_engines
-        ? Object.values(overview.entitled_engines).filter(Boolean).length
-        : 0;
-
     return (
         <div className="min-h-screen bg-slate-50">
             <Navbar workspaceId={workspaceId} />
@@ -375,7 +379,6 @@ export default function EvidenceAcquisitionOverviewPage() {
                             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[9px] font-medium uppercase tracking-[0.13em] text-slate-400">
                                 <span>Workspace / {workspaceId}</span>
                                 <span>Read-only oversight</span>
-                                <span>Engine entitlements / {count(engineCount)}</span>
                             </div>
                         </div>
 
