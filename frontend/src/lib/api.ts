@@ -5035,9 +5035,12 @@ export interface EvidenceAcquisitionOverview {
 
     };
 
+    // Commercial filtering can intentionally omit engines for which the
+    // workspace has no effective grant. Consumers must treat omitted engines
+    // as not included, not as missing response data.
     engines: {
 
-        gateway: {
+        gateway?: {
 
             registered: boolean;
 
@@ -5045,7 +5048,7 @@ export interface EvidenceAcquisitionOverview {
 
         };
 
-        desktop: {
+        desktop?: {
 
             registered: boolean;
 
@@ -5053,7 +5056,7 @@ export interface EvidenceAcquisitionOverview {
 
         };
 
-        financial: {
+        financial?: {
 
             registered: boolean;
 

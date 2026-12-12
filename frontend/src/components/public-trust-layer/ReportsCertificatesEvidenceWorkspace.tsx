@@ -338,7 +338,11 @@ export default function ReportsCertificatesEvidenceWorkspace({ workspaceId }: Pr
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <span className="text-[10px] text-slate-500">Sources are resolved and validated server-side. No report body can be supplied by the browser.</span>
-              <PTLOperationPendingGate workspaceId={workspaceId} operationLabel="Artifact generation">
+              <PTLOperationPendingGate
+                workspaceId={workspaceId}
+                entitlementKey="feature.public_trust.institutional_reports.publish"
+                operationLabel="Artifact generation"
+              >
                 <button type="button" onClick={() => void generate()} disabled={generating || loading} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
                   {generating ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileCheck2 className="h-3.5 w-3.5" />}
                   {generating ? "Generating preview…" : "Generate internal preview"}

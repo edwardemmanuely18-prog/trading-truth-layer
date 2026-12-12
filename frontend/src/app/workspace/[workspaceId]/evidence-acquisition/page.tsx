@@ -372,16 +372,18 @@ export default function EvidenceAcquisitionOverviewPage() {
                         <InfrastructureCard
                             name="Gateway Engine"
                             description={
-                                overview.engines.gateway.registered
-                                    ? overview.engines.gateway.healthy
+                                overview.engines?.gateway?.registered
+                                    ? overview.engines?.gateway?.healthy
                                         ? "Gateway acquisition engine is registered and healthy."
                                         : "Gateway acquisition engine is registered but unhealthy."
-                                    : "Gateway acquisition engine is not registered."
+                                    : "Gateway acquisition capability is not available under the current workspace entitlement."
                             }
                             status={
-                                !overview.engines.gateway.registered
+                                !overview.engines?.gateway
+                                    ? "NOT INCLUDED"
+                                    : !overview.engines?.gateway?.registered
                                     ? "NOT REGISTERED"
-                                    : overview.engines.gateway.healthy
+                                    : overview.engines?.gateway?.healthy
                                         ? "READY"
                                         : "UNHEALTHY"
                             }
@@ -390,16 +392,18 @@ export default function EvidenceAcquisitionOverviewPage() {
                         <InfrastructureCard
                             name="Desktop Trading Engine"
                             description={
-                                overview.engines.desktop.registered
-                                    ? overview.engines.desktop.healthy
+                                overview.engines?.desktop?.registered
+                                    ? overview.engines?.desktop?.healthy
                                         ? "Desktop trading acquisition engine is registered and healthy."
                                         : "Desktop trading acquisition engine is registered but unhealthy."
-                                    : "Desktop trading acquisition engine is not registered."
+                                    : "Desktop trading acquisition capability is not available under the current workspace entitlement."
                             }
                             status={
-                                !overview.engines.desktop.registered
+                                !overview.engines?.desktop
+                                    ? "NOT INCLUDED"
+                                    : !overview.engines?.desktop?.registered
                                     ? "NOT REGISTERED"
-                                    : overview.engines.desktop.healthy
+                                    : overview.engines?.desktop?.healthy
                                         ? "READY"
                                         : "UNHEALTHY"
                             }
@@ -408,16 +412,18 @@ export default function EvidenceAcquisitionOverviewPage() {
                         <InfrastructureCard
                             name="Financial Engine"
                             description={
-                                overview.engines.financial.registered
-                                    ? overview.engines.financial.healthy
+                                overview.engines?.financial?.registered
+                                    ? overview.engines?.financial?.healthy
                                         ? "Financial acquisition engine is registered and healthy."
                                         : "Financial acquisition engine is registered but unhealthy."
-                                    : "Financial acquisition engine is not registered."
+                                    : "Financial acquisition capability is not available under the current workspace entitlement."
                             }
                             status={
-                                !overview.engines.financial.registered
+                                !overview.engines?.financial
+                                    ? "NOT INCLUDED"
+                                    : !overview.engines?.financial?.registered
                                     ? "NOT REGISTERED"
-                                    : overview.engines.financial.healthy
+                                    : overview.engines?.financial?.healthy
                                         ? "READY"
                                         : "UNHEALTHY"
                             }
@@ -553,22 +559,22 @@ export default function EvidenceAcquisitionOverviewPage() {
 
                                 <TopologyRow
                                     name="Gateway Engine"
-                                    registered={overview.engines.gateway.registered}
-                                    healthy={overview.engines.gateway.healthy}
+                                    registered={overview.engines?.gateway?.registered}
+                                    healthy={overview.engines?.gateway?.healthy}
                                     responsibility="Broker APIs, REST, FIX, WebSocket, gRPC"
                                 />
 
                                 <TopologyRow
                                     name="Desktop Trading Engine"
-                                    registered={overview.engines.desktop.registered}
-                                    healthy={overview.engines.desktop.healthy}
+                                    registered={overview.engines?.desktop?.registered}
+                                    healthy={overview.engines?.desktop?.healthy}
                                     responsibility="MT4, MT5, IBKR, cTrader, NinjaTrader"
                                 />
 
                                 <TopologyRow
                                     name="Financial Engine"
-                                    registered={overview.engines.financial.registered}
-                                    healthy={overview.engines.financial.healthy}
+                                    registered={overview.engines?.financial?.registered}
+                                    healthy={overview.engines?.financial?.healthy}
                                     responsibility="SWIFT, Banks, Custodians, Treasury"
                                 />
 

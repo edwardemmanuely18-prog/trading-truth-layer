@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 from app.services.entitlements_v2.resource_mappings import (
     KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS,
@@ -109,3 +110,82 @@ def test_existing_trust_intelligence_subdomain_routes_select_exact_page_keys():
 
 def test_unimplemented_trust_events_surface_is_not_false_closed_as_a_known_mapping():
     assert "feature.trust_intelligence.page.trust_events.access" not in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS
+
+
+def test_legacy_claims_route_uses_approved_claim_operations_overview_entitlement():
+    source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/claims/layout.tsx"
+    ).read_text(encoding="utf-8")
+    assert 'entitlementKey="feature.claim_operations.page.overview.access"' in source
+    assert 'entitlementKey="feature.claims.read"' not in source
+    assert (
+        "feature.claim_operations.page.overview.access"
+        in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS
+    )
+
+
+def test_ptl_artifact_generation_uses_its_exact_operation_entitlement():
+    gate_source = (
+        FRONTEND_ROOT / "components/entitlement/PTLOperationPendingGate.tsx"
+    ).read_text(encoding="utf-8")
+    report_source = (
+        FRONTEND_ROOT / "components/public-trust-layer/ReportsCertificatesEvidenceWorkspace.tsx"
+    ).read_text(encoding="utf-8")
+    key = "feature.public_trust.institutional_reports.publish"
+
+    assert "entitlementKey: string" in gate_source
+    assert "useWorkspacePageAccessV2(workspaceId, entitlementKey)" in gate_source
+    assert "isPageAccessGranted(decision)" in gate_source
+    assert "PROFILE_PAGE_KEY" not in gate_source
+    assert f'entitlementKey="{key}"' in report_source
+    assert KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS[key] == (
+        "operation", "public_trust_layer:institutional_reports.publish"
+    )
+
+
+def test_evidence_acquisition_page_handles_commercially_filtered_engines():
+    api_source = (
+        PROJECT_ROOT / "frontend/src/lib/api.ts"
+    ).read_text(encoding="utf-8")
+    page_source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/evidence-acquisition/page.tsx"
+    ).read_text(encoding="utf-8")
+
+    for engine in ("gateway", "desktop", "financial"):
+        assert f"{engine}?: {{" in api_source
+        assert f"overview.engines?.{engine}?.registered" in page_source
+        assert f"overview.engines?.{engine}?.healthy" in page_source
+        assert f'!overview.engines?.{engine}\\n' not in page_source
+
+
+def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contracts():
+    app_root = FRONTEND_ROOT / "app/workspace/[workspaceId]"
+    component_root = FRONTEND_ROOT / "components"
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+    supported = set(
+        re.findall(r'^\\s*"(feature\\.[^"]+)":\\s*"[^"]+"', route_source, re.MULTILINE)
+    )
+
+    candidates = list(app_root.rglob("*.tsx")) + list(component_root.rglob("*.tsx"))
+    gate_markers = (
+        "EntitlementPageGate",
+        "PTLOperationPendingGate",
+        "IISCommercialPageGate",
+        "useWorkspacePageAccessV2",
+    )
+    literal_keys = set()
+    for path in candidates:
+        source = path.read_text(encoding="utf-8")
+        if not any(marker in source for marker in gate_markers):
+            continue
+        literal_keys.update(
+            re.findall(r'["\\'](feature\\.[A-Za-z0-9_.]+)["\\']', source)
+        )
+
+    for key in sorted(literal_keys):
+        assert key in supported, f"{key} is used by a workspace entitlement gate but is not allowlisted"
+        assert key in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS, (
+            f"{key} is used by a workspace entitlement gate but has no exact validated-resource contract"
+        )

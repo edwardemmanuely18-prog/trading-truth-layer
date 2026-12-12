@@ -2,11 +2,11 @@
 
 import type { ReactNode } from "react";
 import { useWorkspacePageAccessV2 } from "@/hooks/useWorkspaceEntitlementsV2";
-
-const PROFILE_PAGE_KEY = "feature.public_trust.page.fund_institution_strategy_profile.access";
+import { isPageAccessGranted } from "@/lib/billing-v2-contracts";
 
 type Props = {
   workspaceId: number;
+  entitlementKey: string;
   operationLabel: string;
   children: ReactNode;
 };
@@ -16,10 +16,26 @@ type Props = {
  * is enabled, hides operations that have no approved D05 commercial key.
  * Backend service guards remain authoritative and fail closed independently.
  */
-export default function PTLOperationPendingGate({ workspaceId, operationLabel, children }: Props) {
-  const { state } = useWorkspacePageAccessV2(workspaceId, PROFILE_PAGE_KEY);
+export default function PTLOperationPendingGate({ workspaceId, entitlementKey, operationLabel, children }: Props) {
+  const { decision, state, refresh } = useWorkspacePageAccessV2(workspaceId, entitlementKey);
+
   if (state === "disabled") return <>{children}</>;
-  if (state === "loading") return <span className="text-[11px] text-slate-500" role="status">Verifying operation availability…</span>;
-  if (state === "error") return <span className="text-[11px] text-amber-800" role="note">{operationLabel} is unavailable because entitlement verification could not be completed.</span>;
-  return <span className="text-[11px] text-amber-800" role="note">{operationLabel} is temporarily unavailable until its plan-specific commercial capability is approved and mapped.</span>;
+  if (state === "loading") {
+    return <span className="text-[11px] text-slate-500" role="status">Verifying operation availability…</span>;
+  }
+  if (state === "error") {
+    return (
+      <span className="text-[11px] text-amber-800" role="note">
+        {operationLabel} is unavailable because entitlement verification could not be completed.{" "}
+        <button type="button" onClick={refresh} className="underline underline-offset-2">Retry</button>
+      </span>
+    );
+  }
+  if (isPageAccessGranted(decision)) return <>{children}</>;
+
+  return (
+    <span className="text-[11px] text-amber-800" role="note">
+      {operationLabel} is not included in this workspace&apos;s current effective entitlement grants.
+    </span>
+  );
 }
