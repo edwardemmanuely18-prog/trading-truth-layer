@@ -526,9 +526,14 @@ def test_gateway_connectivity_test_does_not_synchronize_or_validate_evidence():
         / "app/services/provider_connections/service.py"
     )
     tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    service_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and node.name == "ProviderConnectionsService"
+    )
     functions = {
         node.name: node
-        for node in tree.body
+        for node in service_class.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
 
