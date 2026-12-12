@@ -187,7 +187,16 @@ class RESTAdapter(BaseGatewayAdapter):
                 "for a real connectivity check."
             )
 
-        self.get(probe_endpoint)
+        response = self.session.get(
+            f"{self.configuration.base_url.rstrip('/')}{probe_endpoint}",
+            timeout=self.configuration.timeout,
+            verify=self.configuration.verify_ssl,
+        )
+        try:
+            response.raise_for_status()
+        finally:
+            response.close()
+
         self.state = RESTState.ACTIVE
         self.connected_at = datetime.utcnow()
         self.mark_connected()
