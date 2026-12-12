@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from collections.abc import Mapping
@@ -3351,6 +3351,55 @@ class ProviderConnectionsService:
 
         }
 
+        latest_successful_sync: tuple[datetime, str] | None = None
+        for connection in connections:
+            raw_success_count = connection_value(
+                connection,
+                "successful_synchronizations",
+            )
+            if isinstance(raw_success_count, bool):
+                continue
+            try:
+                successful_count = int(raw_success_count or 0)
+            except (TypeError, ValueError):
+                continue
+            if successful_count <= 0:
+                continue
+
+            raw_timestamp = connection_value(
+                connection,
+                "last_synchronization",
+            )
+            if raw_timestamp is None:
+                continue
+            timestamp_text = (
+                raw_timestamp.isoformat()
+                if isinstance(raw_timestamp, datetime)
+                else str(raw_timestamp).strip()
+            )
+            if not timestamp_text:
+                continue
+            try:
+                parsed_timestamp = datetime.fromisoformat(
+                    timestamp_text.replace("Z", "+00:00"),
+                )
+            except (TypeError, ValueError, OverflowError):
+                continue
+
+            if parsed_timestamp.tzinfo is None:
+                parsed_timestamp = parsed_timestamp.replace(tzinfo=timezone.utc)
+            else:
+                parsed_timestamp = parsed_timestamp.astimezone(timezone.utc)
+
+            if (
+                latest_successful_sync is None
+                or parsed_timestamp > latest_successful_sync[0]
+            ):
+                latest_successful_sync = (
+                    parsed_timestamp,
+                    timestamp_text,
+                )
+
         summary = {
 
             "supported_providers": (
@@ -3387,6 +3436,12 @@ class ProviderConnectionsService:
             ),
 
             "evidence_packages": 0,
+
+            "last_successful_sync": (
+                latest_successful_sync[1]
+                if latest_successful_sync is not None
+                else None
+            ),
 
         }
 

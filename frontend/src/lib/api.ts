@@ -5452,6 +5452,7 @@ export interface ProviderConnectionsOverview {
         healthy_connections: number;
         synchronizing: number;
         evidence_packages: number;
+        last_successful_sync: string | null;
     };
 
     engines: {

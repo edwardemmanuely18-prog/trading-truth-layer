@@ -19,7 +19,6 @@ import {
     getProviderConnectionsOverview,
     getProviderConnectionActivity,
     getProviderConnections,
-    getProviderConnection,
     synchronizeProviderConnection,
     verifyProviderConnection,
     deleteProviderConnection,
@@ -153,9 +152,7 @@ export default function ProviderConnectionsPage() {
             setOverview(overview);
             setConnections(connections);
             setActivity(activityResponse);
-            await loadLastSuccessfulSync(
-                connections,
-            );
+            loadLastSuccessfulSync(overview.summary.last_successful_sync);
 
             const openTradingRecords = window.confirm(
                 `Synchronization started for ${connection.connection_name}.\n\nOpen Trading Records to monitor the synchronized evidence?`,
@@ -237,7 +234,7 @@ The durable connection record will be removed and its capacity released. Provide
             setOverview(updatedOverview);
             setConnections(updatedConnections);
             setActivity(updatedActivity);
-            await loadLastSuccessfulSync(updatedConnections);
+            loadLastSuccessfulSync(updatedOverview.summary.last_successful_sync);
 
             if (result.cleanup_status === "pending_retry") {
                 alert(
@@ -259,61 +256,13 @@ The durable connection record will be removed and its capacity released. Provide
         }
     }
 
-    const loadLastSuccessfulSync = useCallback(async (
-        providerConnections: ProviderConnectionRecord[],
+    const loadLastSuccessfulSync = useCallback((
+        lastSuccessfulSync: string | null | undefined,
         isActive: () => boolean = () => true,
     ) => {
-        if (providerConnections.length === 0) {
-            if (isActive()) setLastSuccessfulSync(null);
-            return;
-        }
-
-        try {
-            const details = await Promise.all(
-                providerConnections.map((connection) =>
-                    getProviderConnection(
-                        workspaceId,
-                        connection.id,
-                    ),
-                ),
-            );
-
-            if (!isActive()) return;
-
-            const successfulSyncs = details
-                .filter(
-                    (detail) =>
-                        detail.statistics.successful_synchronizations > 0 &&
-                        detail.statistics.last_synchronization,
-                )
-                .map(
-                    (detail) =>
-                        detail.statistics.last_synchronization as string,
-                );
-
-            if (successfulSyncs.length === 0) {
-                setLastSuccessfulSync(null);
-                return;
-            }
-
-            const latest = successfulSyncs.reduce(
-                (latestValue, currentValue) =>
-                    new Date(currentValue) > new Date(latestValue)
-                        ? currentValue
-                        : latestValue,
-            );
-
-            setLastSuccessfulSync(latest);
-        } catch (error) {
-            if (isActive()) {
-                console.error(
-                    "Unable to load last successful synchronization:",
-                    error,
-                );
-                setLastSuccessfulSync(null);
-            }
-        }
-    }, [workspaceId]);
+        if (!isActive()) return;
+        setLastSuccessfulSync(lastSuccessfulSync ?? null);
+    }, []);
 
     useEffect(() => {
         let mounted = true;
@@ -333,7 +282,7 @@ The durable connection record will be removed and its capacity released. Provide
                 setOverview(updatedOverview);
                 setConnections(updatedConnections);
                 setActivity(updatedActivity);
-                await loadLastSuccessfulSync(updatedConnections, () => mounted);
+                loadLastSuccessfulSync(updatedOverview.summary.last_successful_sync, () => mounted);
 
                 if (mounted) setLoadedWorkspaceId(workspaceId);
             } catch (error) {

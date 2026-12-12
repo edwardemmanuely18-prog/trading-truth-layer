@@ -1,0 +1,53 @@
+name: Provider Connections regression
+
+on:
+  push:
+    branches:
+      - fix/provider-connections-overview-sync-aggregation-20261212
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/services/provider_connections/**"
+      - "backend/app/api/routes/provider_connections.py"
+      - "backend/tests/provider_connections/**"
+      - "frontend/src/app/workspace/**/provider-connections/**"
+      - "frontend/src/lib/api.ts"
+      - ".github/workflows/provider-connections-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  provider-connections-regression:
+    name: Provider Connections backend regression
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./provider-connections-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-provider-connections-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Run Provider Connections regression tests
+        run: |
+          python -m pytest tests/provider_connections/test_provider_connection_entitlement_visibility.py -q
