@@ -269,7 +269,7 @@ The durable connection record will be removed and its capacity released. Provide
         }
 
         try {
-            const detailResults = await Promise.allSettled(
+            const details = await Promise.all(
                 providerConnections.map((connection) =>
                     getProviderConnection(
                         workspaceId,
@@ -280,19 +280,16 @@ The durable connection record will be removed and its capacity released. Provide
 
             if (!isActive()) return;
 
-            const successfulSyncs = detailResults.flatMap((result) => {
-                if (result.status !== "fulfilled") return [];
-
-                const detail = result.value;
-                if (
-                    detail.statistics.successful_synchronizations <= 0 ||
-                    !detail.statistics.last_synchronization
-                ) {
-                    return [];
-                }
-
-                return [detail.statistics.last_synchronization as string];
-            });
+            const successfulSyncs = details
+                .filter(
+                    (detail) =>
+                        detail.statistics.successful_synchronizations > 0 &&
+                        detail.statistics.last_synchronization,
+                )
+                .map(
+                    (detail) =>
+                        detail.statistics.last_synchronization as string,
+                );
 
             if (successfulSyncs.length === 0) {
                 setLastSuccessfulSync(null);
