@@ -135,22 +135,23 @@ class EvidenceAcquisitionService:
         if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
             raise ValueError("A positive integer workspace_id is required.")
 
-        provider_records = self.runtime.providers.providers()
+        # The source register is derived from durable workspace connections,
+        # not the process-local provider registry. A deployment restart or an
+        # unavailable optional adapter must never erase a persisted source.
+        connection_rows = provider_connections_service.workspace_connection_summary_readonly(
+            workspace_id,
+            db=db,
+        )
         provider_definitions: list[dict[str, str]] = []
         seen_definitions: set[tuple[str, str]] = set()
-        for provider in provider_records:
-            name = str(getattr(provider, "name", "") or "").strip()
-            engine = self._overview_engine_key(getattr(provider, "engine", None))
+        for item in connection_rows:
+            name = str(item.get("provider") or "").strip()
+            engine = self._overview_engine_key(item.get("engine"))
             key = (engine, name.casefold())
             if not name or key in seen_definitions:
                 continue
             seen_definitions.add(key)
             provider_definitions.append({"name": name, "engine": engine})
-
-        connection_rows = provider_connections_service.workspace_connection_summary_readonly(
-            workspace_id,
-            db=db,
-        )
         normalized_connections: list[dict[str, Any]] = []
         for item in connection_rows:
             if not isinstance(item, dict):
