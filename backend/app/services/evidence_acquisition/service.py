@@ -145,7 +145,14 @@ class EvidenceAcquisitionService:
         # Provider registry metadata and persisted workspace connections are
         # separate facts. Merge them without adapter construction or hydration.
         provider_registry: dict[tuple[str, str], dict[str, Any]] = {}
-        for provider in self.runtime.providers.providers():
+        # Runtime catalogue metadata is optional. It must never prevent durable
+        # workspace connections from appearing after a process restart or when
+        # an optional adapter package cannot be initialized.
+        try:
+            provider_records = self.runtime.providers.providers()
+        except Exception:
+            provider_records = ()
+        for provider in provider_records:
             name = str(getattr(provider, "name", "") or "").strip()
             engine = self._overview_engine_key(getattr(provider, "engine", None))
             if not name:
