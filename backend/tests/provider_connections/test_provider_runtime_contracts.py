@@ -317,3 +317,67 @@ def test_hosted_sierra_chart_guard_rejects_implicit_loopback_dtc(monkeypatch):
             "Sierra Chart",
             {},
         )
+
+
+def test_hosted_mt5_requires_a_native_windows_runtime_but_read_hydration_can_construct(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+
+    with pytest.raises(ProviderRuntimeUnavailable, match="Windows MetaTrader 5 terminal runtime"):
+        _service()._resolve_desktop_adapter(
+            provider="MetaTrader 5",
+            environment="live",
+            credentials={"login": "12345"},
+            require_runtime=True,
+        )
+
+    # Passive registry/list hydration can still construct an inert adapter.
+    adapter = _service()._resolve_desktop_adapter(
+        provider="MetaTrader 5",
+        environment="live",
+        credentials={"login": "12345"},
+        require_runtime=False,
+    )
+    assert adapter.provider_name == "MetaTrader 5"
+    assert adapter.is_connected() is False
+
+
+def test_hosted_mt4_demo_uses_remote_pairing_bridge_not_loopback(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.delenv("MT4_BRIDGE_PRODUCTION_ENDPOINT", raising=False)
+
+    adapter = _service()._resolve_desktop_adapter(
+        provider="MetaTrader 4",
+        environment="demo",
+        credentials={"pairing_token": "test-pairing-token"},
+    )
+
+    assert adapter.bridge.endpoint.startswith("https://")
+    assert "127.0.0.1" not in adapter.bridge.endpoint
+    assert "localhost" not in adapter.bridge.endpoint
+
+
+def test_hosted_motivewave_defaults_to_remote_pairing_for_demo(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.delenv("MOTIVEWAVE_BRIDGE_PRODUCTION_ENDPOINT", raising=False)
+
+    adapter = _service()._resolve_desktop_adapter(
+        provider="MotiveWave",
+        environment="demo",
+        credentials={},
+    )
+
+    assert adapter.connection_mode == "remote"
+    assert adapter.bridge.endpoint.startswith("https://")
+    assert "127.0.0.1" not in adapter.bridge.endpoint
+    assert "localhost" not in adapter.bridge.endpoint
+
+
+def test_hosted_mt4_rejects_non_tls_remote_pairing_endpoint(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+
+    with pytest.raises(ProviderRuntimeUnavailable, match="HTTPS"):
+        _service()._resolve_desktop_adapter(
+            provider="MetaTrader 4",
+            environment="demo",
+            credentials={"bridge_endpoint": "http://bridge.example.test/mt4"},
+        )
