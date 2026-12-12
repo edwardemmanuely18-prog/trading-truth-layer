@@ -326,6 +326,12 @@ def overview(
             "name": previous.get("name", display_key),
             "display_name": previous.get("display_name", display_key.replace("_", " ").title()),
             "supported_providers": len(providers),
+            "operational_ready": bool(providers) and engine_key != "financial",
+            "operational_status": (
+                "reserved"
+                if engine_key == "financial"
+                else "ready" if providers else "pending"
+            ),
             "configured_connections": configured,
             "active_connections": active,
             "synchronizing_connections": synchronizing,
@@ -383,7 +389,16 @@ def engines(
         provider_codes = available_acquisition_providers(
             db, workspace_id=workspace_id, engine_key=engine_key
         )
-        visible.append({**row, "supported_providers": len(provider_codes)})
+        visible.append({
+            **row,
+            "supported_providers": len(provider_codes),
+            "operational_ready": bool(provider_codes) and engine_key != "financial",
+            "operational_status": (
+                "reserved"
+                if engine_key == "financial"
+                else "ready" if provider_codes else "pending"
+            ),
+        })
     return visible
 
 
