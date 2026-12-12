@@ -257,10 +257,9 @@ def test_provider_connections_page_handles_entitlement_filtered_engines():
         assert f"overview?.engines?.{engine} ?" in source
         assert f"overview?.engines?.{engine}?.configured_connections ?? 0" in source
         assert f"overview?.engines?.{engine} ? (" in source
-    overview_contract = api_source[
-        api_source.index("export interface ProviderConnectionsOverview {{"):
-        api_source.index("export interface ProviderConnectionEngine", api_source.index("export interface ProviderConnectionsOverview {{"))
-    ]
+    overview_start = api_source.index("export interface ProviderConnectionsOverview {")
+    overview_end = api_source.index("export interface ProviderConnectionEngine", overview_start)
+    overview_contract = api_source[overview_start:overview_end]
     assert "engines?:" in overview_contract
     for engine in ("desktop", "gateway", "financial"):
         assert f"{engine}?:" in overview_contract
