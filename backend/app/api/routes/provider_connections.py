@@ -18,9 +18,8 @@ from app.api.authorization_v2_deps import require_v2_capability_and_optional_ent
 from app.api.acquisition_entitlement import (
     ensure_acquisition_adapter_access,
     entitlements_v2_enabled,
-    is_acquisition_engine_entitled,
+    is_acquisition_adapter_available,
     normalize_engine_key,
-    normalize_provider_code,
     available_acquisition_providers,
 )
 from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ, EVIDENCE_ACQUISITION_MANAGE
@@ -189,93 +188,22 @@ def _connection_engine_key(connection: dict[str, Any]) -> str | None:
     return normalize_engine_key(connection.get("engine"))
 
 
-def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
-    rows = service.workspace_connections_readonly(workspace_id, db=db)
+def _connection_is_entitled(db: Session, workspace_id: int, connection: dict[str, Any]) -> bool:
     if not entitlements_v2_enabled():
-        return rows
-
-    # Resolve each engine grant once per request, not once per connection row.
-    # Adapter validation remains an operational gate for mutations and source I/O.
-    entitled_by_engine = {
-        engine_key: is_acquisition_engine_entitled(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        )
-        for engine_key in sorted({
-            _connection_engine_key(row)
-            for row in rows
-            if _connection_engine_key(row)
-        })
-    }
-    return [
-        row for row in rows
-        if entitled_by_engine.get(_connection_engine_key(row) or "", False)
-    ]
-
-
-def _connection_evidence_package_count(connections: list[dict[str, Any]]) -> int:
-    """Sum persisted evidence-package counters from the read-only projection."""
-    total = 0
-    for connection in connections:
-        value = connection.get("evidence_packages", 0)
-        if isinstance(value, bool):
-            continue
-        try:
-            count = int(value or 0)
-        except (TypeError, ValueError):
-            continue
-        if count > 0:
-            total += count
-    return total
-
-
-def _configured_provider_type_count(connections: list[dict[str, Any]]) -> int:
-    """Count distinct provider types represented by persisted connection rows.
-
-    This is a configuration/visibility metric, not an operational adapter
-    readiness metric. Adapter readiness remains separately reported by
-    available_acquisition_providers and enforced for operational actions.
-    """
-    provider_types: set[str] = set()
-    for connection in connections:
-        provider_code = normalize_provider_code(connection.get("provider"))
-        if provider_code:
-            provider_types.add(provider_code)
-    return len(provider_types)
-
-
-def _ensure_connection_read_access(
-    db: Session,
-    workspace_id: int,
-    service: ProviderConnectionsService,
-    connection_id: str,
-) -> dict[str, Any]:
-    """Allow reading a persisted connection with its engine grant alone."""
-    connection = service.get_connection(
-        workspace_id=workspace_id,
-        connection_id=connection_id,
-    )
+        return True
     engine_key = _connection_engine_key(connection)
     if not engine_key:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "acquisition_connection_engine_unknown",
-                "message": "The persisted provider connection has no recognized engine.",
-            },
-        )
-    if entitlements_v2_enabled() and not is_acquisition_engine_entitled(
-        db,
-        workspace_id=workspace_id,
-        engine_key=engine_key,
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "acquisition_engine_entitlement_denied",
-                "message": "The workspace does not have an effective entitlement for this connection engine.",
-            },
-        )
-    return connection
+        return False
+    return is_acquisition_adapter_available(
+        db, workspace_id=workspace_id, engine_key=engine_key, provider_code=connection.get("provider")
+    )
+
+
+def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
+    rows = service.connections(workspace_id)
+    if not entitlements_v2_enabled():
+        return rows
+    return [row for row in rows if _connection_is_entitled(db, workspace_id, row)]
 
 
 def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
@@ -289,7 +217,6 @@ def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderC
     return connection
 
 
-# ============================================================================
 # Request Models
 # ============================================================================
 
@@ -363,8 +290,7 @@ def overview(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.overview.read")),
 ):
 
-    visible_connections = _filtered_connections(service, db, workspace_id)
-    overview = service.overview(workspace_id, connections=visible_connections)
+    overview = service.overview(workspace_id)
     if not entitlements_v2_enabled():
         return overview
     data = asdict(overview) if is_dataclass(overview) else dict(overview)
@@ -374,17 +300,14 @@ def overview(
         "financial": "financial",
     }
     original_engines = data.get("engines") or {}
+    visible_connections = _filtered_connections(service, db, workspace_id)
     visible_engines: dict[str, dict[str, Any]] = {}
     for display_key, engine_key in engine_aliases.items():
-        if not is_acquisition_engine_entitled(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        ):
-            continue
-        # The provider count reports operationally validated adapters; zero
-        # must not suppress read-only visibility of an entitled engine.
         providers = available_acquisition_providers(
             db, workspace_id=workspace_id, engine_key=engine_key
         )
+        if not providers:
+            continue
         rows = [
             row for row in visible_connections
             if normalize_engine_key(row.get("engine")) == engine_key
@@ -398,13 +321,6 @@ def overview(
             "name": previous.get("name", display_key),
             "display_name": previous.get("display_name", display_key.replace("_", " ").title()),
             "supported_providers": len(providers),
-            "configured_provider_types": _configured_provider_type_count(rows),
-            "operational_ready": bool(providers) and engine_key != "financial",
-            "operational_status": (
-                "reserved"
-                if engine_key == "financial"
-                else "ready" if providers else "pending"
-            ),
             "configured_connections": configured,
             "active_connections": active,
             "synchronizing_connections": synchronizing,
@@ -415,7 +331,7 @@ def overview(
         }
     data["engines"] = visible_engines
     summary = dict(data.get("summary") or {})
-    summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)
+    summary["supported_providers"] = sum(int(item["supported_providers"]) for item in visible_engines.values())
     summary["configured_connections"] = sum(int(item["configured_connections"]) for item in visible_engines.values())
     summary["verified_connections"] = sum(
         bool(row.get("verified")) for row in visible_connections
@@ -444,8 +360,7 @@ def engines(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.engines.read")),
 ):
 
-    readonly_connections = service.workspace_connections_readonly(workspace_id, db=db)
-    rows = service.engines(workspace_id, connections=readonly_connections)
+    rows = service.engines(workspace_id)
     if not entitlements_v2_enabled():
         return rows
     visible = []
@@ -453,33 +368,11 @@ def engines(
         engine_key = normalize_engine_key(row.get("engine") or row.get("id") or row.get("name"))
         if not engine_key:
             continue
-        if not is_acquisition_engine_entitled(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        ):
+        provider_codes = available_acquisition_providers(db, workspace_id=workspace_id, engine_key=engine_key)
+        if not provider_codes:
             continue
-        # An entitled engine remains visible while its adapter catalogue is
-        # pending; supported_providers continues to reflect validated adapters.
-        provider_codes = available_acquisition_providers(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        )
-        engine_connections = [
-            connection
-            for connection in readonly_connections
-            if normalize_engine_key(connection.get("engine")) == engine_key
-        ]
-        visible.append({
-            **row,
-            "supported_providers": len(provider_codes),
-            "configured_provider_types": _configured_provider_type_count(engine_connections),
-            "operational_ready": bool(provider_codes) and engine_key != "financial",
-            "operational_status": (
-                "reserved"
-                if engine_key == "financial"
-                else "ready" if provider_codes else "pending"
-            ),
-        })
+        visible.append({**row, "supported_providers": len(provider_codes)})
     return visible
-
 
 
 # ============================================================================
@@ -522,6 +415,8 @@ def activity(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.activity.read")),
 ):
 
+    if not entitlements_v2_enabled():
+        return service.activity(workspace_id)
     rows = _filtered_connections(service, db, workspace_id)
     return {
         "total": len(rows),
@@ -553,14 +448,10 @@ def get_connection(
 ):
 
     try:
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
         if entitlements_v2_enabled():
-            return _ensure_connection_read_access(
-                db, workspace_id, service, connection_id
-            )
-        return service.get_connection(
-            workspace_id=workspace_id,
-            connection_id=connection_id,
-        )
+            _ensure_connection_engine(db, workspace_id, service, connection_id)
+        return connection
 
     except KeyError as exc:
         raise HTTPException(
@@ -569,7 +460,6 @@ def get_connection(
         ) from exc
 
 
-# ============================================================================
 # Desktop Trading Engine
 # ============================================================================
 
