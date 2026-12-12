@@ -463,9 +463,11 @@ The durable connection record will be removed and its capacity released. Provide
                 <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6 mb-8">
 
                     <MetricCard
-                        title="Supported Providers"
+                        title="Configured Provider Types"
                         value={
-                            overview?.summary.supported_providers ?? 0
+                            overview?.summary.configured_provider_types ??
+                            overview?.summary.supported_providers ??
+                            0
                         }
                     />
 
@@ -532,10 +534,14 @@ The durable connection record will be removed and its capacity released. Provide
                         {overview?.engines?.desktop ? (
                             <ConnectionEngineCard
                                 title="Desktop Trading Engine"
-                                providers="6"
+                                providers={String(overview?.engines?.desktop?.supported_providers ?? 0)}
+                                configuredProviderTypes={String(overview?.engines?.desktop?.configured_provider_types ??
+                                    overview?.engines?.desktop?.supported_providers ??
+                                    6)}
                                 connections={String(overview?.engines?.desktop?.configured_connections ?? 0)}
-                                healthy="VALIDATED"
-                                status="READY"
+                                healthy={overview?.engines?.desktop?.healthy_connections ?? 0}
+                                adapterValidation={overview?.engines?.desktop?.operational_ready === false ? "NOT VALIDATED" : "VALIDATED"}
+                                status={overview?.engines?.desktop?.operational_status === "pending" ? "VALIDATION PENDING" : "READY"}
                                 href={`/workspace/${workspaceId}/provider-connections/desktop`}
                             />
                         ) : null}
@@ -543,10 +549,14 @@ The durable connection record will be removed and its capacity released. Provide
                         {overview?.engines?.gateway ? (
                             <ConnectionEngineCard
                                 title="Gateway Engine"
-                                providers="3"
+                                providers={String(overview?.engines?.gateway?.supported_providers ?? 0)}
+                                configuredProviderTypes={String(overview?.engines?.gateway?.configured_provider_types ??
+                                    overview?.engines?.gateway?.supported_providers ??
+                                    3)}
                                 connections={String(overview?.engines?.gateway?.configured_connections ?? 0)}
-                                healthy="VALIDATED"
-                                status="READY"
+                                healthy={overview?.engines?.gateway?.healthy_connections ?? 0}
+                                adapterValidation={overview?.engines?.gateway?.operational_ready === false ? "NOT VALIDATED" : "VALIDATED"}
+                                status={overview?.engines?.gateway?.operational_status === "pending" ? "VALIDATION PENDING" : "READY"}
                                 href={`/workspace/${workspaceId}/provider-connections/gateway`}
                             />
                         ) : null}
@@ -554,10 +564,14 @@ The durable connection record will be removed and its capacity released. Provide
                         {overview?.engines?.financial ? (
                             <ConnectionEngineCard
                                 title="Financial Engine"
-                                providers="0"
+                                providers={String(overview?.engines?.financial?.supported_providers ?? 0)}
+                                configuredProviderTypes={String(overview?.engines?.financial?.configured_provider_types ??
+                                    overview?.engines?.financial?.supported_providers ??
+                                    0)}
                                 connections={String(overview?.engines?.financial?.configured_connections ?? 0)}
-                                healthy="NOT VALIDATED"
-                                status="VALIDATION PENDING"
+                                healthy={overview?.engines?.financial?.healthy_connections ?? 0}
+                                adapterValidation="NOT VALIDATED"
+                                status={overview?.engines?.financial?.operational_status === "reserved" ? "RESERVED" : "VALIDATION PENDING"}
                                 href={`/workspace/${workspaceId}/provider-connections/financial`}
                             />
                         ) : null}
@@ -595,7 +609,7 @@ The durable connection record will be removed and its capacity released. Provide
                         </div>
 
                         <div className="grid w-full gap-3 sm:grid-cols-2 xl:w-auto xl:grid-cols-4">
-                            {overview?.engines?.desktop ? (
+                            {overview?.engines?.desktop && (overview.engines.desktop.operational_ready ?? true) ? (
                                 <button
                                     onClick={() =>
                                         router.push(
@@ -608,7 +622,7 @@ The durable connection record will be removed and its capacity released. Provide
                                 </button>
                             ) : null}
 
-                            {overview?.engines?.gateway ? (
+                            {overview?.engines?.gateway && (overview.engines.gateway.operational_ready ?? true) ? (
                                 <button
                                     onClick={() =>
                                         router.push(
@@ -1120,15 +1134,19 @@ function MetricCard({
 function ConnectionEngineCard({
     title,
     providers,
+    configuredProviderTypes,
     connections,
     healthy,
+    adapterValidation,
     status,
     href,
 }: {
     title: string;
     providers: string;
+    configuredProviderTypes: string;
     connections: string;
-    healthy: string;
+    healthy: number;
+    adapterValidation: string;
     status: string;
     href: string;
 }) {
@@ -1163,10 +1181,16 @@ function ConnectionEngineCard({
 
                 </div>
 
-                <div className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-
+                <div
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        status === "READY"
+                            ? "bg-green-100 text-green-700"
+                            : status === "RESERVED"
+                              ? "bg-slate-200 text-slate-700"
+                              : "bg-amber-100 text-amber-800"
+                    }`}
+                >
                     {status}
-
                 </div>
 
             </div>
@@ -1174,7 +1198,12 @@ function ConnectionEngineCard({
             <div className="mt-8 space-y-3 text-sm">
 
                 <EngineMetric
-                    label="Operational Providers"
+                    label="Configured Provider Types"
+                    value={configuredProviderTypes}
+                />
+
+                <EngineMetric
+                    label="Validated Operational Adapters"
                     value={providers}
                 />
 
@@ -1185,7 +1214,12 @@ function ConnectionEngineCard({
 
                 <EngineMetric
                     label="Healthy Connections"
-                    value={healthy}
+                    value={String(healthy)}
+                />
+
+                <EngineMetric
+                    label="Adapter Validation"
+                    value={adapterValidation}
                 />
 
             </div>

@@ -5449,6 +5449,7 @@ export interface ProviderConnectionsOverview {
 
     summary: {
         supported_providers: number;
+        configured_provider_types?: number;
         configured_connections: number;
         verified_connections: number;
         healthy_connections: number;
@@ -5462,6 +5463,9 @@ export interface ProviderConnectionsOverview {
             name: string;
             display_name?: string;
             supported_providers: number;
+            configured_provider_types?: number;
+            operational_ready?: boolean;
+            operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5475,6 +5479,9 @@ export interface ProviderConnectionsOverview {
             name: string;
             display_name?: string;
             supported_providers: number;
+            configured_provider_types?: number;
+            operational_ready?: boolean;
+            operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5488,6 +5495,9 @@ export interface ProviderConnectionsOverview {
             name: string;
             display_name?: string;
             supported_providers: number;
+            configured_provider_types?: number;
+            operational_ready?: boolean;
+            operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5508,6 +5518,7 @@ export interface ProviderConnectionEngine {
     name: string;
 
     supported_providers: number;
+    configured_provider_types?: number;
 
     configured_connections: number;
 
