@@ -161,7 +161,14 @@ class EvidenceAcquisitionService:
                 "configured_connections": int(item.get("configured_connections") or 0),
                 "connected_connections": int(item.get("connected_connections") or 0),
                 "healthy_connections": int(item.get("healthy_connections") or 0),
+                "synchronizing_connections": int(item.get("synchronizing_connections") or 0),
+                "failed_connections": int(item.get("failed_connections") or 0),
                 "verified_connections": int(item.get("verified_connections") or 0),
+                "synchronization_count": int(item.get("synchronization_count") or 0),
+                "successful_synchronizations": int(item.get("successful_synchronizations") or 0),
+                "failed_synchronizations": int(item.get("failed_synchronizations") or 0),
+                "evidence_packages": int(item.get("evidence_packages") or 0),
+                "latest_synchronization": item.get("latest_synchronization"),
                 "latest_connection_record_updated_at": item.get("latest_connection_record_updated_at"),
             })
         return {
