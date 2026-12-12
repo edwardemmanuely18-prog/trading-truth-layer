@@ -337,11 +337,13 @@ export default function EvidenceSourcesPage() {
                             status={
                                 !overview
                                     ? "LOADING"
-                                    : !overview.engines.gateway.registered
-                                        ? "NOT REGISTERED"
-                                        : overview.engines.gateway.healthy
-                                            ? "HEALTHY"
-                                            : "UNHEALTHY"
+                                    : !overview.engines?.gateway
+                                        ? "NOT INCLUDED"
+                                        : !overview.engines.gateway.registered
+                                            ? "NOT REGISTERED"
+                                            : overview.engines.gateway.healthy
+                                                ? "HEALTHY"
+                                                : "UNHEALTHY"
                             }
                         />
 
@@ -350,11 +352,13 @@ export default function EvidenceSourcesPage() {
                             status={
                                 !overview
                                     ? "LOADING"
-                                    : !overview.engines.desktop.registered
-                                        ? "NOT REGISTERED"
-                                        : overview.engines.desktop.healthy
-                                            ? "HEALTHY"
-                                            : "UNHEALTHY"
+                                    : !overview.engines?.desktop
+                                        ? "NOT INCLUDED"
+                                        : !overview.engines.desktop.registered
+                                            ? "NOT REGISTERED"
+                                            : overview.engines.desktop.healthy
+                                                ? "HEALTHY"
+                                                : "UNHEALTHY"
                             }
                         />
 
@@ -363,11 +367,13 @@ export default function EvidenceSourcesPage() {
                             status={
                                 !overview
                                     ? "LOADING"
-                                    : !overview.engines.financial.registered
-                                        ? "NOT REGISTERED"
-                                        : overview.engines.financial.healthy
-                                            ? "HEALTHY"
-                                            : "UNHEALTHY"
+                                    : !overview.engines?.financial
+                                        ? "NOT INCLUDED"
+                                        : !overview.engines.financial.registered
+                                            ? "NOT REGISTERED"
+                                            : overview.engines.financial.healthy
+                                                ? "HEALTHY"
+                                                : "UNHEALTHY"
                             }
                         />
 

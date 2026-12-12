@@ -206,3 +206,17 @@ def test_evidence_acquisition_topology_normalizes_omitted_engine_flags():
                 f"{flag}={{overview.engines?.{engine}?.{flag} ?? false}}"
             )
             assert expected in source
+
+
+def test_sources_page_handles_commercially_filtered_engines():
+    source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/sources/page.tsx"
+    ).read_text(encoding="utf-8")
+
+    for engine in ("gateway", "desktop", "financial"):
+        assert f"!overview.engines?.{engine}" in source
+        assert f'"NOT INCLUDED"' in source
+        assert not re.search(
+            rf"overview\\.engines\\.{engine}\\.",
+            source,
+        )
