@@ -103,10 +103,10 @@ def test_provider_connection_overview_and_engine_routes_do_not_hide_granted_engi
         / "app/api/routes/provider_connections.py"
     ).read_text(encoding="utf-8")
     overview_source = routes_source[
-        routes_source.index("def overview("):routes_source.index("# ============================================================================\\n# Engines")
+        routes_source.index("def overview("):routes_source.index("# Engines")
     ]
     engines_source = routes_source[
-        routes_source.index("def engines("):routes_source.index("# ============================================================================\\n# Connections")
+        routes_source.index("def engines("):routes_source.index("# Connections")
     ]
 
     assert "is_acquisition_engine_entitled(" in overview_source
@@ -131,5 +131,28 @@ def test_provider_connection_cards_report_adapter_readiness_and_gate_create_acti
     assert 'status={overview?.engines?.desktop?.operational_status === "pending" ? "VALIDATION PENDING" : "READY"}' in page_source
     assert 'overview?.engines?.desktop && (overview.engines.desktop.operational_ready ?? true) ? (' in page_source
     assert 'overview?.engines?.gateway && (overview.engines.gateway.operational_ready ?? true) ? (' in page_source
+    assert 'status === "RESERVED"' in page_source
+    assert 'bg-amber-100 text-amber-800' in page_source
     assert 'operational_ready?: boolean;' in api_source
     assert 'operational_status?: "ready" | "pending" | "reserved";' in api_source
+
+
+
+def test_engine_visibility_fails_closed_when_entitlement_projection_is_unavailable(monkeypatch):
+    from app.services.entitlements_v2.contracts import EntitlementIntegrityError
+
+    monkeypatch.setattr(acquisition_entitlement, "entitlements_v2_enabled", lambda: True)
+
+    def _raise(*_args, **_kwargs):
+        raise EntitlementIntegrityError("snapshot_sha256_mismatch")
+
+    monkeypatch.setattr(
+        "app.services.entitlements_v2.evaluator.evaluate_feature_entitlement",
+        _raise,
+    )
+
+    assert not acquisition_entitlement.is_acquisition_engine_entitled(
+        object(),
+        workspace_id=41,
+        engine_key="desktop_trading_engine",
+    )
