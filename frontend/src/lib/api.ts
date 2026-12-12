@@ -5462,8 +5462,8 @@ export interface ProviderConnectionsOverview {
             name: string;
             display_name?: string;
             supported_providers: number;
-            operational_ready: boolean;
-            operational_status: "ready" | "pending" | "reserved";
+            operational_ready?: boolean;
+            operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
