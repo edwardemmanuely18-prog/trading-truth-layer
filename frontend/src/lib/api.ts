@@ -5454,7 +5454,7 @@ export interface ProviderConnectionsOverview {
         evidence_packages: number;
     };
 
-    engines?: {
+    engines: {
 
         desktop: {
             name: string;
