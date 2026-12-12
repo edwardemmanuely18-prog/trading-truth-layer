@@ -682,6 +682,11 @@ class DatabaseConnectionPersistence(BaseConnectionPersistence):
                     func.sum(case((ProviderConnectionModel.connected.is_(True), 1), else_=0)).label("connected_connections"),
                     func.sum(case((func.lower(ProviderConnectionModel.health) == "healthy", 1), else_=0)).label("healthy_connections"),
                     func.sum(case((ProviderConnectionModel.verified.is_(True), 1), else_=0)).label("verified_connections"),
+                    func.sum(func.coalesce(ProviderConnectionModel.statistics["synchronization_count"].as_integer(), 0)).label("synchronization_count"),
+                    func.sum(func.coalesce(ProviderConnectionModel.statistics["successful_synchronizations"].as_integer(), 0)).label("successful_synchronizations"),
+                    func.sum(func.coalesce(ProviderConnectionModel.statistics["failed_synchronizations"].as_integer(), 0)).label("failed_synchronizations"),
+                    func.sum(func.coalesce(ProviderConnectionModel.statistics["evidence_packages"].as_integer(), 0)).label("evidence_packages"),
+                    func.max(ProviderConnectionModel.statistics["last_synchronization"].as_string()).label("latest_synchronization"),
                     func.max(ProviderConnectionModel.updated_at).label("latest_connection_record_updated_at"),
                 )
                 .filter(ProviderConnectionModel.workspace_id == normalized_workspace_id)
@@ -697,6 +702,11 @@ class DatabaseConnectionPersistence(BaseConnectionPersistence):
                 "connected_connections": int(row.connected_connections or 0),
                 "healthy_connections": int(row.healthy_connections or 0),
                 "verified_connections": int(row.verified_connections or 0),
+                "synchronization_count": int(row.synchronization_count or 0),
+                "successful_synchronizations": int(row.successful_synchronizations or 0),
+                "failed_synchronizations": int(row.failed_synchronizations or 0),
+                "evidence_packages": int(row.evidence_packages or 0),
+                "latest_synchronization": row.latest_synchronization,
                 "latest_connection_record_updated_at": row.latest_connection_record_updated_at,
             }
             for row in rows
