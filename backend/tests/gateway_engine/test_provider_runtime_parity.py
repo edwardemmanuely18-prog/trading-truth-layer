@@ -282,3 +282,32 @@ def test_websocket_adapter_fails_closed_when_server_rejects_handshake(
     assert adapter.is_connected is False
     assert adapter.connection_state == WebSocketState.DISCONNECTED
     assert adapter.state == AdapterState.FAILED
+
+
+def test_tradestation_close_propagates_session_close_error_and_marks_closed(monkeypatch):
+    from app.services.evidence_acquisition.gateway_engine.adapters.tradestation_adapter import (
+        TradeStationAdapter,
+        TradeStationConfiguration,
+        TradeStationState,
+    )
+
+    adapter = TradeStationAdapter(
+        TradeStationConfiguration(
+            client_id="test-client",
+            client_secret="test-secret",
+            refresh_token="test-refresh",
+        )
+    )
+    close_error = OSError("session close failed")
+
+    def fail_close():
+        raise close_error
+
+    monkeypatch.setattr(adapter.session, "close", fail_close)
+
+    with pytest.raises(OSError, match="session close failed") as captured:
+        adapter.close()
+
+    assert captured.value is close_error
+    assert adapter.state == TradeStationState.CLOSED
+    assert adapter.is_connected is False
