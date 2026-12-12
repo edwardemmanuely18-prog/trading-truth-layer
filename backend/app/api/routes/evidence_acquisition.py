@@ -109,14 +109,6 @@ def get_evidence_acquisition_service(
 # ============================================================================
 
 
-@router.get(
-
-    "/overview",
-
-    summary="Evidence Acquisition Overview",
-    dependencies=[Depends(_EVIDENCE_ACQUISITION_READ)],
-)
-
 def _engine_bucket(engine_value: Any) -> str | None:
     normalized = normalize_engine_key(engine_value)
     return {

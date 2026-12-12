@@ -80,3 +80,14 @@ def test_overview_keeps_process_runtime_connections_separate_from_persisted_conn
     assert result["summary"]["connected_connections"] == 2
     assert result["providers"]["connected_connections"] == 2
     assert result["engines"]["desktop"]["connected_connections"] == 2
+
+def test_overview_route_is_registered_once_and_targets_workspace_overview_handler():
+    matching_routes = [
+        route
+        for route in evidence_acquisition.router.routes
+        if getattr(route, "path", "").endswith("/evidence-acquisition/overview")
+        and "GET" in (getattr(route, "methods", None) or set())
+    ]
+
+    assert len(matching_routes) == 1
+    assert matching_routes[0].endpoint.__name__ == "overview"
