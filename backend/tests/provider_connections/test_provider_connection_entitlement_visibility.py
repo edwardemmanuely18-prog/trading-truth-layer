@@ -104,3 +104,27 @@ def test_provider_connection_overview_and_engine_routes_do_not_hide_granted_engi
     assert "if not provider_codes:" not in routes_source
     # Operational actions must continue to enforce the strict adapter gate.
     assert "ensure_acquisition_adapter_access(" in routes_source
+
+
+
+def test_provider_connection_cards_report_adapter_readiness_and_gate_create_actions():
+    from pathlib import Path
+
+    frontend_root = Path(__file__).resolve().parents[3] / "frontend/src"
+    page_source = (
+        frontend_root
+        / "app/workspace/[workspaceId]/provider-connections/page.tsx"
+    ).read_text(encoding="utf-8")
+    api_source = (frontend_root / "lib/api.ts").read_text(encoding="utf-8")
+    route_source = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'adapterValidation={overview?.engines?.desktop?.operational_ready ? "VALIDATED" : "NOT VALIDATED"}' in page_source
+    assert 'status={overview?.engines?.desktop?.operational_status === "ready" ? "READY" : "VALIDATION PENDING"}' in page_source
+    assert 'overview?.engines?.desktop?.operational_ready ? (' in page_source
+    assert 'overview?.engines?.gateway?.operational_ready ? (' in page_source
+    assert 'operational_status: "ready" | "pending" | "reserved";' in api_source
+    assert '"operational_status": (' in route_source
+    assert 'ensure_acquisition_adapter_access(' in route_source
