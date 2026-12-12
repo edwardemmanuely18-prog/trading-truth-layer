@@ -192,6 +192,9 @@ def test_provider_connection_projection_separates_configured_types_from_validate
     assert 'label="Configured Provider Types"' in page_source
     assert 'label="Validated Operational Adapters"' in page_source
     assert 'title="Configured Provider Types"' in page_source
+    assert 'overview?.summary.supported_providers ??' in page_source
+    assert 'overview?.engines?.desktop?.supported_providers ??' in page_source
+    assert 'overview?.engines?.gateway?.supported_providers ??' in page_source
 
 
 
