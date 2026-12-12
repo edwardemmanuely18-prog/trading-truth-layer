@@ -78,6 +78,8 @@ class WebSocketConfiguration:
 
     reconnect_delay: int = 5
 
+    connect_timeout_seconds: float = 15.0
+
     provider_name: str = "websocket"
 
     environment: str = "stream"
@@ -138,7 +140,9 @@ class WebSocketAdapter(BaseGatewayAdapter):
 
         self.configuration = configuration
 
-        self.state = WebSocketState.DISCONNECTED
+        # Keep the BaseGatewayAdapter lifecycle state separate from the
+        # WebSocket transport state; mark_connected() owns self.state.
+        self.connection_state = WebSocketState.DISCONNECTED
 
         self.ws: Optional[websocket.WebSocketApp] = None
 
@@ -149,7 +153,10 @@ class WebSocketAdapter(BaseGatewayAdapter):
         self.callbacks: List[Callable] = []
 
         self._running = False
-
+        self._open_event = threading.Event()
+        self._heartbeat_stop = threading.Event()
+        self._connection_error: str | None = None
+        self._reconnect_thread: Optional[threading.Thread] = None
         self._heartbeat_thread: Optional[threading.Thread] = None
 
         self.connected_at: Optional[datetime] = None
@@ -167,62 +174,65 @@ class WebSocketAdapter(BaseGatewayAdapter):
         self.mark_initialized()
 
 
-    def connect(
-        self,
-    ) -> None:
+    def connect(self) -> None:
+        if self.is_connected:
+            return
 
-        self.state = WebSocketState.CONNECTING
-
+        self.connection_state = WebSocketState.CONNECTING
+        self._connection_error = None
+        self._open_event.clear()
+        self._heartbeat_stop.clear()
         self._running = True
 
-        self.ws = websocket.WebSocketApp(
-
+        ws = websocket.WebSocketApp(
             self.configuration.url,
-
             header=self.configuration.headers,
-
             on_open=self._on_open,
-
             on_message=self._on_message,
-
             on_error=self._on_error,
-
             on_close=self._on_close,
-
         )
+        self.ws = ws
 
-        threading.Thread(
-
-            target=self.ws.run_forever,
-
+        runner = threading.Thread(
+            target=ws.run_forever,
+            name=f"ttl-websocket-{self.provider_name}",
             daemon=True,
+        )
+        runner.start()
 
-        ).start()
-
-        self.state = WebSocketState.ACTIVE
-
-        self.connected_at = datetime.utcnow()
-
-        self.mark_connected()
+        timeout = max(1.0, float(self.configuration.connect_timeout_seconds))
+        if not self._open_event.wait(timeout=timeout) or not self.is_connected:
+            reason = self._connection_error or (
+                f"WebSocket handshake did not open within {timeout:g} seconds."
+            )
+            self._running = False
+            self._heartbeat_stop.set()
+            try:
+                ws.close()
+            except Exception:
+                pass
+            self.connection_state = WebSocketState.DISCONNECTED
+            self.mark_failed(reason)
+            raise ConnectionError(reason)
 
         self._start_heartbeat()
 
-
-    def disconnect(
-        self,
-    ) -> None:
-
+    def disconnect(self) -> None:
         self._running = False
+        self._heartbeat_stop.set()
+        self._open_event.set()
 
-        if self.ws:
+        ws, self.ws = self.ws, None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception as exc:
+                self.errors.append(f"WebSocket close failed: {str(exc)[:300]}")
 
-            self.ws.close()
-
-            self.ws = None
-
-        self.state = WebSocketState.DISCONNECTED
-
+        self.connection_state = WebSocketState.DISCONNECTED
         self.mark_disconnected()
+
 
 
 # ============================================================================
@@ -230,26 +240,28 @@ class WebSocketAdapter(BaseGatewayAdapter):
 # ============================================================================
 
 
-    def _on_open(
-
-        self,
-
-        ws,
-
-    ):
-
-        for subscription in self.configuration.subscriptions:
-
-            ws.send(
-
-                json.dumps(
-
-                    subscription,
-
-                )
-
+    def _on_open(self, ws) -> None:
+        try:
+            for subscription in self.configuration.subscriptions:
+                ws.send(json.dumps(subscription))
+        except Exception as exc:
+            self._connection_error = (
+                f"WebSocket subscription initialization failed: {str(exc)[:300]}"
             )
+            self.errors.append(self._connection_error)
+            self.connection_state = WebSocketState.DISCONNECTED
+            self.mark_disconnected()
+            self._open_event.set()
+            try:
+                ws.close()
+            except Exception:
+                pass
+            return
 
+        self.connection_state = WebSocketState.ACTIVE
+        self.connected_at = datetime.utcnow()
+        self.mark_connected()
+        self._open_event.set()
 
     def _on_message(
 
@@ -294,56 +306,46 @@ class WebSocketAdapter(BaseGatewayAdapter):
             )
 
 
-    def _on_error(
+    def _on_error(self, ws, error) -> None:
+        safe_error = str(error)[:500]
+        self._connection_error = safe_error
+        self.errors.append(safe_error)
+        if not self.is_connected:
+            self.connection_state = WebSocketState.DISCONNECTED
+        self._open_event.set()
 
-        self,
 
-        ws,
+    def _on_close(self, ws, status, message) -> None:
+        self.connection_state = WebSocketState.DISCONNECTED
+        self.mark_disconnected()
+        self._open_event.set()
 
-        error,
+        if self.configuration.reconnect and self._running:
+            self._schedule_reconnect()
 
-    ):
+    def _schedule_reconnect(self) -> None:
+        if self._reconnect_thread is not None and self._reconnect_thread.is_alive():
+            return
 
-        self.errors.append(
-
-            str(
-
-                error,
-
-            )
-
+        self._reconnect_thread = threading.Thread(
+            target=self._reconnect_loop,
+            name=f"ttl-websocket-reconnect-{self.provider_name}",
+            daemon=True,
         )
+        self._reconnect_thread.start()
 
-
-    def _on_close(
-
-        self,
-
-        ws,
-
-        status,
-
-        message,
-
-    ):
-
-        self.state = WebSocketState.DISCONNECTED
-
-        if (
-
-            self.configuration.reconnect
-
-            and self._running
-
-        ):
-
-            time.sleep(
-
-                self.configuration.reconnect_delay,
-
-            )
-
-            self.connect()
+    def _reconnect_loop(self) -> None:
+        while self._running and self.configuration.reconnect and not self.is_connected:
+            if self._heartbeat_stop.wait(
+                timeout=max(1, int(self.configuration.reconnect_delay))
+            ):
+                return
+            if not self._running:
+                return
+            try:
+                self.connect()
+            except Exception as exc:
+                self.errors.append(f"WebSocket reconnect failed: {str(exc)[:300]}")
 
 
 # ============================================================================
@@ -413,35 +415,18 @@ class WebSocketAdapter(BaseGatewayAdapter):
 # ============================================================================
 
 
-    def _heartbeat_loop(
-
-        self,
-
-    ) -> None:
-
-        while self._running:
-
-            time.sleep(
-
-                self.configuration.heartbeat_interval,
-
-            )
-
+    def _heartbeat_loop(self) -> None:
+        interval = max(5, int(self.configuration.heartbeat_interval))
+        while self._running and self.is_connected:
+            if self._heartbeat_stop.wait(timeout=interval):
+                return
+            if not self._running or not self.is_connected:
+                return
             try:
-
-                self.send(
-
-                    {
-
-                        "type": "ping",
-
-                    }
-
-                )
-
-            except Exception:
-
-                pass
+                self.send({"type": "ping"})
+            except Exception as exc:
+                self.errors.append(f"WebSocket heartbeat failed: {str(exc)[:300]}")
+                return
 
 
     def _start_heartbeat(
@@ -667,7 +652,7 @@ class WebSocketAdapter(BaseGatewayAdapter):
 
             "environment": self.configuration.environment,
 
-            "connection_state": self.state.value,
+            "connection_state": self.connection_state.value,
 
             "connected": self.is_connected,
 
