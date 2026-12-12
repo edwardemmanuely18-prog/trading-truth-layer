@@ -296,15 +296,18 @@ def test_desktop_bridge_catalogue_covers_all_eleven_advertised_providers():
     )
 
 
-def test_hosted_sierra_chart_guard_uses_the_bridge_factory_environment_key(monkeypatch):
+def test_hosted_sierra_chart_requires_a_secure_dtc_tunnel_even_with_a_reachable_host(monkeypatch):
     monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
     monkeypatch.setenv("SIERRACHART_DTC_HOST", "192.0.2.10")
     monkeypatch.delenv("SIERRA_CHART_DTC_HOST", raising=False)
 
-    provider_service_module._require_hosted_desktop_agent(
-        "Sierra Chart",
-        {},
-    )
+    with pytest.raises(ProviderRuntimeUnavailable) as captured:
+        provider_service_module._require_hosted_desktop_agent(
+            "Sierra Chart",
+            {},
+        )
+
+    assert captured.value.as_detail()["runtime"] == "secure Sierra Chart DTC tunnel"
 
 
 def test_hosted_sierra_chart_guard_rejects_implicit_loopback_dtc(monkeypatch):
@@ -385,3 +388,53 @@ def test_hosted_mt4_rejects_non_tls_remote_pairing_endpoint(monkeypatch):
             environment="demo",
             credentials={"bridge_endpoint": "http://bridge.example.test/mt4"},
         )
+
+
+def test_hosted_ninjatrader_requires_authenticated_https_bridge_and_uses_native_credentials(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.delenv("NINJATRADER_BRIDGE_API_KEY", raising=False)
+
+    adapter = _service()._resolve_desktop_adapter(
+        provider="NinjaTrader",
+        environment="demo",
+        credentials={
+            "bridge_endpoint": "https://agent.example.test/ttl",
+            "bridge_api_key": "test-bridge-key",
+        },
+    )
+
+    assert adapter.bridge.base_url == "https://agent.example.test/ttl"
+    assert adapter.bridge.api_key == "test-bridge-key"
+
+
+def test_hosted_quantower_requires_authenticated_https_bridge_and_uses_native_token(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.delenv("QUANTOWER_BRIDGE_TOKEN", raising=False)
+
+    adapter = _service()._resolve_desktop_adapter(
+        provider="Quantower",
+        environment="demo",
+        credentials={
+            "bridge_endpoint": "https://agent.example.test/quantower",
+            "bridge_token": "test-quantower-token",
+        },
+    )
+
+    assert adapter.bridge.base_url == "https://agent.example.test/quantower"
+    assert adapter.bridge.session_token == "test-quantower-token"
+
+
+def test_hosted_multicharts_fails_closed_until_authenticated_relay_exists(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+
+    with pytest.raises(ProviderRuntimeUnavailable) as captured:
+        _service()._resolve_desktop_adapter(
+            provider="MultiCharts",
+            environment="live",
+            credentials={
+                "bridge_endpoint": "https://agent.example.test/multicharts",
+                "bridge_token": "test-token",
+            },
+        )
+
+    assert captured.value.as_detail()["runtime"] == "authenticated MultiCharts hosted relay"
