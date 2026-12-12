@@ -4973,111 +4973,133 @@ export async function getRiskAnalytics(
    EVIDENCE ACQUISITION
 =========================================================== */
 
+export interface EvidenceAcquisitionConnectionAggregate {
+    engine: string;
+    provider: string;
+    configured_connections: number;
+    connected_connections: number;
+    healthy_connections: number;
+    synchronizing_connections: number;
+    failed_connections: number;
+    verified_connections: number;
+    synchronization_count: number;
+    successful_synchronizations: number;
+    failed_synchronizations: number;
+    evidence_packages: number;
+    latest_synchronization: string | null;
+    latest_connection_record_updated_at: string | null;
+}
+
+export interface EvidenceAcquisitionProviderDefinition {
+    name: string;
+    engine: string;
+    provider_type: string;
+    registry_registered: boolean;
+    certified: boolean;
+    registry_state: string;
+}
+
+export interface EvidenceAcquisitionEngineSummary {
+    registered: boolean;
+    healthy: boolean;
+    entitled: boolean;
+    configured_connections: number;
+    connected_connections: number;
+    healthy_connections: number;
+    verified_connections: number;
+    synchronizing_connections: number;
+    failed_connections: number;
+    evidence_packages: number;
+}
+
+export interface EvidenceAcquisitionEvidenceRegistrySummary {
+    registered_records: number;
+    synchronization_batches: number;
+    synchronization_sessions: number;
+    latest_registered_at: string | null;
+    lifecycle_counts: {
+        registered: number;
+        verified: number;
+        published: number;
+    };
+}
+
 export interface EvidenceAcquisitionOverview {
-
     summary: {
-
         connected_sources: number;
-
         registered_adapters: number;
-
         active_synchronizations: number;
-
         evidence_packages: number;
-
+        configured_connections: number;
+        connected_connections: number;
+        healthy_connections: number;
+        verified_connections: number;
+        configured_provider_types: number;
+        synchronization_count: number;
+        successful_synchronizations: number;
+        failed_synchronizations: number;
     };
-
     runtime: {
-
         state: string;
-
         registered_engines: number;
-
         running_engines: number;
-
         active_connections: number;
-
         synchronization_jobs: number;
-
     };
-
     providers: {
-
         total: number;
-
         certified: number;
-
         active: number;
-
         synchronizing: number;
-
         failed: number;
-
+        configured_connections: number;
+        connected_connections: number;
+        verified_connections: number;
     };
-
     bridge: {
-
         registered_engines: number;
-
         desktop_registered: boolean;
-
         financial_registered: boolean;
-
         gateway_registered: boolean;
-
         healthy: boolean;
-
         desktop: boolean;
-
         financial: boolean;
-
         gateway: boolean;
-
     };
-
     engines: {
-
-        gateway: {
-
-            registered: boolean;
-
-            healthy: boolean;
-
-        };
-
-        desktop: {
-
-            registered: boolean;
-
-            healthy: boolean;
-
-        };
-
-        financial: {
-
-            registered: boolean;
-
-            healthy: boolean;
-
-        };
-
+        gateway: EvidenceAcquisitionEngineSummary;
+        desktop: EvidenceAcquisitionEngineSummary;
+        financial: EvidenceAcquisitionEngineSummary;
     };
-
+    workspace_connections: EvidenceAcquisitionConnectionAggregate[];
+    provider_definitions: EvidenceAcquisitionProviderDefinition[];
+    entitled_engines: {
+        desktop: boolean;
+        gateway: boolean;
+        financial: boolean;
+    };
+    evidence_registry: EvidenceAcquisitionEvidenceRegistrySummary;
 }
 
 export interface EvidenceAcquisitionSource {
     name: string;
     engine: string;
     provider_type: string;
+    registry_registered: boolean;
     certified: boolean;
     active: boolean;
     connected: boolean;
     state: string;
-
-    configured_connections?: number;
-    connected_connections?: number;
-    healthy_connections?: number;
-    verified_connections?: number;
+    configured_connections: number;
+    connected_connections: number;
+    healthy_connections: number;
+    verified_connections: number;
+    synchronizing_connections: number;
+    failed_connections: number;
+    synchronization_count: number;
+    successful_synchronizations: number;
+    failed_synchronizations: number;
+    evidence_packages: number;
 }
 
 /* ===========================================================
