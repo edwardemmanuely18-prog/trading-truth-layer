@@ -397,14 +397,7 @@ def overview(
         visible_engines[display_key] = {
             "name": previous.get("name", display_key),
             "display_name": previous.get("display_name", display_key.replace("_", " ").title()),
-            "supported_providers": len(providers),
-            "configured_provider_types": _configured_provider_type_count(rows),
-            "operational_ready": bool(providers) and engine_key != "financial",
-            "operational_status": (
-                "reserved"
-                if engine_key == "financial"
-                else "ready" if providers else "pending"
-            ),
+            "supported_providers": int(previous.get("supported_providers") or 0),
             "configured_connections": configured,
             "active_connections": active,
             "synchronizing_connections": synchronizing,
@@ -415,7 +408,6 @@ def overview(
         }
     data["engines"] = visible_engines
     summary = dict(data.get("summary") or {})
-    summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)
     summary["configured_connections"] = sum(int(item["configured_connections"]) for item in visible_engines.values())
     summary["verified_connections"] = sum(
         bool(row.get("verified")) for row in visible_connections
@@ -457,29 +449,8 @@ def engines(
             db, workspace_id=workspace_id, engine_key=engine_key
         ):
             continue
-        # An entitled engine remains visible while its adapter catalogue is
-        # pending; supported_providers continues to reflect validated adapters.
-        provider_codes = available_acquisition_providers(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        )
-        engine_connections = [
-            connection
-            for connection in readonly_connections
-            if normalize_engine_key(connection.get("engine")) == engine_key
-        ]
-        visible.append({
-            **row,
-            "supported_providers": len(provider_codes),
-            "configured_provider_types": _configured_provider_type_count(engine_connections),
-            "operational_ready": bool(provider_codes) and engine_key != "financial",
-            "operational_status": (
-                "reserved"
-                if engine_key == "financial"
-                else "ready" if provider_codes else "pending"
-            ),
-        })
+        visible.append(row)
     return visible
-
 
 
 # ============================================================================
