@@ -415,7 +415,7 @@ export default function GatewayEnginePage() {
         [connections],
     );
 
-    const gateway = overview?.engines.gateway;
+    const gateway = overview?.engines?.gateway;
 
     const gatewayProviderCounts = useMemo(() => {
         return GATEWAY_PROVIDERS.reduce(
@@ -436,7 +436,7 @@ export default function GatewayEnginePage() {
     }, [gatewayConnections]);
 
     function getGatewayRuntimeState(
-        runtime: ProviderConnectionsOverview["engines"]["gateway"] | undefined,
+        runtime: NonNullable<ProviderConnectionsOverview["engines"]>["gateway"],
     ): string {
         if (!runtime) {
             return "UNKNOWN";

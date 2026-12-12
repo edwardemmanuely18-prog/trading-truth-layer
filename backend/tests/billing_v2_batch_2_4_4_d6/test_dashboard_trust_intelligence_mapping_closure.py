@@ -263,3 +263,17 @@ def test_provider_connections_page_handles_entitlement_filtered_engines():
     assert "engines?:" in overview_contract
     for engine in ("desktop", "gateway", "financial"):
         assert f"{engine}?:" in overview_contract
+
+
+
+def test_provider_engine_subpages_handle_entitlement_filtered_engines():
+    financial_source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/provider-connections/financial/page.tsx"
+    ).read_text(encoding="utf-8")
+    gateway_source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/provider-connections/gateway/page.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "const financial = overview?.engines?.financial;" in financial_source
+    assert "const gateway = overview?.engines?.gateway;" in gateway_source
+    assert 'NonNullable<ProviderConnectionsOverview["engines"]>["gateway"]' in gateway_source

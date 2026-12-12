@@ -305,7 +305,7 @@ export default function FinancialEnginePage() {
         [connections],
     );
 
-    const financial = overview?.engines.financial;
+    const financial = overview?.engines?.financial;
 
     const providerCounts = useMemo(
         (): Record<string, number> => ({}),
