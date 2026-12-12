@@ -30,9 +30,55 @@ import {
 
 
 type ProviderConnectionsPageFailure = {
-    kind: "authorization_restricted" | "service_unavailable" | "neutral";
+    kind:
+        | "authorization_restricted"
+        | "service_unavailable"
+        | "provider_runtime_unavailable"
+        | "neutral";
     context: string;
 };
+
+type ProviderOperationErrorDetail = {
+    code: string;
+    message: string;
+};
+
+const SAFE_PROVIDER_OPERATION_ERROR_CODES = new Set([
+    "provider_runtime_unavailable",
+    "provider_adapter_unavailable",
+    "ctrader_token_refresh_unavailable",
+    "ctrader_token_lifecycle_unavailable",
+    "ctrader_reauthorization_required",
+    "ctrader_account_authorization_failed",
+    "ctrader_sdk_unavailable",
+]);
+
+function getSafeProviderOperationError(
+    error: unknown,
+): ProviderOperationErrorDetail | null {
+    if (!error || typeof error !== "object") return null;
+
+    const record = error as Record<string, unknown>;
+    const payload = record.payload && typeof record.payload === "object"
+        ? record.payload as Record<string, unknown>
+        : {};
+    const nestedDetail = payload.detail && typeof payload.detail === "object"
+        ? payload.detail as Record<string, unknown>
+        : {};
+    const code = String(
+        payload.code ?? nestedDetail.code ?? record.code ?? "",
+    ).trim().toLowerCase();
+    if (!SAFE_PROVIDER_OPERATION_ERROR_CODES.has(code)) return null;
+
+    const message = String(
+        payload.message ?? nestedDetail.message ?? "",
+    ).trim();
+    if (!message) return null;
+
+    // The backend allowlist contains safe operational explanations only.
+    // Never render raw response bodies or arbitrary server exception text.
+    return { code, message: message.slice(0, 1200) };
+}
 
 function isNetworkOrServiceFailure(error: unknown): boolean {
     if (!error || typeof error !== "object") return false;
@@ -61,6 +107,33 @@ function classifyProviderConnectionsFailure(error: unknown, fallback: string): P
         return {
             kind: "authorization_restricted",
             context: getWorkspaceAccessErrorMessage(accessFailure).description,
+        };
+    }
+
+    const providerError = getSafeProviderOperationError(error);
+    if (providerError) {
+        if (
+            providerError.code === "provider_runtime_unavailable"
+            || providerError.code === "provider_adapter_unavailable"
+        ) {
+            return {
+                kind: "provider_runtime_unavailable",
+                context: providerError.message,
+            };
+        }
+
+        const record = error as Record<string, unknown>;
+        const payload = record.payload && typeof record.payload === "object"
+            ? record.payload as Record<string, unknown>
+            : {};
+        const status = Number(record.status ?? record.statusCode ?? payload.status);
+        const context = fallback + " Backend detail (" + providerError.code + "): " + providerError.message;
+
+        return {
+            kind: Number.isInteger(status) && status >= 500
+                ? "service_unavailable"
+                : "neutral",
+            context,
         };
     }
 
@@ -311,27 +384,40 @@ The durable connection record will be removed and its capacity released. Provide
                 context={pageFailure.context}
             />
         )
-        : pageFailure?.kind === "service_unavailable"
+        : pageFailure?.kind === "provider_runtime_unavailable"
           ? (
-              <WorkspacePageStateBanner
-                  state={{ state: "service_unavailable", onRetry: retryLoad }}
-                  context={pageFailure.context}
-              />
+              <section role="status" className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 shadow-sm">
+                  <h2 className="text-sm font-semibold text-slate-900">Provider runtime required</h2>
+                  <p className="mt-2 text-sm leading-6 text-slate-700">{pageFailure.context}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+                      <p>Next step: start the required customer-side Desktop runtime or configure its authenticated remote agent before repeating the operation.</p>
+                      <button type="button" onClick={retryLoad} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100">
+                          Refresh registry
+                      </button>
+                  </div>
+              </section>
           )
-          : pageFailure?.kind === "neutral"
+          : pageFailure?.kind === "service_unavailable"
             ? (
-                <section role="status" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <h2 className="text-sm font-semibold text-slate-900">Provider Connections could not be loaded</h2>
-                    <p className="mt-2 text-sm leading-6 text-slate-700">{pageFailure.context}</p>
-                    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
-                        <p>Next step: reload the Provider Connections registry.</p>
-                        <button type="button" onClick={retryLoad} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100">
-                            Retry request
-                        </button>
-                    </div>
-                </section>
+                <WorkspacePageStateBanner
+                    state={{ state: "service_unavailable", onRetry: retryLoad }}
+                    context={pageFailure.context}
+                />
             )
-            : null;
+            : pageFailure?.kind === "neutral"
+              ? (
+                  <section role="status" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                      <h2 className="text-sm font-semibold text-slate-900">Provider action could not be completed</h2>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">{pageFailure.context}</p>
+                      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+                          <p>Next step: review the provider detail, then refresh the registry before retrying.</p>
+                          <button type="button" onClick={retryLoad} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100">
+                              Refresh registry
+                          </button>
+                      </div>
+                  </section>
+              )
+              : null;
 
     if (!hasCurrentWorkspaceData && !pageFailure) {
         return (
