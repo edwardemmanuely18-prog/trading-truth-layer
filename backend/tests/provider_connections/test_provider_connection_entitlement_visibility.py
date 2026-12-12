@@ -111,8 +111,11 @@ def test_provider_connection_overview_and_engine_routes_do_not_hide_granted_engi
 
     assert "is_acquisition_engine_entitled(" in overview_source
     assert "is_acquisition_engine_entitled(" in engines_source
-    assert "if not providers:" not in overview_source
-    assert "if not provider_codes:" not in engines_source
+    assert "available_acquisition_providers(" not in overview_source
+    assert "available_acquisition_providers(" not in engines_source
+    assert '"configured_provider_types":' not in overview_source
+    assert '"operational_ready":' not in overview_source
+    assert '"operational_status":' not in overview_source
     # Operational actions must continue to enforce the strict adapter gate.
     assert "ensure_acquisition_adapter_access(" in routes_source
 
@@ -146,6 +149,13 @@ def test_provider_connections_page_preserves_canonical_localhost_presentation():
     # page retains the normal connection actions.
     assert "ensure_acquisition_adapter_access(" in route_source
     assert "engines: {" in api_source
+    evidence_api = api_source[
+        api_source.index("export interface EvidenceAcquisitionOverview"):
+        api_source.index("export interface ProviderConnectionsOverview")
+    ]
+    assert "gateway?: {" not in evidence_api
+    assert "desktop?: {" not in evidence_api
+    assert "financial?: {" not in evidence_api
 
 
 
@@ -203,6 +213,8 @@ def test_provider_connections_overview_preserves_runtime_summary_semantics():
     assert 'overview = service.overview(workspace_id, connections=visible_connections)' in overview_source
     assert 'summary["supported_providers"] = sum(' not in overview_source
     assert 'summary["evidence_packages"] = _connection_evidence_package_count(' not in overview_source
+    assert 'summary["configured_provider_types"] =' not in overview_source
+    assert '"supported_providers": int(previous.get("supported_providers") or 0)' in overview_source
     assert 'title="Supported Providers"' in page_source
     assert 'overview?.summary.supported_providers ?? 0' in page_source
 
