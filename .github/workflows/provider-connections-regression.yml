@@ -3,13 +3,16 @@ name: Provider Connections regression
 on:
   push:
     branches:
-      - fix/provider-connections-overview-sync-aggregation-20261212
+      - fix/provider-verification-entitlement-prerequisite-20261212
   pull_request:
     branches:
       - main
     paths:
       - "backend/app/services/provider_connections/**"
+      - "backend/app/api/acquisition_entitlement.py"
       - "backend/app/api/routes/provider_connections.py"
+      - "backend/app/services/evidence_acquisition/desktop_trading_engine/adapters/mt5_adapter.py"
+      - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "backend/tests/provider_connections/**"
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/lib/api.ts"
@@ -50,4 +53,9 @@ jobs:
 
       - name: Run Provider Connections regression tests
         run: |
-          python -m pytest tests/provider_connections/test_provider_connection_entitlement_visibility.py -q
+          python -m pytest \
+            tests/provider_connections/test_provider_connection_entitlement_visibility.py \
+            tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py \
+            tests/provider_connections/test_mt5_hosted_runtime_compatibility.py \
+            tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
+            -q

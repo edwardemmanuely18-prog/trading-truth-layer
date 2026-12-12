@@ -175,6 +175,95 @@ def _deny(code: str, message: str, status_code: int = 403) -> None:
     )
 
 
+def ensure_acquisition_engine_entitlement(
+    db: Session,
+    *,
+    workspace_id: int,
+    engine_key: str,
+    provider_code: str | None = None,
+) -> dict[str, str] | None:
+    """Require the workspace's effective grant for an engine-scoped connection action.
+
+    This is the prerequisite for connection testing, creation and verification.
+    It deliberately does not require the engine to have completed certification
+    or the provider adapter to be registered and source-attested: those checks
+    would make it impossible to establish the connection evidence that feeds
+    operational certification.
+
+    Synchronization and evidence acquisition must continue to use
+    ensure_acquisition_adapter_access, which adds the strict readiness checks.
+    """
+    if not entitlements_v2_enabled():
+        return None
+
+    normalized_engine = normalize_engine_key(engine_key)
+    if normalized_engine is None:
+        _deny(
+            "acquisition_engine_unknown",
+            "The requested acquisition engine is not recognized.",
+            400,
+        )
+
+    if isinstance(workspace_id, bool):
+        _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
+    try:
+        normalized_workspace_id = int(workspace_id)
+    except (TypeError, ValueError):
+        _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
+    if normalized_workspace_id < 1:
+        _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
+
+    # Financial Engine remains explicitly reserved. Engine-grant-only access
+    # must not make the reserved Financial integration operational.
+    if normalized_engine == "financial":
+        _deny(
+            "acquisition_engine_reserved",
+            "Financial Engine is reserved and is not available for operational acquisition.",
+            503,
+        )
+
+    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
+    if (
+        normalized_engine == "gateway"
+        and normalized_provider
+        and normalized_provider not in GATEWAY_PROVIDER_ALLOWLIST
+    ):
+        _deny(
+            "gateway_provider_out_of_scope",
+            "The Gateway plan scope currently includes IBKR, Binance and Kraken only.",
+            403,
+        )
+
+    entitlement_key = ENGINE_ENTITLEMENTS[normalized_engine]
+    from app.services.entitlements_v2.contracts import EntitlementError
+    from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
+
+    try:
+        decision = evaluate_feature_entitlement(
+            db,
+            workspace_id=normalized_workspace_id,
+            entitlement_key=entitlement_key,
+        )
+    except EntitlementError as exc:
+        _deny(
+            "acquisition_engine_entitlement_denied",
+            "The workspace does not have an effective, verified entitlement for this acquisition engine.",
+            getattr(exc, "http_status", 403),
+        )
+
+    if not decision.allowed:
+        _deny(
+            "acquisition_engine_entitlement_denied",
+            "The workspace plan does not include this acquisition engine.",
+        )
+
+    return {
+        "engine_key": normalized_engine,
+        "entitlement_key": entitlement_key,
+        "provider_code": normalized_provider or "",
+    }
+
+
 def ensure_acquisition_adapter_access(
     db: Session,
     *,
@@ -421,6 +510,7 @@ __all__ = [
     "adapter_resource_key",
     "available_acquisition_providers",
     "ensure_acquisition_adapter_access",
+    "ensure_acquisition_engine_entitlement",
     "entitlements_v2_enabled",
     "is_acquisition_adapter_available",
     "is_acquisition_engine_entitled",

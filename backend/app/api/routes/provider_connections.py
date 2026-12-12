@@ -17,6 +17,7 @@ from app.api.route_policy_dependencies import require_route_policy
 from app.api.authorization_v2_deps import require_v2_capability_and_optional_entitlement, require_v2_optional_mapped_entitlement
 from app.api.acquisition_entitlement import (
     ensure_acquisition_adapter_access,
+    ensure_acquisition_engine_entitlement,
     entitlements_v2_enabled,
     is_acquisition_engine_entitled,
     normalize_engine_key,
@@ -66,6 +67,10 @@ from app.services.provider_connections.ctrader_token_lifecycle import (
 )
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
     CTraderAuthorizationError,
+    CTraderSdkUnavailableError,
+)
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapter import (
+    MT5RuntimeUnavailableError,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
@@ -276,13 +281,64 @@ def _ensure_connection_read_access(
     return connection
 
 
-def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
-    connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
+def _ensure_connection_engine_entitlement(
+    db: Session,
+    workspace_id: int,
+    service: ProviderConnectionsService,
+    connection_id: str,
+) -> dict[str, Any]:
+    """Require the workspace engine grant for connection lifecycle actions.
+
+    Verification and credential onboarding must be reachable before adapter
+    certification; synchronization/acquisition uses the strict helper below.
+    """
+    connection = service.get_connection(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
     engine_key = _connection_engine_key(connection)
     if not engine_key:
-        raise HTTPException(status_code=403, detail={"code": "acquisition_connection_engine_unknown", "message": "The persisted provider connection has no recognized engine."})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "acquisition_connection_engine_unknown",
+                "message": "The persisted provider connection has no recognized engine.",
+            },
+        )
+    ensure_acquisition_engine_entitlement(
+        db,
+        workspace_id=workspace_id,
+        engine_key=engine_key,
+        provider_code=connection.get("provider"),
+    )
+    return connection
+
+
+def _ensure_connection_engine(
+    db: Session,
+    workspace_id: int,
+    service: ProviderConnectionsService,
+    connection_id: str,
+) -> dict[str, Any]:
+    """Require the full certified-adapter gate before acquisition/sync."""
+    connection = service.get_connection(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
+    engine_key = _connection_engine_key(connection)
+    if not engine_key:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "acquisition_connection_engine_unknown",
+                "message": "The persisted provider connection has no recognized engine.",
+            },
+        )
     ensure_acquisition_adapter_access(
-        db, workspace_id=workspace_id, engine_key=engine_key, provider_code=connection.get("provider")
+        db,
+        workspace_id=workspace_id,
+        engine_key=engine_key,
+        provider_code=connection.get("provider"),
     )
     return connection
 
@@ -507,7 +563,7 @@ def test_desktop_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_test.manage")),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
     try:
@@ -545,7 +601,7 @@ def create_desktop_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
     try:
@@ -597,7 +653,7 @@ def download_desktop_bridge(
     """
     try:
         if entitlements_v2_enabled():
-            _ensure_connection_engine(db, workspace_id, service, connection_id)
+            _ensure_connection_engine_entitlement(db, workspace_id, service, connection_id)
         filename, content, media_type = service.download_desktop_bridge(
             workspace_id=workspace_id,
             connection_id=connection_id,
@@ -1068,9 +1124,33 @@ def verify_provider_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
         )
+        engine = str(
+            connection.get(
+                "engine",
+                "",
+            )
+        ).strip().lower()
+
+        # Desktop connection verification must be reachable before the
+        # Desktop adapter has a certification record: this is the controlled
+        # operation that establishes real provider connectivity. Gateway
+        # verification performs synchronization, and Financial remains
+        # reserved, so those paths retain the strict operational gate.
+        if entitlements_v2_enabled():
+            if engine in {"desktop", "desktop_trading_engine"}:
+                _ensure_connection_engine_entitlement(
+                    db, workspace_id, service, connection_id
+                )
+            else:
+                _ensure_connection_engine(
+                    db, workspace_id, service, connection_id
+                )
+
+        # Authorize before accepting optional token-bootstrap material so a
+        # denied request cannot mutate provider credentials or token state.
         if ctrader_tokens is not None:
-            if str(connection.get("provider", "")).strip().lower() != "ctrader":
-                raise HTTPException(status_code=400, detail="OAuth token bootstrap is supported only for cTrader connections.")
+            if engine not in {"desktop", "desktop_trading_engine"} or str(connection.get("provider", "")).strip().lower() != "ctrader":
+                raise HTTPException(status_code=400, detail="OAuth token bootstrap is supported only for cTrader Desktop connections.")
             service.set_ctrader_oauth_tokens(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection_id),
@@ -1079,15 +1159,6 @@ def verify_provider_connection(
                 expires_in=int(ctrader_tokens.expires_in),
                 user_id=int(current_user.id),
             )
-        if entitlements_v2_enabled():
-            _ensure_connection_engine(db, workspace_id, service, connection_id)
-
-        engine = str(
-            connection.get(
-                "engine",
-                "",
-            )
-        ).strip().lower()
 
         if engine in {
             "gateway",
@@ -1157,6 +1228,27 @@ def verify_provider_connection(
             status_code=404,
             detail="Provider connection not found",
         ) from exc
+    except ProviderDependencyUnavailable as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.as_detail(),
+        ) from exc
+    except CTraderSdkUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ctrader_sdk_unavailable",
+                "message": str(exc),
+            },
+        ) from None
+    except MT5RuntimeUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "mt5_desktop_runtime_unavailable",
+                "message": str(exc),
+            },
+        ) from None
 
 
     except MT4BridgeError as exc:
@@ -1202,7 +1294,7 @@ def start_ctrader_oauth_authorization(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         result = service.begin_ctrader_oauth_authorization(
@@ -1257,7 +1349,7 @@ def complete_ctrader_oauth_authorization(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         cookie_state = http_request.cookies.get(oauth_state_cookie_name(connection_id))
@@ -1305,7 +1397,7 @@ def list_ctrader_oauth_accounts(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         return {"accounts": service.list_ctrader_authorized_accounts(
@@ -1340,7 +1432,7 @@ def select_ctrader_oauth_account(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         return service.select_ctrader_authorized_account(

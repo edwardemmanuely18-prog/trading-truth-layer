@@ -148,3 +148,75 @@ def test_engine_grant_without_validated_adapter_mapping_stays_unavailable(monkey
         )
     assert exc.value.status_code == 503
     assert exc.value.detail["code"] == "acquisition_adapter_not_validated"
+
+
+
+def test_engine_entitlement_allows_connection_lifecycle_before_adapter_certification(monkeypatch):
+    monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+    _install_allow_entitlement(monkeypatch)
+    db = MagicMock()
+
+    result = guard.ensure_acquisition_engine_entitlement(
+        db,
+        workspace_id=9,
+        engine_key="desktop_trading_engine",
+        provider_code="MetaTrader 5",
+    )
+
+    assert result == {
+        "engine_key": "desktop_trading",
+        "entitlement_key": "feature.evidence.acquisition.engine.desktop_trading",
+        "provider_code": "mt5",
+    }
+    # Connection testing/verification must not query engine certification,
+    # adapter source attestations, or adapter resource mappings.
+    db.execute.assert_not_called()
+
+
+def test_engine_entitlement_still_requires_effective_workspace_engine_grant(monkeypatch):
+    monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+    _install_allow_entitlement(monkeypatch)
+    import sys
+
+    sys.modules["app.services.entitlements_v2.evaluator"].evaluate_feature_entitlement = (
+        lambda *_args, **_kwargs: MagicMock(allowed=False)
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        guard.ensure_acquisition_engine_entitlement(
+            MagicMock(),
+            workspace_id=9,
+            engine_key="desktop_trading",
+            provider_code="mt5",
+        )
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "acquisition_engine_entitlement_denied"
+
+
+def test_engine_entitlement_keeps_financial_reserved_and_gateway_allowlist(monkeypatch):
+    monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+
+    with pytest.raises(HTTPException) as financial:
+        guard.ensure_acquisition_engine_entitlement(
+            MagicMock(), workspace_id=9, engine_key="financial", provider_code="swift"
+        )
+    assert financial.value.status_code == 503
+    assert financial.value.detail["code"] == "acquisition_engine_reserved"
+
+    with pytest.raises(HTTPException) as gateway:
+        guard.ensure_acquisition_engine_entitlement(
+            MagicMock(), workspace_id=9, engine_key="gateway", provider_code="bybit"
+        )
+    assert gateway.value.status_code == 403
+    assert gateway.value.detail["code"] == "gateway_provider_out_of_scope"
+
+
+def test_engine_entitlement_disabled_rollout_preserves_legacy_path(monkeypatch):
+    monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", False, raising=False)
+    db = MagicMock()
+
+    assert guard.ensure_acquisition_engine_entitlement(
+        db, workspace_id=9, engine_key="desktop_trading", provider_code="mt5"
+    ) is None
+    db.execute.assert_not_called()
