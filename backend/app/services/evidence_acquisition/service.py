@@ -130,7 +130,6 @@ class EvidenceAcquisitionService:
         workspace_id: int,
         *,
         db,
-        allowed_engine_keys: set[str] | None = None,
     ) -> dict[str, Any]:
         """Return source identities and grouped connection state without mutations.
 
@@ -177,16 +176,6 @@ class EvidenceAcquisitionService:
             workspace_id,
             db=db,
         )
-        allowed_engines = (
-            {self._overview_engine_key(value) for value in allowed_engine_keys}
-            if allowed_engine_keys is not None
-            else None
-        )
-        if allowed_engines is not None:
-            connection_rows = [
-                item for item in connection_rows
-                if self._overview_engine_key(item.get("engine")) in allowed_engines
-            ]
         normalized_connections: list[dict[str, Any]] = []
         for item in connection_rows:
             if not isinstance(item, dict):
