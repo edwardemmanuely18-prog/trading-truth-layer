@@ -245,3 +245,73 @@ def test_grpc_adapter_marks_connected_only_after_channel_handshake(monkeypatch):
     assert channel.closed is True
     assert adapter.channel is None
     assert adapter.is_connected is False
+
+
+def test_desktop_bridge_catalogue_covers_all_eleven_advertised_providers():
+    from app.services.provider_connections.desktop_bridge_provisioning import (
+        DESKTOP_BRIDGE_DEFINITIONS,
+        DesktopConnectionMode,
+        get_bridge_definition,
+    )
+
+    expected = {
+        "metatrader 5",
+        "metatrader 4",
+        "motivewave",
+        "ninjatrader",
+        "sierra chart",
+        "multicharts",
+        "quantower",
+        "ctrader",
+        "interactive brokers",
+        "tradestation",
+        "trading technologies",
+    }
+    assert set(DESKTOP_BRIDGE_DEFINITIONS) == expected
+
+    assert get_bridge_definition("IBKR").provider == "Interactive Brokers"
+    assert get_bridge_definition("TWS").provider == "Interactive Brokers"
+    assert get_bridge_definition("Trade Station").provider == "TradeStation"
+    assert get_bridge_definition("TT").provider == "Trading Technologies"
+    assert get_bridge_definition("SierraChart").provider == "Sierra Chart"
+
+    # Provider catalogue presence is not a claim that an agent/client is live.
+    assert (
+        get_bridge_definition("TradeStation").mode
+        == DesktopConnectionMode.DIRECT
+    )
+    assert (
+        get_bridge_definition("Trading Technologies").mode
+        == DesktopConnectionMode.DIRECT
+    )
+    assert (
+        get_bridge_definition("TradeStation").environment_discovery
+        == "provider_native_desktop_client_factory_required"
+    )
+    assert (
+        get_bridge_definition("Trading Technologies").environment_discovery
+        == "provider_native_sdk_client_factory_required"
+    )
+
+
+def test_hosted_sierra_chart_guard_uses_the_bridge_factory_environment_key(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.setenv("SIERRACHART_DTC_HOST", "192.0.2.10")
+    monkeypatch.delenv("SIERRA_CHART_DTC_HOST", raising=False)
+
+    provider_service_module._require_hosted_desktop_agent(
+        "Sierra Chart",
+        {},
+    )
+
+
+def test_hosted_sierra_chart_guard_rejects_implicit_loopback_dtc(monkeypatch):
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.delenv("SIERRACHART_DTC_HOST", raising=False)
+    monkeypatch.delenv("SIERRA_CHART_DTC_HOST", raising=False)
+
+    with pytest.raises(ProviderRuntimeUnavailable):
+        provider_service_module._require_hosted_desktop_agent(
+            "Sierra Chart",
+            {},
+        )
