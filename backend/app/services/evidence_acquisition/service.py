@@ -183,7 +183,7 @@ class EvidenceAcquisitionService:
             engine = self._overview_engine_key(item.get("engine"))
             provider_name = str(item.get("provider") or "").strip()
             key = (engine, provider_name.casefold())
-            provider_registry.setdefault(key, {
+            definition = provider_registry.setdefault(key, {
                 "name": provider_name,
                 "engine": engine,
                 "provider_type": "Trading provider",
@@ -194,6 +194,10 @@ class EvidenceAcquisitionService:
             normalized_connections.append({
                 "engine": engine,
                 "provider": provider_name,
+                "provider_type": str(definition.get("provider_type") or "Trading provider"),
+                "registry_registered": bool(definition.get("registry_registered", False)),
+                "certified": bool(definition.get("certified", False)),
+                "registry_state": str(definition.get("registry_state") or "not_registered"),
                 "configured_connections": int(item.get("configured_connections") or 0),
                 "connected_connections": int(item.get("connected_connections") or 0),
                 "healthy_connections": int(item.get("healthy_connections") or 0),
