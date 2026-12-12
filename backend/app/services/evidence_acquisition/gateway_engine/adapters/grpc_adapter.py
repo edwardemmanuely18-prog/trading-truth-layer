@@ -150,57 +150,39 @@ class GRPCAdapter(BaseGatewayAdapter):
     def connect(
         self,
     ) -> None:
-
         self.state = GRPCState.CONNECTING
+        address = f"{self.configuration.host}:{self.configuration.port}"
 
-        address = (
+        try:
+            if self.configuration.secure:
+                channel_credentials = grpc.ssl_channel_credentials()
+                self.channel = grpc.secure_channel(
+                    address,
+                    channel_credentials,
+                    options=self.configuration.options,
+                )
+            else:
+                self.channel = grpc.insecure_channel(
+                    address,
+                    options=self.configuration.options,
+                )
 
-            f"{self.configuration.host}:"
-
-            f"{self.configuration.port}"
-
-        )
-
-        if self.configuration.secure:
-
-            credentials = grpc.ssl_channel_credentials()
-
-            self.channel = grpc.secure_channel(
-
-                address,
-
-                credentials,
-
-                options=self.configuration.options,
-
-            )
-
-        else:
-
-            self.channel = grpc.insecure_channel(
-
-                address,
-
-                options=self.configuration.options,
-
-            )
-
-        grpc.channel_ready_future(
-
-            self.channel,
-
-        ).result(
-
-            timeout=30,
-
-        )
-
-        self.state = GRPCState.ACTIVE
-
-        self.connected_at = datetime.utcnow()
-
-        self.mark_connected()
-
+            grpc.channel_ready_future(self.channel).result(timeout=30)
+            self.state = GRPCState.ACTIVE
+            self.connected_at = datetime.now().astimezone()
+            self.mark_connected()
+        except Exception as exc:
+            channel, self.channel = self.channel, None
+            if channel is not None:
+                try:
+                    channel.close()
+                except Exception as close_exc:
+                    self.errors.append(
+                        f"gRPC channel cleanup failed: {str(close_exc)[:300]}"
+                    )
+            self.state = GRPCState.DISCONNECTED
+            self.mark_failed(exc)
+            raise
 
     def disconnect(
         self,
