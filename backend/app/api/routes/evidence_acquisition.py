@@ -153,34 +153,16 @@ def _workspace_projection(
             else True
         )
 
-    allowed_engine_keys = {
-        engine_key
-        for bucket, engine_key in (
-            ("desktop", "desktop_trading"),
-            ("gateway", "gateway"),
-            ("financial", "financial"),
-        )
-        if entitled[bucket]
-    }
-    projection = service.overview_sources_readonly(
-        workspace_id,
-        db=db,
-        allowed_engine_keys=allowed_engine_keys,
-    )
+    # Read-only visibility follows the Evidence Acquisition workspace grant.
+    # Engine entitlements are reported separately and remain enforced by each
+    # operational test/verify/synchronize route; they do not erase saved records.
+    projection = service.overview_sources_readonly(workspace_id, db=db)
     visible_connections = projection.get("workspace_connections", [])
     visible_providers = projection.get("provider_definitions", [])
     visible_engines = {
         key for key, allowed in entitled.items() if allowed
     }
     evidence_registry = projection.get("evidence_registry") or {}
-    if not any(entitled.values()):
-        evidence_registry = {
-            "registered_records": 0,
-            "synchronization_batches": 0,
-            "synchronization_sessions": 0,
-            "latest_registered_at": None,
-            "lifecycle_counts": {"registered": 0, "verified": 0, "published": 0},
-        }
     return {
         **projection,
         "workspace_connections": visible_connections,
