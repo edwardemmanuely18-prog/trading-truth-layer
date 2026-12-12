@@ -415,10 +415,8 @@ def overview(
         }
     data["engines"] = visible_engines
     summary = dict(data.get("summary") or {})
-    summary["supported_providers"] = sum(int(item["supported_providers"]) for item in visible_engines.values())
     summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)
     summary["configured_connections"] = sum(int(item["configured_connections"]) for item in visible_engines.values())
-    summary["evidence_packages"] = _connection_evidence_package_count(visible_connections)
     summary["verified_connections"] = sum(
         bool(row.get("verified")) for row in visible_connections
     )
