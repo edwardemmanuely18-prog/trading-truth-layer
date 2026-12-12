@@ -1120,6 +1120,12 @@ def verify_provider_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
         )
+        # Authorize the persisted connection's engine before accepting optional
+        # token-bootstrap material. This prevents a denied request from mutating
+        # provider credentials or token state.
+        if entitlements_v2_enabled():
+            _ensure_connection_engine_entitlement(db, workspace_id, service, connection_id)
+
         if ctrader_tokens is not None:
             if str(connection.get("provider", "")).strip().lower() != "ctrader":
                 raise HTTPException(status_code=400, detail="OAuth token bootstrap is supported only for cTrader connections.")
@@ -1131,8 +1137,6 @@ def verify_provider_connection(
                 expires_in=int(ctrader_tokens.expires_in),
                 user_id=int(current_user.id),
             )
-        if entitlements_v2_enabled():
-            _ensure_connection_engine_entitlement(db, workspace_id, service, connection_id)
 
         engine = str(
             connection.get(
