@@ -58,6 +58,7 @@ jobs:
         run: |
           python -m pytest \
             tests/provider_connections/test_provider_connection_entitlement_visibility.py \
+            tests/provider_connections/test_provider_runtime_contracts.py \
             tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py \
             tests/provider_connections/test_mt5_hosted_runtime_compatibility.py \
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
