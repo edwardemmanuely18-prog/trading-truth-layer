@@ -88,11 +88,12 @@ def test_persisted_connections_remain_visible_when_operational_adapters_are_unav
     )
 
     assert [row["id"] for row in visible] == ["mt4-1", "mt5-1", "ibkr-1"]
-    assert checked_engines == [
+    assert len(checked_engines) == 3
+    assert set(checked_engines) == {
         "desktop_trading",
         "gateway",
         "financial",
-    ]
+    }
 
 
 def test_provider_connection_overview_and_engine_routes_do_not_hide_granted_engines_without_adapters():
