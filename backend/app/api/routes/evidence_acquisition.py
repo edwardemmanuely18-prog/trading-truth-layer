@@ -28,6 +28,7 @@ from app.api.acquisition_entitlement import (
 from dataclasses import asdict, is_dataclass
 from sqlalchemy.orm import Session
 from app.core.db import get_db
+from app.api.workspace_rls_scope import with_workspace_rls_context
 from app.services.authorization_v2.capabilities import (
     EVIDENCE_ACQUISITION_READ,
     EVIDENCE_ACQUISITION_MANAGE,
@@ -188,6 +189,7 @@ def _workspace_projection(
     summary="Evidence Acquisition Overview",
     dependencies=[Depends(_EVIDENCE_ACQUISITION_READ)],
 )
+@with_workspace_rls_context
 def overview(
     workspace_id: int,
     service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
@@ -285,13 +287,11 @@ def overview(
 
 
 @router.get(
-
     "/sources",
-
     summary="Evidence Acquisition Sources",
     dependencies=[Depends(_EVIDENCE_ACQUISITION_READ), Depends(_EVIDENCE_ACQUISITION_SOURCES_READ)],
 )
-
+@with_workspace_rls_context
 def sources(
     workspace_id: int,
     service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
