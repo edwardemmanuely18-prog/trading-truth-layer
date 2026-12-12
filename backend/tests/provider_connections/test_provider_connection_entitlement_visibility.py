@@ -192,3 +192,37 @@ def test_provider_connection_projection_separates_configured_types_from_validate
     assert 'label="Configured Provider Types"' in page_source
     assert 'label="Validated Operational Adapters"' in page_source
     assert 'title="Configured Provider Types"' in page_source
+
+
+
+def test_connection_detail_read_access_does_not_require_operational_adapter(monkeypatch):
+    connection = {
+        "id": "mt4-1",
+        "workspace_id": 41,
+        "engine": "desktop_trading_engine",
+        "provider": "MetaTrader 4",
+    }
+
+    class _Service:
+        def get_connection(self, *, workspace_id, connection_id):
+            assert workspace_id == 41
+            assert connection_id == "mt4-1"
+            return connection
+
+    monkeypatch.setattr(provider_routes, "entitlements_v2_enabled", lambda: True)
+    monkeypatch.setattr(
+        provider_routes,
+        "is_acquisition_engine_entitled",
+        lambda _db, *, workspace_id, engine_key: (
+            workspace_id == 41 and engine_key == "desktop_trading"
+        ),
+    )
+
+    result = provider_routes._ensure_connection_read_access(
+        object(),
+        41,
+        _Service(),
+        "mt4-1",
+    )
+
+    assert result == connection
