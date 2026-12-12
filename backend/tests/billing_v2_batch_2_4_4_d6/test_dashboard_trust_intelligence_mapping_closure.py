@@ -156,7 +156,7 @@ def test_evidence_acquisition_page_handles_commercially_filtered_engines():
         assert f"overview.engines?.{engine}?.registered" in page_source
         assert f"overview.engines?.{engine}?.healthy" in page_source
         assert not re.search(
-            rf"overview\\.engines\\.{engine}\\.",
+            rf"overview\.engines\.{engine}\.",
             page_source,
         )
 
