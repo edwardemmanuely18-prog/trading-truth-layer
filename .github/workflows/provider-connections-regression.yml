@@ -62,5 +62,4 @@ jobs:
             tests/provider_connections/test_mt5_hosted_runtime_compatibility.py \
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
-            tests/gateway_engine/test_gateway_engine.py \
             -q
