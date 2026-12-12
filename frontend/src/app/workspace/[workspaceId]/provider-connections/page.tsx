@@ -1132,7 +1132,7 @@ function ConnectionEngineCard({
     title: string;
     providers: string;
     connections: string;
-    healthy: string;
+    healthy: number;
     adapterValidation: string;
     status: string;
     href: string;
