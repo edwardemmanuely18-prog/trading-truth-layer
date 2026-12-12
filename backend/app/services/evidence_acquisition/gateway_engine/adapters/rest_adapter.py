@@ -73,6 +73,8 @@ class RESTConfiguration:
 
     provider_name: str = "rest"
 
+    snapshot_endpoint: str = "/"
+
 
 # ============================================================================
 # Runtime State
@@ -375,7 +377,7 @@ class RESTAdapter(BaseGatewayAdapter):
 
         self,
 
-        endpoint: str,
+        endpoint: str | None = None,
 
         params: Optional[Dict[str, Any]] = None,
 
