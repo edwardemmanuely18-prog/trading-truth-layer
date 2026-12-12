@@ -97,7 +97,7 @@ function StatusPill({
     tone?: "positive" | "warning" | "neutral" | "danger";
 }) {
     return (
-        <span className={\`inline-flex items-center rounded-md border px-2 py-1 text-[9px] font-bold uppercase tracking-[0.08em] \${statusTone(tone)}\`}>
+        <span className={`inline-flex items-center rounded-md border px-2 py-1 text-[9px] font-bold uppercase tracking-[0.08em] ${statusTone(tone)}`}>
             {children}
         </span>
     );
@@ -124,7 +124,7 @@ function MetricCard({
     }[accent];
 
     return (
-        <article className={\`flex h-full min-w-0 flex-col rounded-xl border border-slate-200 border-t-[3px] \${accentClass} bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]\`}>
+        <article className={`flex h-full min-w-0 flex-col rounded-xl border border-slate-200 border-t-[3px] ${accentClass} bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`}>
             <div className="flex items-center justify-between gap-2">
                 <p className="text-[9px] font-bold uppercase tracking-[0.13em] text-slate-500">{label}</p>
                 <span className="font-mono text-[9px] text-slate-300">{index}</span>
@@ -423,13 +423,13 @@ export default function EvidenceAcquisitionOverviewPage() {
                         ["acquisition-sync", "Synchronization"],
                         ["acquisition-runtime", "Runtime"],
                     ].map(([id, label]) => (
-                        <a key={id} href={\`#\${id}\`} className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-blue-800">
+                        <a key={id} href={`#${id}`} className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-blue-800">
                             {label}
                         </a>
                     ))}
                     <span className="ml-auto flex flex-wrap gap-2">
-                        <Link href={\`/workspace/\${workspaceId}/provider-connections\`} className="text-[10px] font-semibold text-blue-700 hover:text-blue-900">Provider Connections →</Link>
-                        <Link href={\`/workspace/\${workspaceId}/evidence-explorer\`} className="text-[10px] font-semibold text-blue-700 hover:text-blue-900">Evidence Registry →</Link>
+                        <Link href={`/workspace/${workspaceId}/provider-connections`} className="text-[10px] font-semibold text-blue-700 hover:text-blue-900">Provider Connections →</Link>
+                        <Link href={`/workspace/${workspaceId}/evidence-explorer`} className="text-[10px] font-semibold text-blue-700 hover:text-blue-900">Evidence Registry →</Link>
                     </span>
                 </nav>
 
@@ -491,7 +491,7 @@ export default function EvidenceAcquisitionOverviewPage() {
                                 </thead>
                                 <tbody>
                                     {connections.length > 0 ? connections.map((row) => (
-                                        <SourceRow key={\`\${row.engine}:\${row.provider}\`} row={row} />
+                                        <SourceRow key={`${row.engine}:${row.provider}`} row={row} />
                                     )) : (
                                         <tr>
                                             <td colSpan={9} className="px-4 py-8 text-center text-xs text-slate-500">
@@ -596,7 +596,7 @@ function LifecycleMetric({ label, value, tone }: { label: string; value: number;
         violet: "border-t-violet-600",
     }[tone];
     return (
-        <div className={\`rounded-lg border border-slate-200 border-t-[3px] \${classes} bg-white px-3 py-3\`}>
+        <div className={`rounded-lg border border-slate-200 border-t-[3px] ${classes} bg-white px-3 py-3`}>
             <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">{label}</p>
             <p className="mt-1 text-lg font-semibold tabular-nums text-slate-950">{count(value)}</p>
         </div>
