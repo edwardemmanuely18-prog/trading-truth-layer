@@ -188,22 +188,27 @@ def _connection_engine_key(connection: dict[str, Any]) -> str | None:
     return normalize_engine_key(connection.get("engine"))
 
 
-def _connection_is_visible(db: Session, workspace_id: int, connection: dict[str, Any]) -> bool:
-    engine_key = _connection_engine_key(connection)
-    if not engine_key:
-        return False
-    # Persisted connection visibility depends on the workspace's engine grant.
-    # Adapter validation remains an operational gate for mutations and source I/O.
-    return is_acquisition_engine_entitled(
-        db, workspace_id=workspace_id, engine_key=engine_key
-    )
-
-
 def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
     rows = service.workspace_connections_readonly(workspace_id, db=db)
     if not entitlements_v2_enabled():
         return rows
-    return [row for row in rows if _connection_is_visible(db, workspace_id, row)]
+
+    # Resolve each engine grant once per request, not once per connection row.
+    # Adapter validation remains an operational gate for mutations and source I/O.
+    entitled_by_engine = {
+        engine_key: is_acquisition_engine_entitled(
+            db, workspace_id=workspace_id, engine_key=engine_key
+        )
+        for engine_key in {
+            _connection_engine_key(row)
+            for row in rows
+            if _connection_engine_key(row)
+        }
+    }
+    return [
+        row for row in rows
+        if entitled_by_engine.get(_connection_engine_key(row) or "", False)
+    ]
 
 
 def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
