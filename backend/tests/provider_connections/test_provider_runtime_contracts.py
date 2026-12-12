@@ -271,6 +271,8 @@ def test_desktop_bridge_catalogue_covers_all_eleven_advertised_providers():
 
     assert get_bridge_definition("IBKR").provider == "Interactive Brokers"
     assert get_bridge_definition("TWS").provider == "Interactive Brokers"
+    assert get_bridge_definition("IBKR Gateway").provider == "Interactive Brokers"
+    assert get_bridge_definition("Interactive Brokers Gateway").provider == "Interactive Brokers"
     assert get_bridge_definition("Trade Station").provider == "TradeStation"
     assert get_bridge_definition("TT").provider == "Trading Technologies"
     assert get_bridge_definition("SierraChart").provider == "Sierra Chart"
