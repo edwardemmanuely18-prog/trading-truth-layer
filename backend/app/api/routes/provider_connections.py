@@ -18,7 +18,7 @@ from app.api.authorization_v2_deps import require_v2_capability_and_optional_ent
 from app.api.acquisition_entitlement import (
     ensure_acquisition_adapter_access,
     entitlements_v2_enabled,
-    is_acquisition_adapter_available,
+    is_acquisition_engine_entitled,
     normalize_engine_key,
     available_acquisition_providers,
 )
@@ -188,14 +188,14 @@ def _connection_engine_key(connection: dict[str, Any]) -> str | None:
     return normalize_engine_key(connection.get("engine"))
 
 
-def _connection_is_entitled(db: Session, workspace_id: int, connection: dict[str, Any]) -> bool:
-    if not entitlements_v2_enabled():
-        return True
+def _connection_is_visible(db: Session, workspace_id: int, connection: dict[str, Any]) -> bool:
     engine_key = _connection_engine_key(connection)
     if not engine_key:
         return False
-    return is_acquisition_adapter_available(
-        db, workspace_id=workspace_id, engine_key=engine_key, provider_code=connection.get("provider")
+    # Persisted connection visibility depends on the workspace's engine grant.
+    # Adapter validation remains an operational gate for mutations and source I/O.
+    return is_acquisition_engine_entitled(
+        db, workspace_id=workspace_id, engine_key=engine_key
     )
 
 
@@ -203,7 +203,7 @@ def _filtered_connections(service: ProviderConnectionsService, db: Session, work
     rows = service.workspace_connections_readonly(workspace_id, db=db)
     if not entitlements_v2_enabled():
         return rows
-    return [row for row in rows if _connection_is_entitled(db, workspace_id, row)]
+    return [row for row in rows if _connection_is_visible(db, workspace_id, row)]
 
 
 def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
@@ -304,11 +304,15 @@ def overview(
     original_engines = data.get("engines") or {}
     visible_engines: dict[str, dict[str, Any]] = {}
     for display_key, engine_key in engine_aliases.items():
+        if not is_acquisition_engine_entitled(
+            db, workspace_id=workspace_id, engine_key=engine_key
+        ):
+            continue
+        # The provider count reports operationally validated adapters; zero
+        # must not suppress read-only visibility of an entitled engine.
         providers = available_acquisition_providers(
             db, workspace_id=workspace_id, engine_key=engine_key
         )
-        if not providers:
-            continue
         rows = [
             row for row in visible_connections
             if normalize_engine_key(row.get("engine")) == engine_key
@@ -370,9 +374,15 @@ def engines(
         engine_key = normalize_engine_key(row.get("engine") or row.get("id") or row.get("name"))
         if not engine_key:
             continue
-        provider_codes = available_acquisition_providers(db, workspace_id=workspace_id, engine_key=engine_key)
-        if not provider_codes:
+        if not is_acquisition_engine_entitled(
+            db, workspace_id=workspace_id, engine_key=engine_key
+        ):
             continue
+        # An entitled engine remains visible while its adapter catalogue is
+        # pending; supported_providers continues to reflect validated adapters.
+        provider_codes = available_acquisition_providers(
+            db, workspace_id=workspace_id, engine_key=engine_key
+        )
         visible.append({**row, "supported_providers": len(provider_codes)})
     return visible
 
