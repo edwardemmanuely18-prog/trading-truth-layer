@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from collections.abc import Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import os
 import secrets
@@ -156,7 +156,7 @@ from .registry import (
     ConnectionRegistry,
     connection_registry,
 )
-from .provider_dependencies import load_optional_provider_adapter
+from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_provider_adapter
 
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
@@ -277,7 +277,97 @@ from app.services.evidence_acquisition.financial_engine.raw_evidence_adapter imp
 )
 
 
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def _is_hosted_backend_runtime() -> bool:
+    """Return whether provider code is executing in a hosted application runtime."""
+    return any(
+        os.getenv(name)
+        for name in (
+            "RENDER_SERVICE_ID",
+            "RENDER_EXTERNAL_HOSTNAME",
+            "RENDER_EXTERNAL_URL",
+            "K_SERVICE",
+            "DYNO",
+        )
+    )
+
+
+def _is_loopback_host(value: Any) -> bool:
+    host = str(value or "").strip().lower().strip("[]")
+    return (
+        host in {"localhost", "localhost.localdomain", "::1"}
+        or host.startswith("127.")
+    )
+
+
+def _endpoint_hostname(value: Any) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    parsed = urlsplit(raw if "://" in raw else f"//{raw}")
+    return parsed.hostname
+
+
+def _require_hosted_desktop_agent(
+    provider: str,
+    credentials: Mapping[str, Any],
+) -> None:
+    """Reject customer-desktop loopback defaults from a hosted API process."""
+    if not _is_hosted_backend_runtime():
+        return
+
+    provider_key = " ".join(str(provider or "").strip().lower().split())
+    if provider_key in {"ninjatrader"}:
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or credentials.get("endpoint")
+            or os.getenv("NINJATRADER_BRIDGE_URL")
+        )
+        runtime = "NinjaTrader desktop bridge agent"
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"quantower"}:
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or credentials.get("base_url")
+            or credentials.get("endpoint")
+            or os.getenv("QUANTOWER_BRIDGE_URL")
+        )
+        runtime = "Quantower desktop bridge agent"
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"multicharts"}:
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or credentials.get("endpoint")
+            or os.getenv("MULTICHARTS_BRIDGE_ENDPOINT")
+        )
+        runtime = "MultiCharts desktop bridge agent"
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"sierra chart", "sierrachart"}:
+        host = (
+            credentials.get("dtc_host")
+            or credentials.get("host")
+            or os.getenv("SIERRA_CHART_DTC_HOST")
+        )
+        runtime = "Sierra Chart DTC desktop runtime"
+    else:
+        return
+
+    if not host or _is_loopback_host(host):
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime=runtime,
+            reason=(
+                f"{provider} requires a reachable customer-side desktop agent or "
+                "DTC endpoint. This TTL API is hosted, so 127.0.0.1/localhost "
+                "would refer to the server rather than the customer's computer. "
+                "Configure a reachable, authenticated bridge endpoint or run the "
+                "matching TTL agent on the desktop before testing or creating "
+                "the connection."
+            ),
+        )
 
 
 # ============================================================
@@ -5389,33 +5479,46 @@ class ProviderConnectionsService:
             "trader workstation",
             "trader workstation (tws)",
         }:
-            host = (
-                credentials.get("host")
-                or os.getenv(
-                    "IBKR_HOST",
-                    "127.0.0.1",
-                )
-            )
-
-            port = int(
-                credentials.get(
-                    "port",
-                    os.getenv(
-                        "IBKR_PORT",
-                        "4002",
+            host = credentials.get("host") or credentials.get("ibkr_host") or os.getenv("IBKR_HOST")
+            if not host:
+                if _is_hosted_backend_runtime():
+                    raise ProviderRuntimeUnavailable(
+                        provider="Interactive Brokers Gateway",
+                        runtime="customer TWS / IB Gateway network endpoint",
+                        reason=(
+                            "Configure a reachable TWS or IB Gateway host, port "
+                            "and client ID. A hosted TTL backend cannot use its "
+                            "own localhost as the customer's trading terminal."
+                        ),
+                    )
+                host = "127.0.0.1"
+            if _is_hosted_backend_runtime() and _is_loopback_host(host):
+                raise ProviderRuntimeUnavailable(
+                    provider="Interactive Brokers Gateway",
+                    runtime="customer TWS / IB Gateway network endpoint",
+                    reason=(
+                        "The configured IBKR endpoint resolves to localhost, "
+                        "which is the hosted TTL server. Configure the reachable "
+                        "customer TWS or IB Gateway endpoint."
                     ),
                 )
-            )
-
-            client_id = int(
-                credentials.get(
-                    "client_id",
-                    os.getenv(
-                        "IBKR_CLIENT_ID",
-                        "1",
-                    ),
+            try:
+                port = int(
+                    credentials.get("port")
+                    or credentials.get("ibkr_port")
+                    or os.getenv("IBKR_PORT")
+                    or 4002
                 )
-            )
+                client_id = int(
+                    credentials.get("client_id")
+                    or credentials.get("ibkr_client_id")
+                    or os.getenv("IBKR_CLIENT_ID")
+                    or 1
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError("IBKR Gateway port and client_id must be integers.") from exc
+            if not 1 <= port <= 65535 or client_id < 0:
+                raise ValueError("IBKR Gateway port must be 1-65535 and client_id cannot be negative.")
 
             gateway_adapter_type = load_optional_provider_adapter(
                 module_name=(
@@ -6174,77 +6277,77 @@ class ProviderConnectionsService:
         environment: str,
         credentials: dict[str, Any],
     ) -> BaseDesktopAdapter:
-        """
-        Resolve the canonical desktop adapter.
+        """Resolve one provider through its native constructor or explicit factory."""
+        provider_key = " ".join(str(provider or "").strip().lower().split())
+        adapter_credentials = dict(credentials or {})
 
-        Responsibilities
-        ----------------
-
-        • Select the correct adapter implementation.
-        • Construct the adapter.
-        • Never connect.
-        • Never synchronize.
-        """
-
-        provider_key = provider.strip().lower()
-
-        # ------------------------------------------------------------------
-        # Provider-owned application credentials
-        # ------------------------------------------------------------------
-        #
-        # cTrader Client ID and Client Secret belong to the TTL Open API
-        # application, not to the end user. They are therefore supplied by
-        # the backend and never persisted from the frontend form.
-        #
-        adapter_credentials = dict(credentials)
-
+        # cTrader application credentials belong to TTL, not the customer.
         if provider_key == "ctrader":
             client_id, client_secret = self._ctrader_application_credentials()
-
-            if not client_id:
-                raise RuntimeError(
-                    "CTRADER_CLIENT_ID is not configured on the backend."
+            if not client_id or not client_secret:
+                raise ProviderRuntimeUnavailable(
+                    provider="cTrader",
+                    runtime="TTL cTrader Open API application credentials",
+                    reason=(
+                        "cTrader is not operational because the TTL backend is "
+                        "missing CTRADER_CLIENT_ID or CTRADER_CLIENT_SECRET."
+                    ),
                 )
-
-            if not client_secret:
-                raise RuntimeError(
-                    "CTRADER_CLIENT_SECRET is not configured on the backend."
-                )
-
             adapter_credentials["client_id"] = client_id
             adapter_credentials["client_secret"] = client_secret
 
+        # These Desktop adapters exist as evidence interfaces, but the current
+        # runtime does not provide the native client object required by their
+        # constructors. Do not pass MT-style arguments or imply connectivity.
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            raise ProviderRuntimeUnavailable(
+                provider="TradeStation Desktop",
+                runtime="TradeStation desktop client or authenticated local agent",
+                reason=(
+                    "TradeStation Desktop is catalogued, but TTL does not yet "
+                    "provide its required native client/agent factory. The "
+                    "Gateway TradeStation API adapter is separate and remains "
+                    "available through Gateway where configured."
+                ),
+            )
+        if provider_key in {"trading technologies", "tradingtechnologies", "tt"}:
+            raise ProviderRuntimeUnavailable(
+                provider="Trading Technologies",
+                runtime="TT native SDK client or authenticated local agent",
+                reason=(
+                    "Trading Technologies is catalogued, but its adapter requires "
+                    "a provider-native client object that is not currently built "
+                    "or provisioned by TTL. It will remain unavailable rather "
+                    "than being constructed with unrelated MT-style credentials."
+                ),
+            )
+
         adapter_map = {
-
             "metatrader 5": MT5Adapter,
-
+            "metatrader5": MT5Adapter,
             "mt5": MT5Adapter,
-
             "metatrader 4": MT4Adapter,
-
+            "metatrader4": MT4Adapter,
             "mt4": MT4Adapter,
-
             "ctrader": CTraderAdapter,
-
             "ninjatrader": NinjaTraderAdapter,
-
-            "tradestation": DesktopTradeStationAdapter,
-
             "sierra chart": SierraChartAdapter,
-
+            "sierrachart": SierraChartAdapter,
             "quantower": QuantowerAdapter,
-
             "multicharts": MultiChartsAdapter,
-
             "motivewave": MotiveWaveAdapter,
-
-            "trading technologies": TradingTechnologiesAdapter,
-
-            "tt": TradingTechnologiesAdapter,
-
         }
 
-        if provider_key in {"interactive brokers", "ibkr"}:
+        ibkr_aliases = {
+            "interactive brokers",
+            "interactive_brokers",
+            "ibkr",
+            "ibkr desktop",
+            "trader workstation",
+            "trader workstation (tws)",
+            "tws",
+        }
+        if provider_key in ibkr_aliases:
             adapter_type = load_optional_provider_adapter(
                 module_name=(
                     "app.services.evidence_acquisition.desktop_trading_engine.adapters.ibkr_adapter"
@@ -6253,84 +6356,122 @@ class ProviderConnectionsService:
                 provider="interactive_brokers_desktop",
                 dependency="ibapi",
             )
-        else:
-            adapter_type = adapter_map.get(provider_key)
 
-        if adapter_type is None:
+            host = (
+                adapter_credentials.get("host")
+                or adapter_credentials.get("ibkr_host")
+                or os.getenv("IBKR_HOST")
+            )
+            if not host:
+                if _is_hosted_backend_runtime():
+                    raise ProviderRuntimeUnavailable(
+                        provider="Interactive Brokers Desktop",
+                        runtime="customer TWS / IB Gateway network endpoint",
+                        reason=(
+                            "Configure a reachable TWS or IB Gateway host, port "
+                            "and client ID. A hosted TTL backend cannot use its "
+                            "own localhost as the customer's trading terminal."
+                        ),
+                    )
+                host = "127.0.0.1"
 
-            raise ValueError(
+            if _is_hosted_backend_runtime() and _is_loopback_host(host):
+                raise ProviderRuntimeUnavailable(
+                    provider="Interactive Brokers Desktop",
+                    runtime="customer TWS / IB Gateway network endpoint",
+                    reason=(
+                        "The configured IBKR endpoint resolves to localhost, "
+                        "which is the hosted TTL server. Configure the reachable "
+                        "customer TWS or IB Gateway endpoint."
+                    ),
+                )
 
-                f"Unsupported desktop provider '{provider}'."
-
+            try:
+                port = int(
+                    adapter_credentials.get("port")
+                    or adapter_credentials.get("ibkr_port")
+                    or os.getenv("IBKR_PORT")
+                    or 7497
+                )
+                client_id = int(
+                    adapter_credentials.get("client_id")
+                    or adapter_credentials.get("ibkr_client_id")
+                    or os.getenv("IBKR_CLIENT_ID")
+                    or 1
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "IBKR Desktop port and client_id must be integers."
+                ) from exc
+            if not 1 <= port <= 65535 or client_id < 0:
+                raise ValueError(
+                    "IBKR Desktop port must be 1-65535 and client_id cannot be negative."
+                )
+            return adapter_type(
+                host=str(host).strip(),
+                port=port,
+                client_id=client_id,
             )
 
-        #
-        # Canonical credential normalization.
-        #
+        adapter_type = adapter_map.get(provider_key)
+        if adapter_type is None:
+            raise ValueError(f"Unsupported desktop provider '{provider}'.")
 
-        account = (
+        _require_hosted_desktop_agent(provider, adapter_credentials)
 
-            credentials.get("account")
-
-            or credentials.get("login")
-
-            or credentials.get("account_number")
-
-            or credentials.get("user")
-
-        )
-
-        password = (
-
-            credentials.get("password")
-
-            or credentials.get("passwd")
-
-        )
-
-        server = (
-
-            credentials.get("server")
-
-            or credentials.get("broker_server")
-
-        )
-
-        terminal_path = (
-
-            credentials.get("terminal_path")
-
-            or credentials.get("path")
-
-            or credentials.get("terminal")
-
-        )
-
-
-        #
-        # Provider-native construction hook.
-        #
-        # This is optional. Providers such as MotiveWave may expose
-        # a provider-specific connection factory, while legacy desktop
-        # adapters continue using their existing constructor contract.
-        #
         connection_factory = getattr(
             adapter_type,
             "from_connection_config",
             None,
         )
-
         if callable(connection_factory):
             return connection_factory(
                 credentials=adapter_credentials,
                 environment=environment,
             )
 
-        return adapter_type(
-            login=int(account) if account else 0,
-            password=password or "",
-            server=server,
-            path=terminal_path,
+        # MT5 is the sole remaining Desktop adapter whose constructor contract
+        # is explicitly login/password/server/path. No other adapter may fall
+        # through to this legacy constructor shape.
+        if adapter_type is MT5Adapter:
+            account = (
+                adapter_credentials.get("account")
+                or adapter_credentials.get("login")
+                or adapter_credentials.get("account_number")
+                or adapter_credentials.get("user")
+            )
+            password = (
+                adapter_credentials.get("password")
+                or adapter_credentials.get("passwd")
+            )
+            server = (
+                adapter_credentials.get("server")
+                or adapter_credentials.get("broker_server")
+            )
+            terminal_path = (
+                adapter_credentials.get("terminal_path")
+                or adapter_credentials.get("path")
+                or adapter_credentials.get("terminal")
+            )
+            try:
+                login = int(account) if account not in (None, "") else None
+            except (TypeError, ValueError) as exc:
+                raise ValueError("MetaTrader 5 login must be an integer account ID.") from exc
+            return adapter_type(
+                login=login,
+                password=password or "",
+                server=server,
+                path=terminal_path,
+            )
+
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime="provider-native Desktop adapter factory",
+            reason=(
+                f"{provider} has no supported provider-specific configuration "
+                "factory. TTL will not pass generic MetaTrader credentials to "
+                "a different provider's constructor."
+            ),
         )
 
     def _resolve_desktop_translator(
@@ -6635,132 +6776,157 @@ class ProviderConnectionsService:
         credentials: dict[str, Any] | None = None,
         credential_reference: str | None = None,
     ) -> DesktopConnectionResponse:
-        """
-        Validate a Desktop Provider Connection.
-
-        This method performs orchestration only.
-
-        It intentionally DOES NOT:
-
-            • synchronize providers
-            • acquire evidence
-            • verify evidence
-
-        Those responsibilities remain owned by the
-        Desktop Trading Engine.
-        """
-
-        #
-        # Ensure the Desktop Trading Engine is operational.
-        #
-
+        """Temporarily connect and run provider-native verification without syncing."""
         self._ensure_desktop_engine_running()
 
-        provider_key = provider.strip().lower()
-
-        # Validate the same credential-source contract as connection creation.
-        # This does not claim to verify a live provider session; the canonical
-        # connection lifecycle performs actual connection establishment.
-        prepare_desktop_connection_credentials(
+        provider_key = " ".join(str(provider or "").strip().lower().split())
+        runtime_credentials, _ = prepare_desktop_connection_credentials(
             provider=provider,
             credentials=credentials,
             credential_reference=credential_reference,
         )
 
-        if provider_key in {"metatrader 4", "mt4"}:
-            return self._desktop_response(
-                success=False,
-                message=(
-                    "MT4 uses bridge pairing rather than pre-create authentication. "
-                    "Create the MT4 connection first, copy its pairing token into "
-                    "TTLBridge.mq4, then test or synchronize the paired connection."
-                ),
-                connection=self._connection_overview(
+        supported_evidence = (
+            evidence_categories
+            or self._supported_evidence_categories(provider)
+        )
+
+        # Pairing-agent providers need a persisted connection and its generated
+        # pairing credential before the provider-side agent can authenticate.
+        if provider_key in {"metatrader 4", "mt4", "motivewave"}:
+            test_message = (
+                f"{provider} uses a paired desktop bridge. Create the connection, "
+                "install/start its provider bridge, complete pairing, and then "
+                "use Verify on the saved connection. This pre-create test cannot "
+                "authenticate an agent that has not yet received its pairing token."
+            )
+            verified = False
+        else:
+            temporary_provider = None
+            verified = False
+            cleanup_complete = True
+            test_message = (
+                f"{provider} did not complete a provider-native connection test."
+            )
+            try:
+                temporary_provider = self._build_desktop_provider(
                     workspace_id=workspace_id,
                     provider=provider,
-                    connection_name=connection_name,
                     environment=environment,
-                    synchronization_profile=synchronization_profile,
-                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
-                ),
-                discovery=self._provider_discovery(
-                    provider=provider,
-                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
-                ),
-                synchronization=self._synchronization_overview(
-                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
-                ),
-            )
+                    credentials=runtime_credentials,
+                )
+                temporary_provider.connect()
 
-        #
-        # Resolve supported evidence.
-        #
+                if not bool(temporary_provider.connected):
+                    raise ConnectionError(
+                        f"{provider} did not report an established provider connection."
+                    )
 
-        supported_evidence = (
+                expected_account_id = (
+                    runtime_credentials.get("account_id")
+                    or runtime_credentials.get("ctid_trader_account_id")
+                    or runtime_credentials.get("ctidTraderAccountId")
+                    or runtime_credentials.get("account")
+                    or runtime_credentials.get("login")
+                    or runtime_credentials.get("account_number")
+                    or runtime_credentials.get("user")
+                )
+                expected_server = (
+                    runtime_credentials.get("server")
+                    or runtime_credentials.get("broker_server")
+                )
+                result = temporary_provider.verify(
+                    expected_provider=provider,
+                    expected_account_id=(
+                        str(expected_account_id)
+                        if expected_account_id not in (None, "")
+                        else None
+                    ),
+                    expected_server=(
+                        str(expected_server)
+                        if expected_server not in (None, "")
+                        else None
+                    ),
+                )
+                verified = bool(getattr(result, "verified", False))
+                if verified:
+                    test_message = (
+                        f"{provider} connected and passed provider-native identity "
+                        "verification. No evidence synchronization was performed."
+                    )
+                else:
+                    failures = [
+                        f"{getattr(check, 'name', 'verification')}: "
+                        f"{getattr(check, 'message', 'check failed')}"
+                        for check in (getattr(result, "failed_checks", ()) or ())
+                    ]
+                    details = "; ".join(failures[:5])
+                    test_message = (
+                        f"{provider} connected, but provider-native verification "
+                        "did not pass."
+                        + (f" Failed checks: {details}" if details else "")
+                    )
+            except Exception as exc:
+                details = getattr(exc, "as_detail", None)
+                safe_detail = details() if callable(details) else None
+                if isinstance(safe_detail, dict) and safe_detail.get("message"):
+                    error_message = str(safe_detail["message"])
+                elif isinstance(exc, CTraderAuthorizationError):
+                    error_message = str(exc)
+                elif type(exc).__name__ in {
+                    "MT5RuntimeUnavailableError",
+                    "CTraderSdkUnavailableError",
+                    "CTraderReauthorizationRequired",
+                }:
+                    error_message = str(exc)
+                else:
+                    error_message = (
+                        f"{type(exc).__name__}. Check the configured endpoint, "
+                        "provider credentials, local agent and runtime logs."
+                    )
+                test_message = (
+                    f"{provider} provider connection test failed: {error_message}"
+                )
+            finally:
+                if temporary_provider is not None:
+                    try:
+                        temporary_provider.disconnect()
+                    except Exception:
+                        cleanup_complete = False
+                        _LOGGER.warning(
+                            "Desktop temporary connection cleanup failed for provider=%s",
+                            provider,
+                        )
 
-            evidence_categories
-
-            or
-
-            self._supported_evidence_categories(
-                provider,
-            )
-
-        )
-
-        #
-        # Build canonical models.
-        #
+            if not cleanup_complete:
+                verified = False
+                test_message = (
+                    f"{provider} connected or verified, but temporary runtime "
+                    "cleanup failed. The connection test is therefore not accepted."
+                )
 
         connection = self._connection_overview(
-
             workspace_id=workspace_id,
-
             provider=provider,
-
             connection_name=connection_name,
-
             environment=environment,
-
             synchronization_profile=synchronization_profile,
-
             evidence_categories=supported_evidence,
-
         )
-
         discovery = self._provider_discovery(
-
             provider=provider,
-
             evidence_categories=supported_evidence,
-
         )
-
         synchronization = self._synchronization_overview(
-
             evidence_categories=supported_evidence,
-
         )
-
-        #
-        # Build canonical response.
-        #
 
         return self._desktop_response(
-
-            success=True,
-
-            message=(
-                "Desktop provider connection "
-                "validated successfully."
-            ),
-
+            success=verified,
+            message=test_message,
             connection=connection,
-
             discovery=discovery,
-
             synchronization=synchronization,
-
         )
 
     def test_gateway_connection(
