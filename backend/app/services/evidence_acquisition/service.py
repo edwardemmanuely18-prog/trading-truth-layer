@@ -223,16 +223,11 @@ class EvidenceAcquisitionService:
                 "latest_connection_record_updated_at": item.get("latest_connection_record_updated_at"),
             })
 
-        # A bounded aggregate from the canonical V2 Registry. Only counts and
-        # lifecycle distributions are selected; evidence payloads are never read.
-        visible_provider_names = sorted({
-            str(item.get("provider") or "").strip()
-            for item in normalized_connections
-            if str(item.get("provider") or "").strip()
-        })
-        evidence_row = None
-        if allowed_engines is None or visible_provider_names:
-            evidence_query = (
+        # The canonical Evidence Registry is a workspace-wide domain summary,
+        # separate from the per-engine connection projection. It stays complete
+        # for an authorized Evidence Acquisition reader and is RLS/workspace scoped.
+        with db.no_autoflush:
+            evidence_row = (
                 db.query(
                     func.count(EvidenceRegistryModel.canonical_evidence_id).label("registered_records"),
                     func.count(distinct(EvidenceRegistryModel.synchronization_batch)).label("synchronization_batches"),
@@ -243,13 +238,8 @@ class EvidenceAcquisitionService:
                     func.sum(case((func.upper(EvidenceRegistryModel.lifecycle) == "PUBLISHED", 1), else_=0)).label("published_lifecycle"),
                 )
                 .filter(EvidenceRegistryModel.workspace_id == workspace_id)
+                .one()
             )
-            if allowed_engines is not None:
-                evidence_query = evidence_query.filter(
-                    EvidenceRegistryModel.provider_name.in_(visible_provider_names)
-                )
-            with db.no_autoflush:
-                evidence_row = evidence_query.one()
 
         return {
             "workspace_id": workspace_id,
@@ -259,14 +249,14 @@ class EvidenceAcquisitionService:
             ),
             "workspace_connections": normalized_connections,
             "evidence_registry": {
-                "registered_records": int(evidence_row.registered_records or 0) if evidence_row is not None else 0,
-                "synchronization_batches": int(evidence_row.synchronization_batches or 0) if evidence_row is not None else 0,
-                "synchronization_sessions": int(evidence_row.synchronization_sessions or 0) if evidence_row is not None else 0,
-                "latest_registered_at": evidence_row.latest_registered_at if evidence_row is not None else None,
+                "registered_records": int(evidence_row.registered_records or 0),
+                "synchronization_batches": int(evidence_row.synchronization_batches or 0),
+                "synchronization_sessions": int(evidence_row.synchronization_sessions or 0),
+                "latest_registered_at": evidence_row.latest_registered_at,
                 "lifecycle_counts": {
-                    "registered": int(evidence_row.registered_lifecycle or 0) if evidence_row is not None else 0,
-                    "verified": int(evidence_row.verified_lifecycle or 0) if evidence_row is not None else 0,
-                    "published": int(evidence_row.published_lifecycle or 0) if evidence_row is not None else 0,
+                    "registered": int(evidence_row.registered_lifecycle or 0),
+                    "verified": int(evidence_row.verified_lifecycle or 0),
+                    "published": int(evidence_row.published_lifecycle or 0),
                 },
             },
         }
