@@ -220,6 +220,22 @@ from app.services.evidence_acquisition.gateway_engine.adapters.kraken_adapter im
     KrakenAdapter,
     KrakenConfiguration,
 )
+from app.services.evidence_acquisition.gateway_engine.adapters.fix_adapter import (
+    FIXAdapter,
+    FIXConfiguration,
+)
+from app.services.evidence_acquisition.gateway_engine.adapters.rest_adapter import (
+    RESTAdapter,
+    RESTConfiguration,
+)
+from app.services.evidence_acquisition.gateway_engine.adapters.websocket_adapter import (
+    WebSocketAdapter,
+    WebSocketConfiguration,
+)
+from app.services.evidence_acquisition.gateway_engine.adapters.grpc_adapter import (
+    GRPCAdapter,
+    GRPCConfiguration,
+)
 
 from app.services.evidence_acquisition.gateway_engine.connectors import (
     ConnectorConfiguration as GatewayConnectorConfiguration,
@@ -5490,6 +5506,9 @@ class ProviderConnectionsService:
             "ibkr",
             "ibkr gateway",
             "ibkr_gateway",
+            "tws",
+            "trader workstation",
+            "trader workstation (tws)",
         }:
             host = (
                 credentials.get("host")
@@ -6048,6 +6067,161 @@ class ProviderConnectionsService:
                     max_history_pages=max_history_pages,
                     market_symbols=market_symbols,
                     request_websocket_token=request_ws,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # FIX protocol
+        # ------------------------------------------------------------------
+        if provider_key in {"fix", "fix protocol"}:
+            host = _first_credential("host", "fix_host")
+            port_raw = _first_credential("port", "fix_port")
+            sender_comp_id = _first_credential("sender_comp_id", "senderCompID")
+            target_comp_id = _first_credential("target_comp_id", "targetCompID")
+            if not host or not port_raw or not sender_comp_id or not target_comp_id:
+                raise ValueError(
+                    "FIX Gateway requires host, port, SenderCompID and TargetCompID."
+                )
+            try:
+                port = int(port_raw)
+                heartbeat_interval = int(
+                    _first_credential("heartbeat_interval") or 30
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError("FIX port and heartbeat interval must be integers.") from exc
+            if not 1 <= port <= 65535 or not 5 <= heartbeat_interval <= 300:
+                raise ValueError("FIX port or heartbeat interval is outside the supported range.")
+            return FIXAdapter(
+                FIXConfiguration(
+                    host=str(host).strip(),
+                    port=port,
+                    sender_comp_id=str(sender_comp_id).strip(),
+                    target_comp_id=str(target_comp_id).strip(),
+                    begin_string=str(_first_credential("begin_string") or "FIX.4.4").strip(),
+                    heartbeat_interval=heartbeat_interval,
+                    username=(
+                        str(_first_credential("username"))
+                        if _first_credential("username") is not None else None
+                    ),
+                    password=(
+                        str(_first_credential("password"))
+                        if _first_credential("password") is not None else None
+                    ),
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Generic REST and OpenAPI transports
+        # ------------------------------------------------------------------
+        if provider_key in {"rest", "rest api", "openapi", "openapi services"}:
+            base_url = _first_credential("base_url", "url", "endpoint")
+            if not base_url:
+                raise ValueError("REST/OpenAPI Gateway requires a provider base URL.")
+            base_url = str(base_url).strip().rstrip("/")
+            if not base_url.startswith(("https://", "http://")):
+                raise ValueError("REST/OpenAPI base URL must use http:// or https://.")
+            try:
+                timeout = int(_first_credential("timeout", "timeout_seconds") or 30)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("REST timeout must be an integer.") from exc
+            timeout = max(5, min(timeout, 120))
+            verify_raw = _first_credential("verify_ssl")
+            verify_ssl = str(verify_raw if verify_raw is not None else "true").strip().lower() not in {
+                "0", "false", "no", "off"
+            }
+            authentication = _first_credential("authentication", "authorization")
+            headers = dict(credentials.get("headers") or {})
+            if authentication:
+                headers.setdefault("Authorization", str(authentication))
+            provider_name = "openapi" if provider_key in {"openapi", "openapi services"} else "rest"
+            health_endpoint = str(
+                _first_credential("health_endpoint") or (
+                    "/openapi.json" if provider_name == "openapi" else "/health"
+                )
+            ).strip()
+            snapshot_endpoint = str(
+                _first_credential("snapshot_endpoint") or health_endpoint
+            ).strip()
+            if not health_endpoint.startswith("/") or not snapshot_endpoint.startswith("/"):
+                raise ValueError("REST/OpenAPI health and snapshot endpoints must be absolute paths beginning with '/'.")
+            return RESTAdapter(
+                RESTConfiguration(
+                    base_url=base_url,
+                    headers=headers,
+                    authentication=str(authentication) if authentication else None,
+                    timeout=timeout,
+                    verify_ssl=verify_ssl,
+                    environment=normalized_environment,
+                    provider_name=provider_name,
+                    health_endpoint=health_endpoint,
+                    snapshot_endpoint=snapshot_endpoint,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Generic WebSocket transport
+        # ------------------------------------------------------------------
+        if provider_key in {"websocket", "websocket api"}:
+            url = _first_credential("url", "websocket_url", "endpoint")
+            if not url or not str(url).strip().startswith(("wss://", "ws://")):
+                raise ValueError("WebSocket Gateway requires a ws:// or wss:// URL.")
+            headers = dict(credentials.get("headers") or {})
+            authentication = _first_credential("authentication", "authorization", "api_key")
+            if authentication:
+                headers.setdefault(
+                    "Authorization",
+                    str(authentication) if str(authentication).lower().startswith("bearer ") else f"Bearer {authentication}",
+                )
+            subscriptions = credentials.get("subscriptions") or []
+            if not isinstance(subscriptions, list):
+                raise ValueError("WebSocket subscriptions must be a JSON array.")
+            try:
+                heartbeat_interval = int(_first_credential("heartbeat_interval") or 30)
+                reconnect_delay = int(_first_credential("reconnect_delay") or 5)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("WebSocket heartbeat and reconnect delay must be integers.") from exc
+            reconnect_raw = _first_credential("reconnect")
+            reconnect = str(reconnect_raw if reconnect_raw is not None else "true").strip().lower() not in {
+                "0", "false", "no", "off"
+            }
+            return WebSocketAdapter(
+                WebSocketConfiguration(
+                    url=str(url).strip(),
+                    headers=headers,
+                    subscriptions=subscriptions,
+                    heartbeat_interval=max(5, min(heartbeat_interval, 300)),
+                    reconnect=reconnect,
+                    reconnect_delay=max(1, min(reconnect_delay, 120)),
+                    provider_name="websocket",
+                    environment=normalized_environment,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Generic gRPC transport
+        # ------------------------------------------------------------------
+        if provider_key in {"grpc", "grpc services"}:
+            host = _first_credential("host", "grpc_host")
+            port_raw = _first_credential("port", "grpc_port")
+            if not host or not port_raw:
+                raise ValueError("gRPC Gateway requires host and port.")
+            try:
+                port = int(port_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("gRPC port must be an integer.") from exc
+            if not 1 <= port <= 65535:
+                raise ValueError("gRPC port must be between 1 and 65535.")
+            secure_raw = _first_credential("secure", "tls")
+            secure = str(secure_raw if secure_raw is not None else "true").strip().lower() not in {
+                "0", "false", "no", "off"
+            }
+            return GRPCAdapter(
+                GRPCConfiguration(
+                    host=str(host).strip(),
+                    port=port,
+                    secure=secure,
+                    provider_name="grpc",
+                    environment=normalized_environment,
                 )
             )
 
