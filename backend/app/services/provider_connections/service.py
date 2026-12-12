@@ -349,7 +349,7 @@ def _require_hosted_desktop_agent(
         host = (
             credentials.get("dtc_host")
             or credentials.get("host")
-            or os.getenv("SIERRA_CHART_DTC_HOST")
+            or os.getenv("SIERRACHART_DTC_HOST")
         )
         runtime = "Sierra Chart DTC desktop runtime"
     else:
