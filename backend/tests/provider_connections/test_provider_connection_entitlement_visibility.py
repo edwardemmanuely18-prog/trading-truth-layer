@@ -270,7 +270,7 @@ def test_evidence_package_count_is_aggregated_from_safe_connection_projection():
     assert provider_routes._connection_evidence_package_count(rows) == 39
 
 
-def test_readonly_connection_projection_selects_only_evidence_package_counter():
+def test_readonly_connection_projection_selects_only_required_display_statistics():
     from pathlib import Path
 
     source = (
