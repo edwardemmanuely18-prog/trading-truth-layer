@@ -119,7 +119,14 @@ def test_database_summary_uses_request_session_and_selects_aggregates_only():
         configured_connections=3,
         connected_connections=2,
         healthy_connections=1,
+        synchronizing_connections=1,
+        failed_connections=0,
         verified_connections=2,
+        synchronization_count=12,
+        successful_synchronizations=9,
+        failed_synchronizations=3,
+        evidence_packages=7,
+        latest_synchronization="2026-12-07T10:00:00+00:00",
         latest_connection_record_updated_at=None,
     )
     session = _Session([row])
@@ -133,11 +140,18 @@ def test_database_summary_uses_request_session_and_selects_aggregates_only():
         "configured_connections": 3,
         "connected_connections": 2,
         "healthy_connections": 1,
+        "synchronizing_connections": 1,
+        "failed_connections": 0,
         "verified_connections": 2,
+        "synchronization_count": 12,
+        "successful_synchronizations": 9,
+        "failed_synchronizations": 3,
+        "evidence_packages": 7,
+        "latest_synchronization": "2026-12-07T10:00:00+00:00",
         "latest_connection_record_updated_at": None,
     }]
     assert session.query_obj is not None
-    assert len(session.query_columns) == 7
+    assert len(session.query_columns) == 14
     assert session.query_obj.filters
     assert session.query_obj.grouping
     assert session.query_obj.ordering
