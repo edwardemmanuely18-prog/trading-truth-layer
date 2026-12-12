@@ -391,7 +391,8 @@ def _require_hosted_desktop_agent(
         host = _endpoint_hostname(endpoint)
     elif provider_key in {"quantower"}:
         endpoint = (
-            credentials.get("bridge_endpoint")
+            credentials.get("bridge_url")
+            or credentials.get("bridge_endpoint")
             or credentials.get("base_url")
             or credentials.get("endpoint")
             or os.getenv("QUANTOWER_BRIDGE_URL")
@@ -6404,6 +6405,19 @@ class ProviderConnectionsService:
         provider_aliases = {
             "metatrader 4", "metatrader4", "mt4",
         }
+        if provider_key == "quantower":
+            # The public connection form uses bridge_endpoint, while the
+            # Quantower bridge factory consumes bridge_url/base_url.
+            quantower_bridge_url = (
+                adapter_credentials.get("bridge_url")
+                or adapter_credentials.get("bridge_endpoint")
+                or adapter_credentials.get("base_url")
+                or adapter_credentials.get("endpoint")
+                or os.getenv("QUANTOWER_BRIDGE_URL")
+            )
+            if quantower_bridge_url:
+                adapter_credentials["bridge_url"] = str(quantower_bridge_url)
+
         if require_runtime and _is_hosted_backend_runtime():
             if provider_key in provider_aliases:
                 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
