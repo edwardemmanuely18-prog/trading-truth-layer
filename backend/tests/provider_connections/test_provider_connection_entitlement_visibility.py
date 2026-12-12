@@ -156,3 +156,39 @@ def test_engine_visibility_fails_closed_when_entitlement_projection_is_unavailab
         workspace_id=41,
         engine_key="desktop_trading_engine",
     )
+
+
+
+def test_configured_provider_type_counts_are_derived_from_persisted_connections():
+    rows = [
+        {"provider": "MetaTrader 4"},
+        {"provider": "MetaTrader 4"},
+        {"provider": "MetaTrader 5"},
+        {"provider": "cTrader"},
+        {"provider": "interactive_brokers"},
+        {"provider": "Interactive Brokers"},
+        {"provider": "Binance"},
+        {"provider": "Kraken"},
+    ]
+
+    assert provider_routes._configured_provider_type_count(rows) == 6
+
+
+def test_provider_connection_projection_separates_configured_types_from_validated_adapters():
+    from pathlib import Path
+
+    routes_source = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    ).read_text(encoding="utf-8")
+    page_source = (
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert '"configured_provider_types": _configured_provider_type_count(rows)' in routes_source
+    assert 'summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)' in routes_source
+    assert '"supported_providers": len(providers)' in routes_source
+    assert 'label="Configured Provider Types"' in page_source
+    assert 'label="Validated Operational Adapters"' in page_source
+    assert 'title="Configured Provider Types"' in page_source
