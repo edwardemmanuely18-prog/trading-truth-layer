@@ -1,29 +1,23 @@
 "use client";
 
-import {
-    useEffect,
-    useState,
-} from "react";
-
-import {
-    useParams,
-} from "next/navigation";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 
 import Navbar from "../../../../components/Navbar";
-import Link from "next/link";
 import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
 import WorkspaceAccessNotice from "../../../../components/WorkspaceAccessNotice";
-import { getUserFacingWorkspaceError, resolveWorkspaceAccessError, type WorkspaceAccessError } from "../../../../lib/workspace-access-messaging";
-
-
 import {
-
+    getUserFacingWorkspaceError,
+    resolveWorkspaceAccessError,
+    type WorkspaceAccessError,
+} from "../../../../lib/workspace-access-messaging";
+import {
     getEvidenceAcquisitionOverview,
-
     type EvidenceAcquisitionOverview,
-
+    type EvidenceAcquisitionConnectionAggregate,
+    type EvidenceAcquisitionEngineSummary,
 } from "../../../../lib/api";
-
 
 function isNetworkOrServiceFailure(error: unknown): boolean {
     if (!error || typeof error !== "object") return false;
@@ -38,7 +32,7 @@ function isNetworkOrServiceFailure(error: unknown): boolean {
     };
 
     const statusValue = record.status ?? record.statusCode;
-    const status = typeof statusValue === "number" ? statusValue : Number.NaN;
+    const status = Number(statusValue);
     if (Number.isInteger(status) && status >= 500 && status <= 599) return true;
 
     const payload = record.payload && typeof record.payload === "object"
@@ -58,40 +52,215 @@ function isNetworkOrServiceFailure(error: unknown): boolean {
     return name === "TypeError" && /failed to fetch|network request failed|fetch failed|load failed/i.test(message);
 }
 
-export default function EvidenceAcquisitionOverviewPage() {
+function count(value: number | null | undefined): string {
+    return typeof value === "number" && Number.isFinite(value)
+        ? value.toLocaleString()
+        : "Not reported";
+}
 
-    const params = useParams();
+function dateLabel(value: string | null | undefined): string {
+    if (!value) return "Not recorded";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Not recorded";
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+    }).format(date);
+}
 
-    const workspaceId = Number(
-        params.workspaceId,
+function engineLabel(engine: string): string {
+    const value = engine.trim().toLowerCase();
+    if (value === "desktop_trading" || value === "desktop_trading_engine") return "Desktop Trading";
+    if (value === "gateway" || value === "gateway_trading_engine") return "Gateway";
+    if (value === "financial" || value === "financial_engine") return "Financial";
+    return engine.replaceAll("_", " ");
+}
+
+function statusTone(status: "positive" | "warning" | "neutral" | "danger"): string {
+    switch (status) {
+        case "positive":
+            return "border-emerald-200 bg-emerald-50 text-emerald-800";
+        case "warning":
+            return "border-amber-200 bg-amber-50 text-amber-800";
+        case "danger":
+            return "border-rose-200 bg-rose-50 text-rose-800";
+        default:
+            return "border-slate-200 bg-slate-50 text-slate-600";
+    }
+}
+
+function StatusPill({
+    children,
+    tone = "neutral",
+}: {
+    children: React.ReactNode;
+    tone?: "positive" | "warning" | "neutral" | "danger";
+}) {
+    return (
+        <span className={\`inline-flex items-center rounded-md border px-2 py-1 text-[9px] font-bold uppercase tracking-[0.08em] \${statusTone(tone)}\`}>
+            {children}
+        </span>
     );
+}
 
-    const [
+function MetricCard({
+    index,
+    label,
+    value,
+    detail,
+    accent = "slate",
+}: {
+    index: string;
+    label: string;
+    value: string | number;
+    detail: string;
+    accent?: "slate" | "blue" | "teal" | "violet";
+}) {
+    const accentClass = {
+        slate: "border-t-slate-400",
+        blue: "border-t-blue-600",
+        teal: "border-t-teal-600",
+        violet: "border-t-violet-600",
+    }[accent];
 
-        overview,
+    return (
+        <article className={\`flex h-full min-w-0 flex-col rounded-xl border border-slate-200 border-t-[3px] \${accentClass} bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]\`}>
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-[9px] font-bold uppercase tracking-[0.13em] text-slate-500">{label}</p>
+                <span className="font-mono text-[9px] text-slate-300">{index}</span>
+            </div>
+            <p className="mt-2.5 text-[26px] font-semibold leading-none tracking-tight text-slate-950 tabular-nums">{value}</p>
+            <p className="mt-auto pt-2 text-[10px] leading-4 text-slate-500">{detail}</p>
+        </article>
+    );
+}
 
-        setOverview,
+function SectionHeading({
+    eyebrow,
+    title,
+    description,
+    id,
+}: {
+    eyebrow: string;
+    title: string;
+    description: string;
+    id?: string;
+}) {
+    return (
+        <div id={id} className="scroll-mt-24">
+            <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">{eyebrow}</p>
+            <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">{title}</h2>
+            <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">{description}</p>
+        </div>
+    );
+}
 
-    ] = useState<
-        EvidenceAcquisitionOverview | null
-    >(null);
+function EngineCard({
+    name,
+    description,
+    engine,
+}: {
+    name: string;
+    description: string;
+    engine: EvidenceAcquisitionEngineSummary;
+}) {
+    const runtimeTone = engine.registered
+        ? engine.healthy ? "positive" : "warning"
+        : "neutral";
+    const runtimeLabel = engine.registered
+        ? engine.healthy ? "Runtime healthy" : "Runtime needs attention"
+        : "Runtime not registered";
 
-    const [
+    return (
+        <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h3 className="text-sm font-semibold text-slate-950">{name}</h3>
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">{description}</p>
+                </div>
+                <StatusPill tone={engine.entitled ? "positive" : "warning"}>
+                    {engine.entitled ? "Included" : "Not included"}
+                </StatusPill>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+                <StatusPill tone={runtimeTone}>{runtimeLabel}</StatusPill>
+                <StatusPill tone={engine.connected_connections > 0 ? "positive" : "neutral"}>
+                    {count(engine.connected_connections)} connected
+                </StatusPill>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <SmallMetric label="Configured" value={count(engine.configured_connections)} />
+                <SmallMetric label="Verified" value={count(engine.verified_connections)} />
+                <SmallMetric label="Healthy" value={count(engine.healthy_connections)} />
+                <SmallMetric label="Synchronizing" value={count(engine.synchronizing_connections)} />
+                <SmallMetric label="Failed connections" value={count(engine.failed_connections)} />
+                <SmallMetric label="Evidence packages" value={count(engine.evidence_packages)} />
+            </div>
+            <p className="mt-3 text-[9px] leading-4 text-slate-400">
+                Runtime registration is reported separately from persisted workspace connections.
+            </p>
+        </article>
+    );
+}
 
-        loading,
+function SmallMetric({ label, value }: { label: string; value: string }) {
+    return (
+        <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+            <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">{label}</p>
+            <p className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{value}</p>
+        </div>
+    );
+}
 
-        setLoading,
+function SourceRow({ row }: { row: EvidenceAcquisitionConnectionAggregate }) {
+    const connectionTone = row.connected_connections > 0 ? "positive" : "neutral";
+    const registryStatus = row.registry_registered
+        ? row.certified ? "Certified" : "Registered"
+        : "Persisted only";
+    const registryTone = row.certified ? "positive" : row.registry_registered ? "warning" : "neutral";
 
-    ] = useState(true);
+    return (
+        <tr className="border-t border-slate-100 align-top">
+            <td className="px-3 py-3">
+                <p className="text-[10px] font-semibold capitalize text-slate-500">{engineLabel(row.engine)}</p>
+            </td>
+            <td className="px-3 py-3">
+                <p className="text-xs font-semibold text-slate-950">{row.provider}</p>
+                <p className="mt-1 text-[9px] text-slate-400">{registryStatus}</p>
+            </td>
+            <td className="px-3 py-3 text-right text-xs tabular-nums text-slate-700">{count(row.configured_connections)}</td>
+            <td className="px-3 py-3 text-right">
+                <StatusPill tone={connectionTone}>{count(row.connected_connections)}</StatusPill>
+            </td>
+            <td className="px-3 py-3 text-right text-xs tabular-nums text-slate-700">{count(row.verified_connections)}</td>
+            <td className="px-3 py-3 text-right text-xs tabular-nums text-slate-700">{count(row.healthy_connections)}</td>
+            <td className="px-3 py-3 text-right text-xs tabular-nums text-slate-700">{count(row.evidence_packages)}</td>
+            <td className="px-3 py-3 text-right text-xs tabular-nums text-slate-700">
+                <span className="text-emerald-700">{count(row.successful_synchronizations)}</span>
+                <span className="px-1 text-slate-300">/</span>
+                <span className={row.failed_synchronizations > 0 ? "text-rose-700" : "text-slate-500"}>
+                    {count(row.failed_synchronizations)}
+                </span>
+            </td>
+            <td className="px-3 py-3">
+                <StatusPill tone={registryTone}>{registryStatus}</StatusPill>
+            </td>
+        </tr>
+    );
+}
 
+export default function EvidenceAcquisitionOverviewPage() {
+    const params = useParams<{ workspaceId: string }>();
+    const workspaceId = Number(params.workspaceId);
+
+    const [overview, setOverview] = useState<EvidenceAcquisitionOverview | null>(null);
+    const [loading, setLoading] = useState(true);
     const [accessFailure, setAccessFailure] = useState<WorkspaceAccessError | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [serviceFailure, setServiceFailure] = useState(false);
     const [loadAttempt, setLoadAttempt] = useState(0);
 
     function retryLoad() {
-        setLoading(true);
-        setOverview(null);
         setAccessFailure(null);
         setLoadError(null);
         setServiceFailure(false);
@@ -103,27 +272,24 @@ export default function EvidenceAcquisitionOverviewPage() {
 
         async function load() {
             setLoading(true);
-            setOverview(null);
             setAccessFailure(null);
             setLoadError(null);
             setServiceFailure(false);
-
             try {
                 const response = await getEvidenceAcquisitionOverview(workspaceId);
                 if (active) setOverview(response);
             } catch (error) {
                 if (!active) return;
-
                 const access = resolveWorkspaceAccessError(error);
-                const isServiceFailure = !access && isNetworkOrServiceFailure(error);
+                const service = !access && isNetworkOrServiceFailure(error);
                 setAccessFailure(access);
-                setServiceFailure(isServiceFailure);
+                setServiceFailure(service);
                 setLoadError(
-                    access || isServiceFailure
+                    access || service
                         ? null
                         : getUserFacingWorkspaceError(
                             error,
-                            "Evidence Acquisition could not be loaded. Please try again or contact your workspace administrator if the issue continues.",
+                            "Evidence Acquisition could not be loaded. Please retry or contact your workspace administrator if the issue continues.",
                         ),
                 );
             } finally {
@@ -135,8 +301,6 @@ export default function EvidenceAcquisitionOverviewPage() {
             void load();
         } else {
             setOverview(null);
-            setAccessFailure(null);
-            setServiceFailure(false);
             setLoading(false);
             setLoadError("A valid workspace could not be identified for this request.");
         }
@@ -146,646 +310,307 @@ export default function EvidenceAcquisitionOverviewPage() {
         };
     }, [workspaceId, loadAttempt]);
 
-    if (loading) {
-
+    if (loading && !overview) {
         return (
-
             <div className="min-h-screen bg-slate-50">
-
                 <Navbar workspaceId={workspaceId} />
-
-                <div className="mx-auto max-w-7xl px-6 py-10">
-
-                    Loading Evidence Acquisition Infrastructure...
-
-                </div>
-
+                <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
+                    <section className="rounded-xl border border-slate-200 bg-white p-5" role="status" aria-live="polite" aria-busy="true">
+                        <div className="h-4 w-48 animate-pulse rounded bg-slate-100" />
+                        <p className="mt-3 text-xs text-slate-500">Reading persisted workspace connections and canonical Evidence Registry aggregates...</p>
+                        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                            {[0, 1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-lg bg-slate-100" />)}
+                        </div>
+                    </section>
+                </main>
             </div>
-
         );
-
     }
 
     if (!overview) {
-
         return (
-
             <div className="min-h-screen bg-slate-50">
-
                 <Navbar workspaceId={workspaceId} />
-
-                <div className="mx-auto max-w-7xl px-6 py-10">
-
+                <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
                     {accessFailure ? (
                         <WorkspaceAccessNotice failure={accessFailure} />
                     ) : serviceFailure ? (
-                        <WorkspacePageStateBanner
-                            state={{ state: "service_unavailable", onRetry: retryLoad }}
-                        />
+                        <WorkspacePageStateBanner state={{ state: "service_unavailable", onRetry: retryLoad }} />
                     ) : (
-                        <div role="alert" className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-800 shadow-sm">
-                            <h2 className="font-semibold">Evidence Acquisition could not be loaded</h2>
-                            <p className="mt-2 leading-6">{loadError ?? "The request could not be completed. Please review the request and try again."}</p>
-                        </div>
+                        <section role="alert" className="rounded-xl border border-slate-200 bg-white p-5">
+                            <h2 className="text-sm font-semibold text-slate-950">Evidence Acquisition could not be loaded</h2>
+                            <p className="mt-2 text-xs leading-5 text-slate-600">{loadError ?? "The request could not be completed."}</p>
+                            <button type="button" onClick={retryLoad} className="mt-4 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                                Retry overview
+                            </button>
+                        </section>
                     )}
-
-                </div>
-
+                </main>
             </div>
-
         );
-
     }
 
+    const { summary, runtime, providers, engines, evidence_registry: registry } = overview;
+    const connections = overview.workspace_connections ?? [];
+    const engineCount = overview.entitled_engines
+        ? Object.values(overview.entitled_engines).filter(Boolean).length
+        : 0;
+
     return (
-
         <div className="min-h-screen bg-slate-50">
-
             <Navbar workspaceId={workspaceId} />
 
-            <div className="mx-auto max-w-7xl px-6 py-10">
+            <main className="mx-auto max-w-[1440px] px-5 pb-12 pt-6 sm:px-7 lg:px-9">
+                <header className="overflow-hidden rounded-2xl bg-slate-950 text-white shadow-[0_16px_40px_rgba(15,23,42,0.12)]">
+                    <div className="grid gap-5 px-5 py-5 sm:px-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:px-9 lg:py-7">
+                        <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded border border-white/20 bg-white/10 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.18em] text-slate-200">Trading Truth Layer</span>
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">Institutional evidence acquisition</span>
+                            </div>
+                            <h1 className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl lg:text-[34px]">Evidence Acquisition</h1>
+                            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
+                                Workspace-scoped acquisition coverage, provider connectivity, synchronization outcomes and canonical evidence registration.
+                            </p>
+                            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[9px] font-medium uppercase tracking-[0.13em] text-slate-400">
+                                <span>Workspace / {workspaceId}</span>
+                                <span>Read-only oversight</span>
+                                <span>Engine entitlements / {count(engineCount)}</span>
+                            </div>
+                        </div>
 
-                {/* ====================================================== */}
-                {/* Hero */}
-                {/* ====================================================== */}
-
-                <div className="mb-10">
-
-                    <div className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                        INSTITUTIONAL EVIDENCE ACQUISITION INFRASTRUCTURE
+                        <div className="flex flex-wrap items-center gap-3 lg:justify-end">
+                            <div className="rounded-lg border border-white/15 bg-white/5 px-3 py-2">
+                                <p className="text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">Access mode</p>
+                                <p className="mt-1 text-xs font-semibold text-slate-100">Read only</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={retryLoad}
+                                disabled={loading}
+                                aria-busy={loading}
+                                className="inline-flex min-h-10 items-center justify-center rounded-lg border border-blue-300/30 bg-blue-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {loading ? "Refreshing..." : "Refresh overview"}
+                            </button>
+                        </div>
                     </div>
 
-                    <h1 className="mt-2 text-5xl font-bold">
-                        Evidence Acquisition
-                    </h1>
-
-                    <p className="mt-4 max-w-5xl text-slate-600 leading-7">
-                        Institutional infrastructure responsible for acquiring,
-                        synchronizing, normalizing and preserving canonical
-                        evidences from broker gateways, desktop trading
-                        platforms, financial networks and future acquisition
-                        infrastructures operating across the global capital
-                        markets.
-                    </p>
-
-                    <div className="mt-5 flex flex-wrap gap-3">
-                        <Link
-                            href={`/workspace/${workspaceId}/institutional-evidence-connectivity`}
-                            className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
-                        >
-                            Institutional Evidence Connectivity <span aria-hidden="true">→</span>
-                        </Link>
-                        <span className="self-center text-xs text-slate-500">Institution topology, source authorization and capability context</span>
+                    <div className="grid grid-cols-2 border-t border-white/10 bg-white/[0.035] sm:grid-cols-4">
+                        <HeroMetric label="Configured connections" value={summary.configured_connections} />
+                        <HeroMetric label="Connected connections" value={summary.connected_connections} />
+                        <HeroMetric label="Registered evidence records" value={registry.registered_records} />
+                        <HeroMetric label="Evidence packages" value={summary.evidence_packages} />
                     </div>
+                </header>
 
-                </div>
+                {loadError || serviceFailure ? (
+                    <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50/80 p-4" role="status">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-800">Refresh issue</p>
+                        <p className="mt-1 text-xs leading-5 text-amber-900">
+                            The last successful workspace projection remains visible. {loadError ?? "The latest refresh did not complete."}
+                        </p>
+                    </section>
+                ) : null}
 
-                {/* ====================================================== */}
-                {/* Operational Summary */}
-                {/* ====================================================== */}
+                <nav aria-label="Evidence Acquisition sections" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                    <span className="mr-1 text-[9px] font-bold uppercase tracking-[0.14em] text-slate-400">Jump to</span>
+                    {[
+                        ["acquisition-coverage", "Coverage"],
+                        ["acquisition-engines", "Engines"],
+                        ["acquisition-sources", "Source register"],
+                        ["acquisition-registry", "Evidence registry"],
+                        ["acquisition-sync", "Synchronization"],
+                        ["acquisition-runtime", "Runtime"],
+                    ].map(([id, label]) => (
+                        <a key={id} href={\`#\${id}\`} className="rounded-md px-2 py-1 text-[10px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-blue-800">
+                            {label}
+                        </a>
+                    ))}
+                    <span className="ml-auto flex flex-wrap gap-2">
+                        <Link href={\`/workspace/\${workspaceId}/provider-connections\`} className="text-[10px] font-semibold text-blue-700 hover:text-blue-900">Provider Connections →</Link>
+                        <Link href={\`/workspace/\${workspaceId}/evidence-explorer\`} className="text-[10px] font-semibold text-blue-700 hover:text-blue-900">Evidence Registry →</Link>
+                    </span>
+                </nav>
 
-                <div className="grid gap-4 md:grid-cols-4 mb-8">
-
-                    <MetricCard
-                        title="Connected Sources"
-                        value={
-                            overview.summary.connected_sources
-                        }
+                <section id="acquisition-coverage" className="mt-6 scroll-mt-24">
+                    <SectionHeading
+                        eyebrow="Workspace at a glance"
+                        title="Persisted acquisition coverage"
+                        description="Counts are derived from saved workspace connections and the canonical V2 Evidence Registry. They are not inferred from the process-local adapter registry."
                     />
-
-                    <MetricCard
-                        title="Registered Adapters"
-                        value={
-                            overview.summary.registered_adapters
-                        }
-                    />
-
-                    <MetricCard
-                        title="Active Synchronizations"
-                        value={
-                            overview.summary.active_synchronizations
-                        }
-                    />
-
-                    <MetricCard
-                        title="Evidence Packages"
-                        value={
-                            overview.summary.evidence_packages
-                        }
-                    />
-
-                </div>
-
-                {/* ====================================================== */}
-                {/* Runtime */}
-                {/* ====================================================== */}
-
-                <div className="rounded-2xl border bg-white p-8 mb-8">
-
-                    <h2 className="text-3xl font-semibold">
-
-                        Runtime
-
-                    </h2>
-
-                    <p className="mt-2 text-slate-500">
-
-                        Canonical runtime responsible for
-                        orchestrating institutional evidence acquisition.
-
-                    </p>
-
-                    <div className="mt-8 grid gap-4 md:grid-cols-5">
-
-                        <MetricCard
-
-                            title="Runtime State"
-
-                            value={
-                                overview.runtime.state
-                            }
-
-                        />
-
-                        <MetricCard
-
-                            title="Registered Engines"
-
-                            value={
-                                overview.runtime.registered_engines
-                            }
-
-                        />
-
-                        <MetricCard
-
-                            title="Running Engines"
-
-                            value={
-                                overview.runtime.running_engines
-                            }
-
-                        />
-
-                        <MetricCard
-
-                            title="Connections"
-
-                            value={
-                                overview.runtime.active_connections
-                            }
-
-                        />
-
-                        <MetricCard
-
-                            title="Synchronization Jobs"
-
-                            value={
-                                overview.runtime.synchronization_jobs
-                            }
-
-                        />
-
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <MetricCard index="01" label="Healthy connections" value={count(summary.healthy_connections)} detail="Saved connections whose recorded health is healthy." accent="teal" />
+                        <MetricCard index="02" label="Verified connections" value={count(summary.verified_connections)} detail="Saved connections with a successful recorded verification state." accent="blue" />
+                        <MetricCard index="03" label="Configured provider types" value={count(summary.configured_provider_types)} detail="Distinct engine and provider combinations with saved connections." accent="violet" />
+                        <MetricCard index="04" label="Connected source groups" value={count(summary.connected_sources)} detail="Provider groups with at least one recorded connected connection." />
                     </div>
+                </section>
 
-                </div>
-
-                {/* ====================================================== */}
-                {/* Core Infrastructure */}
-                {/* ====================================================== */}
-
-                <div className="rounded-2xl border bg-white p-8 mb-8">
-
-                    <h2 className="text-3xl font-semibold">
-                        Core Acquisition Infrastructure
-                    </h2>
-
-                    <p className="mt-2 text-slate-500">
-                        Canonical acquisition infrastructure responsible for
-                        collecting evidence from trading, financial and
-                        institutional providers.
-                    </p>
-
-                    <div className="mt-8 grid gap-4 lg:grid-cols-2">
-
-                        <InfrastructureCard
-                            name="Gateway Engine"
-                            description={
-                                overview.engines?.gateway?.registered
-                                    ? overview.engines?.gateway?.healthy
-                                        ? "Gateway acquisition engine is registered and healthy."
-                                        : "Gateway acquisition engine is registered but unhealthy."
-                                    : "Gateway acquisition capability is not available under the current workspace entitlement."
-                            }
-                            status={
-                                !overview.engines?.gateway
-                                    ? "NOT INCLUDED"
-                                    : !overview.engines?.gateway?.registered
-                                    ? "NOT REGISTERED"
-                                    : overview.engines?.gateway?.healthy
-                                        ? "READY"
-                                        : "UNHEALTHY"
-                            }
-                        />
-
-                        <InfrastructureCard
-                            name="Desktop Trading Engine"
-                            description={
-                                overview.engines?.desktop?.registered
-                                    ? overview.engines?.desktop?.healthy
-                                        ? "Desktop trading acquisition engine is registered and healthy."
-                                        : "Desktop trading acquisition engine is registered but unhealthy."
-                                    : "Desktop trading acquisition capability is not available under the current workspace entitlement."
-                            }
-                            status={
-                                !overview.engines?.desktop
-                                    ? "NOT INCLUDED"
-                                    : !overview.engines?.desktop?.registered
-                                    ? "NOT REGISTERED"
-                                    : overview.engines?.desktop?.healthy
-                                        ? "READY"
-                                        : "UNHEALTHY"
-                            }
-                        />
-
-                        <InfrastructureCard
-                            name="Financial Engine"
-                            description={
-                                overview.engines?.financial?.registered
-                                    ? overview.engines?.financial?.healthy
-                                        ? "Financial acquisition engine is registered and healthy."
-                                        : "Financial acquisition engine is registered but unhealthy."
-                                    : "Financial acquisition capability is not available under the current workspace entitlement."
-                            }
-                            status={
-                                !overview.engines?.financial
-                                    ? "NOT INCLUDED"
-                                    : !overview.engines?.financial?.registered
-                                    ? "NOT REGISTERED"
-                                    : overview.engines?.financial?.healthy
-                                        ? "READY"
-                                        : "UNHEALTHY"
-                            }
-                        />
-
-                        <InfrastructureCard
-                            name="Universal Evidence Adapter"
-                            description="Canonical evidence abstraction layer shared across every acquisition engine."
-                            status="READY"
-                        />
-
+                <section id="acquisition-engines" className="mt-7 scroll-mt-24">
+                    <SectionHeading
+                        eyebrow="Core acquisition infrastructure"
+                        title="Engine coverage and runtime state"
+                        description="Persisted provider connections, workspace entitlement and live process readiness are separate signals."
+                    />
+                    <div className="mt-3 grid gap-3 xl:grid-cols-3">
+                        <EngineCard name="Desktop Trading Engine" description="Customer-side trading terminals, authenticated desktop agents and paired bridges." engine={engines.desktop} />
+                        <EngineCard name="Gateway Engine" description="Hosted broker APIs and institutional network protocols." engine={engines.gateway} />
+                        <EngineCard name="Financial Engine" description="Reserved financial acquisition capability; no operational provider count is inferred." engine={engines.financial} />
                     </div>
+                </section>
 
-                </div>
-
-                {/* ====================================================== */}
-                {/* Source Summary */}
-                {/* ====================================================== */}
-
-                <div className="rounded-2xl border bg-white p-8 mb-8">
-
-                    <h2 className="text-3xl font-semibold">
-                        Source Summary
-                    </h2>
-
-                    <p className="mt-2 text-slate-500">
-
-                        Operational provider registry managed
-                        by the Evidence Acquisition Runtime.
-
-                    </p>
-
-                </div>
-
-                <div className="mt-8 grid gap-4 md:grid-cols-5">
-
-                    <MetricCard
-
-                        title="Providers"
-
-                        value={
-                            overview.providers.total
-                        }
-
+                <section id="acquisition-sources" className="mt-7 scroll-mt-24">
+                    <SectionHeading
+                        eyebrow="Workspace source register"
+                        title="Configured provider coverage"
+                        description="One row per engine/provider pair. Connection counts are persisted aggregates; certification and runtime registration remain separate."
                     />
-
-                    <MetricCard
-
-                        title="Certified"
-
-                        value={
-                            overview.providers.certified
-                        }
-
-                    />
-
-                    <MetricCard
-
-                        title="Active"
-
-                        value={
-                            overview.providers.active
-                        }
-
-                    />
-
-                    <MetricCard
-
-                        title="Synchronizing"
-
-                        value={
-                            overview.providers.synchronizing
-                        }
-
-                    />
-
-                    <MetricCard
-
-                        title="Failed"
-
-                        value={
-                            overview.providers.failed
-                        }
-
-                    />
-
-                </div>
-
-                {/* ====================================================== */}
-                {/* Acquisition Topology */}
-                {/* ====================================================== */}
-
-                <div className="rounded-2xl border bg-white p-8 mb-8">
-
-                    <h2 className="text-3xl font-semibold">
-                        Acquisition Topology
-                    </h2>
-
-                    <p className="mt-2 text-slate-500">
-                        Canonical topology of every institutional evidence acquisition
-                        engine operating inside Trading Truth Layer.
-                    </p>
-
-                    <div className="mt-8 overflow-x-auto">
-
-                        <table className="min-w-full border-collapse">
-
-                            <thead>
-
-                                <tr className="border-b">
-
-                                    <th className="py-3 text-left">
-                                        Engine
-                                    </th>
-
-                                    <th className="py-3 text-left">
-                                        Registered
-                                    </th>
-
-                                    <th className="py-3 text-left">
-                                        Healthy
-                                    </th>
-
-                                    <th className="py-3 text-left">
-                                        Responsibility
-                                    </th>
-
-                                </tr>
-
-                            </thead>
-
-                            <tbody>
-
-                                <TopologyRow
-                                    name="Gateway Engine"
-                                    registered={overview.engines?.gateway?.registered ?? false}
-                                    healthy={overview.engines?.gateway?.healthy ?? false}
-                                    responsibility="Broker APIs, REST, FIX, WebSocket, gRPC"
-                                />
-
-                                <TopologyRow
-                                    name="Desktop Trading Engine"
-                                    registered={overview.engines?.desktop?.registered ?? false}
-                                    healthy={overview.engines?.desktop?.healthy ?? false}
-                                    responsibility="MT4, MT5, IBKR, cTrader, NinjaTrader"
-                                />
-
-                                <TopologyRow
-                                    name="Financial Engine"
-                                    registered={overview.engines?.financial?.registered ?? false}
-                                    healthy={overview.engines?.financial?.healthy ?? false}
-                                    responsibility="SWIFT, Banks, Custodians, Treasury"
-                                />
-
-                            </tbody>
-
-                        </table>
-
+                    <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                            <div>
+                                <h3 className="text-xs font-semibold text-slate-950">Persisted provider connections</h3>
+                                <p className="mt-0.5 text-[10px] text-slate-500">{count(connections.length)} engine/provider groups in the authorized workspace projection.</p>
+                            </div>
+                            <StatusPill tone="positive">Workspace scoped</StatusPill>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="min-w-[980px] w-full border-collapse">
+                                <thead className="bg-slate-50">
+                                    <tr className="text-left text-[8px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                                        <th className="px-3 py-2.5">Engine</th>
+                                        <th className="px-3 py-2.5">Provider</th>
+                                        <th className="px-3 py-2.5 text-right">Configured</th>
+                                        <th className="px-3 py-2.5 text-right">Connected</th>
+                                        <th className="px-3 py-2.5 text-right">Verified</th>
+                                        <th className="px-3 py-2.5 text-right">Healthy</th>
+                                        <th className="px-3 py-2.5 text-right">Packages</th>
+                                        <th className="px-3 py-2.5 text-right">Sync success / fail</th>
+                                        <th className="px-3 py-2.5">Registry</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {connections.length > 0 ? connections.map((row) => (
+                                        <SourceRow key={\`\${row.engine}:\${row.provider}\`} row={row} />
+                                    )) : (
+                                        <tr>
+                                            <td colSpan={9} className="px-4 py-8 text-center text-xs text-slate-500">
+                                                No persisted provider connections are available in this workspace projection.
+                                            </td>
+                                        </tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
+                </section>
 
+                <div className="mt-7 grid gap-3 xl:grid-cols-[1.05fr_0.95fr]">
+                    <section id="acquisition-registry" className="scroll-mt-24 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                        <SectionHeading
+                            eyebrow="Canonical V2 Evidence Registry"
+                            title="Evidence registration and lifecycle"
+                            description="Registry volume is distinct from verification or publication state."
+                        />
+                        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <SmallMetric label="Registered records" value={count(registry.registered_records)} />
+                            <SmallMetric label="Sync batches" value={count(registry.synchronization_batches)} />
+                            <SmallMetric label="Sync sessions" value={count(registry.synchronization_sessions)} />
+                            <SmallMetric label="Latest registration" value={dateLabel(registry.latest_registered_at)} />
+                        </div>
+                        <div className="mt-4">
+                            <p className="text-[8px] font-bold uppercase tracking-[0.12em] text-slate-400">Lifecycle distribution</p>
+                            <div className="mt-2 grid grid-cols-3 gap-2">
+                                <LifecycleMetric label="Registered" value={registry.lifecycle_counts.registered} tone="blue" />
+                                <LifecycleMetric label="Verified" value={registry.lifecycle_counts.verified} tone="teal" />
+                                <LifecycleMetric label="Published" value={registry.lifecycle_counts.published} tone="violet" />
+                            </div>
+                        </div>
+                        <p className="mt-3 rounded-lg bg-slate-50 p-3 text-[10px] leading-4 text-slate-600">
+                            Registry records remain in their recorded lifecycle state. A registered record is not represented as verified or published unless the canonical Registry reports that transition.
+                        </p>
+                    </section>
+
+                    <section id="acquisition-sync" className="scroll-mt-24 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                        <SectionHeading
+                            eyebrow="Provider connection statistics"
+                            title="Synchronization outcomes"
+                            description="Historical counters persisted on Provider Connection records. These are not counts from the separate legacy sync_jobs table."
+                        />
+                        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <SmallMetric label="Attempts" value={count(summary.synchronization_count)} />
+                            <SmallMetric label="Successful" value={count(summary.successful_synchronizations)} />
+                            <SmallMetric label="Failed" value={count(summary.failed_synchronizations)} />
+                            <SmallMetric label="Active connections" value={count(summary.active_synchronizations)} />
+                        </div>
+                        <div className="mt-4 flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2.5">
+                            <span className="text-[10px] font-semibold text-slate-600">Evidence packages reported by connections</span>
+                            <span className="text-sm font-semibold tabular-nums text-slate-950">{count(summary.evidence_packages)}</span>
+                        </div>
+                        <p className="mt-3 text-[10px] leading-4 text-slate-500">
+                            Verification and synchronization remain separate operations. The overview is read-only and does not trigger either action.
+                        </p>
+                    </section>
                 </div>
 
-                {/* ====================================================== */}
-                {/* Readiness */}
-                {/* ====================================================== */}
-
-                <div className="rounded-2xl border bg-white p-8">
-
-                    <h2 className="text-3xl font-semibold">
-                        Infrastructure Readiness
-                    </h2>
-
-                    <p className="mt-2 text-slate-500">
-                        Operational readiness of the institutional acquisition
-                        platform.
-                    </p>
-
-                    <div className="mt-8 grid gap-6 lg:grid-cols-2">
-
-                        <InfrastructureCard
-                            name="Acquisition Bridge"
-                            description={
-                                overview.bridge.healthy
-                                    ? "Bridge operational."
-                                    : "Bridge requires attention."
-                            }
-                            status={
-                                overview.bridge.healthy
-                                    ? "HEALTHY"
-                                    : "OFFLINE"
-                            }
-                        />
-
-                        <InfrastructureCard
-                            name="Runtime"
-                            description={
-                                overview.runtime.state
-                            }
-                            status={
-                                overview.runtime.state.toUpperCase()
-                            }
-                        />
-
-                        <InfrastructureCard
-                            name="Provider Registry"
-                            description={
-                                overview.providers.total > 0
-                                    ? `${overview.providers.total} providers registered`
-                                    : "No providers registered."
-                            }
-                            status={
-                                overview.providers.active > 0
-                                    ? "ACTIVE"
-                                    : overview.providers.total > 0
-                                        ? "REGISTERED"
-                                        : "EMPTY"
-                            }
-                        />
-
-                        <InfrastructureCard
-                            name="Universal Evidence Adapter"
-                            description="Canonical evidence normalization layer."
-                            status="READY"
-                        />
-
+                <section id="acquisition-runtime" className="mt-7 scroll-mt-24">
+                    <SectionHeading
+                        eyebrow="Live process diagnostics"
+                        title="Runtime and bridge readiness"
+                        description="These indicators describe the current backend process. They do not replace persisted workspace connection or Registry counts."
+                    />
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                        <MetricCard index="R1" label="Runtime state" value={runtime.state || "Not reported"} detail="Current Evidence Acquisition process state." accent="blue" />
+                        <MetricCard index="R2" label="Registered engines" value={count(runtime.registered_engines)} detail="Engine instances registered in the current process." />
+                        <MetricCard index="R3" label="Running engines" value={count(runtime.running_engines)} detail="Engines currently reported as running by the process." accent="teal" />
+                        <MetricCard index="R4" label="Process sync jobs" value={count(runtime.synchronization_jobs)} detail="Runtime process counter only; not historical connection sync attempts." accent="violet" />
                     </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <RuntimeCard label="Acquisition bridge" ready={overview.bridge.healthy} detail={overview.bridge.healthy ? "The registered acquisition bridge reports healthy." : "The current process does not report a healthy acquisition bridge."} />
+                        <RuntimeCard label="Universal Evidence Adapter" ready={true} detail="Canonical evidence abstraction and normalization layer." />
+                    </div>
+                </section>
 
-                </div>
-
-            </div>
-
+                <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[9px] text-slate-400">
+                    <span>Read-only workspace projection · No verification or synchronization is triggered by this page.</span>
+                    <span>Workspace / {workspaceId}</span>
+                </footer>
+            </main>
         </div>
-
     );
-
 }
 
-function MetricCard({
-    title,
-    value,
-}: {
-    title: string;
-    value: string | number;
-}) {
-
+function HeroMetric({ label, value }: { label: string; value: number }) {
     return (
-
-        <div className="rounded-2xl border bg-white p-6 shadow-sm">
-
-            <div className="text-sm text-slate-500">
-                {title}
-            </div>
-
-            <div className="mt-2 text-4xl font-bold">
-                {value}
-            </div>
-
+        <div className="border-r border-white/10 px-5 py-3 last:border-r-0 sm:px-7">
+            <p className="text-[8px] font-bold uppercase tracking-[0.14em] text-slate-400">{label}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums text-white">{count(value)}</p>
         </div>
-
     );
-
 }
 
-function InfrastructureCard({
-    name,
-    description,
-    status,
-}: {
-    name: string;
-    description: string;
-    status: string;
-}) {
-
+function LifecycleMetric({ label, value, tone }: { label: string; value: number; tone: "blue" | "teal" | "violet" }) {
+    const classes = {
+        blue: "border-t-blue-600",
+        teal: "border-t-teal-600",
+        violet: "border-t-violet-600",
+    }[tone];
     return (
-
-        <div className="rounded-2xl border bg-slate-50 p-6">
-
-            <div className="text-lg font-semibold">
-                {name}
-            </div>
-
-            <div className="mt-3 text-sm leading-6 text-slate-600">
-                {description}
-            </div>
-
-            <div
-                className={`mt-6 inline-flex rounded-full px-3 py-1 text-sm font-semibold ${
-                    status === "READY" ||
-                    status === "HEALTHY" ||
-                    status === "RUNNING" ||
-                    status === "ACTIVE"
-                        ? "bg-green-100 text-green-700"
-                        : status === "REGISTERED"
-                            ? "bg-blue-100 text-blue-700"
-                            : status === "NOT REGISTERED" ||
-                            status === "OFFLINE" ||
-                            status === "UNHEALTHY"
-                                ? "bg-amber-100 text-amber-700"
-                                : "bg-slate-100 text-slate-700"
-                }`}
-            >
-                {status}
-            </div>
-
+        <div className={\`rounded-lg border border-slate-200 border-t-[3px] \${classes} bg-white px-3 py-3\`}>
+            <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">{label}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums text-slate-950">{count(value)}</p>
         </div>
-
     );
-
 }
 
-function TopologyRow({
-
-    name,
-
-    registered,
-
-    healthy,
-
-    responsibility,
-
-}:{
-
-    name:string;
-
-    registered:boolean;
-
-    healthy:boolean;
-
-    responsibility:string;
-
-}){
-
-    return(
-
-        <tr className="border-b">
-
-            <td className="py-4 font-medium">
-
-                {name}
-
-            </td>
-
-            <td>
-
-                {registered ? "YES" : "NO"}
-
-            </td>
-
-            <td>
-
-                {healthy ? "HEALTHY" : "OFFLINE"}
-
-            </td>
-
-            <td className="text-slate-600">
-
-                {responsibility}
-
-            </td>
-
-        </tr>
-
+function RuntimeCard({ label, ready, detail }: { label: string; ready: boolean; detail: string }) {
+    return (
+        <article className="flex min-w-0 items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <div>
+                <h3 className="text-xs font-semibold text-slate-950">{label}</h3>
+                <p className="mt-1 text-[10px] leading-4 text-slate-500">{detail}</p>
+            </div>
+            <StatusPill tone={ready ? "positive" : "warning"}>{ready ? "Ready" : "Attention"}</StatusPill>
+        </article>
     );
-
 }
