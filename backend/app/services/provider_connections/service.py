@@ -4720,212 +4720,99 @@ class ProviderConnectionsService:
         *,
         workspace_id: int,
         connection_id: str,
-    ):
+    ) -> dict[str, Any]:
+        """Verify a persisted Gateway provider by opening its real runtime session.
+
+        Verification is a connectivity/authentication operation. It deliberately
+        does not acquire or synchronize evidence; that remains the responsibility
+        of the separately gated synchronize_connection() operation.
         """
-        Execute canonical Gateway Engine verification for one
-        persisted Provider Connection.
-
-        Verification is responsible for establishing and validating the
-        live Gateway state. It does NOT publish a second evidence copy into
-        the Evidence Registry; publication belongs to explicit
-        `synchronize_connection()`.
-
-        Workflow:
-
-            persisted ProviderConnection
-                ↓
-            Gateway runtime hydration
-                ↓
-            Gateway Connector
-                ↓
-            real provider connection
-                ↓
-            Gateway synchronization
-                ↓
-            canonical GatewayEvidencePackage
-                ↓
-            canonical validation
-                ↓
-            ProviderConnection.verified / status / health persistence
-        """
-
         runtime = self._load_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
             connect=True,
         )
-
         provider = runtime.provider
         connection = runtime.connection
+        connected, connectivity_state = self._gateway_connection_state(runtime)
 
-        gateway_type = getattr(
-            provider,
-            "gateway_type",
-            None,
+        adapter = getattr(getattr(provider, "connector", None), "adapter", None)
+        provider_name = str(
+            getattr(adapter, "provider_name", None)
+            or getattr(provider, "provider_name", None)
+            or connection.provider
         )
+        gateway_type = getattr(adapter, "gateway_type", None) or getattr(provider, "gateway_type", None)
+        gateway_type_value = getattr(gateway_type, "value", gateway_type)
 
-        gateway_type_value = getattr(
-            gateway_type,
-            "value",
-            gateway_type,
+        # Most provider adapters authenticate during connect(). Generic gRPC
+        # channels only prove transport/TLS reachability unless the remote
+        # service exposes an application-level health RPC.
+        verification_scope = (
+            "transport_only"
+            if str(connection.provider).strip().lower() in {"grpc", "grpc services"}
+            else "provider_connection"
         )
+        verified = bool(connected and verification_scope != "transport_only")
 
-        if hasattr(
-            provider,
-            "synchronize",
-        ):
-            package = provider.synchronize()
-
-        elif (
-            hasattr(
-                provider,
-                "connector",
-            )
-            and hasattr(
-                provider.connector,
-                "synchronize",
-            )
-        ):
-            package = provider.connector.synchronize()
-
-        elif (
-            hasattr(
-                provider,
-                "engine",
-            )
-            and hasattr(
-                provider.engine,
-                "synchronize_provider",
-            )
-        ):
-            package = provider.engine.synchronize_provider(
-                provider.provider_name,
-            )
-
-        else:
-            raise NotImplementedError(
-                "Gateway provider does not expose a supported "
-                "Gateway synchronization workflow."
-            )
-
-        counts = (
-            package.evidence_counts()
-            if hasattr(
-                package,
-                "evidence_counts",
-            )
-            else {}
-        )
-
-        successful = bool(
-            getattr(
-                package,
-                "successful",
-                False,
-            )
-        )
-
-        connected, connectivity_state = (
-            self._gateway_connection_state(
-                runtime,
-            )
-        )
-
-        # Gateway verification is authoritative for the persisted
-        # ProviderConnection state.
-        connection.verified = (
-            successful
-            and connected
-        )
-
-        connection.connected = connected
-
-        if connection.verified:
-            connection.status = (
-                ConnectionStatus.CONNECTED
-            )
-            connection.health = (
-                ConnectionHealth.HEALTHY
-            )
-        elif connected:
-            connection.status = (
-                ConnectionStatus.CONNECTED
-            )
-            connection.health = (
-                ConnectionHealth.WARNING
-            )
-        else:
-            connection.status = (
-                ConnectionStatus.DISCONNECTED
-            )
-            connection.health = (
-                ConnectionHealth.ERROR
-            )
-
+        connection.connected = bool(connected)
+        connection.verified = verified
         connection.updated_at = datetime.utcnow()
+        if connected:
+            connection.status = ConnectionStatus.CONNECTED
+            connection.health = (
+                ConnectionHealth.HEALTHY if verified else ConnectionHealth.WARNING
+            )
+        else:
+            connection.status = ConnectionStatus.DISCONNECTED
+            connection.health = ConnectionHealth.ERROR
 
-        self.persistence.update(
+        self._persist_gateway_runtime_credentials(
             connection,
+            provider,
+            self.persistence,
         )
+        self.persistence.update(connection)
+
+        try:
+            health = provider.health() if hasattr(provider, "health") else None
+        except Exception:
+            health = None
+        try:
+            diagnostics = provider.diagnostics() if hasattr(provider, "diagnostics") else None
+        except Exception:
+            diagnostics = None
 
         return {
             "connection_id": connection_id,
             "workspace_id": workspace_id,
-            "provider": getattr(
-                package,
-                "provider_name",
-                getattr(
-                    provider,
-                    "provider_name",
-                    None,
-                ),
-            ),
-            "provider_version": getattr(
-                package,
-                "provider_version",
-                None,
-            ),
+            "provider": provider_name,
+            "provider_version": getattr(adapter, "provider_version", None),
             "gateway_type": gateway_type_value,
-            "successful": successful,
-            "verified": connection.verified,
-            "connected": connection.connected,
+            "successful": bool(connected),
+            "verified": verified,
+            "connected": bool(connected),
             "status": connection.status.value,
             "health_state": connection.health.value,
             "connectivity_state": connectivity_state,
-            "evidence_count": getattr(
-                package,
-                "evidence_count",
-                sum(
-                    counts.values()
-                ),
-            ),
-            "evidence_counts": counts,
-            "synchronization_id": getattr(
-                package,
-                "synchronization_id",
-                None,
-            ),
-            "health": (
-                provider.health()
-                if hasattr(
-                    provider,
-                    "health",
+            "verification_scope": verification_scope,
+            "evidence_acquired": False,
+            "evidence_count": 0,
+            "synchronization_performed": False,
+            "health": health,
+            "diagnostics": diagnostics,
+            "message": (
+                "Gateway provider connection established."
+                if verified
+                else (
+                    "Gateway transport is reachable, but application-level "
+                    "provider verification is not implemented for this protocol."
+                    if connected
+                    else "Gateway provider connection could not be established."
                 )
-                else None
-            ),
-            "diagnostics": (
-                provider.diagnostics()
-                if hasattr(
-                    provider,
-                    "diagnostics",
-                )
-                else None
             ),
         }
 
-    # --------------------------------------------------------
-    # Activity
-    # --------------------------------------------------------
 
     def activity(
         self,
@@ -6887,406 +6774,127 @@ class ProviderConnectionsService:
         evidence_categories: list[str],
         credentials: dict[str, Any],
     ) -> dict[str, Any]:
-        """
-        Execute the canonical Gateway connection test.
-
-        Pipeline:
-
-            ProviderConnectionsService
-                ->
-            GatewayConnector
-                ->
-            Provider Gateway Adapter
-                ->
-            GatewaySynchronizer
-                ->
-            Gateway Normalization
-                ->
-            Gateway Translation
-                ->
-            Gateway Validation
-                ->
-            GatewayEvidencePackage
-
-        No Desktop Engine state is consulted.
-        """
-
-        connection_name = (
-            " ".join(
-                connection_name.strip().split()
-            )
-        )
-
+        """Test Gateway connectivity/authentication without synchronizing evidence."""
+        connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
-
-        supported_evidence = (
-            list(evidence_categories)
-            if evidence_categories
-            else [
-                "gateways",
-                "sessions",
-                "authentications",
-                "endpoints",
-                "connections",
-                "accounts",
-                "instruments",
-                "market_data",
-                "quotes",
-                "orders",
-                "executions",
-                "positions",
-                "trades",
-            ]
-        )
-
         connector = None
         adapter = None
-        result_payload: dict[str, Any] | None = None
+        connected = False
         cleanup_complete = True
+        error_payload: dict[str, str] | None = None
+        result_payload: dict[str, Any]
 
         try:
-            connector = (
-                self._build_gateway_connector(
-                    workspace_id=workspace_id,
-                    provider=provider,
-                    environment=environment,
-                    synchronization_profile=(
-                        synchronization_profile
-                        or "institutional"
-                    ),
-                    evidence_categories=(
-                        supported_evidence
-                    ),
-                    credentials=dict(credentials),
-                )
+            connector = self._build_gateway_connector(
+                workspace_id=workspace_id,
+                provider=provider,
+                environment=environment,
+                synchronization_profile=synchronization_profile or "institutional",
+                evidence_categories=list(evidence_categories or []),
+                credentials=dict(credentials or {}),
             )
-
             adapter = connector.adapter
             connector.initialize()
-
             connector.connect()
 
-            package = connector.synchronize()
-
-            counts = (
-                package.evidence_counts()
-            )
-
-            validation = (
-                connector.validator.validate(
-                    package
+            connected_value = getattr(adapter, "is_connected", False)
+            connected = bool(connected_value() if callable(connected_value) else connected_value)
+            if not connected:
+                raise ConnectionError(
+                    f"{provider} connector returned without an established connection."
                 )
+
+            gateway_type = getattr(adapter, "gateway_type", None)
+            gateway_type_value = getattr(gateway_type, "value", gateway_type)
+            provider_version = getattr(adapter, "provider_version", None)
+            verification_scope = (
+                "transport_only"
+                if provider.lower() in {"grpc", "grpc services"}
+                else "provider_connection"
             )
-
-            success = bool(
-                package.successful
-                and validation.valid
-            )
-
-            managed_accounts = list(
-                getattr(
-                    adapter,
-                    "managed_accounts",
-                    [],
-                )
-                or []
-            )
-
-            # Preserve compatibility with providers whose managed account
-            # identity is exposed through a session object.
-            if not managed_accounts:
-                session = getattr(
-                    adapter,
-                    "session",
-                    None,
-                )
-                if session is not None:
-                    managed_accounts = list(
-                        getattr(
-                            session,
-                            "managed_accounts",
-                            [],
-                        )
-                        or []
-                    )
-
-            if not managed_accounts:
-                managed_accounts = [
-                    str(
-                        account.get("account_id")
-                        or account.get("AccountID")
-                    )
-                    for account in (
-                        getattr(adapter, "accounts", [])
-                        or []
-                    )
-                    if account.get("account_id")
-                    or account.get("AccountID")
-                ]
-
-            synchronization_statistics = (
-                getattr(
-                    package.summary,
-                    "statistics",
-                    None,
-                )
-            )
-
             result_payload = {
-                "success": success,
-
-                "message": (
-                    "Gateway provider connection "
-                    "test completed successfully."
-                    if success
-                    else
-                    "Gateway provider connection "
-                    "test failed."
-                ),
-
-                "connection": {
-                    "workspace_id":
-                        workspace_id,
-
-                    "provider":
-                        provider,
-
-                    "connection_name":
-                        connection_name,
-
-                    "environment":
-                        environment,
-
-                    "synchronization_profile":
-                        synchronization_profile,
-
-                    "connection_status": (
-                        "connected"
-                        if getattr(
-                            adapter,
-                            "is_connected",
-                            False,
-                        )
-                        else "disconnected"
-                    ),
-                },
-
-                "discovery": {
-                    "provider":
-                        package.provider_name,
-
-                    "provider_registered":
-                        True,
-
-                    "provider_version":
-                        package.provider_version,
-
-                    "gateway_type": (
-                        getattr(
-                            getattr(
-                                package.summary,
-                                "gateway_type",
-                                None,
-                            ),
-                            "value",
-                            getattr(
-                                package.summary,
-                                "gateway_type",
-                                None,
-                            ),
-                        )
-                    ),
-
-                    "connected":
-                        bool(
-                            getattr(
-                                adapter,
-                                "is_connected",
-                                False,
-                            )
-                        ),
-
-                    "healthy":
-                        bool(
-                            getattr(
-                                adapter,
-                                "is_connected",
-                                False,
-                            )
-                        ),
-
-                    "host":
-                        getattr(
-                            adapter,
-                            "host",
-                            None,
-                        ),
-
-                    "port":
-                        getattr(
-                            adapter,
-                            "port",
-                            None,
-                        ),
-
-                    "client_id":
-                        getattr(
-                            adapter,
-                            "client_id",
-                            None,
-                        ),
-
-                    "account_ids":
-                        managed_accounts,
-
-                    "account_count":
-                        len(managed_accounts),
-
-                    "evidence_categories":
-                        supported_evidence,
-
-                    "evidence_counts":
-                        counts,
-
-                    "synchronization_id":
-                        package.synchronization_id,
-
-                    "metadata": {
-                        **(
-                            package.metadata
-                            if isinstance(
-                                getattr(
-                                    package,
-                                    "metadata",
-                                    None,
-                                ),
-                                dict,
-                            )
-                            else {}
-                        ),
-                    },
-                },
-
-                "synchronization": {
-                    "successful":
-                        package.successful,
-
-                    "synchronization_id":
-                        package.synchronization_id,
-
-                    "evidence_count":
-                        package.evidence_count,
-
-                    "evidence_counts":
-                        counts,
-
-                    "validation_errors":
-                        list(
-                            validation.errors
-                        ),
-
-                    "translation_errors":
-                        list(
-                            package.metadata.get(
-                                "translation_errors",
-                                [],
-                            )
-                        ),
-
-                    "warnings":
-                        list(
-                            validation.warnings
-                        ),
-
-                    "statistics":
-                        str(
-                            synchronization_statistics
-                        )
-                        if synchronization_statistics
-                        is not None
-                        else None,
-                },
-
-                "runtime": {
-                    "state": getattr(
-                        getattr(
-                            adapter,
-                            "state",
-                            None,
-                        ),
-                        "value",
-                        getattr(
-                            adapter,
-                            "state",
-                            "unknown",
-                        ),
-                    ),
-
-                    "health": (
-                        "healthy"
-                        if getattr(
-                            adapter,
-                            "is_connected",
-                            False,
-                        )
-                        else "unhealthy"
-                    ),
-
-                    "adapter":
-                        adapter.__class__.__name__,
-
-                    "connector":
-                        connector.__class__.__name__,
-                },
-            }
-
-        except Exception as exc:
-            safe_message = str(exc).strip() or "Unknown Gateway connection test error."
-            error_payload = {
-                "type": type(exc).__name__,
-                "message": safe_message[:1000],
-            }
-            result_payload = {
-                "success": False,
-                "message": (
-                    f"Gateway provider connection test failed: "
-                    f"{safe_message[:1000]}"
-                ),
+                "success": True,
+                "message": "Gateway provider connectivity test completed successfully.",
                 "connection": {
                     "workspace_id": workspace_id,
                     "provider": provider,
                     "connection_name": connection_name,
                     "environment": environment,
                     "synchronization_profile": synchronization_profile,
-                    "connection_status": (
-                        "connected"
-                        if adapter is not None
-                        and bool(getattr(adapter, "is_connected", False))
-                        else "disconnected"
-                    ),
+                    "connection_status": "connected",
                 },
                 "discovery": {
-                    "provider": provider.lower(),
-                    "provider_registered": False,
-                    "provider_version": getattr(
-                        adapter,
-                        "provider_version",
-                        None,
-                    ) if adapter is not None else None,
-                    "connected": bool(
-                        adapter is not None
-                        and getattr(adapter, "is_connected", False)
-                    ),
-                    "healthy": False,
+                    "provider": provider,
+                    "provider_registered": True,
+                    "provider_version": provider_version,
+                    "gateway_type": gateway_type_value,
+                    "connected": True,
+                    "verified": verification_scope != "transport_only",
+                    "verification_scope": verification_scope,
                     "account_ids": [],
                     "account_count": 0,
-                    "evidence_categories": supported_evidence,
+                    "evidence_categories": list(evidence_categories or []),
                     "evidence_counts": {},
                     "synchronization_id": None,
                     "metadata": {},
                 },
                 "synchronization": {
                     "successful": False,
+                    "not_attempted": True,
+                    "reason": "Connectivity testing does not acquire or publish evidence.",
+                    "synchronization_id": None,
+                    "evidence_count": 0,
+                    "evidence_counts": {},
+                    "validation_errors": [],
+                    "translation_errors": [],
+                    "warnings": [],
+                    "statistics": None,
+                },
+                "runtime": {
+                    "state": getattr(
+                        getattr(adapter, "state", None),
+                        "value",
+                        getattr(adapter, "state", "unknown"),
+                    ),
+                    "health": "healthy" if connected else "unhealthy",
+                    "adapter": adapter.__class__.__name__,
+                    "connector": connector.__class__.__name__,
+                },
+            }
+        except Exception as exc:
+            error_payload = {
+                "type": type(exc).__name__,
+                "message": (str(exc).strip() or "Unknown Gateway connection test error.")[:1000],
+            }
+            result_payload = {
+                "success": False,
+                "message": f"Gateway provider connection test failed: {error_payload['message']}",
+                "connection": {
+                    "workspace_id": workspace_id,
+                    "provider": provider,
+                    "connection_name": connection_name,
+                    "environment": environment,
+                    "synchronization_profile": synchronization_profile,
+                    "connection_status": "connected" if connected else "disconnected",
+                },
+                "discovery": {
+                    "provider": provider.lower(),
+                    "provider_registered": adapter is not None,
+                    "provider_version": getattr(adapter, "provider_version", None) if adapter is not None else None,
+                    "connected": connected,
+                    "verified": False,
+                    "verification_scope": "provider_connection",
+                    "account_ids": [],
+                    "account_count": 0,
+                    "evidence_categories": list(evidence_categories or []),
+                    "evidence_counts": {},
+                    "synchronization_id": None,
+                    "metadata": {},
+                },
+                "synchronization": {
+                    "successful": False,
+                    "not_attempted": True,
+                    "reason": "Connectivity test failed before evidence acquisition.",
                     "synchronization_id": None,
                     "evidence_count": 0,
                     "evidence_counts": {},
@@ -7300,47 +6908,38 @@ class ProviderConnectionsService:
                     "state": getattr(
                         getattr(adapter, "state", None),
                         "value",
-                        getattr(adapter, "state", "unknown")
-                        if adapter is not None
-                        else "uninitialized",
+                        getattr(adapter, "state", "unknown") if adapter is not None else "uninitialized",
                     ),
                     "health": "unhealthy",
-                    "adapter": (
-                        adapter.__class__.__name__
-                        if adapter is not None
-                        else None
-                    ),
-                    "connector": (
-                        connector.__class__.__name__
-                        if connector is not None
-                        else None
-                    ),
+                    "adapter": adapter.__class__.__name__ if adapter is not None else None,
+                    "connector": connector.__class__.__name__ if connector is not None else None,
                 },
                 "error": error_payload,
             }
-
         finally:
             if connector is not None:
                 try:
                     connector.disconnect()
                 except Exception:
                     cleanup_complete = False
-                    _LOGGER.exception("Gateway test connector cleanup failed")
+                    _LOGGER.exception("Gateway connectivity-test cleanup failed")
             elif adapter is not None:
                 try:
                     adapter.disconnect()
                 except Exception:
                     cleanup_complete = False
-                    _LOGGER.exception("Gateway test adapter cleanup failed")
+                    _LOGGER.exception("Gateway connectivity-test adapter cleanup failed")
 
-        if result_payload is None:
-            result_payload = {"success": False, "message": "Gateway connection test produced no result."}
         result_payload["cleanup_complete"] = cleanup_complete
         if not cleanup_complete:
             result_payload["success"] = False
             result_payload["cleanup_error"] = "gateway_test_cleanup_failed"
-            result_payload["message"] = "Gateway provider test completed with a cleanup failure. The staged connection requires cleanup recovery."
+            result_payload["message"] = (
+                "Gateway connectivity test completed, but runtime cleanup failed. "
+                "The staged connection requires cleanup recovery."
+            )
         return result_payload
+
 
     def create_gateway_connection(
         self,
@@ -7434,12 +7033,6 @@ class ProviderConnectionsService:
         try:
             gateway_provider.initialize()
             gateway_provider.connect()
-
-            if staged:
-                package = connector.synchronize()
-                validation = connector.validator.validate(package)
-                if not bool(getattr(package, "successful", False)) or not bool(getattr(validation, "valid", False)):
-                    raise RuntimeError("gateway_provider_validation_failed")
         except Exception:
             if staged:
                 self._abort_staged_provider_connection_create(
