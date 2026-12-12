@@ -1168,10 +1168,16 @@ function ConnectionEngineCard({
 
                 </div>
 
-                <div className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-
+                <div
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        status === "READY"
+                            ? "bg-green-100 text-green-700"
+                            : status === "RESERVED"
+                              ? "bg-slate-200 text-slate-700"
+                              : "bg-amber-100 text-amber-800"
+                    }`}
+                >
                     {status}
-
                 </div>
 
             </div>
