@@ -463,9 +463,9 @@ The durable connection record will be removed and its capacity released. Provide
                 <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6 mb-8">
 
                     <MetricCard
-                        title="Supported Providers"
+                        title="Configured Provider Types"
                         value={
-                            overview?.summary.supported_providers ?? 0
+                            overview?.summary.configured_provider_types ?? 0
                         }
                     />
 
@@ -532,7 +532,8 @@ The durable connection record will be removed and its capacity released. Provide
                         {overview?.engines?.desktop ? (
                             <ConnectionEngineCard
                                 title="Desktop Trading Engine"
-                                providers={String(overview?.engines?.desktop?.supported_providers ?? 6)}
+                                providers={String(overview?.engines?.desktop?.supported_providers ?? 0)}
+                                configuredProviderTypes={String(overview?.engines?.desktop?.configured_provider_types ?? 6)}
                                 connections={String(overview?.engines?.desktop?.configured_connections ?? 0)}
                                 healthy={overview?.engines?.desktop?.healthy_connections ?? 0}
                                 adapterValidation={overview?.engines?.desktop?.operational_ready === false ? "NOT VALIDATED" : "VALIDATED"}
@@ -544,7 +545,8 @@ The durable connection record will be removed and its capacity released. Provide
                         {overview?.engines?.gateway ? (
                             <ConnectionEngineCard
                                 title="Gateway Engine"
-                                providers={String(overview?.engines?.gateway?.supported_providers ?? 3)}
+                                providers={String(overview?.engines?.gateway?.supported_providers ?? 0)}
+                                configuredProviderTypes={String(overview?.engines?.gateway?.configured_provider_types ?? 3)}
                                 connections={String(overview?.engines?.gateway?.configured_connections ?? 0)}
                                 healthy={overview?.engines?.gateway?.healthy_connections ?? 0}
                                 adapterValidation={overview?.engines?.gateway?.operational_ready === false ? "NOT VALIDATED" : "VALIDATED"}
@@ -557,6 +559,7 @@ The durable connection record will be removed and its capacity released. Provide
                             <ConnectionEngineCard
                                 title="Financial Engine"
                                 providers={String(overview?.engines?.financial?.supported_providers ?? 0)}
+                                configuredProviderTypes={String(overview?.engines?.financial?.configured_provider_types ?? 0)}
                                 connections={String(overview?.engines?.financial?.configured_connections ?? 0)}
                                 healthy={overview?.engines?.financial?.healthy_connections ?? 0}
                                 adapterValidation="NOT VALIDATED"
@@ -1123,6 +1126,7 @@ function MetricCard({
 function ConnectionEngineCard({
     title,
     providers,
+    configuredProviderTypes,
     connections,
     healthy,
     adapterValidation,
@@ -1131,6 +1135,7 @@ function ConnectionEngineCard({
 }: {
     title: string;
     providers: string;
+    configuredProviderTypes: string;
     connections: string;
     healthy: number;
     adapterValidation: string;
@@ -1185,7 +1190,12 @@ function ConnectionEngineCard({
             <div className="mt-8 space-y-3 text-sm">
 
                 <EngineMetric
-                    label="Operational Providers"
+                    label="Configured Provider Types"
+                    value={configuredProviderTypes}
+                />
+
+                <EngineMetric
+                    label="Validated Operational Adapters"
                     value={providers}
                 />
 
