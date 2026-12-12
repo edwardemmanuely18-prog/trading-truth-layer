@@ -320,6 +320,7 @@ def _require_hosted_desktop_agent(
         return
 
     provider_key = " ".join(str(provider or "").strip().lower().split())
+    secure_transport_required = False
     if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
         raise ProviderRuntimeUnavailable(
             provider="MetaTrader 5",
@@ -340,6 +341,7 @@ def _require_hosted_desktop_agent(
             or "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge"
         )
         runtime = "MT4 paired bridge endpoint"
+        secure_transport_required = True
         host = _endpoint_hostname(endpoint)
     elif provider_key == "motivewave":
         mode = str(credentials.get("connection_mode") or "remote").strip().lower()
@@ -360,6 +362,7 @@ def _require_hosted_desktop_agent(
             or "https://www.tradingtruthlayer.com/api/evidence-acquisition/motivewave-bridge"
         )
         runtime = "remote MotiveWave rendezvous bridge"
+        secure_transport_required = True
         host = _endpoint_hostname(endpoint)
     elif provider_key in {"ninjatrader"}:
         endpoint = (
@@ -407,6 +410,17 @@ def _require_hosted_desktop_agent(
                 "Configure a reachable, authenticated bridge endpoint or run the "
                 "matching TTL agent on the desktop before testing or creating "
                 "the connection."
+            ),
+        )
+
+    if secure_transport_required and urlsplit(str(endpoint or "")).scheme.lower() != "https":
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime=runtime,
+            reason=(
+                f"{provider} hosted bridge endpoints must use HTTPS. "
+                "Configure a valid HTTPS rendezvous endpoint before testing "
+                "or creating the connection."
             ),
         )
 
