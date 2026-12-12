@@ -17,6 +17,7 @@ from app.api.route_policy_dependencies import require_route_policy
 from app.api.authorization_v2_deps import require_v2_capability_and_optional_entitlement, require_v2_optional_mapped_entitlement
 from app.api.acquisition_entitlement import (
     ensure_acquisition_adapter_access,
+    ensure_acquisition_engine_entitlement,
     entitlements_v2_enabled,
     is_acquisition_engine_entitled,
     normalize_engine_key,
@@ -276,13 +277,64 @@ def _ensure_connection_read_access(
     return connection
 
 
-def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
-    connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
+def _ensure_connection_engine_entitlement(
+    db: Session,
+    workspace_id: int,
+    service: ProviderConnectionsService,
+    connection_id: str,
+) -> dict[str, Any]:
+    """Require the workspace engine grant for connection lifecycle actions.
+
+    Verification and credential onboarding must be reachable before adapter
+    certification; synchronization/acquisition uses the strict helper below.
+    """
+    connection = service.get_connection(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
     engine_key = _connection_engine_key(connection)
     if not engine_key:
-        raise HTTPException(status_code=403, detail={"code": "acquisition_connection_engine_unknown", "message": "The persisted provider connection has no recognized engine."})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "acquisition_connection_engine_unknown",
+                "message": "The persisted provider connection has no recognized engine.",
+            },
+        )
+    ensure_acquisition_engine_entitlement(
+        db,
+        workspace_id=workspace_id,
+        engine_key=engine_key,
+        provider_code=connection.get("provider"),
+    )
+    return connection
+
+
+def _ensure_connection_engine(
+    db: Session,
+    workspace_id: int,
+    service: ProviderConnectionsService,
+    connection_id: str,
+) -> dict[str, Any]:
+    """Require the full certified-adapter gate before acquisition/sync."""
+    connection = service.get_connection(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
+    engine_key = _connection_engine_key(connection)
+    if not engine_key:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "acquisition_connection_engine_unknown",
+                "message": "The persisted provider connection has no recognized engine.",
+            },
+        )
     ensure_acquisition_adapter_access(
-        db, workspace_id=workspace_id, engine_key=engine_key, provider_code=connection.get("provider")
+        db,
+        workspace_id=workspace_id,
+        engine_key=engine_key,
+        provider_code=connection.get("provider"),
     )
     return connection
 
@@ -507,7 +559,7 @@ def test_desktop_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_test.manage")),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
     try:
@@ -545,7 +597,7 @@ def create_desktop_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=request.provider)
 
 
     try:
@@ -597,7 +649,7 @@ def download_desktop_bridge(
     """
     try:
         if entitlements_v2_enabled():
-            _ensure_connection_engine(db, workspace_id, service, connection_id)
+            _ensure_connection_engine_entitlement(db, workspace_id, service, connection_id)
         filename, content, media_type = service.download_desktop_bridge(
             workspace_id=workspace_id,
             connection_id=connection_id,
@@ -755,7 +807,7 @@ def test_gateway_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_test.manage")),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
     """
@@ -808,7 +860,7 @@ def create_gateway_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
     """
@@ -1080,7 +1132,7 @@ def verify_provider_connection(
                 user_id=int(current_user.id),
             )
         if entitlements_v2_enabled():
-            _ensure_connection_engine(db, workspace_id, service, connection_id)
+            _ensure_connection_engine_entitlement(db, workspace_id, service, connection_id)
 
         engine = str(
             connection.get(
@@ -1202,7 +1254,7 @@ def start_ctrader_oauth_authorization(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         result = service.begin_ctrader_oauth_authorization(
@@ -1257,7 +1309,7 @@ def complete_ctrader_oauth_authorization(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         cookie_state = http_request.cookies.get(oauth_state_cookie_name(connection_id))
@@ -1305,7 +1357,7 @@ def list_ctrader_oauth_accounts(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         return {"accounts": service.list_ctrader_authorized_accounts(
@@ -1340,7 +1392,7 @@ def select_ctrader_oauth_account(
 ):
     try:
         connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
-        ensure_acquisition_adapter_access(
+        ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
         return service.select_ctrader_authorized_account(
