@@ -90,7 +90,6 @@ def test_persisted_connections_remain_visible_when_operational_adapters_are_unav
     assert [row["id"] for row in visible] == ["mt4-1", "mt5-1", "ibkr-1"]
     assert checked_engines == [
         "desktop_trading",
-        "desktop_trading",
         "gateway",
         "financial",
     ]
