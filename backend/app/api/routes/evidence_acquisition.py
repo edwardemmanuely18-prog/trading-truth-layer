@@ -280,8 +280,8 @@ def overview(
         "verified_connections": verified,
     }
     runtime = dict(data.get("runtime") or {})
-    runtime["active_connections"] = connected
-    # This remains an actual runtime value, not a synthetic provider count.
+    # Runtime counters describe process-local state. Persisted workspace
+    # connection counts are exposed separately in summary and providers.
     runtime["synchronization_jobs"] = int(runtime.get("synchronization_jobs") or 0)
     data["runtime"] = runtime
     data["engines"] = engine_summaries

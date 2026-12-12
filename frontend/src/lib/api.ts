@@ -4976,6 +4976,10 @@ export async function getRiskAnalytics(
 export interface EvidenceAcquisitionConnectionAggregate {
     engine: string;
     provider: string;
+    provider_type: string;
+    registry_registered: boolean;
+    certified: boolean;
+    registry_state: string;
     configured_connections: number;
     connected_connections: number;
     healthy_connections: number;

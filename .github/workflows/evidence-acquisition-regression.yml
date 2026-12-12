@@ -1,0 +1,81 @@
+name: Evidence Acquisition regression
+
+on:
+  push:
+    branches:
+      - feat/evidence-acquisition-domain-ui-data-20261212
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/evidence_acquisition.py"
+      - "backend/app/services/evidence_acquisition/**"
+      - "backend/app/services/provider_connections/persistence/**"
+      - "backend/tests/test_evidence_acquisition_overview_contract.py"
+      - "backend/tests/provider_connections/test_workspace_connection_summary_readonly.py"
+      - "frontend/src/app/workspace/**/evidence-acquisition/**"
+      - "frontend/src/lib/api.ts"
+      - ".github/workflows/evidence-acquisition-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-projection:
+    name: Evidence Acquisition backend projection
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./evidence-acquisition-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-evidence-acquisition-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Run Evidence Acquisition projection regressions
+        run: |
+          python -m pytest \
+            tests/test_evidence_acquisition_overview_contract.py \
+            tests/provider_connections/test_workspace_connection_summary_readonly.py \
+            -q
+
+  frontend-build:
+    name: Evidence Acquisition frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
