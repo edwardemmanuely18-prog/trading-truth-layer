@@ -156,7 +156,8 @@ class FIXSession:
 
             body_length_start = self._buffer.find(SOH_BYTES + b"9=")
             if body_length_start >= 0:
-                body_length_start += 2
+                # Skip the SOH delimiter and both bytes in the "9=" tag.
+                body_length_start += 3
                 body_length_end = self._buffer.find(SOH_BYTES, body_length_start)
                 if body_length_end >= 0:
                     try:
