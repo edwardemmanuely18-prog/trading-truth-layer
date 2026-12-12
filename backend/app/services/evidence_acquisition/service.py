@@ -35,6 +35,10 @@ from dataclasses import dataclass
 from typing import Any
 from typing import Dict
 
+from sqlalchemy import case, distinct, func
+
+from app.models.evidence_registry import EvidenceRegistryModel
+
 from .acquisition_bridge import (
     AcquisitionBridge,
     BridgeHealth,
@@ -114,7 +118,10 @@ class EvidenceAcquisitionService:
         return {
             "desktop": "desktop_trading",
             "desktop_trading_engine": "desktop_trading",
+            "gateway": "gateway",
+            "gateway_engine": "gateway",
             "gateway_trading_engine": "gateway",
+            "financial": "financial",
             "financial_engine": "financial",
         }.get(raw, raw or "unclassified")
 
@@ -172,10 +179,40 @@ class EvidenceAcquisitionService:
                 "latest_synchronization": item.get("latest_synchronization"),
                 "latest_connection_record_updated_at": item.get("latest_connection_record_updated_at"),
             })
+        # Evidence Registry counters are read on the same authorized request
+        # Session and workspace scope. No evidence payloads are loaded.
+        with db.no_autoflush:
+            evidence_row = (
+                db.query(
+                    func.count(EvidenceRegistryModel.canonical_evidence_id).label("registered_records"),
+                    func.count(distinct(EvidenceRegistryModel.synchronization_batch)).label("synchronization_batches"),
+                    func.count(distinct(EvidenceRegistryModel.synchronization_session)).label("synchronization_sessions"),
+                    func.max(EvidenceRegistryModel.registered_at).label("latest_registered_at"),
+                    func.sum(case((func.upper(EvidenceRegistryModel.lifecycle) == "REGISTERED", 1), else_=0)).label("registered_lifecycle"),
+                    func.sum(case((func.upper(EvidenceRegistryModel.lifecycle) == "VERIFIED", 1), else_=0)).label("verified_lifecycle"),
+                    func.sum(case((func.upper(EvidenceRegistryModel.lifecycle) == "PUBLISHED", 1), else_=0)).label("published_lifecycle"),
+                )
+                .filter(EvidenceRegistryModel.workspace_id == workspace_id)
+                .one()
+            )
+
+        evidence_registry = {
+            "registered_records": int(evidence_row.registered_records or 0),
+            "synchronization_batches": int(evidence_row.synchronization_batches or 0),
+            "synchronization_sessions": int(evidence_row.synchronization_sessions or 0),
+            "latest_registered_at": evidence_row.latest_registered_at,
+            "lifecycle_counts": {
+                "registered": int(evidence_row.registered_lifecycle or 0),
+                "verified": int(evidence_row.verified_lifecycle or 0),
+                "published": int(evidence_row.published_lifecycle or 0),
+            },
+        }
+
         return {
             "workspace_id": workspace_id,
             "provider_definitions": provider_definitions,
             "workspace_connections": normalized_connections,
+            "evidence_registry": evidence_registry,
         }
 
     def overview(self) -> OverviewSummary:
