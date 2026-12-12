@@ -192,3 +192,17 @@ def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contra
         assert key in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS, (
             f"{key} is used by a workspace entitlement gate but has no exact validated-resource contract"
         )
+
+
+
+def test_evidence_acquisition_topology_normalizes_omitted_engine_flags():
+    source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/evidence-acquisition/page.tsx"
+    ).read_text(encoding="utf-8")
+
+    for engine in ("gateway", "desktop", "financial"):
+        for flag in ("registered", "healthy"):
+            expected = (
+                f"{flag}={{overview.engines?.{engine}?.{flag} ?? false}}"
+            )
+            assert expected in source

@@ -559,22 +559,22 @@ export default function EvidenceAcquisitionOverviewPage() {
 
                                 <TopologyRow
                                     name="Gateway Engine"
-                                    registered={overview.engines?.gateway?.registered}
-                                    healthy={overview.engines?.gateway?.healthy}
+                                    registered={overview.engines?.gateway?.registered ?? false}
+                                    healthy={overview.engines?.gateway?.healthy ?? false}
                                     responsibility="Broker APIs, REST, FIX, WebSocket, gRPC"
                                 />
 
                                 <TopologyRow
                                     name="Desktop Trading Engine"
-                                    registered={overview.engines?.desktop?.registered}
-                                    healthy={overview.engines?.desktop?.healthy}
+                                    registered={overview.engines?.desktop?.registered ?? false}
+                                    healthy={overview.engines?.desktop?.healthy ?? false}
                                     responsibility="MT4, MT5, IBKR, cTrader, NinjaTrader"
                                 />
 
                                 <TopologyRow
                                     name="Financial Engine"
-                                    registered={overview.engines?.financial?.registered}
-                                    healthy={overview.engines?.financial?.healthy}
+                                    registered={overview.engines?.financial?.registered ?? false}
+                                    healthy={overview.engines?.financial?.healthy ?? false}
                                     responsibility="SWIFT, Banks, Custodians, Treasury"
                                 />
 
