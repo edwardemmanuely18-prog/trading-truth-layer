@@ -393,8 +393,6 @@ def test_connection_lifecycle_uses_engine_entitlement_before_adapter_certificati
     engine_entitlement_routes = {
         "test_desktop_connection",
         "create_desktop_connection",
-        "test_gateway_connection",
-        "create_gateway_connection",
         "verify_provider_connection",
         "start_ctrader_oauth_authorization",
         "complete_ctrader_oauth_authorization",
@@ -403,7 +401,10 @@ def test_connection_lifecycle_uses_engine_entitlement_before_adapter_certificati
     }
     for name in engine_entitlement_routes:
         rendered = ast.unparse(functions[name])
-        assert "ensure_acquisition_engine_entitlement(" in rendered, name
+        assert (
+            "ensure_acquisition_engine_entitlement(" in rendered
+            or "_ensure_connection_engine_entitlement(" in rendered
+        ), name
         assert "ensure_acquisition_adapter_access(" not in rendered, name
 
     # Provider verification must authorize the engine before any optional
@@ -466,3 +467,25 @@ def test_reserved_financial_test_and_create_routes_keep_strict_gate():
         rendered = ast.unparse(functions[name])
         assert "ensure_acquisition_adapter_access(" in rendered, name
         assert "ensure_acquisition_engine_entitlement(" not in rendered, name
+
+
+def test_gateway_test_and_create_keep_strict_adapter_readiness():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    for name in ("test_gateway_connection", "create_gateway_connection"):
+        rendered = ast.unparse(functions[name])
+        assert "ensure_acquisition_adapter_access(" in rendered, name
+        assert "ensure_acquisition_engine_entitlement(" not in rendered, name
+
