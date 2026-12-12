@@ -835,7 +835,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               </label>
               <div className="flex flex-wrap justify-end gap-2 md:col-span-2 xl:col-span-3">
                 <button type="button" onClick={() => setNewSubjectOpen(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
-                <PTLOperationPendingGate workspaceId={workspaceId} operationLabel="Profile subject creation">
+                <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile subject creation">
                   <button type="submit" disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
                     {busyAction === "create-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create subject
                   </button>
@@ -923,7 +923,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${discoveryLoading ? "animate-spin" : ""}`} /> Refresh
                       </button>
-                      <PTLOperationPendingGate workspaceId={workspaceId} operationLabel="Entity discovery">
+                      <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Entity discovery">
                         <button
                           type="button"
                           onClick={() => void runEntityDiscovery()}
@@ -1170,7 +1170,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
             </SectionCard>
 
             <SectionCard title="Subject identity" description="Declared profile attributes are not independently substantiated by creating this record.">
-              <PTLOperationPendingGate workspaceId={workspaceId} operationLabel="Profile subject editing">
+              <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile subject editing">
             <form onSubmit={saveSubject} className="grid gap-3 md:grid-cols-2">
                 <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5">
                   <div>
@@ -1247,7 +1247,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
 
 
             <SectionCard title="Subject relationships" description="Relationships are directed and effective-dated. Ending one preserves its historical record.">
-              <PTLOperationPendingGate workspaceId={workspaceId} operationLabel="Profile relationship creation">
+              <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile relationship creation">
               <form onSubmit={addRelationship} className="grid gap-3 md:grid-cols-3">
                 <label className="space-y-1 text-xs font-medium text-slate-700">
                   Related subject
@@ -1316,7 +1316,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">Configuration version {configuration.version}</span>
-                    <PTLOperationPendingGate workspaceId={workspaceId} operationLabel="Profile configuration changes">
+                    <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile configuration changes">
                       <button type="button" onClick={() => void saveConfiguration()} disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
                         {busyAction === "save-configuration" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save section selection
                       </button>

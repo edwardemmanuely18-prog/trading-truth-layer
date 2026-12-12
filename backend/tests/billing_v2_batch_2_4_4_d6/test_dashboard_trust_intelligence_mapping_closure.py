@@ -219,3 +219,27 @@ def test_sources_page_handles_commercially_filtered_engines():
         assert f"!overview.engines?.{engine}" in source
         assert f"!overview.engines.{engine}.registered" in source
         assert f"overview.engines.{engine}.healthy" in source
+
+
+
+def test_ptl_profile_workspace_actions_use_the_exact_profile_page_entitlement():
+    source = (
+        FRONTEND_ROOT / "components/public-trust-layer/ProfileFoundationWorkspace.tsx"
+    ).read_text(encoding="utf-8")
+    labels = (
+        "Profile subject creation",
+        "Entity discovery",
+        "Profile subject editing",
+        "Profile relationship creation",
+        "Profile configuration changes",
+    )
+    key = "feature.public_trust.page.fund_institution_strategy_profile.access"
+    for label in labels:
+        expected = (
+            f'<PTLOperationPendingGate workspaceId={{workspaceId}} '
+            f'entitlementKey="{key}" operationLabel="{label}">'
+        )
+        assert expected in source
+    assert "entitlementKey: string" in (
+        FRONTEND_ROOT / "components/entitlement/PTLOperationPendingGate.tsx"
+    ).read_text(encoding="utf-8")
