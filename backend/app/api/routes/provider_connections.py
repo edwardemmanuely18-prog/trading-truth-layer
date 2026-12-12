@@ -212,6 +212,22 @@ def _filtered_connections(service: ProviderConnectionsService, db: Session, work
     ]
 
 
+def _connection_evidence_package_count(connections: list[dict[str, Any]]) -> int:
+    """Sum persisted evidence-package counters from the read-only projection."""
+    total = 0
+    for connection in connections:
+        value = connection.get("evidence_packages", 0)
+        if isinstance(value, bool):
+            continue
+        try:
+            count = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if count > 0:
+            total += count
+    return total
+
+
 def _configured_provider_type_count(connections: list[dict[str, Any]]) -> int:
     """Count distinct provider types represented by persisted connection rows.
 
@@ -402,6 +418,7 @@ def overview(
     summary["supported_providers"] = sum(int(item["supported_providers"]) for item in visible_engines.values())
     summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)
     summary["configured_connections"] = sum(int(item["configured_connections"]) for item in visible_engines.values())
+    summary["evidence_packages"] = _connection_evidence_package_count(visible_connections)
     summary["verified_connections"] = sum(
         bool(row.get("verified")) for row in visible_connections
     )
