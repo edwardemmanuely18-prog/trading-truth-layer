@@ -228,14 +228,6 @@ from app.services.evidence_acquisition.gateway_engine.adapters.rest_adapter impo
     RESTAdapter,
     RESTConfiguration,
 )
-from app.services.evidence_acquisition.gateway_engine.adapters.websocket_adapter import (
-    WebSocketAdapter,
-    WebSocketConfiguration,
-)
-from app.services.evidence_acquisition.gateway_engine.adapters.grpc_adapter import (
-    GRPCAdapter,
-    GRPCConfiguration,
-)
 
 from app.services.evidence_acquisition.gateway_engine.connectors import (
     ConnectorConfiguration as GatewayConnectorConfiguration,
@@ -6162,6 +6154,17 @@ class ProviderConnectionsService:
         # Generic WebSocket transport
         # ------------------------------------------------------------------
         if provider_key in {"websocket", "websocket api"}:
+            adapter_type = load_optional_provider_adapter(
+                module_name=(
+                    "app.services.evidence_acquisition.gateway_engine.adapters.websocket_adapter"
+                ),
+                attribute_name="WebSocketAdapter",
+                provider="generic WebSocket Gateway",
+                dependency="websocket-client",
+            )
+            from app.services.evidence_acquisition.gateway_engine.adapters import (
+                websocket_adapter as websocket_adapter_module,
+            )
             url = _first_credential("url", "websocket_url", "endpoint")
             if not url or not str(url).strip().startswith(("wss://", "ws://")):
                 raise ValueError("WebSocket Gateway requires a ws:// or wss:// URL.")
@@ -6184,8 +6187,8 @@ class ProviderConnectionsService:
             reconnect = str(reconnect_raw if reconnect_raw is not None else "true").strip().lower() not in {
                 "0", "false", "no", "off"
             }
-            return WebSocketAdapter(
-                WebSocketConfiguration(
+            return adapter_type(
+                websocket_adapter_module.WebSocketConfiguration(
                     url=str(url).strip(),
                     headers=headers,
                     subscriptions=subscriptions,
@@ -6201,6 +6204,17 @@ class ProviderConnectionsService:
         # Generic gRPC transport
         # ------------------------------------------------------------------
         if provider_key in {"grpc", "grpc services"}:
+            adapter_type = load_optional_provider_adapter(
+                module_name=(
+                    "app.services.evidence_acquisition.gateway_engine.adapters.grpc_adapter"
+                ),
+                attribute_name="GRPCAdapter",
+                provider="generic gRPC Gateway",
+                dependency="grpcio",
+            )
+            from app.services.evidence_acquisition.gateway_engine.adapters import (
+                grpc_adapter as grpc_adapter_module,
+            )
             host = _first_credential("host", "grpc_host")
             port_raw = _first_credential("port", "grpc_port")
             if not host or not port_raw:
@@ -6215,8 +6229,8 @@ class ProviderConnectionsService:
             secure = str(secure_raw if secure_raw is not None else "true").strip().lower() not in {
                 "0", "false", "no", "off"
             }
-            return GRPCAdapter(
-                GRPCConfiguration(
+            return adapter_type(
+                grpc_adapter_module.GRPCConfiguration(
                     host=str(host).strip(),
                     port=port,
                     secure=secure,
