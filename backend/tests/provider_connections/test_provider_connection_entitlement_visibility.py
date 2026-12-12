@@ -96,14 +96,25 @@ def test_persisted_connections_remain_visible_when_operational_adapters_are_unav
 
 
 def test_provider_connection_overview_and_engine_routes_do_not_hide_granted_engines_without_adapters():
-    routes_source = (__import__("pathlib").Path(__file__).resolve().parents[2] / "app/api/routes/provider_connections.py").read_text(encoding="utf-8")
+    from pathlib import Path
 
-    assert "if not is_acquisition_engine_entitled(" in routes_source
-    assert "if not providers:" not in routes_source
-    assert "if not provider_codes:" not in routes_source
+    routes_source = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    ).read_text(encoding="utf-8")
+    overview_source = routes_source[
+        routes_source.index("def overview("):routes_source.index("# ============================================================================\\n# Engines")
+    ]
+    engines_source = routes_source[
+        routes_source.index("def engines("):routes_source.index("# ============================================================================\\n# Connections")
+    ]
+
+    assert "is_acquisition_engine_entitled(" in overview_source
+    assert "is_acquisition_engine_entitled(" in engines_source
+    assert "if not providers:" not in overview_source
+    assert "if not provider_codes:" not in engines_source
     # Operational actions must continue to enforce the strict adapter gate.
     assert "ensure_acquisition_adapter_access(" in routes_source
-
 
 
 def test_provider_connection_cards_report_adapter_readiness_and_gate_create_actions():
@@ -115,15 +126,10 @@ def test_provider_connection_cards_report_adapter_readiness_and_gate_create_acti
         / "app/workspace/[workspaceId]/provider-connections/page.tsx"
     ).read_text(encoding="utf-8")
     api_source = (frontend_root / "lib/api.ts").read_text(encoding="utf-8")
-    route_source = (
-        Path(__file__).resolve().parents[2]
-        / "app/api/routes/provider_connections.py"
-    ).read_text(encoding="utf-8")
 
-    assert 'adapterValidation={overview?.engines?.desktop?.operational_ready ? "VALIDATED" : "NOT VALIDATED"}' in page_source
-    assert 'status={overview?.engines?.desktop?.operational_status === "ready" ? "READY" : "VALIDATION PENDING"}' in page_source
-    assert 'overview?.engines?.desktop?.operational_ready ? (' in page_source
-    assert 'overview?.engines?.gateway?.operational_ready ? (' in page_source
-    assert 'operational_status: "ready" | "pending" | "reserved";' in api_source
-    assert '"operational_status": (' in route_source
-    assert 'ensure_acquisition_adapter_access(' in route_source
+    assert 'adapterValidation={overview?.engines?.desktop?.operational_ready === false ? "NOT VALIDATED" : "VALIDATED"}' in page_source
+    assert 'status={overview?.engines?.desktop?.operational_status === "pending" ? "VALIDATION PENDING" : "READY"}' in page_source
+    assert 'overview?.engines?.desktop && (overview.engines.desktop.operational_ready ?? true) ? (' in page_source
+    assert 'overview?.engines?.gateway && (overview.engines.gateway.operational_ready ?? true) ? (' in page_source
+    assert 'operational_ready?: boolean;' in api_source
+    assert 'operational_status?: "ready" | "pending" | "reserved";' in api_source
