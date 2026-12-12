@@ -370,7 +370,24 @@ def _require_hosted_desktop_agent(
             or credentials.get("endpoint")
             or os.getenv("NINJATRADER_BRIDGE_URL")
         )
-        runtime = "NinjaTrader desktop bridge agent"
+        runtime = "NinjaTrader authenticated desktop bridge agent"
+        api_key = (
+            credentials.get("bridge_api_key")
+            or credentials.get("api_key")
+            or os.getenv("NINJATRADER_BRIDGE_API_KEY")
+        )
+        if not api_key:
+            raise ProviderRuntimeUnavailable(
+                provider=provider,
+                runtime=runtime,
+                reason=(
+                    "Hosted NinjaTrader connections require a provider-side "
+                    "bridge API key. Configure bridge_api_key or "
+                    "NINJATRADER_BRIDGE_API_KEY; unauthenticated remote agents "
+                    "are not accepted."
+                ),
+            )
+        secure_transport_required = True
         host = _endpoint_hostname(endpoint)
     elif provider_key in {"quantower"}:
         endpoint = (
@@ -379,23 +396,49 @@ def _require_hosted_desktop_agent(
             or credentials.get("endpoint")
             or os.getenv("QUANTOWER_BRIDGE_URL")
         )
-        runtime = "Quantower desktop bridge agent"
+        runtime = "Quantower authenticated desktop bridge agent"
+        session_token = (
+            credentials.get("bridge_token")
+            or os.getenv("QUANTOWER_BRIDGE_TOKEN")
+        )
+        if not session_token:
+            raise ProviderRuntimeUnavailable(
+                provider=provider,
+                runtime=runtime,
+                reason=(
+                    "Hosted Quantower connections require a provider-side "
+                    "bridge_token or QUANTOWER_BRIDGE_TOKEN. Unauthenticated "
+                    "remote agents are not accepted."
+                ),
+            )
+        secure_transport_required = True
         host = _endpoint_hostname(endpoint)
     elif provider_key in {"multicharts"}:
-        endpoint = (
-            credentials.get("bridge_endpoint")
-            or credentials.get("endpoint")
-            or os.getenv("MULTICHARTS_BRIDGE_ENDPOINT")
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime="authenticated MultiCharts hosted relay",
+            reason=(
+                "The current MultiCharts Python bridge is a local-pull client "
+                "and does not send the bearer authorization required by the "
+                "server-side compatibility handler. A hosted relay transport "
+                "with HTTPS and bearer-token support must be implemented before "
+                "MultiCharts can be used from the hosted TTL API. Local desktop "
+                "bridge operation remains the supported execution mode."
+            ),
         )
-        runtime = "MultiCharts desktop bridge agent"
-        host = _endpoint_hostname(endpoint)
     elif provider_key in {"sierra chart", "sierrachart"}:
-        host = (
-            credentials.get("dtc_host")
-            or credentials.get("host")
-            or os.getenv("SIERRACHART_DTC_HOST")
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime="secure Sierra Chart DTC tunnel",
+            reason=(
+                "The current Sierra Chart Desktop adapter opens raw TCP DTC "
+                "connections without TLS. The hosted TTL API will not open an "
+                "internet-facing unencrypted DTC socket. A TLS tunnel or secure "
+                "relay client must be implemented before hosted Sierra Chart "
+                "connectivity is enabled; local desktop runtime remains "
+                "supported."
+            ),
         )
-        runtime = "Sierra Chart DTC desktop runtime"
     else:
         return
 
