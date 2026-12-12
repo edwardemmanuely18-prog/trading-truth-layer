@@ -155,7 +155,10 @@ def test_evidence_acquisition_page_handles_commercially_filtered_engines():
         assert f"{engine}?: {{" in api_source
         assert f"overview.engines?.{engine}?.registered" in page_source
         assert f"overview.engines?.{engine}?.healthy" in page_source
-        assert f'!overview.engines?.{engine}\\n' not in page_source
+        assert not re.search(
+            rf"overview\\.engines\\.{engine}\\.",
+            page_source,
+        )
 
 
 def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contracts():
@@ -165,7 +168,7 @@ def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contra
         BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
     ).read_text(encoding="utf-8")
     supported = set(
-        re.findall(r'^\\s*"(feature\\.[^"]+)":\\s*"[^"]+"', route_source, re.MULTILINE)
+        re.findall(r'^\s*"(feature\.[^"]+)":\s*"[^"]+"', route_source, re.MULTILINE)
     )
 
     candidates = list(app_root.rglob("*.tsx")) + list(component_root.rglob("*.tsx"))
@@ -181,7 +184,7 @@ def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contra
         if not any(marker in source for marker in gate_markers):
             continue
         literal_keys.update(
-            re.findall(r'["\\'](feature\\.[A-Za-z0-9_.]+)["\\']', source)
+            re.findall(r"""["'](feature\.[A-Za-z0-9_.]+)["']""", source)
         )
 
     for key in sorted(literal_keys):
