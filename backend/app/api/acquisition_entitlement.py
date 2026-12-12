@@ -122,48 +122,6 @@ def normalize_provider_code(value: Any) -> str:
     return PROVIDER_ALIASES.get(raw, raw)
 
 
-def is_acquisition_engine_entitled(
-    db: Session,
-    *,
-    workspace_id: int,
-    engine_key: str,
-) -> bool:
-    """Check an effective workspace engine grant for read-only visibility.
-
-    This deliberately does not require the engine validation gate, a registered
-    adapter, source attestation, or an adapter resource mapping. Those remain
-    mandatory in ensure_acquisition_adapter_access for operational actions.
-    """
-    if not entitlements_v2_enabled():
-        return True
-    if isinstance(workspace_id, bool):
-        return False
-    try:
-        normalized_workspace_id = int(workspace_id)
-    except (TypeError, ValueError):
-        return False
-    if normalized_workspace_id <= 0:
-        return False
-
-    normalized_engine = normalize_engine_key(engine_key)
-    entitlement_key = ENGINE_ENTITLEMENTS.get(normalized_engine or "")
-    if not entitlement_key:
-        return False
-
-    from app.services.entitlements_v2.contracts import EntitlementError
-    from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
-
-    try:
-        decision = evaluate_feature_entitlement(
-            db,
-            workspace_id=normalized_workspace_id,
-            entitlement_key=entitlement_key,
-        )
-    except EntitlementError:
-        return False
-    return bool(decision.allowed)
-
-
 def adapter_resource_key(engine_key: str, adapter_key: str) -> str:
     return f"{engine_key}:{adapter_key}"
 
@@ -423,7 +381,6 @@ __all__ = [
     "ensure_acquisition_adapter_access",
     "entitlements_v2_enabled",
     "is_acquisition_adapter_available",
-    "is_acquisition_engine_entitled",
     "normalize_engine_key",
     "normalize_provider_code",
 ]
