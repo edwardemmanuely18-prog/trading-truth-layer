@@ -229,3 +229,34 @@ def test_connection_detail_read_access_does_not_require_operational_adapter(monk
     )
 
     assert result == connection
+
+
+
+def test_evidence_package_count_is_aggregated_from_safe_connection_projection():
+    rows = [
+        {"id": "mt4-1", "evidence_packages": 12},
+        {"id": "mt5-1", "evidence_packages": 8},
+        {"id": "ibkr-1", "evidence_packages": 19},
+        {"id": "kraken-1", "evidence_packages": None},
+        {"id": "bad-1", "evidence_packages": "invalid"},
+        {"id": "bool-1", "evidence_packages": True},
+    ]
+
+    assert provider_routes._connection_evidence_package_count(rows) == 39
+
+
+def test_readonly_connection_projection_selects_only_evidence_package_counter():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app/services/provider_connections/persistence/database.py"
+    ).read_text(encoding="utf-8")
+    method_source = source[
+        source.index("def workspace_connections_readonly("):
+        source.index("def workspace_connections(", source.index("def workspace_connections_readonly("))
+    ]
+
+    assert 'ProviderConnectionModel.statistics["evidence_packages"].as_integer()' in method_source
+    assert '"evidence_packages": int(row.evidence_packages or 0)' in method_source
+    assert 'ProviderConnectionModel.configuration.label' not in method_source
