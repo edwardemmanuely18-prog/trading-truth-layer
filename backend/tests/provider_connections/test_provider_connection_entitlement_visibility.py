@@ -285,3 +285,89 @@ def test_readonly_connection_projection_selects_only_evidence_package_counter():
     assert 'ProviderConnectionModel.statistics["evidence_packages"].as_integer()' in method_source
     assert '"evidence_packages": int(row.evidence_packages or 0)' in method_source
     assert 'ProviderConnectionModel.configuration.label' not in method_source
+
+
+def test_overview_aggregates_latest_successful_sync_and_ignores_failed_or_invalid_rows(monkeypatch):
+    from app.services.provider_connections.service import ProviderConnectionsService
+
+    service = object.__new__(ProviderConnectionsService)
+    monkeypatch.setattr(
+        service,
+        "_desktop_runtime",
+        lambda: SimpleNamespace(
+            statistics={"providers": 6},
+            initialized=True,
+            running=True,
+            healthy=True,
+        ),
+    )
+    rows = [
+        {
+            "id": "desktop-older",
+            "engine": "desktop_trading_engine",
+            "provider": "MetaTrader 4",
+            "successful_synchronizations": 2,
+            "last_synchronization": "2026-11-20T10:00:00",
+        },
+        {
+            "id": "gateway-latest",
+            "engine": "gateway_trading_engine",
+            "provider": "interactive_brokers",
+            "successful_synchronizations": 3,
+            "last_synchronization": "2026-11-24T09:19:55.976661",
+        },
+        {
+            "id": "failed-newer",
+            "engine": "gateway_trading_engine",
+            "provider": "kraken",
+            "successful_synchronizations": 0,
+            "last_synchronization": "2026-12-12T05:00:00",
+        },
+        {
+            "id": "invalid-timestamp",
+            "engine": "desktop_trading_engine",
+            "provider": "MetaTrader 5",
+            "successful_synchronizations": 1,
+            "last_synchronization": "not-a-timestamp",
+        },
+    ]
+
+    overview = service.overview(41, connections=rows)
+
+    assert overview.summary["last_successful_sync"] == "2026-11-24T09:19:55.976661"
+
+
+def test_provider_connections_page_reads_last_sync_from_overview_without_detail_fanout():
+    from pathlib import Path
+
+    page_source = (
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
+    ).read_text(encoding="utf-8")
+    callback_start = page_source.index("const loadLastSuccessfulSync")
+    callback_end = page_source.index("useEffect(() => {", callback_start)
+    callback_source = page_source[callback_start:callback_end]
+
+    assert "getProviderConnection(" not in callback_source
+    assert "Promise.all(" not in callback_source
+    assert "setLastSuccessfulSync(lastSuccessfulSync ?? null)" in callback_source
+    assert "overview.summary.last_successful_sync" in page_source
+    assert "updatedOverview.summary.last_successful_sync" in page_source
+
+
+def test_readonly_connection_projection_includes_sync_summary_without_loading_configuration():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app/services/provider_connections/persistence/database.py"
+    ).read_text(encoding="utf-8")
+    method_start = source.index("def workspace_connections_readonly(")
+    method_end = source.index("def workspace_connections(", method_start)
+    method_source = source[method_start:method_end]
+
+    assert 'ProviderConnectionModel.statistics["successful_synchronizations"].as_integer()' in method_source
+    assert 'ProviderConnectionModel.statistics["last_synchronization"].as_string()' in method_source
+    assert '"successful_synchronizations": int(row.successful_synchronizations or 0)' in method_source
+    assert '"last_synchronization": row.last_synchronization' in method_source
+    assert "ProviderConnectionModel.configuration.label" not in method_source
