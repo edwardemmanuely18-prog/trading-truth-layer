@@ -320,7 +320,48 @@ def _require_hosted_desktop_agent(
         return
 
     provider_key = " ".join(str(provider or "").strip().lower().split())
-    if provider_key in {"ninjatrader"}:
+    if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 5",
+            runtime="Windows MetaTrader 5 terminal runtime",
+            reason=(
+                "MetaTrader 5 uses the official Windows MetaTrader5 Python API "
+                "and a terminal installed on the same machine. The hosted TTL "
+                "API cannot operate a customer's Windows terminal through a "
+                "host/port setting. Run acquisition on a supported Windows "
+                "desktop runtime; no remote MT5 agent transport is currently "
+                "configured for this connection."
+            ),
+        )
+    elif provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
+            or "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge"
+        )
+        runtime = "MT4 paired bridge endpoint"
+        host = _endpoint_hostname(endpoint)
+    elif provider_key == "motivewave":
+        mode = str(credentials.get("connection_mode") or "remote").strip().lower()
+        if mode != "remote":
+            raise ProviderRuntimeUnavailable(
+                provider="MotiveWave",
+                runtime="remote MotiveWave rendezvous bridge",
+                reason=(
+                    "MotiveWave local mode points to the TTL process's own "
+                    "loopback address when used by a hosted backend. Select "
+                    "remote bridge mode or configure a reachable remote "
+                    "MotiveWave rendezvous endpoint."
+                ),
+            )
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or os.getenv("MOTIVEWAVE_BRIDGE_PRODUCTION_ENDPOINT")
+            or "https://www.tradingtruthlayer.com/api/evidence-acquisition/motivewave-bridge"
+        )
+        runtime = "remote MotiveWave rendezvous bridge"
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"ninjatrader"}:
         endpoint = (
             credentials.get("bridge_endpoint")
             or credentials.get("endpoint")
@@ -5013,6 +5054,7 @@ class ProviderConnectionsService:
         provider: str,
         environment: str,
         credentials: dict[str, Any],
+        require_runtime: bool = True,
     ):
         """
         Compose the canonical Desktop Evidence Provider.
@@ -5034,6 +5076,7 @@ class ProviderConnectionsService:
             provider=provider,
             environment=environment,
             credentials=credentials,
+            require_runtime=require_runtime,
         )
 
         #
@@ -5309,6 +5352,7 @@ class ProviderConnectionsService:
                         connection.environment.value
                     ),
                     credentials=credentials,
+                    require_runtime=connect,
                 )
             )
 
@@ -6276,6 +6320,7 @@ class ProviderConnectionsService:
         provider: str,
         environment: str,
         credentials: dict[str, Any],
+        require_runtime: bool = True,
     ) -> BaseDesktopAdapter:
         """Resolve one provider through its native constructor or explicit factory."""
         provider_key = " ".join(str(provider or "").strip().lower().split())
@@ -6295,6 +6340,46 @@ class ProviderConnectionsService:
                 )
             adapter_credentials["client_id"] = client_id
             adapter_credentials["client_secret"] = client_secret
+
+        # Hosted bridge transport must be independent of the trading environment.
+        # Demo accounts still reach the hosted bridge service; they must not
+        # resolve to the hosted process's own 127.0.0.1 endpoint.
+        provider_aliases = {
+            "metatrader 4", "metatrader4", "mt4",
+        }
+        if require_runtime and _is_hosted_backend_runtime():
+            if provider_key in provider_aliases:
+                from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
+                    MT4Bridge,
+                )
+                adapter_credentials.setdefault(
+                    "bridge_endpoint",
+                    os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
+                    or MT4Bridge.DEFAULT_PRODUCTION_ENDPOINT,
+                )
+            elif provider_key == "motivewave":
+                requested_mode = str(
+                    adapter_credentials.get("connection_mode") or "remote"
+                ).strip().lower()
+                if requested_mode != "remote":
+                    raise ProviderRuntimeUnavailable(
+                        provider="MotiveWave",
+                        runtime="remote MotiveWave rendezvous bridge",
+                        reason=(
+                            "MotiveWave local mode uses a customer-side loopback "
+                            "bridge and cannot be reached from the hosted TTL API. "
+                            "Use remote bridge mode for hosted connections."
+                        ),
+                    )
+                from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
+                    MotiveWaveBridge,
+                )
+                adapter_credentials["connection_mode"] = "remote"
+                adapter_credentials.setdefault(
+                    "bridge_endpoint",
+                    os.getenv("MOTIVEWAVE_BRIDGE_PRODUCTION_ENDPOINT")
+                    or MotiveWaveBridge.DEFAULT_PRODUCTION_ENDPOINT,
+                )
 
         # These Desktop adapters exist as evidence interfaces, but the current
         # runtime does not provide the native client object required by their
@@ -6421,7 +6506,8 @@ class ProviderConnectionsService:
         if adapter_type is None:
             raise ValueError(f"Unsupported desktop provider '{provider}'.")
 
-        _require_hosted_desktop_agent(provider, adapter_credentials)
+        if require_runtime:
+            _require_hosted_desktop_agent(provider, adapter_credentials)
 
         connection_factory = getattr(
             adapter_type,
