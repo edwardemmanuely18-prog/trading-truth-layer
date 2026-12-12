@@ -22,7 +22,8 @@ from app.api.authorization_v2_deps import (
 )
 from app.api.acquisition_entitlement import (
     entitlements_v2_enabled,
-    is_acquisition_adapter_available,
+    is_acquisition_engine_entitled,
+    normalize_engine_key,
 )
 from dataclasses import asdict, is_dataclass
 from sqlalchemy.orm import Session
@@ -115,82 +116,170 @@ def get_evidence_acquisition_service(
     dependencies=[Depends(_EVIDENCE_ACQUISITION_READ)],
 )
 
-def overview(
-
-    workspace_id: int,
-
-    service: EvidenceAcquisitionService = Depends(
-
-        get_evidence_acquisition_service,
-
-    ),
-    db: Session = Depends(get_db),
-
-):
-
-    overview = service.overview()
-    if not entitlements_v2_enabled():
-        return overview
-
-    # When commercial enforcement is enabled, show only engines that have an
-    # effective workspace grant plus a fully validated adapter/mapping.
-    engine_aliases = {
-        "desktop": "desktop_trading",
+def _engine_bucket(engine_value: Any) -> str | None:
+    normalized = normalize_engine_key(engine_value)
+    return {
+        "desktop_trading": "desktop",
         "gateway": "gateway",
         "financial": "financial",
-    }
-    source_rows = service.sources(workspace_id)
-    visible_sources = []
-    for item in source_rows:
-        engine_key = engine_aliases.get(
-            str(item.get("engine") or "").strip().lower(),
-            str(item.get("engine") or ""),
+    }.get(normalized or "")
+
+
+def _workspace_projection(
+    workspace_id: int,
+    *,
+    service: EvidenceAcquisitionService,
+    db: Session,
+) -> dict[str, Any]:
+    """Return workspace-persisted acquisition facts under engine entitlements.
+
+    Engine entitlement controls read visibility. Adapter certification remains
+    enforced by the existing verification and synchronization action routes.
+    """
+    projection = service.overview_sources_readonly(workspace_id, db=db)
+    entitled: dict[str, bool] = {}
+    for bucket, engine_key in (
+        ("desktop", "desktop_trading"),
+        ("gateway", "gateway"),
+        ("financial", "financial"),
+    ):
+        entitled[bucket] = (
+            is_acquisition_engine_entitled(
+                db,
+                workspace_id=workspace_id,
+                engine_key=engine_key,
+            )
+            if entitlements_v2_enabled()
+            else True
         )
-        if is_acquisition_adapter_available(
-            db,
-            workspace_id=workspace_id,
-            engine_key=engine_key,
-            provider_code=item.get("name"),
-        ):
-            visible_sources.append(item)
-    data = asdict(overview) if is_dataclass(overview) else dict(overview)
-    allowed = {
-        key for key, engine_key in engine_aliases.items()
-        if any(str(item.get("engine") or "").strip().lower() in {key, engine_key, f"{engine_key}_engine"} for item in visible_sources)
+
+    visible_connections = [
+        row for row in projection.get("workspace_connections", [])
+        if entitled.get(_engine_bucket(row.get("engine")) or "", False)
+    ]
+    visible_providers = [
+        provider for provider in projection.get("provider_definitions", [])
+        if entitled.get(_engine_bucket(provider.get("engine")) or "", False)
+    ]
+    visible_engines = {
+        key for key, allowed in entitled.items() if allowed
     }
-    data["engines"] = {key: value for key, value in (data.get("engines") or {}).items() if key in allowed}
-    data["providers"] = {
-        "total": len(visible_sources),
-        "certified": sum(bool(item.get("certified")) for item in visible_sources),
-        "active": sum(bool(item.get("active")) for item in visible_sources),
-        "synchronizing": 0,
-        "failed": 0,
+    evidence_registry = projection.get("evidence_registry") or {}
+    if not any(entitled.values()):
+        evidence_registry = {
+            "registered_records": 0,
+            "synchronization_batches": 0,
+            "synchronization_sessions": 0,
+            "latest_registered_at": None,
+            "lifecycle_counts": {"registered": 0, "verified": 0, "published": 0},
+        }
+    return {
+        **projection,
+        "workspace_connections": visible_connections,
+        "provider_definitions": visible_providers,
+        "entitled_engines": entitled,
+        "visible_engines": sorted(visible_engines),
+        "evidence_registry": evidence_registry,
     }
+
+
+@router.get(
+    "/overview",
+    summary="Evidence Acquisition Overview",
+    dependencies=[Depends(_EVIDENCE_ACQUISITION_READ)],
+)
+def overview(
+    workspace_id: int,
+    service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
+    db: Session = Depends(get_db),
+):
+    runtime_overview = service.overview()
+    data = asdict(runtime_overview) if is_dataclass(runtime_overview) else dict(runtime_overview)
+    projection = _workspace_projection(workspace_id, service=service, db=db)
+    connection_rows = projection["workspace_connections"]
+    provider_definitions = projection["provider_definitions"]
+
+    configured = sum(int(row.get("configured_connections") or 0) for row in connection_rows)
+    connected = sum(int(row.get("connected_connections") or 0) for row in connection_rows)
+    healthy = sum(int(row.get("healthy_connections") or 0) for row in connection_rows)
+    verified = sum(int(row.get("verified_connections") or 0) for row in connection_rows)
+    synchronizing = sum(int(row.get("synchronizing_connections") or 0) for row in connection_rows)
+    failed_connections = sum(int(row.get("failed_connections") or 0) for row in connection_rows)
+    sync_attempts = sum(int(row.get("synchronization_count") or 0) for row in connection_rows)
+    successful_syncs = sum(int(row.get("successful_synchronizations") or 0) for row in connection_rows)
+    failed_syncs = sum(int(row.get("failed_synchronizations") or 0) for row in connection_rows)
+    evidence_packages = sum(int(row.get("evidence_packages") or 0) for row in connection_rows)
+    connected_sources = sum(
+        1 for row in connection_rows
+        if int(row.get("connected_connections") or 0) > 0
+    )
+    provider_total = len(provider_definitions)
+    active_providers = sum(
+        1 for row in connection_rows
+        if int(row.get("connected_connections") or 0) > 0
+    )
+    certified_providers = sum(bool(item.get("certified")) for item in provider_definitions)
+    evidence_registry = projection.get("evidence_registry") or {}
+
+    base_engines = data.get("engines") or {}
+    engine_summaries: dict[str, dict[str, Any]] = {}
+    for bucket in ("desktop", "gateway", "financial"):
+        base = base_engines.get(bucket)
+        base = asdict(base) if is_dataclass(base) else dict(base or {})
+        engine_rows = [
+            row for row in connection_rows
+            if _engine_bucket(row.get("engine")) == bucket
+        ]
+        engine_summaries[bucket] = {
+            "registered": bool(base.get("registered", False)),
+            "healthy": bool(base.get("healthy", False)),
+            "entitled": bool(projection["entitled_engines"].get(bucket, False)),
+            "configured_connections": sum(int(row.get("configured_connections") or 0) for row in engine_rows),
+            "connected_connections": sum(int(row.get("connected_connections") or 0) for row in engine_rows),
+            "healthy_connections": sum(int(row.get("healthy_connections") or 0) for row in engine_rows),
+            "verified_connections": sum(int(row.get("verified_connections") or 0) for row in engine_rows),
+            "synchronizing_connections": sum(int(row.get("synchronizing_connections") or 0) for row in engine_rows),
+            "failed_connections": sum(int(row.get("failed_connections") or 0) for row in engine_rows),
+            "evidence_packages": sum(int(row.get("evidence_packages") or 0) for row in engine_rows),
+        }
+
     data["summary"] = {
-        "connected_sources": sum(bool(item.get("connected")) for item in visible_sources),
-        "registered_adapters": len(visible_sources),
-        "active_synchronizations": 0,
-        "evidence_packages": 0,
+        "connected_sources": connected_sources,
+        "registered_adapters": sum(bool(item.get("registry_registered")) for item in provider_definitions),
+        "active_synchronizations": synchronizing,
+        "evidence_packages": evidence_packages,
+        "configured_connections": configured,
+        "connected_connections": connected,
+        "healthy_connections": healthy,
+        "verified_connections": verified,
+        "configured_provider_types": provider_total,
+        "synchronization_count": sync_attempts,
+        "successful_synchronizations": successful_syncs,
+        "failed_synchronizations": failed_syncs,
+    }
+    data["providers"] = {
+        "total": provider_total,
+        "certified": certified_providers,
+        "active": active_providers,
+        "synchronizing": synchronizing,
+        "failed": failed_connections + failed_syncs,
+        "configured_connections": configured,
+        "connected_connections": connected,
+        "verified_connections": verified,
     }
     runtime = dict(data.get("runtime") or {})
-    runtime["registered_engines"] = len(allowed)
-    runtime["running_engines"] = sum(bool(value.get("healthy")) for value in data["engines"].values())
-    runtime["active_connections"] = sum(int(item.get("connected_connections") or 0) for item in visible_sources)
-    runtime["synchronization_jobs"] = 0
+    runtime["active_connections"] = connected
+    # This remains an actual runtime value, not a synthetic provider count.
+    runtime["synchronization_jobs"] = int(runtime.get("synchronization_jobs") or 0)
     data["runtime"] = runtime
-    bridge = dict(data.get("bridge") or {})
-    for key in list(bridge):
-        if key.startswith("desktop") and "desktop" not in allowed:
-            bridge[key] = False if isinstance(bridge[key], bool) else 0
-        elif key.startswith("gateway") and "gateway" not in allowed:
-            bridge[key] = False if isinstance(bridge[key], bool) else 0
-        elif key.startswith("financial"):
-            bridge[key] = False if isinstance(bridge[key], bool) else 0
-    data["bridge"] = bridge
+    data["engines"] = engine_summaries
+    data["workspace_connections"] = connection_rows
+    data["provider_definitions"] = provider_definitions
+    data["entitled_engines"] = projection["entitled_engines"]
+    data["evidence_registry"] = evidence_registry
     return data
 
 
-# ============================================================================
 # Sources
 # ============================================================================
 
@@ -204,41 +293,57 @@ def overview(
 )
 
 def sources(
-
     workspace_id: int,
-
-    service: EvidenceAcquisitionService = Depends(
-
-        get_evidence_acquisition_service,
-
-    ),
+    service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
     db: Session = Depends(get_db),
-
 ):
-
-    rows = service.sources(workspace_id)
-    if not entitlements_v2_enabled():
-        return rows
-    engine_aliases = {
-        "desktop": "desktop_trading",
-        "desktop_trading_engine": "desktop_trading",
-        "gateway": "gateway",
-        "gateway_trading_engine": "gateway",
-        "financial": "financial",
-        "financial_engine": "financial",
+    projection = _workspace_projection(workspace_id, service=service, db=db)
+    connections = projection.get("workspace_connections", [])
+    definitions = projection.get("provider_definitions", [])
+    definition_by_key = {
+        (
+            str(item.get("engine") or "").strip().lower(),
+            str(item.get("name") or "").strip().casefold(),
+        ): item
+        for item in definitions
     }
-    return [
-        item for item in rows
-        if is_acquisition_adapter_available(
-            db,
-            workspace_id=workspace_id,
-            engine_key=engine_aliases.get(str(item.get("engine") or "").strip().lower(), str(item.get("engine") or "")),
-            provider_code=item.get("name"),
-        )
-    ]
+    result: list[dict[str, Any]] = []
+    for row in connections:
+        engine = str(row.get("engine") or "").strip().lower()
+        name = str(row.get("provider") or "").strip()
+        definition = definition_by_key.get((engine, name.casefold()), {})
+        configured = int(row.get("configured_connections") or 0)
+        connected = int(row.get("connected_connections") or 0)
+        healthy = int(row.get("healthy_connections") or 0)
+        verified = int(row.get("verified_connections") or 0)
+        result.append({
+            "name": name,
+            "engine": engine,
+            "provider_type": definition.get("provider_type", "Trading provider"),
+            "registry_registered": bool(definition.get("registry_registered", False)),
+            "certified": bool(definition.get("certified", False)),
+            "configured_connections": configured,
+            "connected_connections": connected,
+            "healthy_connections": healthy,
+            "verified_connections": verified,
+            "synchronizing_connections": int(row.get("synchronizing_connections") or 0),
+            "failed_connections": int(row.get("failed_connections") or 0),
+            "synchronization_count": int(row.get("synchronization_count") or 0),
+            "successful_synchronizations": int(row.get("successful_synchronizations") or 0),
+            "failed_synchronizations": int(row.get("failed_synchronizations") or 0),
+            "evidence_packages": int(row.get("evidence_packages") or 0),
+            "active": connected > 0,
+            "connected": connected > 0,
+            "state": (
+                "healthy" if healthy > 0
+                else "connected" if connected > 0
+                else "configured" if configured > 0
+                else "unknown"
+            ),
+        })
+    return result
 
 
-# ============================================================================
 # Synchronization
 # ============================================================================
 
