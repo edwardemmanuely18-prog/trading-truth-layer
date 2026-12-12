@@ -529,44 +529,50 @@ The durable connection record will be removed and its capacity released. Provide
 
                     <div className="mt-8 grid gap-8 md:grid-cols-2 2xl:grid-cols-4">
 
-                        <ConnectionEngineCard
+                        {overview?.engines?.desktop ? (
+                            <ConnectionEngineCard
                             title="Desktop Trading Engine"
                             providers="6"
                             connections={
                                 String(
-                                    overview?.engines.desktop.configured_connections ?? 0,
+                                    overview?.engines?.desktop?.configured_connections ?? 0,
                                 )
                             }
                             healthy="VALIDATED"
                             status="READY"
                             href={`/workspace/${workspaceId}/provider-connections/desktop`}
                         />
+                        ) : null}
 
-                        <ConnectionEngineCard
+                        {overview?.engines?.gateway ? (
+                            <ConnectionEngineCard
                             title="Gateway Engine"
                             providers="3"
                             connections={
                                 String(
-                                    overview?.engines.gateway.configured_connections ?? 0,
+                                    overview?.engines?.gateway?.configured_connections ?? 0,
                                 )
                             }
                             healthy="VALIDATED"
                             status="READY"
                             href={`/workspace/${workspaceId}/provider-connections/gateway`}
                         />
+                        ) : null}
 
-                        <ConnectionEngineCard
+                        {overview?.engines?.financial ? (
+                            <ConnectionEngineCard
                             title="Financial Engine"
                             providers="0"
                             connections={
                                 String(
-                                    overview?.engines.financial.configured_connections ?? 0,
+                                    overview?.engines?.financial?.configured_connections ?? 0,
                                 )
                             }
                             healthy="NOT VALIDATED"
                             status="VALIDATION PENDING"
                             href={`/workspace/${workspaceId}/provider-connections/financial`}
                         />
+                        ) : null}
 
                         <ProviderReportingEngineCard
                             href={`/workspace/${workspaceId}/provider-connections/reporting`}
@@ -601,38 +607,44 @@ The durable connection record will be removed and its capacity released. Provide
                         </div>
 
                         <div className="grid w-full gap-3 sm:grid-cols-2 xl:w-auto xl:grid-cols-4">
-                            <button
-                                onClick={() =>
-                                    router.push(
-                                        `/workspace/${workspaceId}/provider-connections/desktop/new`,
-                                    )
-                                }
-                                className="rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
-                            >
-                                New Desktop Connection
-                            </button>
+                            {overview?.engines?.desktop ? (
+                                <button
+                                    onClick={() =>
+                                        router.push(
+                                            `/workspace/${workspaceId}/provider-connections/desktop/new`,
+                                        )
+                                    }
+                                    className="rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+                                >
+                                    New Desktop Connection
+                                </button>
+                            ) : null}
 
-                            <button
-                                onClick={() =>
-                                    router.push(
-                                        `/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`,
-                                    )
-                                }
-                                className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                            >
-                                New Gateway Connection
-                            </button>
+                            {overview?.engines?.gateway ? (
+                                <button
+                                    onClick={() =>
+                                        router.push(
+                                            `/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`,
+                                        )
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                    New Gateway Connection
+                                </button>
+                            ) : null}
 
-                            <button
-                                onClick={() =>
-                                    router.push(
-                                        `/workspace/${workspaceId}/provider-connections/financial`,
-                                    )
-                                }
-                                className="rounded-lg border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-800 hover:bg-amber-100"
-                            >
-                                Financial Validation Status
-                            </button>
+                            {overview?.engines?.financial ? (
+                                <button
+                                    onClick={() =>
+                                        router.push(
+                                            `/workspace/${workspaceId}/provider-connections/financial`,
+                                        )
+                                    }
+                                    className="rounded-lg border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                    Financial Validation Status
+                                </button>
+                            ) : null}
 
                             <button
                                 onClick={() =>

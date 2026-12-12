@@ -243,3 +243,24 @@ def test_ptl_profile_workspace_actions_use_the_exact_profile_page_entitlement():
     assert "entitlementKey: string" in (
         FRONTEND_ROOT / "components/entitlement/PTLOperationPendingGate.tsx"
     ).read_text(encoding="utf-8")
+
+
+
+def test_provider_connections_page_handles_entitlement_filtered_engines():
+    source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/provider-connections/page.tsx"
+    ).read_text(encoding="utf-8")
+    api_source = (
+        FRONTEND_ROOT / "lib/api.ts"
+    ).read_text(encoding="utf-8")
+    for engine in ("desktop", "gateway", "financial"):
+        assert f"overview?.engines?.{engine} ?" in source
+        assert f"overview?.engines?.{engine}?.configured_connections ?? 0" in source
+        assert f"overview?.engines?.{engine} ? (" in source
+    overview_contract = api_source[
+        api_source.index("export interface ProviderConnectionsOverview {{"):
+        api_source.index("export interface ProviderConnectionEngine", api_source.index("export interface ProviderConnectionsOverview {{"))
+    ]
+    assert "engines?:" in overview_contract
+    for engine in ("desktop", "gateway", "financial"):
+        assert f"{engine}?:" in overview_contract

@@ -5456,9 +5456,9 @@ export interface ProviderConnectionsOverview {
         evidence_packages: number;
     };
 
-    engines: {
+    engines?: {
 
-        desktop: {
+        desktop?: {
             name: string;
             display_name?: string;
             supported_providers: number;
@@ -5471,7 +5471,7 @@ export interface ProviderConnectionsOverview {
             healthy: boolean;
         };
 
-        gateway: {
+        gateway?: {
             name: string;
             display_name?: string;
             supported_providers: number;
@@ -5484,7 +5484,7 @@ export interface ProviderConnectionsOverview {
             healthy: boolean;
         };
 
-        financial: {
+        financial?: {
             name: string;
             display_name?: string;
             supported_providers: number;
