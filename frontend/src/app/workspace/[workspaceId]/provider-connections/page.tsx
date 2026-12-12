@@ -527,38 +527,44 @@ The durable connection record will be removed and its capacity released. Provide
 
                     <div className="mt-8 grid gap-8 md:grid-cols-2 2xl:grid-cols-4">
 
-                        {overview?.engines?.desktop ? (
-                            <ConnectionEngineCard
-                                title="Desktop Trading Engine"
-                                providers="6"
-                                connections={String(overview?.engines?.desktop?.configured_connections ?? 0)}
-                                healthy="VALIDATED"
-                                status="READY"
-                                href={`/workspace/${workspaceId}/provider-connections/desktop`}
-                            />
-                        ) : null}
+                        <ConnectionEngineCard
+                            title="Desktop Trading Engine"
+                            providers="6"
+                            connections={
+                                String(
+                                    overview?.engines.desktop.configured_connections ?? 0,
+                                )
+                            }
+                            healthy="VALIDATED"
+                            status="READY"
+                            href={`/workspace/${workspaceId}/provider-connections/desktop`}
+                        />
 
-                        {overview?.engines?.gateway ? (
-                            <ConnectionEngineCard
-                                title="Gateway Engine"
-                                providers="3"
-                                connections={String(overview?.engines?.gateway?.configured_connections ?? 0)}
-                                healthy="VALIDATED"
-                                status="READY"
-                                href={`/workspace/${workspaceId}/provider-connections/gateway`}
-                            />
-                        ) : null}
+                        <ConnectionEngineCard
+                            title="Gateway Engine"
+                            providers="3"
+                            connections={
+                                String(
+                                    overview?.engines.gateway.configured_connections ?? 0,
+                                )
+                            }
+                            healthy="VALIDATED"
+                            status="READY"
+                            href={`/workspace/${workspaceId}/provider-connections/gateway`}
+                        />
 
-                        {overview?.engines?.financial ? (
-                            <ConnectionEngineCard
-                                title="Financial Engine"
-                                providers="0"
-                                connections={String(overview?.engines?.financial?.configured_connections ?? 0)}
-                                healthy="NOT VALIDATED"
-                                status="VALIDATION PENDING"
-                                href={`/workspace/${workspaceId}/provider-connections/financial`}
-                            />
-                        ) : null}
+                        <ConnectionEngineCard
+                            title="Financial Engine"
+                            providers="0"
+                            connections={
+                                String(
+                                    overview?.engines.financial.configured_connections ?? 0,
+                                )
+                            }
+                            healthy="NOT VALIDATED"
+                            status="VALIDATION PENDING"
+                            href={`/workspace/${workspaceId}/provider-connections/financial`}
+                        />
 
                         <ProviderReportingEngineCard
                             href={`/workspace/${workspaceId}/provider-connections/reporting`}
