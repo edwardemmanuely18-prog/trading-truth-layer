@@ -73,6 +73,8 @@ class RESTConfiguration:
 
     provider_name: str = "rest"
 
+    health_endpoint: str | None = None
+
     snapshot_endpoint: str = "/"
 
 
@@ -167,17 +169,27 @@ class RESTAdapter(BaseGatewayAdapter):
         self.state = RESTState.CONNECTING
 
         if self.configuration.authentication:
+            self.session.headers["Authorization"] = (
+                self.configuration.authentication
+            )
 
-            self.session.headers[
+        # A configured REST endpoint is not considered connected merely
+        # because a requests.Session can be constructed. Probe a real,
+        # operator-selected health/snapshot endpoint and require an HTTP
+        # success response before publishing ACTIVE state.
+        probe_endpoint = (
+            self.configuration.health_endpoint
+            or self.configuration.snapshot_endpoint
+        )
+        if not probe_endpoint:
+            raise ValueError(
+                "REST Gateway requires a health_endpoint or snapshot_endpoint "
+                "for a real connectivity check."
+            )
 
-                "Authorization"
-
-            ] = self.configuration.authentication
-
+        self.get(probe_endpoint)
         self.state = RESTState.ACTIVE
-
         self.connected_at = datetime.utcnow()
-
         self.mark_connected()
 
 
@@ -385,7 +397,7 @@ class RESTAdapter(BaseGatewayAdapter):
 
         response = self.get(
 
-            endpoint,
+            endpoint or self.configuration.snapshot_endpoint,
 
             params=params,
 
@@ -449,7 +461,7 @@ class RESTAdapter(BaseGatewayAdapter):
 
         self,
 
-        endpoint: str,
+        endpoint: str | None = None,
 
         params: Optional[Dict[str, Any]] = None,
 
