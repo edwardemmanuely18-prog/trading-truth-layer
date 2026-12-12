@@ -3,7 +3,7 @@ name: Provider Connections regression
 on:
   push:
     branches:
-      - fix/provider-verification-entitlement-prerequisite-20261212
+      - feat/provider-runtime-parity-desktop-gateway-20261212
   pull_request:
     branches:
       - main
@@ -11,7 +11,10 @@ on:
       - "backend/app/services/provider_connections/**"
       - "backend/app/api/acquisition_entitlement.py"
       - "backend/app/api/routes/provider_connections.py"
-      - "backend/app/services/evidence_acquisition/desktop_trading_engine/adapters/mt5_adapter.py"
+      - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
+      - "backend/app/services/evidence_acquisition/gateway_engine/**"
+      - "backend/requirements.txt"
+      - "backend/tests/gateway_engine/**"
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "backend/tests/provider_connections/**"
       - "frontend/src/app/workspace/**/provider-connections/**"
@@ -55,7 +58,9 @@ jobs:
         run: |
           python -m pytest \
             tests/provider_connections/test_provider_connection_entitlement_visibility.py \
+            tests/provider_connections/test_provider_runtime_contracts.py \
             tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py \
             tests/provider_connections/test_mt5_hosted_runtime_compatibility.py \
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
+            tests/gateway_engine/test_provider_runtime_parity.py \
             -q

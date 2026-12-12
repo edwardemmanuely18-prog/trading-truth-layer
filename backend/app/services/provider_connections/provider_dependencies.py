@@ -34,6 +34,27 @@ class ProviderDependencyUnavailable(RuntimeError):
         }
 
 
+
+class ProviderRuntimeUnavailable(ProviderDependencyUnavailable):
+    """A provider adapter exists but its required runtime/client is not configured."""
+
+    code = "PROVIDER_RUNTIME_UNAVAILABLE"
+
+    def __init__(self, *, provider: str, runtime: str, reason: str) -> None:
+        self.provider = provider
+        self.dependency = runtime
+        self.reason = reason
+        RuntimeError.__init__(self, reason)
+
+    def as_detail(self) -> dict[str, str]:
+        return {
+            "code": self.code,
+            "provider": self.provider,
+            "runtime": self.dependency,
+            "message": str(self),
+        }
+
+
 def load_optional_provider_adapter(
     *,
     module_name: str,

@@ -472,7 +472,7 @@ def test_reserved_financial_test_and_create_routes_keep_strict_gate():
         assert "ensure_acquisition_engine_entitlement(" not in rendered, name
 
 
-def test_gateway_test_and_create_keep_strict_adapter_readiness():
+def test_gateway_test_create_and_verify_require_engine_entitlement_before_certification():
     import ast
     from pathlib import Path
 
@@ -489,8 +489,90 @@ def test_gateway_test_and_create_keep_strict_adapter_readiness():
 
     for name in ("test_gateway_connection", "create_gateway_connection"):
         rendered = ast.unparse(functions[name])
-        assert "ensure_acquisition_adapter_access(" in rendered, name
-        assert "ensure_acquisition_engine_entitlement(" not in rendered, name
+        assert "ensure_acquisition_engine_entitlement(" in rendered, name
+        assert "ensure_acquisition_adapter_access(" not in rendered, name
+
+    verify = ast.unparse(functions["verify_provider_connection"])
+    assert "_ensure_connection_engine_entitlement(" in verify
+    assert "_ensure_connection_engine(" in verify  # reserved Financial path remains strict
+
+
+def test_gateway_synchronization_retains_strict_adapter_certification_gate():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    synchronize = ast.unparse(functions["synchronize_connection"])
+    assert "_ensure_connection_engine(" in synchronize
+    assert "ensure_acquisition_engine_entitlement(" not in synchronize
+
+
+def test_gateway_connectivity_test_does_not_synchronize_or_validate_evidence():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/services/provider_connections/service.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    service_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and node.name == "ProviderConnectionsService"
+    )
+    functions = {
+        node.name: node
+        for node in service_class.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    test_source = ast.unparse(functions["test_gateway_connection"])
+    verify_source = ast.unparse(functions["verify_gateway_connection"])
+    create_source = ast.unparse(functions["create_gateway_connection"])
+
+    assert "connector.connect()" in test_source
+    assert "connector.synchronize()" not in test_source
+    assert "connector.validator.validate(" not in test_source
+
+    assert "_load_connection(" in verify_source
+    assert "_gateway_connection_state(" in verify_source
+    assert ".synchronize(" not in verify_source
+    assert "evidence_acquired" in verify_source and "False" in verify_source
+    assert "synchronization_performed" in verify_source and "False" in verify_source
+
+    assert "gateway_provider.connect()" in create_source
+    assert "connector.synchronize()" not in create_source
+
+
+def test_gateway_sync_readiness_helper_remains_adapter_strict():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    rendered = ast.unparse(functions["_ensure_connection_engine"])
+    assert "ensure_acquisition_adapter_access(" in rendered
+    assert "ensure_acquisition_engine_entitlement(" not in rendered
 
 
 

@@ -37,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from collections.abc import Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import os
 import secrets
@@ -156,7 +156,7 @@ from .registry import (
     ConnectionRegistry,
     connection_registry,
 )
-from .provider_dependencies import load_optional_provider_adapter
+from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_provider_adapter
 
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
@@ -220,6 +220,14 @@ from app.services.evidence_acquisition.gateway_engine.adapters.kraken_adapter im
     KrakenAdapter,
     KrakenConfiguration,
 )
+from app.services.evidence_acquisition.gateway_engine.adapters.fix_adapter import (
+    FIXAdapter,
+    FIXConfiguration,
+)
+from app.services.evidence_acquisition.gateway_engine.adapters.rest_adapter import (
+    RESTAdapter,
+    RESTConfiguration,
+)
 
 from app.services.evidence_acquisition.gateway_engine.connectors import (
     ConnectorConfiguration as GatewayConnectorConfiguration,
@@ -269,7 +277,196 @@ from app.services.evidence_acquisition.financial_engine.raw_evidence_adapter imp
 )
 
 
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def _is_hosted_backend_runtime() -> bool:
+    """Return whether provider code is executing in a hosted application runtime."""
+    return any(
+        os.getenv(name)
+        for name in (
+            "RENDER_SERVICE_ID",
+            "RENDER_EXTERNAL_HOSTNAME",
+            "RENDER_EXTERNAL_URL",
+            "K_SERVICE",
+            "DYNO",
+        )
+    )
+
+
+def _is_loopback_host(value: Any) -> bool:
+    host = str(value or "").strip().lower().strip("[]")
+    return (
+        host in {"localhost", "localhost.localdomain", "::1"}
+        or host.startswith("127.")
+    )
+
+
+def _endpoint_hostname(value: Any) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    parsed = urlsplit(raw if "://" in raw else f"//{raw}")
+    return parsed.hostname
+
+
+def _require_hosted_desktop_agent(
+    provider: str,
+    credentials: Mapping[str, Any],
+) -> None:
+    """Reject customer-desktop loopback defaults from a hosted API process."""
+    if not _is_hosted_backend_runtime():
+        return
+
+    provider_key = " ".join(str(provider or "").strip().lower().split())
+    secure_transport_required = False
+    if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 5",
+            runtime="Windows MetaTrader 5 terminal runtime",
+            reason=(
+                "MetaTrader 5 uses the official Windows MetaTrader5 Python API "
+                "and a terminal installed on the same machine. The hosted TTL "
+                "API cannot operate a customer's Windows terminal through a "
+                "host/port setting. Run acquisition on a supported Windows "
+                "desktop runtime; no remote MT5 agent transport is currently "
+                "configured for this connection."
+            ),
+        )
+    elif provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
+            or "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge"
+        )
+        runtime = "MT4 paired bridge endpoint"
+        secure_transport_required = True
+        host = _endpoint_hostname(endpoint)
+    elif provider_key == "motivewave":
+        mode = str(credentials.get("connection_mode") or "remote").strip().lower()
+        if mode != "remote":
+            raise ProviderRuntimeUnavailable(
+                provider="MotiveWave",
+                runtime="remote MotiveWave rendezvous bridge",
+                reason=(
+                    "MotiveWave local mode points to the TTL process's own "
+                    "loopback address when used by a hosted backend. Select "
+                    "remote bridge mode or configure a reachable remote "
+                    "MotiveWave rendezvous endpoint."
+                ),
+            )
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or os.getenv("MOTIVEWAVE_BRIDGE_PRODUCTION_ENDPOINT")
+            or "https://www.tradingtruthlayer.com/api/evidence-acquisition/motivewave-bridge"
+        )
+        runtime = "remote MotiveWave rendezvous bridge"
+        secure_transport_required = True
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"ninjatrader"}:
+        endpoint = (
+            credentials.get("bridge_endpoint")
+            or credentials.get("endpoint")
+            or os.getenv("NINJATRADER_BRIDGE_URL")
+        )
+        runtime = "NinjaTrader authenticated desktop bridge agent"
+        api_key = (
+            credentials.get("bridge_api_key")
+            or credentials.get("api_key")
+            or os.getenv("NINJATRADER_BRIDGE_API_KEY")
+        )
+        if not api_key:
+            raise ProviderRuntimeUnavailable(
+                provider=provider,
+                runtime=runtime,
+                reason=(
+                    "Hosted NinjaTrader connections require a provider-side "
+                    "bridge API key. Configure bridge_api_key or "
+                    "NINJATRADER_BRIDGE_API_KEY; unauthenticated remote agents "
+                    "are not accepted."
+                ),
+            )
+        secure_transport_required = True
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"quantower"}:
+        endpoint = (
+            credentials.get("bridge_url")
+            or credentials.get("bridge_endpoint")
+            or credentials.get("base_url")
+            or credentials.get("endpoint")
+            or os.getenv("QUANTOWER_BRIDGE_URL")
+        )
+        runtime = "Quantower authenticated desktop bridge agent"
+        session_token = (
+            credentials.get("bridge_token")
+            or os.getenv("QUANTOWER_BRIDGE_TOKEN")
+        )
+        if not session_token:
+            raise ProviderRuntimeUnavailable(
+                provider=provider,
+                runtime=runtime,
+                reason=(
+                    "Hosted Quantower connections require a provider-side "
+                    "bridge_token or QUANTOWER_BRIDGE_TOKEN. Unauthenticated "
+                    "remote agents are not accepted."
+                ),
+            )
+        secure_transport_required = True
+        host = _endpoint_hostname(endpoint)
+    elif provider_key in {"multicharts"}:
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime="authenticated MultiCharts hosted relay",
+            reason=(
+                "The current MultiCharts Python bridge is a local-pull client "
+                "and does not send the bearer authorization required by the "
+                "server-side compatibility handler. A hosted relay transport "
+                "with HTTPS and bearer-token support must be implemented before "
+                "MultiCharts can be used from the hosted TTL API. Local desktop "
+                "bridge operation remains the supported execution mode."
+            ),
+        )
+    elif provider_key in {"sierra chart", "sierrachart"}:
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime="secure Sierra Chart DTC tunnel",
+            reason=(
+                "The current Sierra Chart Desktop adapter opens raw TCP DTC "
+                "connections without TLS. The hosted TTL API will not open an "
+                "internet-facing unencrypted DTC socket. A TLS tunnel or secure "
+                "relay client must be implemented before hosted Sierra Chart "
+                "connectivity is enabled; local desktop runtime remains "
+                "supported."
+            ),
+        )
+    else:
+        return
+
+    if not host or _is_loopback_host(host):
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime=runtime,
+            reason=(
+                f"{provider} requires a reachable customer-side desktop agent or "
+                "DTC endpoint. This TTL API is hosted, so 127.0.0.1/localhost "
+                "would refer to the server rather than the customer's computer. "
+                "Configure a reachable, authenticated bridge endpoint or run the "
+                "matching TTL agent on the desktop before testing or creating "
+                "the connection."
+            ),
+        )
+
+    if secure_transport_required and urlsplit(str(endpoint or "")).scheme.lower() != "https":
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime=runtime,
+            reason=(
+                f"{provider} hosted bridge endpoints must use HTTPS. "
+                "Configure a valid HTTPS rendezvous endpoint before testing "
+                "or creating the connection."
+            ),
+        )
 
 
 # ============================================================
@@ -4712,212 +4909,99 @@ class ProviderConnectionsService:
         *,
         workspace_id: int,
         connection_id: str,
-    ):
+    ) -> dict[str, Any]:
+        """Verify a persisted Gateway provider by opening its real runtime session.
+
+        Verification is a connectivity/authentication operation. It deliberately
+        does not acquire or synchronize evidence; that remains the responsibility
+        of the separately gated synchronize_connection() operation.
         """
-        Execute canonical Gateway Engine verification for one
-        persisted Provider Connection.
-
-        Verification is responsible for establishing and validating the
-        live Gateway state. It does NOT publish a second evidence copy into
-        the Evidence Registry; publication belongs to explicit
-        `synchronize_connection()`.
-
-        Workflow:
-
-            persisted ProviderConnection
-                ↓
-            Gateway runtime hydration
-                ↓
-            Gateway Connector
-                ↓
-            real provider connection
-                ↓
-            Gateway synchronization
-                ↓
-            canonical GatewayEvidencePackage
-                ↓
-            canonical validation
-                ↓
-            ProviderConnection.verified / status / health persistence
-        """
-
         runtime = self._load_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
             connect=True,
         )
-
         provider = runtime.provider
         connection = runtime.connection
+        connected, connectivity_state = self._gateway_connection_state(runtime)
 
-        gateway_type = getattr(
-            provider,
-            "gateway_type",
-            None,
+        adapter = getattr(getattr(provider, "connector", None), "adapter", None)
+        provider_name = str(
+            getattr(adapter, "provider_name", None)
+            or getattr(provider, "provider_name", None)
+            or connection.provider
         )
+        gateway_type = getattr(adapter, "gateway_type", None) or getattr(provider, "gateway_type", None)
+        gateway_type_value = getattr(gateway_type, "value", gateway_type)
 
-        gateway_type_value = getattr(
-            gateway_type,
-            "value",
-            gateway_type,
+        # Most provider adapters authenticate during connect(). Generic gRPC
+        # channels only prove transport/TLS reachability unless the remote
+        # service exposes an application-level health RPC.
+        verification_scope = (
+            "transport_only"
+            if str(connection.provider).strip().lower() in {"grpc", "grpc services"}
+            else "provider_connection"
         )
+        verified = bool(connected and verification_scope != "transport_only")
 
-        if hasattr(
-            provider,
-            "synchronize",
-        ):
-            package = provider.synchronize()
-
-        elif (
-            hasattr(
-                provider,
-                "connector",
-            )
-            and hasattr(
-                provider.connector,
-                "synchronize",
-            )
-        ):
-            package = provider.connector.synchronize()
-
-        elif (
-            hasattr(
-                provider,
-                "engine",
-            )
-            and hasattr(
-                provider.engine,
-                "synchronize_provider",
-            )
-        ):
-            package = provider.engine.synchronize_provider(
-                provider.provider_name,
-            )
-
-        else:
-            raise NotImplementedError(
-                "Gateway provider does not expose a supported "
-                "Gateway synchronization workflow."
-            )
-
-        counts = (
-            package.evidence_counts()
-            if hasattr(
-                package,
-                "evidence_counts",
-            )
-            else {}
-        )
-
-        successful = bool(
-            getattr(
-                package,
-                "successful",
-                False,
-            )
-        )
-
-        connected, connectivity_state = (
-            self._gateway_connection_state(
-                runtime,
-            )
-        )
-
-        # Gateway verification is authoritative for the persisted
-        # ProviderConnection state.
-        connection.verified = (
-            successful
-            and connected
-        )
-
-        connection.connected = connected
-
-        if connection.verified:
-            connection.status = (
-                ConnectionStatus.CONNECTED
-            )
-            connection.health = (
-                ConnectionHealth.HEALTHY
-            )
-        elif connected:
-            connection.status = (
-                ConnectionStatus.CONNECTED
-            )
-            connection.health = (
-                ConnectionHealth.WARNING
-            )
-        else:
-            connection.status = (
-                ConnectionStatus.DISCONNECTED
-            )
-            connection.health = (
-                ConnectionHealth.ERROR
-            )
-
+        connection.connected = bool(connected)
+        connection.verified = verified
         connection.updated_at = datetime.utcnow()
+        if connected:
+            connection.status = ConnectionStatus.CONNECTED
+            connection.health = (
+                ConnectionHealth.HEALTHY if verified else ConnectionHealth.WARNING
+            )
+        else:
+            connection.status = ConnectionStatus.DISCONNECTED
+            connection.health = ConnectionHealth.ERROR
 
-        self.persistence.update(
+        self._persist_gateway_runtime_credentials(
             connection,
+            provider,
+            self.persistence,
         )
+        self.persistence.update(connection)
+
+        try:
+            health = provider.health() if hasattr(provider, "health") else None
+        except Exception:
+            health = None
+        try:
+            diagnostics = provider.diagnostics() if hasattr(provider, "diagnostics") else None
+        except Exception:
+            diagnostics = None
 
         return {
             "connection_id": connection_id,
             "workspace_id": workspace_id,
-            "provider": getattr(
-                package,
-                "provider_name",
-                getattr(
-                    provider,
-                    "provider_name",
-                    None,
-                ),
-            ),
-            "provider_version": getattr(
-                package,
-                "provider_version",
-                None,
-            ),
+            "provider": provider_name,
+            "provider_version": getattr(adapter, "provider_version", None),
             "gateway_type": gateway_type_value,
-            "successful": successful,
-            "verified": connection.verified,
-            "connected": connection.connected,
+            "successful": bool(connected),
+            "verified": verified,
+            "connected": bool(connected),
             "status": connection.status.value,
             "health_state": connection.health.value,
             "connectivity_state": connectivity_state,
-            "evidence_count": getattr(
-                package,
-                "evidence_count",
-                sum(
-                    counts.values()
-                ),
-            ),
-            "evidence_counts": counts,
-            "synchronization_id": getattr(
-                package,
-                "synchronization_id",
-                None,
-            ),
-            "health": (
-                provider.health()
-                if hasattr(
-                    provider,
-                    "health",
+            "verification_scope": verification_scope,
+            "evidence_acquired": False,
+            "evidence_count": 0,
+            "synchronization_performed": False,
+            "health": health,
+            "diagnostics": diagnostics,
+            "message": (
+                "Gateway provider connection established."
+                if verified
+                else (
+                    "Gateway transport is reachable, but application-level "
+                    "provider verification is not implemented for this protocol."
+                    if connected
+                    else "Gateway provider connection could not be established."
                 )
-                else None
-            ),
-            "diagnostics": (
-                provider.diagnostics()
-                if hasattr(
-                    provider,
-                    "diagnostics",
-                )
-                else None
             ),
         }
 
-    # --------------------------------------------------------
-    # Activity
-    # --------------------------------------------------------
 
     def activity(
         self,
@@ -5028,6 +5112,7 @@ class ProviderConnectionsService:
         provider: str,
         environment: str,
         credentials: dict[str, Any],
+        require_runtime: bool = True,
     ):
         """
         Compose the canonical Desktop Evidence Provider.
@@ -5049,6 +5134,7 @@ class ProviderConnectionsService:
             provider=provider,
             environment=environment,
             credentials=credentials,
+            require_runtime=require_runtime,
         )
 
         #
@@ -5324,6 +5410,7 @@ class ProviderConnectionsService:
                         connection.environment.value
                     ),
                     credentials=credentials,
+                    require_runtime=connect,
                 )
             )
 
@@ -5490,34 +5577,50 @@ class ProviderConnectionsService:
             "ibkr",
             "ibkr gateway",
             "ibkr_gateway",
+            "tws",
+            "trader workstation",
+            "trader workstation (tws)",
         }:
-            host = (
-                credentials.get("host")
-                or os.getenv(
-                    "IBKR_HOST",
-                    "127.0.0.1",
-                )
-            )
-
-            port = int(
-                credentials.get(
-                    "port",
-                    os.getenv(
-                        "IBKR_PORT",
-                        "4002",
+            host = credentials.get("host") or credentials.get("ibkr_host") or os.getenv("IBKR_HOST")
+            if not host:
+                if _is_hosted_backend_runtime():
+                    raise ProviderRuntimeUnavailable(
+                        provider="Interactive Brokers Gateway",
+                        runtime="customer TWS / IB Gateway network endpoint",
+                        reason=(
+                            "Configure a reachable TWS or IB Gateway host, port "
+                            "and client ID. A hosted TTL backend cannot use its "
+                            "own localhost as the customer's trading terminal."
+                        ),
+                    )
+                host = "127.0.0.1"
+            if _is_hosted_backend_runtime() and _is_loopback_host(host):
+                raise ProviderRuntimeUnavailable(
+                    provider="Interactive Brokers Gateway",
+                    runtime="customer TWS / IB Gateway network endpoint",
+                    reason=(
+                        "The configured IBKR endpoint resolves to localhost, "
+                        "which is the hosted TTL server. Configure the reachable "
+                        "customer TWS or IB Gateway endpoint."
                     ),
                 )
-            )
-
-            client_id = int(
-                credentials.get(
-                    "client_id",
-                    os.getenv(
-                        "IBKR_CLIENT_ID",
-                        "1",
-                    ),
+            try:
+                port = int(
+                    credentials.get("port")
+                    or credentials.get("ibkr_port")
+                    or os.getenv("IBKR_PORT")
+                    or 4002
                 )
-            )
+                client_id = int(
+                    credentials.get("client_id")
+                    or credentials.get("ibkr_client_id")
+                    or os.getenv("IBKR_CLIENT_ID")
+                    or 1
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError("IBKR Gateway port and client_id must be integers.") from exc
+            if not 1 <= port <= 65535 or client_id < 0:
+                raise ValueError("IBKR Gateway port must be 1-65535 and client_id cannot be negative.")
 
             gateway_adapter_type = load_optional_provider_adapter(
                 module_name=(
@@ -6051,6 +6154,183 @@ class ProviderConnectionsService:
                 )
             )
 
+        # ------------------------------------------------------------------
+        # FIX protocol
+        # ------------------------------------------------------------------
+        if provider_key in {"fix", "fix protocol"}:
+            host = _first_credential("host", "fix_host")
+            port_raw = _first_credential("port", "fix_port")
+            sender_comp_id = _first_credential("sender_comp_id", "senderCompID")
+            target_comp_id = _first_credential("target_comp_id", "targetCompID")
+            if not host or not port_raw or not sender_comp_id or not target_comp_id:
+                raise ValueError(
+                    "FIX Gateway requires host, port, SenderCompID and TargetCompID."
+                )
+            try:
+                port = int(port_raw)
+                heartbeat_interval = int(
+                    _first_credential("heartbeat_interval") or 30
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError("FIX port and heartbeat interval must be integers.") from exc
+            if not 1 <= port <= 65535 or not 5 <= heartbeat_interval <= 300:
+                raise ValueError("FIX port or heartbeat interval is outside the supported range.")
+            return FIXAdapter(
+                FIXConfiguration(
+                    host=str(host).strip(),
+                    port=port,
+                    sender_comp_id=str(sender_comp_id).strip(),
+                    target_comp_id=str(target_comp_id).strip(),
+                    begin_string=str(_first_credential("begin_string") or "FIX.4.4").strip(),
+                    heartbeat_interval=heartbeat_interval,
+                    username=(
+                        str(_first_credential("username"))
+                        if _first_credential("username") is not None else None
+                    ),
+                    password=(
+                        str(_first_credential("password"))
+                        if _first_credential("password") is not None else None
+                    ),
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Generic REST and OpenAPI transports
+        # ------------------------------------------------------------------
+        if provider_key in {"rest", "rest api", "openapi", "openapi services"}:
+            base_url = _first_credential("base_url", "url", "endpoint")
+            if not base_url:
+                raise ValueError("REST/OpenAPI Gateway requires a provider base URL.")
+            base_url = str(base_url).strip().rstrip("/")
+            if not base_url.startswith(("https://", "http://")):
+                raise ValueError("REST/OpenAPI base URL must use http:// or https://.")
+            try:
+                timeout = int(_first_credential("timeout", "timeout_seconds") or 30)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("REST timeout must be an integer.") from exc
+            timeout = max(5, min(timeout, 120))
+            verify_raw = _first_credential("verify_ssl")
+            verify_ssl = str(verify_raw if verify_raw is not None else "true").strip().lower() not in {
+                "0", "false", "no", "off"
+            }
+            authentication = _first_credential("authentication", "authorization")
+            headers = dict(credentials.get("headers") or {})
+            if authentication:
+                headers.setdefault("Authorization", str(authentication))
+            provider_name = "openapi" if provider_key in {"openapi", "openapi services"} else "rest"
+            health_endpoint = str(
+                _first_credential("health_endpoint") or (
+                    "/openapi.json" if provider_name == "openapi" else "/health"
+                )
+            ).strip()
+            snapshot_endpoint = str(
+                _first_credential("snapshot_endpoint") or health_endpoint
+            ).strip()
+            if not health_endpoint.startswith("/") or not snapshot_endpoint.startswith("/"):
+                raise ValueError("REST/OpenAPI health and snapshot endpoints must be absolute paths beginning with '/'.")
+            return RESTAdapter(
+                RESTConfiguration(
+                    base_url=base_url,
+                    headers=headers,
+                    authentication=str(authentication) if authentication else None,
+                    timeout=timeout,
+                    verify_ssl=verify_ssl,
+                    environment=normalized_environment,
+                    provider_name=provider_name,
+                    health_endpoint=health_endpoint,
+                    snapshot_endpoint=snapshot_endpoint,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Generic WebSocket transport
+        # ------------------------------------------------------------------
+        if provider_key in {"websocket", "websocket api"}:
+            adapter_type = load_optional_provider_adapter(
+                module_name=(
+                    "app.services.evidence_acquisition.gateway_engine.adapters.websocket_adapter"
+                ),
+                attribute_name="WebSocketAdapter",
+                provider="generic WebSocket Gateway",
+                dependency="websocket-client",
+            )
+            from app.services.evidence_acquisition.gateway_engine.adapters import (
+                websocket_adapter as websocket_adapter_module,
+            )
+            url = _first_credential("url", "websocket_url", "endpoint")
+            if not url or not str(url).strip().startswith(("wss://", "ws://")):
+                raise ValueError("WebSocket Gateway requires a ws:// or wss:// URL.")
+            headers = dict(credentials.get("headers") or {})
+            authentication = _first_credential("authentication", "authorization", "api_key")
+            if authentication:
+                headers.setdefault(
+                    "Authorization",
+                    str(authentication) if str(authentication).lower().startswith("bearer ") else f"Bearer {authentication}",
+                )
+            subscriptions = credentials.get("subscriptions") or []
+            if not isinstance(subscriptions, list):
+                raise ValueError("WebSocket subscriptions must be a JSON array.")
+            try:
+                heartbeat_interval = int(_first_credential("heartbeat_interval") or 30)
+                reconnect_delay = int(_first_credential("reconnect_delay") or 5)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("WebSocket heartbeat and reconnect delay must be integers.") from exc
+            reconnect_raw = _first_credential("reconnect")
+            reconnect = str(reconnect_raw if reconnect_raw is not None else "true").strip().lower() not in {
+                "0", "false", "no", "off"
+            }
+            return adapter_type(
+                websocket_adapter_module.WebSocketConfiguration(
+                    url=str(url).strip(),
+                    headers=headers,
+                    subscriptions=subscriptions,
+                    heartbeat_interval=max(5, min(heartbeat_interval, 300)),
+                    reconnect=reconnect,
+                    reconnect_delay=max(1, min(reconnect_delay, 120)),
+                    provider_name="websocket",
+                    environment=normalized_environment,
+                )
+            )
+
+        # ------------------------------------------------------------------
+        # Generic gRPC transport
+        # ------------------------------------------------------------------
+        if provider_key in {"grpc", "grpc services"}:
+            adapter_type = load_optional_provider_adapter(
+                module_name=(
+                    "app.services.evidence_acquisition.gateway_engine.adapters.grpc_adapter"
+                ),
+                attribute_name="GRPCAdapter",
+                provider="generic gRPC Gateway",
+                dependency="grpcio",
+            )
+            from app.services.evidence_acquisition.gateway_engine.adapters import (
+                grpc_adapter as grpc_adapter_module,
+            )
+            host = _first_credential("host", "grpc_host")
+            port_raw = _first_credential("port", "grpc_port")
+            if not host or not port_raw:
+                raise ValueError("gRPC Gateway requires host and port.")
+            try:
+                port = int(port_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("gRPC port must be an integer.") from exc
+            if not 1 <= port <= 65535:
+                raise ValueError("gRPC port must be between 1 and 65535.")
+            secure_raw = _first_credential("secure", "tls")
+            secure = str(secure_raw if secure_raw is not None else "true").strip().lower() not in {
+                "0", "false", "no", "off"
+            }
+            return adapter_type(
+                grpc_adapter_module.GRPCConfiguration(
+                    host=str(host).strip(),
+                    port=port,
+                    secure=secure,
+                    provider_name="grpc",
+                    environment=normalized_environment,
+                )
+            )
+
         raise ValueError(
             f"Unsupported Gateway provider '{provider}'."
         )
@@ -6098,78 +6378,136 @@ class ProviderConnectionsService:
         provider: str,
         environment: str,
         credentials: dict[str, Any],
+        require_runtime: bool = True,
     ) -> BaseDesktopAdapter:
-        """
-        Resolve the canonical desktop adapter.
+        """Resolve one provider through its native constructor or explicit factory."""
+        provider_key = " ".join(str(provider or "").strip().lower().split())
+        adapter_credentials = dict(credentials or {})
 
-        Responsibilities
-        ----------------
-
-        • Select the correct adapter implementation.
-        • Construct the adapter.
-        • Never connect.
-        • Never synchronize.
-        """
-
-        provider_key = provider.strip().lower()
-
-        # ------------------------------------------------------------------
-        # Provider-owned application credentials
-        # ------------------------------------------------------------------
-        #
-        # cTrader Client ID and Client Secret belong to the TTL Open API
-        # application, not to the end user. They are therefore supplied by
-        # the backend and never persisted from the frontend form.
-        #
-        adapter_credentials = dict(credentials)
-
+        # cTrader application credentials belong to TTL, not the customer.
         if provider_key == "ctrader":
             client_id, client_secret = self._ctrader_application_credentials()
-
-            if not client_id:
-                raise RuntimeError(
-                    "CTRADER_CLIENT_ID is not configured on the backend."
+            if not client_id or not client_secret:
+                raise ProviderRuntimeUnavailable(
+                    provider="cTrader",
+                    runtime="TTL cTrader Open API application credentials",
+                    reason=(
+                        "cTrader is not operational because the TTL backend is "
+                        "missing CTRADER_CLIENT_ID or CTRADER_CLIENT_SECRET."
+                    ),
                 )
-
-            if not client_secret:
-                raise RuntimeError(
-                    "CTRADER_CLIENT_SECRET is not configured on the backend."
-                )
-
             adapter_credentials["client_id"] = client_id
             adapter_credentials["client_secret"] = client_secret
 
+        # Hosted bridge transport must be independent of the trading environment.
+        # Demo accounts still reach the hosted bridge service; they must not
+        # resolve to the hosted process's own 127.0.0.1 endpoint.
+        provider_aliases = {
+            "metatrader 4", "metatrader4", "mt4",
+        }
+        if provider_key == "quantower":
+            # The public connection form uses bridge_endpoint, while the
+            # Quantower bridge factory consumes bridge_url/base_url.
+            quantower_bridge_url = (
+                adapter_credentials.get("bridge_url")
+                or adapter_credentials.get("bridge_endpoint")
+                or adapter_credentials.get("base_url")
+                or adapter_credentials.get("endpoint")
+                or os.getenv("QUANTOWER_BRIDGE_URL")
+            )
+            if quantower_bridge_url:
+                adapter_credentials["bridge_url"] = str(quantower_bridge_url)
+
+        if require_runtime and _is_hosted_backend_runtime():
+            if provider_key in provider_aliases:
+                from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
+                    MT4Bridge,
+                )
+                adapter_credentials.setdefault(
+                    "bridge_endpoint",
+                    os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
+                    or MT4Bridge.DEFAULT_PRODUCTION_ENDPOINT,
+                )
+            elif provider_key == "motivewave":
+                requested_mode = str(
+                    adapter_credentials.get("connection_mode") or "remote"
+                ).strip().lower()
+                if requested_mode != "remote":
+                    raise ProviderRuntimeUnavailable(
+                        provider="MotiveWave",
+                        runtime="remote MotiveWave rendezvous bridge",
+                        reason=(
+                            "MotiveWave local mode uses a customer-side loopback "
+                            "bridge and cannot be reached from the hosted TTL API. "
+                            "Use remote bridge mode for hosted connections."
+                        ),
+                    )
+                from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
+                    MotiveWaveBridge,
+                )
+                adapter_credentials["connection_mode"] = "remote"
+                adapter_credentials.setdefault(
+                    "bridge_endpoint",
+                    os.getenv("MOTIVEWAVE_BRIDGE_PRODUCTION_ENDPOINT")
+                    or MotiveWaveBridge.DEFAULT_PRODUCTION_ENDPOINT,
+                )
+
+        # These Desktop adapters exist as evidence interfaces, but the current
+        # runtime does not provide the native client object required by their
+        # constructors. Do not pass MT-style arguments or imply connectivity.
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            raise ProviderRuntimeUnavailable(
+                provider="TradeStation Desktop",
+                runtime="TradeStation desktop client or authenticated local agent",
+                reason=(
+                    "TradeStation Desktop is catalogued, but TTL does not yet "
+                    "provide its required native client/agent factory. The "
+                    "Gateway TradeStation API adapter is separate and remains "
+                    "available through Gateway where configured."
+                ),
+            )
+        if provider_key in {"trading technologies", "tradingtechnologies", "tt"}:
+            raise ProviderRuntimeUnavailable(
+                provider="Trading Technologies",
+                runtime="TT native SDK client or authenticated local agent",
+                reason=(
+                    "Trading Technologies is catalogued, but its adapter requires "
+                    "a provider-native client object that is not currently built "
+                    "or provisioned by TTL. It will remain unavailable rather "
+                    "than being constructed with unrelated MT-style credentials."
+                ),
+            )
+
         adapter_map = {
-
             "metatrader 5": MT5Adapter,
-
+            "metatrader5": MT5Adapter,
             "mt5": MT5Adapter,
-
             "metatrader 4": MT4Adapter,
-
+            "metatrader4": MT4Adapter,
             "mt4": MT4Adapter,
-
             "ctrader": CTraderAdapter,
-
             "ninjatrader": NinjaTraderAdapter,
-
-            "tradestation": DesktopTradeStationAdapter,
-
             "sierra chart": SierraChartAdapter,
-
+            "sierrachart": SierraChartAdapter,
             "quantower": QuantowerAdapter,
-
             "multicharts": MultiChartsAdapter,
-
             "motivewave": MotiveWaveAdapter,
-
-            "trading technologies": TradingTechnologiesAdapter,
-
-            "tt": TradingTechnologiesAdapter,
-
         }
 
-        if provider_key in {"interactive brokers", "ibkr"}:
+        ibkr_aliases = {
+            "interactive brokers",
+            "interactive_brokers",
+            "ibkr",
+            "ibkr desktop",
+            "ibkr gateway",
+            "ibkr_gateway",
+            "interactive brokers gateway",
+            "interactive_brokers_gateway",
+            "trader workstation",
+            "trader workstation (tws)",
+            "tws",
+        }
+        if provider_key in ibkr_aliases:
             adapter_type = load_optional_provider_adapter(
                 module_name=(
                     "app.services.evidence_acquisition.desktop_trading_engine.adapters.ibkr_adapter"
@@ -6178,84 +6516,123 @@ class ProviderConnectionsService:
                 provider="interactive_brokers_desktop",
                 dependency="ibapi",
             )
-        else:
-            adapter_type = adapter_map.get(provider_key)
 
-        if adapter_type is None:
+            host = (
+                adapter_credentials.get("host")
+                or adapter_credentials.get("ibkr_host")
+                or os.getenv("IBKR_HOST")
+            )
+            if not host:
+                if _is_hosted_backend_runtime():
+                    raise ProviderRuntimeUnavailable(
+                        provider="Interactive Brokers Desktop",
+                        runtime="customer TWS / IB Gateway network endpoint",
+                        reason=(
+                            "Configure a reachable TWS or IB Gateway host, port "
+                            "and client ID. A hosted TTL backend cannot use its "
+                            "own localhost as the customer's trading terminal."
+                        ),
+                    )
+                host = "127.0.0.1"
 
-            raise ValueError(
+            if _is_hosted_backend_runtime() and _is_loopback_host(host):
+                raise ProviderRuntimeUnavailable(
+                    provider="Interactive Brokers Desktop",
+                    runtime="customer TWS / IB Gateway network endpoint",
+                    reason=(
+                        "The configured IBKR endpoint resolves to localhost, "
+                        "which is the hosted TTL server. Configure the reachable "
+                        "customer TWS or IB Gateway endpoint."
+                    ),
+                )
 
-                f"Unsupported desktop provider '{provider}'."
-
+            try:
+                port = int(
+                    adapter_credentials.get("port")
+                    or adapter_credentials.get("ibkr_port")
+                    or os.getenv("IBKR_PORT")
+                    or 7497
+                )
+                client_id = int(
+                    adapter_credentials.get("client_id")
+                    or adapter_credentials.get("ibkr_client_id")
+                    or os.getenv("IBKR_CLIENT_ID")
+                    or 1
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "IBKR Desktop port and client_id must be integers."
+                ) from exc
+            if not 1 <= port <= 65535 or client_id < 0:
+                raise ValueError(
+                    "IBKR Desktop port must be 1-65535 and client_id cannot be negative."
+                )
+            return adapter_type(
+                host=str(host).strip(),
+                port=port,
+                client_id=client_id,
             )
 
-        #
-        # Canonical credential normalization.
-        #
+        adapter_type = adapter_map.get(provider_key)
+        if adapter_type is None:
+            raise ValueError(f"Unsupported desktop provider '{provider}'.")
 
-        account = (
+        if require_runtime:
+            _require_hosted_desktop_agent(provider, adapter_credentials)
 
-            credentials.get("account")
-
-            or credentials.get("login")
-
-            or credentials.get("account_number")
-
-            or credentials.get("user")
-
-        )
-
-        password = (
-
-            credentials.get("password")
-
-            or credentials.get("passwd")
-
-        )
-
-        server = (
-
-            credentials.get("server")
-
-            or credentials.get("broker_server")
-
-        )
-
-        terminal_path = (
-
-            credentials.get("terminal_path")
-
-            or credentials.get("path")
-
-            or credentials.get("terminal")
-
-        )
-
-
-        #
-        # Provider-native construction hook.
-        #
-        # This is optional. Providers such as MotiveWave may expose
-        # a provider-specific connection factory, while legacy desktop
-        # adapters continue using their existing constructor contract.
-        #
         connection_factory = getattr(
             adapter_type,
             "from_connection_config",
             None,
         )
-
         if callable(connection_factory):
             return connection_factory(
                 credentials=adapter_credentials,
                 environment=environment,
             )
 
-        return adapter_type(
-            login=int(account) if account else 0,
-            password=password or "",
-            server=server,
-            path=terminal_path,
+        # MT5 is the sole remaining Desktop adapter whose constructor contract
+        # is explicitly login/password/server/path. No other adapter may fall
+        # through to this legacy constructor shape.
+        if adapter_type is MT5Adapter:
+            account = (
+                adapter_credentials.get("account")
+                or adapter_credentials.get("login")
+                or adapter_credentials.get("account_number")
+                or adapter_credentials.get("user")
+            )
+            password = (
+                adapter_credentials.get("password")
+                or adapter_credentials.get("passwd")
+            )
+            server = (
+                adapter_credentials.get("server")
+                or adapter_credentials.get("broker_server")
+            )
+            terminal_path = (
+                adapter_credentials.get("terminal_path")
+                or adapter_credentials.get("path")
+                or adapter_credentials.get("terminal")
+            )
+            try:
+                login = int(account) if account not in (None, "") else None
+            except (TypeError, ValueError) as exc:
+                raise ValueError("MetaTrader 5 login must be an integer account ID.") from exc
+            return adapter_type(
+                login=login,
+                password=password or "",
+                server=server,
+                path=terminal_path,
+            )
+
+        raise ProviderRuntimeUnavailable(
+            provider=provider,
+            runtime="provider-native Desktop adapter factory",
+            reason=(
+                f"{provider} has no supported provider-specific configuration "
+                "factory. TTL will not pass generic MetaTrader credentials to "
+                "a different provider's constructor."
+            ),
         )
 
     def _resolve_desktop_translator(
@@ -6560,132 +6937,157 @@ class ProviderConnectionsService:
         credentials: dict[str, Any] | None = None,
         credential_reference: str | None = None,
     ) -> DesktopConnectionResponse:
-        """
-        Validate a Desktop Provider Connection.
-
-        This method performs orchestration only.
-
-        It intentionally DOES NOT:
-
-            • synchronize providers
-            • acquire evidence
-            • verify evidence
-
-        Those responsibilities remain owned by the
-        Desktop Trading Engine.
-        """
-
-        #
-        # Ensure the Desktop Trading Engine is operational.
-        #
-
+        """Temporarily connect and run provider-native verification without syncing."""
         self._ensure_desktop_engine_running()
 
-        provider_key = provider.strip().lower()
-
-        # Validate the same credential-source contract as connection creation.
-        # This does not claim to verify a live provider session; the canonical
-        # connection lifecycle performs actual connection establishment.
-        prepare_desktop_connection_credentials(
+        provider_key = " ".join(str(provider or "").strip().lower().split())
+        runtime_credentials, _ = prepare_desktop_connection_credentials(
             provider=provider,
             credentials=credentials,
             credential_reference=credential_reference,
         )
 
-        if provider_key in {"metatrader 4", "mt4"}:
-            return self._desktop_response(
-                success=False,
-                message=(
-                    "MT4 uses bridge pairing rather than pre-create authentication. "
-                    "Create the MT4 connection first, copy its pairing token into "
-                    "TTLBridge.mq4, then test or synchronize the paired connection."
-                ),
-                connection=self._connection_overview(
+        supported_evidence = (
+            evidence_categories
+            or self._supported_evidence_categories(provider)
+        )
+
+        # Pairing-agent providers need a persisted connection and its generated
+        # pairing credential before the provider-side agent can authenticate.
+        if provider_key in {"metatrader 4", "mt4", "motivewave"}:
+            test_message = (
+                f"{provider} uses a paired desktop bridge. Create the connection, "
+                "install/start its provider bridge, complete pairing, and then "
+                "use Verify on the saved connection. This pre-create test cannot "
+                "authenticate an agent that has not yet received its pairing token."
+            )
+            verified = False
+        else:
+            temporary_provider = None
+            verified = False
+            cleanup_complete = True
+            test_message = (
+                f"{provider} did not complete a provider-native connection test."
+            )
+            try:
+                temporary_provider = self._build_desktop_provider(
                     workspace_id=workspace_id,
                     provider=provider,
-                    connection_name=connection_name,
                     environment=environment,
-                    synchronization_profile=synchronization_profile,
-                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
-                ),
-                discovery=self._provider_discovery(
-                    provider=provider,
-                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
-                ),
-                synchronization=self._synchronization_overview(
-                    evidence_categories=(evidence_categories or self._supported_evidence_categories(provider)),
-                ),
-            )
+                    credentials=runtime_credentials,
+                )
+                temporary_provider.connect()
 
-        #
-        # Resolve supported evidence.
-        #
+                if not bool(temporary_provider.connected):
+                    raise ConnectionError(
+                        f"{provider} did not report an established provider connection."
+                    )
 
-        supported_evidence = (
+                expected_account_id = (
+                    runtime_credentials.get("account_id")
+                    or runtime_credentials.get("ctid_trader_account_id")
+                    or runtime_credentials.get("ctidTraderAccountId")
+                    or runtime_credentials.get("account")
+                    or runtime_credentials.get("login")
+                    or runtime_credentials.get("account_number")
+                    or runtime_credentials.get("user")
+                )
+                expected_server = (
+                    runtime_credentials.get("server")
+                    or runtime_credentials.get("broker_server")
+                )
+                result = temporary_provider.verify(
+                    expected_provider=provider,
+                    expected_account_id=(
+                        str(expected_account_id)
+                        if expected_account_id not in (None, "")
+                        else None
+                    ),
+                    expected_server=(
+                        str(expected_server)
+                        if expected_server not in (None, "")
+                        else None
+                    ),
+                )
+                verified = bool(getattr(result, "verified", False))
+                if verified:
+                    test_message = (
+                        f"{provider} connected and passed provider-native identity "
+                        "verification. No evidence synchronization was performed."
+                    )
+                else:
+                    failures = [
+                        f"{getattr(check, 'name', 'verification')}: "
+                        f"{getattr(check, 'message', 'check failed')}"
+                        for check in (getattr(result, "failed_checks", ()) or ())
+                    ]
+                    details = "; ".join(failures[:5])
+                    test_message = (
+                        f"{provider} connected, but provider-native verification "
+                        "did not pass."
+                        + (f" Failed checks: {details}" if details else "")
+                    )
+            except Exception as exc:
+                details = getattr(exc, "as_detail", None)
+                safe_detail = details() if callable(details) else None
+                if isinstance(safe_detail, dict) and safe_detail.get("message"):
+                    error_message = str(safe_detail["message"])
+                elif isinstance(exc, CTraderAuthorizationError):
+                    error_message = str(exc)
+                elif type(exc).__name__ in {
+                    "MT5RuntimeUnavailableError",
+                    "CTraderSdkUnavailableError",
+                    "CTraderReauthorizationRequired",
+                }:
+                    error_message = str(exc)
+                else:
+                    error_message = (
+                        f"{type(exc).__name__}. Check the configured endpoint, "
+                        "provider credentials, local agent and runtime logs."
+                    )
+                test_message = (
+                    f"{provider} provider connection test failed: {error_message}"
+                )
+            finally:
+                if temporary_provider is not None:
+                    try:
+                        temporary_provider.disconnect()
+                    except Exception:
+                        cleanup_complete = False
+                        _LOGGER.warning(
+                            "Desktop temporary connection cleanup failed for provider=%s",
+                            provider,
+                        )
 
-            evidence_categories
-
-            or
-
-            self._supported_evidence_categories(
-                provider,
-            )
-
-        )
-
-        #
-        # Build canonical models.
-        #
+            if not cleanup_complete:
+                verified = False
+                test_message = (
+                    f"{provider} connected or verified, but temporary runtime "
+                    "cleanup failed. The connection test is therefore not accepted."
+                )
 
         connection = self._connection_overview(
-
             workspace_id=workspace_id,
-
             provider=provider,
-
             connection_name=connection_name,
-
             environment=environment,
-
             synchronization_profile=synchronization_profile,
-
             evidence_categories=supported_evidence,
-
         )
-
         discovery = self._provider_discovery(
-
             provider=provider,
-
             evidence_categories=supported_evidence,
-
         )
-
         synchronization = self._synchronization_overview(
-
             evidence_categories=supported_evidence,
-
         )
-
-        #
-        # Build canonical response.
-        #
 
         return self._desktop_response(
-
-            success=True,
-
-            message=(
-                "Desktop provider connection "
-                "validated successfully."
-            ),
-
+            success=verified,
+            message=test_message,
             connection=connection,
-
             discovery=discovery,
-
             synchronization=synchronization,
-
         )
 
     def test_gateway_connection(
@@ -6699,406 +7101,127 @@ class ProviderConnectionsService:
         evidence_categories: list[str],
         credentials: dict[str, Any],
     ) -> dict[str, Any]:
-        """
-        Execute the canonical Gateway connection test.
-
-        Pipeline:
-
-            ProviderConnectionsService
-                ->
-            GatewayConnector
-                ->
-            Provider Gateway Adapter
-                ->
-            GatewaySynchronizer
-                ->
-            Gateway Normalization
-                ->
-            Gateway Translation
-                ->
-            Gateway Validation
-                ->
-            GatewayEvidencePackage
-
-        No Desktop Engine state is consulted.
-        """
-
-        connection_name = (
-            " ".join(
-                connection_name.strip().split()
-            )
-        )
-
+        """Test Gateway connectivity/authentication without synchronizing evidence."""
+        connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
-
-        supported_evidence = (
-            list(evidence_categories)
-            if evidence_categories
-            else [
-                "gateways",
-                "sessions",
-                "authentications",
-                "endpoints",
-                "connections",
-                "accounts",
-                "instruments",
-                "market_data",
-                "quotes",
-                "orders",
-                "executions",
-                "positions",
-                "trades",
-            ]
-        )
-
         connector = None
         adapter = None
-        result_payload: dict[str, Any] | None = None
+        connected = False
         cleanup_complete = True
+        error_payload: dict[str, str] | None = None
+        result_payload: dict[str, Any]
 
         try:
-            connector = (
-                self._build_gateway_connector(
-                    workspace_id=workspace_id,
-                    provider=provider,
-                    environment=environment,
-                    synchronization_profile=(
-                        synchronization_profile
-                        or "institutional"
-                    ),
-                    evidence_categories=(
-                        supported_evidence
-                    ),
-                    credentials=dict(credentials),
-                )
+            connector = self._build_gateway_connector(
+                workspace_id=workspace_id,
+                provider=provider,
+                environment=environment,
+                synchronization_profile=synchronization_profile or "institutional",
+                evidence_categories=list(evidence_categories or []),
+                credentials=dict(credentials or {}),
             )
-
             adapter = connector.adapter
             connector.initialize()
-
             connector.connect()
 
-            package = connector.synchronize()
-
-            counts = (
-                package.evidence_counts()
-            )
-
-            validation = (
-                connector.validator.validate(
-                    package
+            connected_value = getattr(adapter, "is_connected", False)
+            connected = bool(connected_value() if callable(connected_value) else connected_value)
+            if not connected:
+                raise ConnectionError(
+                    f"{provider} connector returned without an established connection."
                 )
+
+            gateway_type = getattr(adapter, "gateway_type", None)
+            gateway_type_value = getattr(gateway_type, "value", gateway_type)
+            provider_version = getattr(adapter, "provider_version", None)
+            verification_scope = (
+                "transport_only"
+                if provider.lower() in {"grpc", "grpc services"}
+                else "provider_connection"
             )
-
-            success = bool(
-                package.successful
-                and validation.valid
-            )
-
-            managed_accounts = list(
-                getattr(
-                    adapter,
-                    "managed_accounts",
-                    [],
-                )
-                or []
-            )
-
-            # Preserve compatibility with providers whose managed account
-            # identity is exposed through a session object.
-            if not managed_accounts:
-                session = getattr(
-                    adapter,
-                    "session",
-                    None,
-                )
-                if session is not None:
-                    managed_accounts = list(
-                        getattr(
-                            session,
-                            "managed_accounts",
-                            [],
-                        )
-                        or []
-                    )
-
-            if not managed_accounts:
-                managed_accounts = [
-                    str(
-                        account.get("account_id")
-                        or account.get("AccountID")
-                    )
-                    for account in (
-                        getattr(adapter, "accounts", [])
-                        or []
-                    )
-                    if account.get("account_id")
-                    or account.get("AccountID")
-                ]
-
-            synchronization_statistics = (
-                getattr(
-                    package.summary,
-                    "statistics",
-                    None,
-                )
-            )
-
             result_payload = {
-                "success": success,
-
-                "message": (
-                    "Gateway provider connection "
-                    "test completed successfully."
-                    if success
-                    else
-                    "Gateway provider connection "
-                    "test failed."
-                ),
-
-                "connection": {
-                    "workspace_id":
-                        workspace_id,
-
-                    "provider":
-                        provider,
-
-                    "connection_name":
-                        connection_name,
-
-                    "environment":
-                        environment,
-
-                    "synchronization_profile":
-                        synchronization_profile,
-
-                    "connection_status": (
-                        "connected"
-                        if getattr(
-                            adapter,
-                            "is_connected",
-                            False,
-                        )
-                        else "disconnected"
-                    ),
-                },
-
-                "discovery": {
-                    "provider":
-                        package.provider_name,
-
-                    "provider_registered":
-                        True,
-
-                    "provider_version":
-                        package.provider_version,
-
-                    "gateway_type": (
-                        getattr(
-                            getattr(
-                                package.summary,
-                                "gateway_type",
-                                None,
-                            ),
-                            "value",
-                            getattr(
-                                package.summary,
-                                "gateway_type",
-                                None,
-                            ),
-                        )
-                    ),
-
-                    "connected":
-                        bool(
-                            getattr(
-                                adapter,
-                                "is_connected",
-                                False,
-                            )
-                        ),
-
-                    "healthy":
-                        bool(
-                            getattr(
-                                adapter,
-                                "is_connected",
-                                False,
-                            )
-                        ),
-
-                    "host":
-                        getattr(
-                            adapter,
-                            "host",
-                            None,
-                        ),
-
-                    "port":
-                        getattr(
-                            adapter,
-                            "port",
-                            None,
-                        ),
-
-                    "client_id":
-                        getattr(
-                            adapter,
-                            "client_id",
-                            None,
-                        ),
-
-                    "account_ids":
-                        managed_accounts,
-
-                    "account_count":
-                        len(managed_accounts),
-
-                    "evidence_categories":
-                        supported_evidence,
-
-                    "evidence_counts":
-                        counts,
-
-                    "synchronization_id":
-                        package.synchronization_id,
-
-                    "metadata": {
-                        **(
-                            package.metadata
-                            if isinstance(
-                                getattr(
-                                    package,
-                                    "metadata",
-                                    None,
-                                ),
-                                dict,
-                            )
-                            else {}
-                        ),
-                    },
-                },
-
-                "synchronization": {
-                    "successful":
-                        package.successful,
-
-                    "synchronization_id":
-                        package.synchronization_id,
-
-                    "evidence_count":
-                        package.evidence_count,
-
-                    "evidence_counts":
-                        counts,
-
-                    "validation_errors":
-                        list(
-                            validation.errors
-                        ),
-
-                    "translation_errors":
-                        list(
-                            package.metadata.get(
-                                "translation_errors",
-                                [],
-                            )
-                        ),
-
-                    "warnings":
-                        list(
-                            validation.warnings
-                        ),
-
-                    "statistics":
-                        str(
-                            synchronization_statistics
-                        )
-                        if synchronization_statistics
-                        is not None
-                        else None,
-                },
-
-                "runtime": {
-                    "state": getattr(
-                        getattr(
-                            adapter,
-                            "state",
-                            None,
-                        ),
-                        "value",
-                        getattr(
-                            adapter,
-                            "state",
-                            "unknown",
-                        ),
-                    ),
-
-                    "health": (
-                        "healthy"
-                        if getattr(
-                            adapter,
-                            "is_connected",
-                            False,
-                        )
-                        else "unhealthy"
-                    ),
-
-                    "adapter":
-                        adapter.__class__.__name__,
-
-                    "connector":
-                        connector.__class__.__name__,
-                },
-            }
-
-        except Exception as exc:
-            safe_message = str(exc).strip() or "Unknown Gateway connection test error."
-            error_payload = {
-                "type": type(exc).__name__,
-                "message": safe_message[:1000],
-            }
-            result_payload = {
-                "success": False,
-                "message": (
-                    f"Gateway provider connection test failed: "
-                    f"{safe_message[:1000]}"
-                ),
+                "success": True,
+                "message": "Gateway provider connectivity test completed successfully.",
                 "connection": {
                     "workspace_id": workspace_id,
                     "provider": provider,
                     "connection_name": connection_name,
                     "environment": environment,
                     "synchronization_profile": synchronization_profile,
-                    "connection_status": (
-                        "connected"
-                        if adapter is not None
-                        and bool(getattr(adapter, "is_connected", False))
-                        else "disconnected"
-                    ),
+                    "connection_status": "connected",
                 },
                 "discovery": {
-                    "provider": provider.lower(),
-                    "provider_registered": False,
-                    "provider_version": getattr(
-                        adapter,
-                        "provider_version",
-                        None,
-                    ) if adapter is not None else None,
-                    "connected": bool(
-                        adapter is not None
-                        and getattr(adapter, "is_connected", False)
-                    ),
-                    "healthy": False,
+                    "provider": provider,
+                    "provider_registered": True,
+                    "provider_version": provider_version,
+                    "gateway_type": gateway_type_value,
+                    "connected": True,
+                    "verified": verification_scope != "transport_only",
+                    "verification_scope": verification_scope,
                     "account_ids": [],
                     "account_count": 0,
-                    "evidence_categories": supported_evidence,
+                    "evidence_categories": list(evidence_categories or []),
                     "evidence_counts": {},
                     "synchronization_id": None,
                     "metadata": {},
                 },
                 "synchronization": {
                     "successful": False,
+                    "not_attempted": True,
+                    "reason": "Connectivity testing does not acquire or publish evidence.",
+                    "synchronization_id": None,
+                    "evidence_count": 0,
+                    "evidence_counts": {},
+                    "validation_errors": [],
+                    "translation_errors": [],
+                    "warnings": [],
+                    "statistics": None,
+                },
+                "runtime": {
+                    "state": getattr(
+                        getattr(adapter, "state", None),
+                        "value",
+                        getattr(adapter, "state", "unknown"),
+                    ),
+                    "health": "healthy" if connected else "unhealthy",
+                    "adapter": adapter.__class__.__name__,
+                    "connector": connector.__class__.__name__,
+                },
+            }
+        except Exception as exc:
+            error_payload = {
+                "type": type(exc).__name__,
+                "message": (str(exc).strip() or "Unknown Gateway connection test error.")[:1000],
+            }
+            result_payload = {
+                "success": False,
+                "message": f"Gateway provider connection test failed: {error_payload['message']}",
+                "connection": {
+                    "workspace_id": workspace_id,
+                    "provider": provider,
+                    "connection_name": connection_name,
+                    "environment": environment,
+                    "synchronization_profile": synchronization_profile,
+                    "connection_status": "connected" if connected else "disconnected",
+                },
+                "discovery": {
+                    "provider": provider.lower(),
+                    "provider_registered": adapter is not None,
+                    "provider_version": getattr(adapter, "provider_version", None) if adapter is not None else None,
+                    "connected": connected,
+                    "verified": False,
+                    "verification_scope": "provider_connection",
+                    "account_ids": [],
+                    "account_count": 0,
+                    "evidence_categories": list(evidence_categories or []),
+                    "evidence_counts": {},
+                    "synchronization_id": None,
+                    "metadata": {},
+                },
+                "synchronization": {
+                    "successful": False,
+                    "not_attempted": True,
+                    "reason": "Connectivity test failed before evidence acquisition.",
                     "synchronization_id": None,
                     "evidence_count": 0,
                     "evidence_counts": {},
@@ -7112,47 +7235,38 @@ class ProviderConnectionsService:
                     "state": getattr(
                         getattr(adapter, "state", None),
                         "value",
-                        getattr(adapter, "state", "unknown")
-                        if adapter is not None
-                        else "uninitialized",
+                        getattr(adapter, "state", "unknown") if adapter is not None else "uninitialized",
                     ),
                     "health": "unhealthy",
-                    "adapter": (
-                        adapter.__class__.__name__
-                        if adapter is not None
-                        else None
-                    ),
-                    "connector": (
-                        connector.__class__.__name__
-                        if connector is not None
-                        else None
-                    ),
+                    "adapter": adapter.__class__.__name__ if adapter is not None else None,
+                    "connector": connector.__class__.__name__ if connector is not None else None,
                 },
                 "error": error_payload,
             }
-
         finally:
             if connector is not None:
                 try:
                     connector.disconnect()
                 except Exception:
                     cleanup_complete = False
-                    _LOGGER.exception("Gateway test connector cleanup failed")
+                    _LOGGER.exception("Gateway connectivity-test cleanup failed")
             elif adapter is not None:
                 try:
                     adapter.disconnect()
                 except Exception:
                     cleanup_complete = False
-                    _LOGGER.exception("Gateway test adapter cleanup failed")
+                    _LOGGER.exception("Gateway connectivity-test adapter cleanup failed")
 
-        if result_payload is None:
-            result_payload = {"success": False, "message": "Gateway connection test produced no result."}
         result_payload["cleanup_complete"] = cleanup_complete
         if not cleanup_complete:
             result_payload["success"] = False
             result_payload["cleanup_error"] = "gateway_test_cleanup_failed"
-            result_payload["message"] = "Gateway provider test completed with a cleanup failure. The staged connection requires cleanup recovery."
+            result_payload["message"] = (
+                "Gateway connectivity test completed, but runtime cleanup failed. "
+                "The staged connection requires cleanup recovery."
+            )
         return result_payload
+
 
     def create_gateway_connection(
         self,
@@ -7246,12 +7360,6 @@ class ProviderConnectionsService:
         try:
             gateway_provider.initialize()
             gateway_provider.connect()
-
-            if staged:
-                package = connector.synchronize()
-                validation = connector.validator.validate(package)
-                if not bool(getattr(package, "successful", False)) or not bool(getattr(validation, "valid", False)):
-                    raise RuntimeError("gateway_provider_validation_failed")
         except Exception:
             if staged:
                 self._abort_staged_provider_connection_create(

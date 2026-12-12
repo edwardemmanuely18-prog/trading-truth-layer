@@ -1338,17 +1338,14 @@ class TradeStationAdapter(BaseGatewayAdapter):
         return diagnostics
 
     def close(self) -> None:
-        if self.is_connected:
-            self.disconnect()
-        else:
-            try:
+        try:
+            if self.is_connected:
+                self.disconnect()
+            else:
                 self.session.close()
-            finally:
-                self.state = TradeStationState.CLOSED
-                self.mark_closed()
-                return
-        self.state = TradeStationState.CLOSED
-        self.mark_closed()
+        finally:
+            self.state = TradeStationState.CLOSED
+            self.mark_closed()
 
 
 __all__ = [
