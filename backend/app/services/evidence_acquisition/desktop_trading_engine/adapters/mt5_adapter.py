@@ -22,6 +22,10 @@ except ModuleNotFoundError as exc:
     if exc.name != "MetaTrader5":
         raise
 
+class MT5RuntimeUnavailableError(RuntimeError):
+    """The native Windows MetaTrader 5 runtime is unavailable on this host."""
+
+
 _MT5_UNAVAILABLE_MESSAGE = (
     "MetaTrader 5 desktop integration is unavailable in this runtime. "
     "The official MetaTrader5 Python package requires Windows and a local "
@@ -52,7 +56,7 @@ class MT5Adapter(BaseDesktopAdapter):
     @staticmethod
     def _require_runtime() -> None:
         if mt5 is None:
-            raise RuntimeError(_MT5_UNAVAILABLE_MESSAGE)
+            raise MT5RuntimeUnavailableError(_MT5_UNAVAILABLE_MESSAGE)
 
     def __init__(
         self,
