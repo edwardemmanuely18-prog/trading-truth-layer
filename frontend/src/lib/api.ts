@@ -5464,8 +5464,6 @@ export interface ProviderConnectionsOverview {
             display_name?: string;
             supported_providers: number;
             configured_provider_types?: number;
-            configured_provider_types?: number;
-            configured_provider_types?: number;
             operational_ready?: boolean;
             operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
@@ -5481,8 +5479,9 @@ export interface ProviderConnectionsOverview {
             name: string;
             display_name?: string;
             supported_providers: number;
-            operational_ready: boolean;
-            operational_status: "ready" | "pending" | "reserved";
+            configured_provider_types?: number;
+            operational_ready?: boolean;
+            operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5496,8 +5495,9 @@ export interface ProviderConnectionsOverview {
             name: string;
             display_name?: string;
             supported_providers: number;
-            operational_ready: boolean;
-            operational_status: "ready" | "pending" | "reserved";
+            configured_provider_types?: number;
+            operational_ready?: boolean;
+            operational_status?: "ready" | "pending" | "reserved";
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
