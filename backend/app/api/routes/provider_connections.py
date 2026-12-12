@@ -20,6 +20,7 @@ from app.api.acquisition_entitlement import (
     entitlements_v2_enabled,
     is_acquisition_engine_entitled,
     normalize_engine_key,
+    normalize_provider_code,
     available_acquisition_providers,
 )
 from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ, EVIDENCE_ACQUISITION_MANAGE
@@ -211,6 +212,21 @@ def _filtered_connections(service: ProviderConnectionsService, db: Session, work
     ]
 
 
+def _configured_provider_type_count(connections: list[dict[str, Any]]) -> int:
+    """Count distinct provider types represented by persisted connection rows.
+
+    This is a configuration/visibility metric, not an operational adapter
+    readiness metric. Adapter readiness remains separately reported by
+    available_acquisition_providers and enforced for operational actions.
+    """
+    provider_types: set[str] = set()
+    for connection in connections:
+        provider_code = normalize_provider_code(connection.get("provider"))
+        if provider_code:
+            provider_types.add(provider_code)
+    return len(provider_types)
+
+
 def _ensure_connection_engine(db: Session, workspace_id: int, service: ProviderConnectionsService, connection_id: str) -> dict[str, Any]:
     connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
     engine_key = _connection_engine_key(connection)
@@ -331,6 +347,7 @@ def overview(
             "name": previous.get("name", display_key),
             "display_name": previous.get("display_name", display_key.replace("_", " ").title()),
             "supported_providers": len(providers),
+            "configured_provider_types": _configured_provider_type_count(rows),
             "operational_ready": bool(providers) and engine_key != "financial",
             "operational_status": (
                 "reserved"
@@ -348,6 +365,7 @@ def overview(
     data["engines"] = visible_engines
     summary = dict(data.get("summary") or {})
     summary["supported_providers"] = sum(int(item["supported_providers"]) for item in visible_engines.values())
+    summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)
     summary["configured_connections"] = sum(int(item["configured_connections"]) for item in visible_engines.values())
     summary["verified_connections"] = sum(
         bool(row.get("verified")) for row in visible_connections
