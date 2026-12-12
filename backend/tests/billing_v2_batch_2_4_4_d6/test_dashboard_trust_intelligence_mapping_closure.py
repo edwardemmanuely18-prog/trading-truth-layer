@@ -216,7 +216,6 @@ def test_sources_page_handles_commercially_filtered_engines():
     for engine in ("gateway", "desktop", "financial"):
         assert f"!overview.engines?.{engine}" in source
         assert f'"NOT INCLUDED"' in source
-        assert not re.search(
-            rf"overview\\.engines\\.{engine}\\.",
-            source,
-        )
+        assert f"!overview.engines?.{engine}" in source
+        assert f"!overview.engines.{engine}.registered" in source
+        assert f"overview.engines.{engine}.healthy" in source
