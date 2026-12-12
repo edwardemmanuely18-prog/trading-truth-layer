@@ -436,7 +436,7 @@ export default function GatewayEnginePage() {
     }, [gatewayConnections]);
 
     function getGatewayRuntimeState(
-        runtime: NonNullable<ProviderConnectionsOverview["engines"]>["gateway"],
+        runtime: ProviderConnectionsOverview["engines"]["gateway"] | undefined,
     ): string {
         if (!runtime) {
             return "UNKNOWN";

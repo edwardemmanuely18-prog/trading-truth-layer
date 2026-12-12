@@ -5035,12 +5035,9 @@ export interface EvidenceAcquisitionOverview {
 
     };
 
-    // Commercial filtering can intentionally omit engines for which the
-    // workspace has no effective grant. Consumers must treat omitted engines
-    // as not included, not as missing response data.
     engines: {
 
-        gateway?: {
+        gateway: {
 
             registered: boolean;
 
@@ -5048,7 +5045,7 @@ export interface EvidenceAcquisitionOverview {
 
         };
 
-        desktop?: {
+        desktop: {
 
             registered: boolean;
 
@@ -5056,7 +5053,7 @@ export interface EvidenceAcquisitionOverview {
 
         };
 
-        financial?: {
+        financial: {
 
             registered: boolean;
 
@@ -5449,7 +5446,7 @@ export interface ProviderConnectionsOverview {
 
     summary: {
         supported_providers: number;
-        configured_provider_types?: number;
+
         configured_connections: number;
         verified_connections: number;
         healthy_connections: number;
@@ -5457,15 +5454,13 @@ export interface ProviderConnectionsOverview {
         evidence_packages: number;
     };
 
-    engines?: {
+    engines: {
 
-        desktop?: {
+        desktop: {
             name: string;
             display_name?: string;
             supported_providers: number;
-            configured_provider_types?: number;
-            operational_ready?: boolean;
-            operational_status?: "ready" | "pending" | "reserved";
+
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5475,13 +5470,11 @@ export interface ProviderConnectionsOverview {
             healthy: boolean;
         };
 
-        gateway?: {
+        gateway: {
             name: string;
             display_name?: string;
             supported_providers: number;
-            configured_provider_types?: number;
-            operational_ready?: boolean;
-            operational_status?: "ready" | "pending" | "reserved";
+
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5491,13 +5484,11 @@ export interface ProviderConnectionsOverview {
             healthy: boolean;
         };
 
-        financial?: {
+        financial: {
             name: string;
             display_name?: string;
             supported_providers: number;
-            configured_provider_types?: number;
-            operational_ready?: boolean;
-            operational_status?: "ready" | "pending" | "reserved";
+
             configured_connections: number;
             active_connections: number;
             synchronizing_connections: number;
@@ -5518,7 +5509,6 @@ export interface ProviderConnectionEngine {
     name: string;
 
     supported_providers: number;
-    configured_provider_types?: number;
 
     configured_connections: number;
 

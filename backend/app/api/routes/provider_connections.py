@@ -21,11 +21,9 @@ from app.api.acquisition_entitlement import (
     is_acquisition_engine_entitled,
     normalize_engine_key,
     normalize_provider_code,
-    available_acquisition_providers,
 )
 from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ, EVIDENCE_ACQUISITION_MANAGE
 from app.services.entitlements_v2.contracts import EntitlementError
-from dataclasses import asdict, is_dataclass
 from typing import Any
 from fastapi import APIRouter
 from fastapi import Body
@@ -364,68 +362,7 @@ def overview(
 ):
 
     visible_connections = _filtered_connections(service, db, workspace_id)
-    overview = service.overview(workspace_id, connections=visible_connections)
-    if not entitlements_v2_enabled():
-        return overview
-    data = asdict(overview) if is_dataclass(overview) else dict(overview)
-    engine_aliases = {
-        "desktop": "desktop_trading",
-        "gateway": "gateway",
-        "financial": "financial",
-    }
-    original_engines = data.get("engines") or {}
-    visible_engines: dict[str, dict[str, Any]] = {}
-    for display_key, engine_key in engine_aliases.items():
-        if not is_acquisition_engine_entitled(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        ):
-            continue
-        # The provider count reports operationally validated adapters; zero
-        # must not suppress read-only visibility of an entitled engine.
-        providers = available_acquisition_providers(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        )
-        rows = [
-            row for row in visible_connections
-            if normalize_engine_key(row.get("engine")) == engine_key
-        ]
-        configured = len(rows)
-        active = sum(bool(row.get("connected")) for row in rows)
-        healthy = sum(str(row.get("health") or "").lower() == "healthy" for row in rows)
-        synchronizing = sum(str(row.get("status") or "").lower() == "synchronizing" for row in rows)
-        previous = dict(original_engines.get(display_key) or {})
-        visible_engines[display_key] = {
-            "name": previous.get("name", display_key),
-            "display_name": previous.get("display_name", display_key.replace("_", " ").title()),
-            "supported_providers": len(providers),
-            "configured_provider_types": _configured_provider_type_count(rows),
-            "operational_ready": bool(providers) and engine_key != "financial",
-            "operational_status": (
-                "reserved"
-                if engine_key == "financial"
-                else "ready" if providers else "pending"
-            ),
-            "configured_connections": configured,
-            "active_connections": active,
-            "synchronizing_connections": synchronizing,
-            "healthy_connections": healthy,
-            "initialized": configured > 0,
-            "running": active > 0,
-            "healthy": configured > 0 and healthy == configured,
-        }
-    data["engines"] = visible_engines
-    summary = dict(data.get("summary") or {})
-    summary["supported_providers"] = sum(int(item["supported_providers"]) for item in visible_engines.values())
-    summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)
-    summary["configured_connections"] = sum(int(item["configured_connections"]) for item in visible_engines.values())
-    summary["evidence_packages"] = _connection_evidence_package_count(visible_connections)
-    summary["verified_connections"] = sum(
-        bool(row.get("verified")) for row in visible_connections
-    )
-    summary["healthy_connections"] = sum(int(item["healthy_connections"]) for item in visible_engines.values())
-    summary["synchronizing"] = sum(int(item["synchronizing_connections"]) for item in visible_engines.values())
-    data["summary"] = summary
-    return data
+    return service.overview(workspace_id, connections=visible_connections)
 
 
 # ============================================================================
@@ -459,29 +396,8 @@ def engines(
             db, workspace_id=workspace_id, engine_key=engine_key
         ):
             continue
-        # An entitled engine remains visible while its adapter catalogue is
-        # pending; supported_providers continues to reflect validated adapters.
-        provider_codes = available_acquisition_providers(
-            db, workspace_id=workspace_id, engine_key=engine_key
-        )
-        engine_connections = [
-            connection
-            for connection in readonly_connections
-            if normalize_engine_key(connection.get("engine")) == engine_key
-        ]
-        visible.append({
-            **row,
-            "supported_providers": len(provider_codes),
-            "configured_provider_types": _configured_provider_type_count(engine_connections),
-            "operational_ready": bool(provider_codes) and engine_key != "financial",
-            "operational_status": (
-                "reserved"
-                if engine_key == "financial"
-                else "ready" if provider_codes else "pending"
-            ),
-        })
+        visible.append(row)
     return visible
-
 
 
 # ============================================================================

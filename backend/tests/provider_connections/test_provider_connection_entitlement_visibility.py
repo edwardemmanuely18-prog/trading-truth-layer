@@ -109,32 +109,55 @@ def test_provider_connection_overview_and_engine_routes_do_not_hide_granted_engi
         routes_source.index("def engines("):routes_source.index("# Connections")
     ]
 
-    assert "is_acquisition_engine_entitled(" in overview_source
+    filtered_source = routes_source[
+        routes_source.index("def _filtered_connections("):routes_source.index("# Request Models")
+    ]
+
+    assert "is_acquisition_engine_entitled(" in filtered_source
     assert "is_acquisition_engine_entitled(" in engines_source
-    assert "if not providers:" not in overview_source
-    assert "if not provider_codes:" not in engines_source
+    assert "available_acquisition_providers(" not in overview_source
+    assert "available_acquisition_providers(" not in engines_source
+    assert "service.overview(workspace_id, connections=visible_connections)" in overview_source
     # Operational actions must continue to enforce the strict adapter gate.
     assert "ensure_acquisition_adapter_access(" in routes_source
 
 
-def test_provider_connection_cards_report_adapter_readiness_and_gate_create_actions():
+def test_provider_connections_page_preserves_canonical_localhost_presentation():
     from pathlib import Path
 
-    frontend_root = Path(__file__).resolve().parents[3] / "frontend/src"
     page_source = (
-        frontend_root
-        / "app/workspace/[workspaceId]/provider-connections/page.tsx"
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
     ).read_text(encoding="utf-8")
-    api_source = (frontend_root / "lib/api.ts").read_text(encoding="utf-8")
+    route_source = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    ).read_text(encoding="utf-8")
+    api_source = (Path(__file__).resolve().parents[3] / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
 
-    assert 'adapterValidation={overview?.engines?.desktop?.operational_ready === false ? "NOT VALIDATED" : "VALIDATED"}' in page_source
-    assert 'status={overview?.engines?.desktop?.operational_status === "pending" ? "VALIDATION PENDING" : "READY"}' in page_source
-    assert 'overview?.engines?.desktop && (overview.engines.desktop.operational_ready ?? true) ? (' in page_source
-    assert 'overview?.engines?.gateway && (overview.engines.gateway.operational_ready ?? true) ? (' in page_source
-    assert 'status === "RESERVED"' in page_source
-    assert 'bg-amber-100 text-amber-800' in page_source
-    assert 'operational_ready?: boolean;' in api_source
-    assert 'operational_status?: "ready" | "pending" | "reserved";' in api_source
+    assert 'title="Supported Providers"' in page_source
+    assert 'providers="6"' in page_source
+    assert 'providers="3"' in page_source
+    assert 'providers="0"' in page_source
+    assert 'healthy="VALIDATED"' in page_source
+    assert 'status="READY"' in page_source
+    assert 'healthy="NOT VALIDATED"' in page_source
+    assert 'status="VALIDATION PENDING"' in page_source
+    assert 'label="Operational Providers"' in page_source
+    assert 'New Desktop Connection' in page_source
+    assert 'New Gateway Connection' in page_source
+    assert 'Financial Validation Status' in page_source
+    # Keep protected operational routes adapter-gated, even though the canonical
+    # page retains the normal connection actions.
+    assert "ensure_acquisition_adapter_access(" in route_source
+    assert "engines: {" in api_source
+    evidence_api = api_source[
+        api_source.index("export interface EvidenceAcquisitionOverview"):
+        api_source.index("export interface ProviderConnectionsOverview")
+    ]
+    assert "gateway?: {" not in evidence_api
+    assert "desktop?: {" not in evidence_api
+    assert "financial?: {" not in evidence_api
 
 
 
@@ -174,27 +197,29 @@ def test_configured_provider_type_counts_are_derived_from_persisted_connections(
     assert provider_routes._configured_provider_type_count(rows) == 6
 
 
-def test_provider_connection_projection_separates_configured_types_from_validated_adapters():
+def test_provider_connections_overview_preserves_runtime_summary_semantics():
     from pathlib import Path
 
     routes_source = (
         Path(__file__).resolve().parents[2]
         / "app/api/routes/provider_connections.py"
     ).read_text(encoding="utf-8")
+    overview_source = routes_source[
+        routes_source.index("def overview("):routes_source.index("# Engines")
+    ]
     page_source = (
         Path(__file__).resolve().parents[3]
         / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
     ).read_text(encoding="utf-8")
 
-    assert '"configured_provider_types": _configured_provider_type_count(rows)' in routes_source
-    assert 'summary["configured_provider_types"] = _configured_provider_type_count(visible_connections)' in routes_source
-    assert '"supported_providers": len(providers)' in routes_source
-    assert 'label="Configured Provider Types"' in page_source
-    assert 'label="Validated Operational Adapters"' in page_source
-    assert 'title="Configured Provider Types"' in page_source
-    assert 'overview?.summary.supported_providers ??' in page_source
-    assert 'overview?.engines?.desktop?.supported_providers ??' in page_source
-    assert 'overview?.engines?.gateway?.supported_providers ??' in page_source
+    assert 'overview = service.overview(workspace_id, connections=visible_connections)' not in overview_source
+    assert 'return service.overview(workspace_id, connections=visible_connections)' in overview_source
+    assert 'available_acquisition_providers(' not in overview_source
+    assert 'summary["supported_providers"] = sum(' not in overview_source
+    assert 'summary["evidence_packages"] = _connection_evidence_package_count(' not in overview_source
+    assert 'summary["configured_provider_types"] =' not in overview_source
+    assert 'title="Supported Providers"' in page_source
+    assert 'overview?.summary.supported_providers ?? 0' in page_source
 
 
 
