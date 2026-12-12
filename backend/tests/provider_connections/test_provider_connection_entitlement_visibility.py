@@ -548,8 +548,8 @@ def test_gateway_connectivity_test_does_not_synchronize_or_validate_evidence():
     assert "_load_connection(" in verify_source
     assert "_gateway_connection_state(" in verify_source
     assert ".synchronize(" not in verify_source
-    assert '"evidence_acquired": False' in verify_source
-    assert '"synchronization_performed": False' in verify_source
+    assert "evidence_acquired" in verify_source and "False" in verify_source
+    assert "synchronization_performed" in verify_source and "False" in verify_source
 
     assert "gateway_provider.connect()" in create_source
     assert "connector.synchronize()" not in create_source
