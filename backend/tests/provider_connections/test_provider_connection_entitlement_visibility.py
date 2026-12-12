@@ -372,3 +372,97 @@ def test_readonly_connection_projection_includes_sync_summary_without_loading_co
     assert '"successful_synchronizations": int(row.successful_synchronizations or 0)' in method_source
     assert '"last_synchronization": row.last_synchronization' in method_source
     assert "ProviderConnectionModel.configuration.label" not in method_source
+
+
+
+def test_connection_lifecycle_uses_engine_entitlement_before_adapter_certification():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    engine_entitlement_routes = {
+        "test_desktop_connection",
+        "create_desktop_connection",
+        "test_gateway_connection",
+        "create_gateway_connection",
+        "verify_provider_connection",
+        "start_ctrader_oauth_authorization",
+        "complete_ctrader_oauth_authorization",
+        "list_ctrader_oauth_accounts",
+        "select_ctrader_oauth_account",
+    }
+    for name in engine_entitlement_routes:
+        rendered = ast.unparse(functions[name])
+        assert "ensure_acquisition_engine_entitlement(" in rendered, name
+        assert "ensure_acquisition_adapter_access(" not in rendered, name
+
+    # Provider verification must authorize the engine before any optional
+    # credential mutation, so an unentitled request cannot alter token state.
+    verify_calls = [
+        (node.lineno, ast.unparse(node.func))
+        for node in ast.walk(functions["verify_provider_connection"])
+        if isinstance(node, ast.Call)
+    ]
+    entitlement_line = next(
+        line for line, call in verify_calls
+        if call == "_ensure_connection_engine_entitlement"
+    )
+    token_write_line = next(
+        line for line, call in verify_calls
+        if call == "service.set_ctrader_oauth_tokens"
+    )
+    assert entitlement_line < token_write_line
+
+
+def test_synchronization_keeps_strict_validated_adapter_gate():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    strict_helper = ast.unparse(functions["_ensure_connection_engine"])
+    assert "ensure_acquisition_adapter_access(" in strict_helper
+
+    synchronization = ast.unparse(functions["synchronize_connection"])
+    assert "_ensure_connection_engine(" in synchronization
+    assert "ensure_acquisition_engine_entitlement(" not in synchronization
+
+
+def test_reserved_financial_test_and_create_routes_keep_strict_gate():
+    import ast
+    from pathlib import Path
+
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app/api/routes/provider_connections.py"
+    )
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    for name in ("test_financial_connection", "create_financial_connection"):
+        rendered = ast.unparse(functions[name])
+        assert "ensure_acquisition_adapter_access(" in rendered, name
+        assert "ensure_acquisition_engine_entitlement(" not in rendered, name
