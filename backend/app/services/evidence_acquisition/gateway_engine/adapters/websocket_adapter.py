@@ -321,6 +321,7 @@ class WebSocketAdapter(BaseGatewayAdapter):
         self._open_event.set()
 
         if self.configuration.reconnect and self._running:
+            self._heartbeat_stop.set()
             self._schedule_reconnect()
 
     def _schedule_reconnect(self) -> None:
@@ -336,10 +337,7 @@ class WebSocketAdapter(BaseGatewayAdapter):
 
     def _reconnect_loop(self) -> None:
         while self._running and self.configuration.reconnect and not self.is_connected:
-            if self._heartbeat_stop.wait(
-                timeout=max(1, int(self.configuration.reconnect_delay))
-            ):
-                return
+            time.sleep(max(1, int(self.configuration.reconnect_delay)))
             if not self._running:
                 return
             try:
@@ -682,10 +680,7 @@ class WebSocketAdapter(BaseGatewayAdapter):
         self,
     ) -> None:
 
-        if self.is_connected:
-
-            self.disconnect()
-
+        self.disconnect()
         self.mark_closed()
 
 
