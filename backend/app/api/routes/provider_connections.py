@@ -811,7 +811,7 @@ def test_gateway_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_test.manage")),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
     """
@@ -864,7 +864,7 @@ def create_gateway_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.gateway_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
-    ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
+    ensure_acquisition_engine_entitlement(db, workspace_id=workspace_id, engine_key="gateway", provider_code=request.provider)
 
 
     """
@@ -1116,8 +1116,9 @@ def verify_provider_connection(
 ):
 
     """
-    Execute verification through the engine that owns the
-    persisted Provider Connection.
+    Execute provider connectivity verification through the engine that owns
+    the persisted Provider Connection. Evidence acquisition remains a separate
+    synchronization operation.
     """
     try:
         connection = service.get_connection(
@@ -1131,13 +1132,18 @@ def verify_provider_connection(
             )
         ).strip().lower()
 
-        # Desktop connection verification must be reachable before the
-        # Desktop adapter has a certification record: this is the controlled
-        # operation that establishes real provider connectivity. Gateway
-        # verification performs synchronization, and Financial remains
-        # reserved, so those paths retain the strict operational gate.
+        # Desktop and Gateway verification establish provider connectivity;
+        # they do not acquire evidence. Require the workspace's effective engine
+        # grant here, before adapter certification. Explicit synchronization
+        # keeps the strict validated-engine/adapter/source-attestation gate.
+        # Financial remains reserved and retains the strict gate.
         if entitlements_v2_enabled():
-            if engine in {"desktop", "desktop_trading_engine"}:
+            if engine in {
+                "desktop",
+                "desktop_trading_engine",
+                "gateway",
+                "gateway_trading_engine",
+            }:
                 _ensure_connection_engine_entitlement(
                     db, workspace_id, service, connection_id
                 )
