@@ -40,7 +40,7 @@
 - [x] Explicit local unpair command; no remote shell or provider command handler exists.
 - [x] Separate windowed tray and console companion executables so pairing can accept hidden terminal input.
 - [ ] Apply the additive SQL package using the approved Neon preflight/apply/postcheck procedure.
-- [ ] Frontend workspace control-plane UI for issuing/revoking pairing codes and managing paired Agents.
+- [x] Frontend workspace control-plane UI for issuing/revoking pairing codes and managing paired Agents.
 
 
 ## Stage 4 — Provider-native plugins

@@ -32,9 +32,9 @@ The TTL Windows Agent is a customer-side Windows runtime for discovering support
 - Outbound HTTPS challenge retrieval and WSS session; each handshake signs a fresh 60-second challenge.
 - Strict heartbeat-only protocol with bounded payloads, timestamp and sequence validation, acknowledgements and bounded reconnect.
 - Workspace-scoped Agent listing/revocation API; explicit local `unpair` command.
-- Additive backend API and SQL installation package are in the feature branch.
+- Additive backend API, SQL installation package, and workspace Agent control-plane page are in the feature branch.
 
-The stream accepts **only operational heartbeat messages**. It does not execute cloud commands, start provider adapters, create Provider Connections, authenticate broker accounts, collect broker credentials, execute trades or acquire evidence. The SQL package has not been applied to a Neon database.
+The stream accepts **only operational heartbeat messages**. It does not execute cloud commands, start provider adapters, create Provider Connections, authenticate broker accounts, collect broker credentials, execute trades or acquire evidence. The SQL package has not been applied to a Neon database. The workspace Agent page can issue pairing codes and manage device records only after that schema package is installed.
 
 Pair a Windows installation using a one-time code supplied by the TTL workspace control plane:
 
