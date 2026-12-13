@@ -159,7 +159,8 @@ def test_stage3_completion_sql_is_additive_hash_only_rls_and_rate_limited():
     assert "private_key" not in apply_sql
     assert "attempt_count+1,1000" in apply_sql
     assert "IF v_attempts>=1000 THEN rate_limited:=true" in apply_sql
-    assert "left(btrim(p_token_prefix),10)='ttlwa_dev_'" in apply_sql
+    assert "left(btrim(token_prefix),10)='ttlwa_dev_'" in apply_sql
+    assert "left(btrim(p_token_prefix),10)<>'ttlwa_dev_'" in apply_sql
     assert "p_sequence<=v_agent.last_sequence" in apply_sql
     assert "authorization_status IN('approved','consumed')" in apply_sql
     assert "session_user<>'ttl_app_runtime'" in apply_sql
