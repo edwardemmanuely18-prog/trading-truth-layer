@@ -233,8 +233,13 @@ def resolve_connection_credentials(configuration: Mapping[str, Any]) -> dict[str
         return {**resolved, **provider_settings, **encrypted_overrides}
 
     if inline_credentials:
-        return inline_credentials
-    return provider_settings
+        # Preserve backward compatibility for existing inline credential
+        # records, but prefer an encrypted provider-issued rotation override.
+        encrypted_overrides = _open_provider_credential_override(configuration)
+        return {**inline_credentials, **encrypted_overrides}
+
+    encrypted_overrides = _open_provider_credential_override(configuration)
+    return {**provider_settings, **encrypted_overrides}
 
 
 def prepare_desktop_connection_credentials(
