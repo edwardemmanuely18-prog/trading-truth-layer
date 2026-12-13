@@ -142,9 +142,8 @@ def test_gateway_rotation_overrides_legacy_inline_refresh_token(monkeypatch):
     resolved = resolve_connection_credentials(connection.configuration)
     assert resolved["refresh_token"] == rotated_token
     assert resolved["client_secret"] == "synthetic-legacy-client-secret"
-    assert connection.configuration["credentials"]["refresh_token"] == (
-        "synthetic-legacy-original-refresh-token"
-    )
+    assert "refresh_token" not in connection.configuration["credentials"]
+    assert "synthetic-legacy-original-refresh-token" not in serialized
 
 
 def test_non_tradestation_provider_is_not_mutated(monkeypatch):
