@@ -140,6 +140,7 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
     )
 
     def request_stop(_signal: int | None = None, _frame: object | None = None) -> None:
+        transport_stop.set()
         runtime.stop()
 
     previous_handlers: dict[int, Any] = {}
@@ -162,7 +163,7 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
         if use_tray:
             controller = SystemTrayController(
                 request_scan=runtime.request_scan,
-                stop_agent=runtime.stop,
+                stop_agent=request_stop,
                 log_file=paths.log_file,
                 logger=logger,
             )
@@ -170,21 +171,21 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
                 controller.run()
             except TrayUnavailableError as exc:
                 logger.error("Tray UI unavailable: %s", type(exc).__name__)
-                runtime.stop()
+                request_stop()
                 worker.join(timeout=15)
                 print(str(exc), file=sys.stderr)
                 return 2
         else:
             worker.join()
 
-        runtime.stop()
+        request_stop()
         worker.join(timeout=15)
         if worker.is_alive():
             logger.error("Runtime did not stop within the shutdown grace period")
             return 3
         return 0
     except KeyboardInterrupt:
-        runtime.stop()
+        request_stop()
         worker.join(timeout=15)
         return 0
     finally:

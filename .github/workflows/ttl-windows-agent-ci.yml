@@ -8,11 +8,19 @@ on:
       - "desktop/ttl-windows-agent/**"
       - ".github/workflows/ttl-windows-agent-ci.yml"
       - ".github/workflows/ttl-windows-agent-package.yml"
+      - "backend/app/api/routes/ttl_windows_agent_v1.py"
+      - "backend/sql/ttl_windows_agent_stage3/**"
+      - "backend/tests/ttl_windows_agent_v1/**"
+      - "backend/app/main.py"
   pull_request:
     paths:
       - "desktop/ttl-windows-agent/**"
       - ".github/workflows/ttl-windows-agent-ci.yml"
       - ".github/workflows/ttl-windows-agent-package.yml"
+      - "backend/app/api/routes/ttl_windows_agent_v1.py"
+      - "backend/sql/ttl_windows_agent_stage3/**"
+      - "backend/tests/ttl_windows_agent_v1/**"
+      - "backend/app/main.py"
   workflow_dispatch:
 
 permissions:
@@ -47,3 +55,23 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run unit tests
         run: python -m pytest
+
+  backend-contract:
+    name: TTL Agent backend contract (Python 3.12)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies and pytest
+        run: python -m pip install -r requirements.txt pytest
+      - name: Run TTL Windows Agent backend contract tests
+        run: python -m pytest tests/ttl_windows_agent_v1 -q

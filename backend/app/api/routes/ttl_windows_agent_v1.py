@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-import re
-import binascii
-import re
 import hashlib
+import re
 import json
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -117,7 +115,7 @@ class AgentHeartbeatPayload(BaseModel):
             "runtime_state": state,
             "agent_version": version,
             **counts,
-            "last_scan_at": parsed.astimezone(timezone.utc) if last_scan_at is not None else None,
+            "last_scan_at": last_scan_at,
         }
 
 
@@ -168,7 +166,7 @@ def create_agent_pairing_code(
             """
             SELECT pairing_code_id, expires_at
             FROM public.ttl_windows_agent_create_pairing_code_v1(
-                :workspace_id, :code_hash, :code_prefix, :label, :expires_at
+                :workspace_id, CAST(:code_hash AS char(64)), :code_prefix, :label, :expires_at
             )
             """,
             {
@@ -276,8 +274,8 @@ def redeem_agent_pairing_code(
             """
             SELECT agent_id, workspace_id, agent_label
             FROM public.ttl_windows_agent_redeem_pairing_code_v1(
-                :code_hash, :device_public_key_hex, :agent_label,
-                :agent_version, :platform, :token_prefix, :token_hash
+                CAST(:code_hash AS char(64)), :device_public_key_hex, :agent_label,
+                :agent_version, :platform, :token_prefix, CAST(:token_hash AS char(64))
             )
             """,
             {
@@ -328,7 +326,7 @@ def issue_agent_stream_challenge(
             """
             SELECT challenge_id, expires_at, last_sequence, agent_status
             FROM public.ttl_windows_agent_issue_challenge_v1(
-                :token_hash, :agent_id, :nonce_hash
+                CAST(:token_hash AS char(64)), :agent_id, CAST(:nonce_hash AS char(64))
             )
             """,
             {
@@ -391,7 +389,7 @@ async def _serve_agent_stream(
             """
             SELECT public_key_hex
             FROM public.ttl_windows_agent_get_challenge_v1(
-                :token_hash, :agent_id, :challenge_id, :nonce_hash
+                CAST(:token_hash AS char(64)), :agent_id, :challenge_id, CAST(:nonce_hash AS char(64))
             )
             """,
             {
@@ -411,7 +409,7 @@ async def _serve_agent_stream(
             """
             SELECT consumed
             FROM public.ttl_windows_agent_consume_challenge_v1(
-                :token_hash, :agent_id, :challenge_id, :nonce_hash
+                CAST(:token_hash AS char(64)), :agent_id, :challenge_id, CAST(:nonce_hash AS char(64))
             )
             """,
             {
@@ -488,7 +486,7 @@ async def _serve_agent_stream(
                     """
                     SELECT accepted, agent_revoked
                     FROM public.ttl_windows_agent_record_heartbeat_v1(
-                        :token_hash, :message_id, :sequence, :sent_at,
+                        CAST(:token_hash AS char(64)), :message_id, :sequence, :sent_at,
                         :runtime_state, :agent_version, :provider_count,
                         :installed_provider_count, :running_provider_count, :last_scan_at
                     )

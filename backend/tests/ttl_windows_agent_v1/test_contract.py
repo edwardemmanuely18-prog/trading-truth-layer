@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.routes.ttl_windows_agent_v1 import (
+    AgentHeartbeatPayload,
+    AgentRevokePayload,
+    _require_agent_bearer,
+)
+
+
+def valid_heartbeat_payload() -> dict:
+    return {
+        "schema_version": 1,
+        "type": "heartbeat",
+        "message_id": "f58f1792-0b41-4b63-bc0e-7d079bc1a52e",
+        "sequence": 1,
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+        "payload": {
+            "runtime_state": "running",
+            "agent_version": "0.3.0",
+            "provider_count": 10,
+            "installed_provider_count": 2,
+            "running_provider_count": 1,
+            "last_scan_at": datetime.now(timezone.utc).isoformat(),
+        },
+    }
+
+
+def test_heartbeat_contract_accepts_only_allowlisted_aggregate_health():
+    payload = AgentHeartbeatPayload.model_validate_json(json.dumps(valid_heartbeat_payload()))
+    normalized = payload.validated_health()
+
+    assert normalized["runtime_state"] == "running"
+    assert normalized["provider_count"] == 10
+    assert normalized["installed_provider_count"] == 2
+    assert normalized["running_provider_count"] == 1
+    assert normalized["last_scan_at"].tzinfo is not None
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda value: value["payload"].update(account_id="private-account"),
+        lambda value: value["payload"].update(install_location="C:/Users/example"),
+        lambda value: value["payload"].update(password="should-never-be-accepted"),
+        lambda value: value["payload"].update(provider_count=True),
+        lambda value: value["payload"].update(running_provider_count=11),
+        lambda value: value.update(type="execute_command"),
+    ],
+)
+def test_heartbeat_contract_rejects_unknown_or_invalid_values(mutation):
+    value = valid_heartbeat_payload()
+    mutation(value)
+    payload = AgentHeartbeatPayload.model_validate_json(json.dumps(value))
+    with pytest.raises(ValueError):
+        payload.validated_health()
+
+
+def test_heartbeat_contract_rejects_extra_top_level_fields():
+    value = valid_heartbeat_payload()
+    value["command"] = "powershell"
+    with pytest.raises(Exception):
+        AgentHeartbeatPayload.model_validate_json(json.dumps(value))
+
+
+def test_device_bearer_is_distinct_from_user_jwt():
+    token = "ttlwa_dev_" + ("A" * 64)
+    assert _require_agent_bearer(f"Bearer {token}") == token
+    with pytest.raises(HTTPException) as error:
+        _require_agent_bearer("Bearer eyJhbGciOiJIUzI1NiJ9.user.signature")
+    assert error.value.status_code == 401
+
+
+def test_revocation_payload_requires_a_reason():
+    with pytest.raises(Exception):
+        AgentRevokePayload.model_validate({"reason": "no"})
+    assert AgentRevokePayload.model_validate({"reason": "Device replaced by owner"}).reason
+
+
+def test_stage3_sql_is_additive_and_enforces_replay_rls_and_hash_storage():
+    backend_root = Path(__file__).resolve().parents[2]
+    sql = (backend_root / "sql" / "ttl_windows_agent_stage3" / "01_apply.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE public.ttl_windows_agents_v2" in sql
+    assert "CREATE TABLE public.ttl_windows_agent_pairing_codes_v2" in sql
+    assert "CREATE TABLE public.ttl_windows_agent_challenges_v2" in sql
+    assert "CREATE TABLE public.ttl_windows_agent_events_v2" in sql
+    assert sql.count("ENABLE ROW LEVEL SECURITY") == 4
+    assert "token_hash char(64) NOT NULL" in sql
+    assert "public.ttl_windows_agent_record_heartbeat_v1" in sql
+    assert "p_sequence <= v_agent.last_sequence" in sql
+    assert "p_message_id IS NOT DISTINCT FROM v_agent.last_message_id" in sql
+    assert "expires_at > clock_timestamp()" in sql
+    assert "IF p_nonce_hash IS NULL OR p_nonce_hash !~ '^[0-9a-f]{64}$' THEN" in sql
+    assert "(workspace_id, paired_at DESC)" in sql
+    assert "created_at DESC" not in sql
+
+
+def test_stage3_sql_never_persists_raw_pairing_code_or_agent_token():
+    backend_root = Path(__file__).resolve().parents[2]
+    sql = (backend_root / "sql" / "ttl_windows_agent_stage3" / "01_apply.sql").read_text(encoding="utf-8")
+    assert "code_hash char(64) NOT NULL" in sql
+    assert "token_hash char(64) NOT NULL" in sql
+    assert "agent_token text" not in sql
+    assert "pairing_code text" not in sql

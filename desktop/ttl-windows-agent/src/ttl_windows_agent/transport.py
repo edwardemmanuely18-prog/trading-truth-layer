@@ -28,6 +28,10 @@ class AgentTransportError(RuntimeError):
 class AgentAuthorizationError(AgentTransportError):
     """The server no longer accepts this device identity."""
 
+    def __init__(self, message: str, *, revoked: bool = False) -> None:
+        super().__init__(message)
+        self.revoked = revoked
+
 
 
 def build_signed_challenge_message(agent_id: str, challenge_id: str, nonce: str) -> bytes:
@@ -93,8 +97,8 @@ class AgentTransportClient:
                 raise
             except Exception as exc:
                 close_code = self._close_code(exc)
-                if isinstance(exc, AgentAuthorizationError) or close_code in {4401, 4403, 4409}:
-                    revoked = close_code == 4403 or "revoked" in str(exc).casefold()
+                if isinstance(exc, AgentAuthorizationError) or close_code in {4401, 4403}:
+                    revoked = close_code == 4403 or bool(getattr(exc, "revoked", False))
                     self.state_store.update(
                         cloud_connection_state="revoked" if revoked else "reauth_required",
                         cloud_last_error_code=f"WS_CLOSE_{close_code}" if close_code else type(exc).__name__.upper(),
@@ -128,13 +132,15 @@ class AgentTransportClient:
             follow_redirects=False,
         ) as client:
             response = await client.get(challenge_url, headers=headers)
-            if response.status_code in {401, 403, 404, 410}:
-                raise AgentAuthorizationError("Agent identity is unknown, expired, or revoked.")
+            if response.status_code == 410:
+                raise AgentAuthorizationError("Agent identity has been revoked.", revoked=True)
+            if response.status_code in {401, 403, 404}:
+                raise AgentAuthorizationError("Agent identity is unknown or no longer authorized.")
             response.raise_for_status()
             challenge = response.json()
 
         if challenge.get("agent_status") == "revoked":
-            raise AgentAuthorizationError("Agent identity has been revoked.")
+            raise AgentAuthorizationError("Agent identity has been revoked.", revoked=True)
         self.state_store.ensure_transport_sequence(int(challenge.get("last_sequence") or 0))
         challenge_id = str(challenge["challenge_id"])
         nonce = str(challenge["nonce"])
