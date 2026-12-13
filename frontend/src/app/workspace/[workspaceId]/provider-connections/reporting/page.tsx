@@ -461,7 +461,7 @@ export default function ProviderReportingPage() {
         return (
             <div className="min-h-screen bg-slate-50">
                 <Navbar />
-                <div className="mx-auto max-w-7xl px-6 py-10">
+                <div className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
                     <div className="rounded-2xl border bg-white p-16 text-center">
                         <div className="text-lg font-semibold text-slate-700">
                             Loading Provider Reporting...
@@ -480,22 +480,33 @@ export default function ProviderReportingPage() {
         <div className="min-h-screen bg-slate-50">
             <Navbar />
 
-            <main className="mx-auto max-w-7xl px-6 py-10">
+            <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
                 <div className="mb-10">
                     <div className="text-xs uppercase tracking-[0.2em] text-slate-500">
                         EVIDENCE ACQUISITION
                     </div>
 
-                    <h1 className="mt-2 text-5xl font-bold">
+                    <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
                         Provider Reporting
                     </h1>
 
-                    <p className="mt-4 max-w-5xl leading-7 text-slate-600">
-                        Acquire provider-originated reports through existing
-                        authenticated provider connections. Reporting
-                        capability is determined by the provider adapter;
-                        credentials are not entered into this page.
+                    <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+                        Create reporting access from a verified provider connection, select a supported provider report and synchronize its evidence.
+                        Provider credentials remain managed by the existing connection.
                     </p>
+                </div>
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-[10px] text-slate-500">
+                        {capabilities.length} registered reporting providers · {reportingConnections.length} reporting connections
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => void load()}
+                        disabled={loading || creating || synchronizing || downloadingBridge}
+                        className="inline-flex min-h-9 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {loading ? "Refreshing…" : "Refresh reporting data"}
+                    </button>
                 </div>
 
                 {error ? (
@@ -515,9 +526,9 @@ export default function ProviderReportingPage() {
                     lastSyncResult={lastSyncResult}
                 />
 
-                <section className="mb-8 rounded-2xl border bg-white p-8">
+                <section className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
                     <div>
-                        <h2 className="text-3xl font-semibold">
+                        <h2 className="text-base font-semibold tracking-tight">
                             Establish Reporting Access
                         </h2>
                         <p className="mt-2 max-w-4xl text-slate-500">
@@ -528,7 +539,7 @@ export default function ProviderReportingPage() {
 
                     <form
                         onSubmit={handleCreate}
-                        className="mt-8 grid gap-6 lg:grid-cols-2"
+                        className="mt-5 grid gap-4 lg:grid-cols-2"
                     >
                         <Field label="Existing Provider Connection">
                             <select
@@ -648,10 +659,10 @@ export default function ProviderReportingPage() {
                     ) : null}
                 </section>
 
-                <section className="mb-8 rounded-2xl border bg-white p-8">
+                <section className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
                         <div>
-                            <h2 className="text-3xl font-semibold">
+                            <h2 className="text-base font-semibold tracking-tight">
                                 Reporting Connections
                             </h2>
                             <p className="mt-2 text-slate-500">
@@ -673,26 +684,26 @@ export default function ProviderReportingPage() {
                             configured yet.
                         </div>
                     ) : (
-                        <div className="mt-8 overflow-x-auto">
+                        <div className="mt-5 overflow-x-auto">
                             <table className="w-full min-w-[900px] border-collapse">
                                 <thead>
                                     <tr className="border-b text-left text-xs uppercase tracking-wide text-slate-500">
-                                        <th className="pb-4 pr-6 font-semibold">
+                                        <th className="pb-3 pr-4 font-semibold">
                                             Provider
                                         </th>
-                                        <th className="pb-4 pr-6 font-semibold">
+                                        <th className="pb-3 pr-4 font-semibold">
                                             Account
                                         </th>
-                                        <th className="pb-4 pr-6 font-semibold">
+                                        <th className="pb-3 pr-4 font-semibold">
                                             Acquisition
                                         </th>
-                                        <th className="pb-4 pr-6 font-semibold">
+                                        <th className="pb-3 pr-4 font-semibold">
                                             Authorization
                                         </th>
-                                        <th className="pb-4 pr-6 font-semibold">
+                                        <th className="pb-3 pr-4 font-semibold">
                                             Health
                                         </th>
-                                        <th className="pb-4 pr-6 font-semibold">
+                                        <th className="pb-3 pr-4 font-semibold">
                                             Action
                                         </th>
                                     </tr>
@@ -706,14 +717,14 @@ export default function ProviderReportingPage() {
                                                 }
                                                 className="border-b last:border-b-0"
                                             >
-                                                <td className="py-5 pr-6 font-medium">
+                                                <td className="py-3 pr-4 font-medium">
                                                     {connection.provider_id}
                                                 </td>
-                                                <td className="py-5 pr-6">
+                                                <td className="py-3 pr-4">
                                                     {connection.provider_account_id ??
                                                         "Not reported"}
                                                 </td>
-                                                <td className="py-5 pr-6">
+                                                <td className="py-3 pr-4">
                                                     <div className="flex flex-col gap-2">
                                                         <StatusPill
                                                             label={formatEnum(connection.acquisition_method)}
@@ -726,19 +737,19 @@ export default function ProviderReportingPage() {
                                                         ) : null}
                                                     </div>
                                                 </td>
-                                                <td className="py-5 pr-6">
+                                                <td className="py-3 pr-4">
                                                     <StatusPill
                                                         label={formatAuthorizationMethod(connection.authentication_method)}
                                                         tone={connection.authentication_method === "NONE" ? "green" : "slate"}
                                                     />
                                                 </td>
-                                                <td className="py-5 pr-6">
+                                                <td className="py-3 pr-4">
                                                     <StatusPill
                                                         label={formatEnum(connection.health)}
                                                         tone={healthTone(connection.health)}
                                                     />
                                                 </td>
-                                                <td className="py-5 pr-6">
+                                                <td className="py-3 pr-4">
                                                     <button
                                                         onClick={() =>
                                                             handleReportingConnectionChange(
@@ -759,9 +770,9 @@ export default function ProviderReportingPage() {
                     )}
                 </section>
 
-                <section className="mb-8 rounded-2xl border bg-white p-8">
+                <section className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
                     <div>
-                        <h2 className="text-3xl font-semibold">
+                        <h2 className="text-base font-semibold tracking-tight">
                             Synchronize Provider Report
                         </h2>
                         <p className="mt-2 text-slate-500">
@@ -771,7 +782,7 @@ export default function ProviderReportingPage() {
                         </p>
                     </div>
 
-                    <div className="mt-8 grid gap-6 lg:grid-cols-2">
+                    <div className="mt-5 grid gap-4 lg:grid-cols-2">
                         <Field label="Reporting Connection">
                             <select
                                 value={selectedReportingConnectionId}
@@ -918,7 +929,7 @@ export default function ProviderReportingPage() {
                 </section>
 
                 {lastSyncResult ? (
-                    <section className="rounded-2xl border bg-white p-8">
+                    <section className="rounded-xl border border-slate-200 bg-white p-4">
                         <h2 className="text-2xl font-semibold">
                             Last Synchronization Result
                         </h2>
@@ -952,17 +963,6 @@ export default function ProviderReportingPage() {
                             />
                         </div>
 
-                        <div className="mt-6 rounded-xl border bg-slate-50 p-5">
-                            <div className="text-sm font-semibold text-slate-700">
-                                Canonical downstream path
-                            </div>
-                            <div className="mt-2 text-sm leading-7 text-slate-600">
-                                Provider report → artifact preservation →
-                                parsing → mapping → normalization → UEA
-                                RawEvidence → Canonical Evidence → Evidence
-                                Registry.
-                            </div>
-                        </div>
                     </section>
                 ) : null}
             </main>
