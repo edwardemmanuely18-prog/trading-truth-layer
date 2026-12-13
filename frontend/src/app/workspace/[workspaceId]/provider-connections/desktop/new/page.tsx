@@ -222,12 +222,20 @@ export default function DesktopProviderConnectionPage() {
         useState<ProviderFormValues>(
             () => getInitialProviderFormValues(provider, "desktop_engine"),
         );
+    const [credentialReference, setCredentialReference] = useState("");
 
     useEffect(() => {
         setCredentials(
             getInitialProviderFormValues(provider, "desktop_engine"),
         );
-    }, [provider]);
+        setCredentialReference("");
+        // Remove legacy drafts that may contain credentials entered by older forms.
+        if (typeof window !== "undefined") {
+            window.localStorage.removeItem(
+                `ttl:provider-connection-draft:${workspaceId}:${provider}`,
+            );
+        }
+    }, [provider, workspaceId]);
 
     // ============================================================
     // Runtime UI State
@@ -296,7 +304,18 @@ export default function DesktopProviderConnectionPage() {
                 "error",
                 "No desktop provider was selected. Return to Provider Connections and select a supported provider.",
             );
+            return false;
+        }
 
+        if (
+            !isCTrader &&
+            providerFormDefinition.credentialReference?.required &&
+            !credentialReference.trim()
+        ) {
+            showActionFeedback(
+                "error",
+                "A server-side credential reference is required. Do not enter passwords, usernames or tokens here.",
+            );
             return false;
         }
 
@@ -304,16 +323,24 @@ export default function DesktopProviderConnectionPage() {
     }
 
     function buildSubmittedCredentials(): ProviderFormValues {
-        return Object.fromEntries(
-            Object.entries(credentials).map(
-                ([key, value]) => [
-                    key,
-                    typeof value === "string"
-                        ? value.trim()
-                        : value,
-                ],
-            ),
+        const sensitiveName = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
+        const sensitiveFields = new Set(
+            providerFormDefinition.fields
+                .filter((field) => field.sensitive || field.type === "password")
+                .map((field) => field.name),
         );
+        return Object.fromEntries(
+            Object.entries(credentials)
+                .filter(([key]) => !sensitiveFields.has(key) && !sensitiveName.test(key))
+                .map(([key, value]) => [
+                    key,
+                    typeof value === "string" ? value.trim() : value,
+                ]),
+        );
+    }
+
+    function buildDraftCredentials(): ProviderFormValues {
+        return buildSubmittedCredentials();
     }
 
 
@@ -819,6 +846,7 @@ export default function DesktopProviderConnectionPage() {
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
                 credentials: buildSubmittedCredentials(),
+                credential_reference: credentialReference.trim() || undefined,
             });
 
             setTestResponse(response);
@@ -897,6 +925,7 @@ export default function DesktopProviderConnectionPage() {
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
                 credentials: isCTrader ? {} : buildSubmittedCredentials(),
+                credential_reference: isCTrader ? undefined : (credentialReference.trim() || undefined),
             });
 
             if (!response?.id) {
@@ -954,7 +983,8 @@ export default function DesktopProviderConnectionPage() {
                 provider,
                 workspaceId,
                 configuration,
-                credentials,
+                // Credential references and secret material never enter browser storage.
+                credentials: buildDraftCredentials(),
             };
 
             localStorage.setItem(
@@ -1457,6 +1487,8 @@ export default function DesktopProviderConnectionPage() {
                                 values={credentials}
                                 onChange={setCredentials}
                                 definition={providerFormDefinition}
+                                credentialReference={credentialReference}
+                                onCredentialReferenceChange={setCredentialReference}
                             />
                         )}
 
