@@ -6,8 +6,6 @@ import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 
-import ConnectionProgressDialog
-from "../../../../../../components/provider-connections/ConnectionProgressDialog";
 
 import { ProviderConnectionForm,
     getInitialProviderFormValues,
@@ -249,9 +247,7 @@ export default function DesktopProviderConnectionPage() {
         | "waiting_for_bridge"
         | "create_failed";
 
-    const [progressOpen, setProgressOpen] = useState(false);
 
-    const [creating, setCreating] = useState(false);
 
     const [submitting, setSubmitting] = useState(false);
 
@@ -344,23 +340,6 @@ export default function DesktopProviderConnectionPage() {
 
         return true;
     }
-
-    function buildDraftCredentials(): ProviderFormValues {
-        const sensitiveName =
-            /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
-        const sensitiveFields = new Set(
-            providerFormDefinition.fields
-                .filter((field) => field.sensitive || field.type === "password")
-                .map((field) => field.name),
-        );
-
-        return Object.fromEntries(
-            Object.entries(credentials).filter(
-                ([key]) => !sensitiveFields.has(key) && !sensitiveName.test(key),
-            ),
-        );
-    }
-
 
     const providerKeyForFlow = provider.trim().toLowerCase();
     const isMT4 =
@@ -697,8 +676,6 @@ export default function DesktopProviderConnectionPage() {
         );
         setCredentialReference("");
 
-        setProgressOpen(false);
-        setCreating(false);
         setSubmitting(false);
         setWorkflowState("idle");
         setTestResponse(null);
@@ -767,42 +744,7 @@ export default function DesktopProviderConnectionPage() {
         }
     }
 
-    const progressSteps: {
-        title: string;
-        status: "pending" | "running" | "completed" | "failed";
-    }[] = [
-        {
-            title: "Submit Connection Request",
-            status:
-                workflowState === "creating"
-                    ? "running"
-                    : (workflowState === "created" || workflowState === "waiting_for_bridge")
-                        ? "completed"
-                        : workflowState === "create_failed"
-                            ? "failed"
-                            : "pending",
-        },
-        {
-            title: "Backend Processing",
-            status:
-                workflowState === "creating"
-                    ? "pending"
-                    : workflowState === "created"
-                        ? "pending"
-                        : workflowState === "create_failed"
-                            ? "pending"
-                            : "pending",
-        },
-        {
-            title: "Receive Backend Response",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-    ];
+
 
     async function handleTestConnection() {
         try {
@@ -933,8 +875,6 @@ export default function DesktopProviderConnectionPage() {
                 return;
             }
 
-            setCreating(true);
-            setProgressOpen(true);
             setWorkflowState("creating");
             showActionFeedback(
                 "working",
@@ -969,8 +909,6 @@ export default function DesktopProviderConnectionPage() {
 
             if (isCTrader) {
                 setWorkflowState("created");
-                setProgressOpen(false);
-                setCreating(false);
                 showActionFeedback(
                     "success",
                     `cTrader connection "${response.connection_name}" created. Authorize this connection below, then explicitly select the permitted account.`,
@@ -993,8 +931,6 @@ export default function DesktopProviderConnectionPage() {
 
             setWorkflowState("created");
             showActionFeedback("success", `Provider connection "${response.connection_name}" created successfully.`);
-            setCreating(false);
-            setProgressOpen(false);
             router.push(`/workspace/${workspaceId}/provider-connections`);
         } catch (error) {
             console.error("Provider connection creation failed:", error);
@@ -1002,37 +938,6 @@ export default function DesktopProviderConnectionPage() {
             showActionFeedback("error", error instanceof Error ? error.message : "Unable to create provider connection.");
         } finally {
             setSubmitting(false);
-            setCreating(false);
-        }
-    }
-
-    function handleSaveDraft() {
-        try {
-            const draft = {
-                provider,
-                workspaceId,
-                configuration,
-                credentials: buildDraftCredentials(),
-                // credentialReference is deliberately excluded: drafts store
-                // non-secret connection metadata only.
-            };
-
-            localStorage.setItem(
-                `ttl:provider-connection-draft:${workspaceId}:${provider}`,
-                JSON.stringify(draft),
-            );
-
-            showActionFeedback(
-                "success",
-                "Provider connection draft saved locally.",
-            );
-        } catch (error) {
-            console.error(error);
-
-            showActionFeedback(
-                "error",
-                "Unable to save provider connection draft.",
-            );
         }
     }
 
@@ -1720,22 +1625,7 @@ export default function DesktopProviderConnectionPage() {
 
             </div>
 
-            <ConnectionProgressDialog
-
-                open={
-                    progressOpen &&
-                    creating
-                }
-
-                title="Creating Provider Connection"
-
-                message="Desktop Trading Engine is executing the institutional provider connection workflow."
-
-                onClose={() => setProgressOpen(false)}
-
-                steps={progressSteps}
-
-            />
+            
 
         </div>
 
