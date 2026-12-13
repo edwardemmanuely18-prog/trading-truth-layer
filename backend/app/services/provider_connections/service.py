@@ -162,6 +162,7 @@ from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
     prepare_desktop_connection_credentials,
+    prepare_provider_connection_credentials,
     resolve_connection_credentials,
 )
 
@@ -7099,11 +7100,16 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
     ) -> dict[str, Any]:
         """Test Gateway connectivity/authentication without synchronizing evidence."""
         connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
+        runtime_credentials, _ = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         connector = None
         adapter = None
         connected = False
@@ -7118,7 +7124,7 @@ class ProviderConnectionsService:
                 environment=environment,
                 synchronization_profile=synchronization_profile or "institutional",
                 evidence_categories=list(evidence_categories or []),
-                credentials=dict(credentials or {}),
+                credentials=runtime_credentials,
             )
             adapter = connector.adapter
             connector.initialize()
@@ -7277,7 +7283,8 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
         db: Any | None = None,
         actor_user_id: int | None = None,
     ) -> dict[str, Any]:
@@ -7285,7 +7292,10 @@ class ProviderConnectionsService:
         connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
         provider_key = provider.lower()
-        normalized_credentials = dict(credentials)
+        normalized_credentials, persisted_credential_config = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
         existing = self._find_existing_connection_for_create(
             workspace_id=workspace_id, connection_id=runtime_connection_id,
@@ -7311,7 +7321,7 @@ class ProviderConnectionsService:
             engine="gateway_trading_engine",
             environment=ConnectionEnvironment(environment.lower()),
             configuration={
-                "credentials": normalized_credentials,
+                **persisted_credential_config,
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),
             },
@@ -7334,7 +7344,8 @@ class ProviderConnectionsService:
                     connection_name=connection_name, environment=environment,
                     synchronization_profile=synchronization_profile,
                     evidence_categories=evidence_categories,
-                    credentials=normalized_credentials,
+                    credentials=credentials,
+                    credential_reference=credential_reference,
                 )
                 if not test_result.get("success") or not test_result.get("cleanup_complete", True):
                     raise RuntimeError(test_result.get("message", "Gateway connection test failed."))
@@ -7505,14 +7516,19 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
     ) -> dict[str, Any]:
         """Connect/authenticate a Financial provider without persisting it."""
+        runtime_credentials, _ = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         financial_provider = self._build_financial_provider(
             workspace_id=workspace_id,
             provider=provider,
             environment=environment,
-            credentials=credentials,
+            credentials=runtime_credentials,
             connect=False,
         )
         try:
@@ -7745,13 +7761,18 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
         db: Any | None = None,
         actor_user_id: int | None = None,
     ) -> dict[str, Any]:
         """Create a Financial connection after pre-network capacity reservation."""
         provider = provider.strip()
         connection_name = " ".join(connection_name.strip().split())
+        runtime_credentials, persisted_credential_config = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         connection_environment = ConnectionEnvironment(environment.lower())
         runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
         existing = self._find_existing_connection_for_create(
@@ -7768,7 +7789,7 @@ class ProviderConnectionsService:
         # staging; connect/authenticate are strictly after capacity commit.
         financial_provider = self._build_financial_provider(
             workspace_id=workspace_id, provider=provider, environment=environment,
-            credentials=credentials, connect=False,
+            credentials=runtime_credentials, connect=False,
         )
 
         runtime_connection = ProviderConnection(
@@ -7776,7 +7797,7 @@ class ProviderConnectionsService:
             connection_name=connection_name, provider=provider,
             engine="financial_engine", environment=connection_environment,
             configuration={
-                "credentials": dict(credentials),
+                **persisted_credential_config,
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),
             },
