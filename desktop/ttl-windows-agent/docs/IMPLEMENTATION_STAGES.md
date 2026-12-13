@@ -38,6 +38,7 @@
 - [x] Workspace-scoped Agent listing/revocation with append-only lifecycle events.
 - [x] Aggregate heartbeat snapshots are sampled; latest health remains on the Agent row.
 - [x] Explicit local unpair command; no remote shell or provider command handler exists.
+- [x] Separate windowed tray and console companion executables so pairing can accept hidden terminal input.
 - [ ] Apply the additive SQL package using the approved Neon preflight/apply/postcheck procedure.
 - [ ] Frontend workspace control-plane UI for issuing/revoking pairing codes and managing paired Agents.
 

@@ -39,13 +39,13 @@ The stream accepts **only operational heartbeat messages**. It does not execute 
 Pair a Windows installation using a one-time code supplied by the TTL workspace control plane:
 
 ```powershell
-ttl-windows-agent pair --api-base-url https://api.your-ttl-domain.example
-ttl-windows-agent run --tray
-ttl-windows-agent status
-ttl-windows-agent unpair
+TTLWindowsAgentCLI.exe pair --api-base-url https://api.your-ttl-domain.example
+TTLWindowsAgent.exe
+TTLWindowsAgentCLI.exe status
+TTLWindowsAgentCLI.exe unpair
 ```
 
-Pairing input is hidden in the terminal. The pairing code is not the Agent's device token.
+Pairing input is hidden in the console. The tray build is windowed; the console companion provides pairing, status and other interactive commands. The pairing code is not the Agent's device token. Startup registration always targets the windowed tray executable.
 
 ## Provider family boundary
 
@@ -107,7 +107,7 @@ State and logs are stored under the current user's Local AppData. Startup writes
 
 ## Packaging and signing
 
-The Windows packaging workflow creates a one-file executable for internal testing. Manual builds are unsigned. Tagged releases require GitHub Actions secrets \`TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64\` and \`TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD\`; the workflow signs with SHA-256 and a trusted timestamp, then verifies Authenticode before uploading.
+The Windows packaging workflow creates two one-file executables for internal testing: `TTLWindowsAgent.exe` (windowed tray runtime) and `TTLWindowsAgentCLI.exe` (console pairing and diagnostics). Manual builds are unsigned. Tagged releases require GitHub Actions secrets \`TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64\` and \`TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD\`; the workflow signs with SHA-256 and a trusted timestamp, then verifies Authenticode before uploading.
 
 Do not distribute unsigned internal artifacts as production releases. A customer installer/MSI remains a release gate.
 

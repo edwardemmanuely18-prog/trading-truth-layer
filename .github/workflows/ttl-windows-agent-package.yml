@@ -33,21 +33,27 @@ jobs:
         run: python -m pip install -e ".[dev,build]"
       - name: Run Agent tests
         run: python -m pytest
-      - name: Build Windows executable
+      - name: Build windowed tray executable
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets agent_entry.py
-      - name: Smoke-test packaged executable
+          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --distpath dist --workpath build\tray --specpath build\spec-tray --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets agent_entry.py
+      - name: Build console companion
         shell: pwsh
         run: |
-          $agentProcess = Start-Process -FilePath ".\dist\TTLWindowsAgent.exe" -ArgumentList "--version" -Wait -PassThru
-          if ($agentProcess.ExitCode -ne 0) { throw "Packaged Agent executable failed its version smoke test with exit code $($agentProcess.ExitCode)." }
-      - name: Sign tagged release executable
+          pyinstaller --noconfirm --clean --onefile --console --name TTLWindowsAgentCLI --paths src --distpath dist --workpath build\cli --specpath build\spec-cli --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets agent_entry.py
+      - name: Smoke-test both packaged executables
+        shell: pwsh
+        run: |
+          $tray = Start-Process -FilePath ".\dist\TTLWindowsAgent.exe" -ArgumentList "--version" -Wait -PassThru
+          if ($tray.ExitCode -ne 0) { throw "Tray executable smoke test failed: $($tray.ExitCode)" }
+          $cli = Start-Process -FilePath ".\dist\TTLWindowsAgentCLI.exe" -ArgumentList "--version" -Wait -PassThru
+          if ($cli.ExitCode -ne 0) { throw "Console executable smoke test failed: $($cli.ExitCode)" }
+      - name: Sign tagged release executables
         if: startsWith(github.ref, 'refs/tags/ttl-agent-v')
         shell: pwsh
         env:
-          TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
-          TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+          TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64: \${{ secrets.TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD: \${{ secrets.TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
         run: |
           if (-not $env:TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64 -or -not $env:TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD) {
             throw "Tagged Agent releases require TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64 and TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD."
@@ -58,10 +64,12 @@ jobs:
             $signToolPattern = "$($env:ProgramFiles(x86))\Windows Kits\10\bin\*\x64\signtool.exe"
             $signTool = Get-ChildItem $signToolPattern | Sort-Object FullName -Descending | Select-Object -First 1
             if (-not $signTool) { throw "Windows SDK signtool.exe was not found." }
-            & $signTool.FullName sign /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com /f $certificatePath /p $env:TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD "dist\TTLWindowsAgent.exe"
-            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
-            & $signTool.FullName verify /pa /v "dist\TTLWindowsAgent.exe"
-            if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed." }
+            foreach ($binary in @("dist\TTLWindowsAgent.exe", "dist\TTLWindowsAgentCLI.exe")) {
+              & $signTool.FullName sign /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com /f $certificatePath /p $env:TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD $binary
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $binary." }
+              & $signTool.FullName verify /pa /v $binary
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed for $binary." }
+            }
           }
           finally {
             Remove-Item $certificatePath -Force -ErrorAction SilentlyContinue
@@ -69,12 +77,12 @@ jobs:
       - name: Mark build type
         shell: pwsh
         run: |
-          $release = "${{ github.ref }}".StartsWith("refs/tags/ttl-agent-v")
+          $release = "\${{ github.ref }}".StartsWith("refs/tags/ttl-agent-v")
           $kind = if ($release) { "signed-release" } else { "unsigned-internal-test" }
           Set-Content -Path "dist\BUILD-TYPE.txt" -Value $kind -Encoding utf8
-      - name: Upload Windows Agent artifact
+      - name: Upload Windows Agent artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TTLWindowsAgent-${{ github.run_number }}
+          name: TTLWindowsAgent-\${{ github.run_number }}
           path: desktop/ttl-windows-agent/dist/
           if-no-files-found: error

@@ -36,13 +36,15 @@ def _packaged_executable(executable: str | Path | None) -> Path:
         if not getattr(sys, "frozen", False):
             raise StartupRegistrationError(
                 "Startup registration is disabled for source/development runs. "
-                "Install the packaged TTLWindowsAgent executable first."
+                "Install the packaged TTL Windows Agent executables first."
             )
-        candidate = Path(sys.executable)
+        candidate = Path(sys.executable).expanduser().resolve()
+        if candidate.stem.casefold() == "ttlwindowsagentcli":
+            candidate = candidate.with_name("TTLWindowsAgent.exe")
 
     candidate = candidate.expanduser().resolve()
     if not candidate.is_file():
-        raise StartupRegistrationError("The packaged Agent executable does not exist.")
+        raise StartupRegistrationError("The packaged TTL Windows Agent tray executable does not exist.")
     return candidate
 
 

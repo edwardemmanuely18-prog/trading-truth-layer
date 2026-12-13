@@ -42,17 +42,24 @@ def test_startup_registration_is_per_user_and_uses_packaged_binary(tmp_path):
     executable = tmp_path / "TTLWindowsAgent.exe"
     executable.write_bytes(b"test-binary")
     fake = FakeWinReg()
-
-    command = install_startup(
-        executable=executable,
-        platform_name="Windows",
-        winreg_module=fake,
-    )
-
+    command = install_startup(executable=executable, platform_name="Windows", winreg_module=fake)
     assert fake.key_path == r"Software\Microsoft\Windows\CurrentVersion\Run"
     assert "TTLWindowsAgent.exe" in command
     assert "run" in command and "--tray" in command and "--background" in command
     assert fake.closed == 1
+
+
+def test_console_companion_startup_registration_targets_windowed_tray_binary(tmp_path, monkeypatch):
+    tray_exe = tmp_path / "TTLWindowsAgent.exe"
+    cli_exe = tmp_path / "TTLWindowsAgentCLI.exe"
+    tray_exe.write_bytes(b"tray")
+    cli_exe.write_bytes(b"cli")
+    monkeypatch.setattr("ttl_windows_agent.startup.sys.frozen", True, raising=False)
+    monkeypatch.setattr("ttl_windows_agent.startup.sys.executable", str(cli_exe))
+    fake = FakeWinReg()
+    command = install_startup(platform_name="Windows", winreg_module=fake)
+    assert "TTLWindowsAgent.exe" in command
+    assert "TTLWindowsAgentCLI.exe" not in command
 
 
 def test_startup_refuses_source_run_without_packaged_executable(monkeypatch):
@@ -67,5 +74,4 @@ def test_startup_is_not_supported_on_non_windows():
 
 
 def test_remove_startup_is_idempotent_when_missing():
-    fake = FakeWinReg()
-    assert remove_startup(platform_name="Windows", winreg_module=fake) is False
+    assert remove_startup(platform_name="Windows", winreg_module=FakeWinReg()) is False
