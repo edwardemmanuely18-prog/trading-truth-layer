@@ -82,7 +82,7 @@ def _sensitive_credential_fields(credentials: Mapping[str, Any]) -> list[str]:
         "api_key", "apikey", "api_secret", "client_secret",
         "access_token", "refresh_token", "auth_token", "bearer_token",
         "authorization", "private_key", "passphrase", "flex_token",
-        "bridge_token", "pairing_token",
+        "bridge_token", "pairing_token", "secret",
     )
     rejected: list[str] = []
     for key in credentials:
@@ -175,6 +175,10 @@ def prepare_desktop_connection_credentials(
     credentials remain compatible.
     """
     provider_key = " ".join(str(provider or "").strip().lower().split())
+    if provider_key in {"mt5", "metatrader 5"} and not credential_reference:
+        raise CredentialReferenceError(
+            "New MT5 connections must use a server-side credential_reference; inline MT5 credentials are not accepted."
+        )
     runtime_credentials, persisted_config = prepare_provider_connection_credentials(
         credentials=credentials,
         credential_reference=credential_reference,
