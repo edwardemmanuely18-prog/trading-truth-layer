@@ -13102,3 +13102,30 @@ export async function clearWorkspacePlanSimulation(
         },
     );
 }
+
+// TTL Windows Agent workspace control-plane API
+export type TTLWindowsAgentRecord = {
+    agent_id: string;
+    agent_label: string;
+    agent_version: string;
+    platform: "windows";
+    agent_status: "active" | "revoked";
+    paired_at: string;
+    last_seen_at: string | null;
+    revoked_at: string | null;
+    last_runtime_state: "running" | "degraded" | null;
+    last_provider_count: number | null;
+    last_installed_provider_count: number | null;
+    last_running_provider_count: number | null;
+};
+export type TTLWindowsAgentPairingCode = { pairing_code_id: string; pairing_code: string; label: string; expires_at: string; shown_once: true; };
+export type TTLWindowsAgentRevokeResult = { agent_id: string; revoked: boolean; };
+export async function getTTLWindowsAgents(workspaceId: number): Promise<{ agents: TTLWindowsAgentRecord[] }> {
+    return apiFetch<{ agents: TTLWindowsAgentRecord[] }>("/ttl-windows-agent/v1/workspaces/" + workspaceId + "/agents", { cache: "no-store" });
+}
+export async function createTTLWindowsAgentPairingCode(workspaceId: number, label: string): Promise<TTLWindowsAgentPairingCode> {
+    return apiFetch<TTLWindowsAgentPairingCode>("/ttl-windows-agent/v1/workspaces/" + workspaceId + "/pairing-codes", { method: "POST", body: JSON.stringify({ label }), cache: "no-store" });
+}
+export async function revokeTTLWindowsAgent(workspaceId: number, agentId: string, reason: string): Promise<TTLWindowsAgentRevokeResult> {
+    return apiFetch<TTLWindowsAgentRevokeResult>("/ttl-windows-agent/v1/workspaces/" + workspaceId + "/agents/" + encodeURIComponent(agentId) + "/revoke", { method: "POST", body: JSON.stringify({ reason }), cache: "no-store" });
+}

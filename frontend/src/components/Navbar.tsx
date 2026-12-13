@@ -608,6 +608,12 @@ export default function Navbar({ workspaceId }: Props) {
                 ),
             },
             {
+                href: `${base}/provider-connections/windows-agent`,
+                label: "Windows Agent",
+                feature: "provider_connections",
+                active: currentPath === `${base}/provider-connections/windows-agent`,
+            },
+            {
                 href: `${base}/adapter-registry`,
                 label: "Adapter Registry",
                 feature: "adapter_registry",
