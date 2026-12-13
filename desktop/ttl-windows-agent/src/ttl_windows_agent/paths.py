@@ -18,6 +18,10 @@ class AgentPaths:
         return self.root / "agent-state.json"
 
     @property
+    def identity_file(self) -> Path:
+        return self.root / "device-identity.dpapi.json"
+
+    @property
     def lock_file(self) -> Path:
         return self.root / "agent.lock"
 

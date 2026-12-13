@@ -1,0 +1,203 @@
+"""Outbound-only, mutually authenticated Agent WebSocket transport."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import random
+import threading
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+import httpx
+from websockets.asyncio.client import connect as websocket_connect
+
+from . import __version__
+from .device_identity import DeviceIdentity
+from .state import AgentStateStore
+
+
+class AgentTransportError(RuntimeError):
+    pass
+
+
+def build_signed_challenge_message(agent_id: str, challenge_id: str, nonce: str) -> bytes:
+    return (
+        "ttl-agent-ws-v1\n"
+        f"{agent_id}\n"
+        f"{challenge_id}\n"
+        f"{nonce}"
+    ).encode("utf-8")
+
+
+def _websocket_url(api_base_url: str, agent_id: str) -> str:
+    parsed = urlsplit(api_base_url)
+    scheme = "wss" if parsed.scheme == "https" else "ws"
+    path = parsed.path.rstrip("/") + f"/api/ttl-windows-agent/v1/agents/{agent_id}/stream"
+    return urlunsplit((scheme, parsed.netloc, path, "", ""))
+
+
+def _health_payload(state: dict[str, Any] | None) -> dict[str, Any]:
+    current = state or {}
+    summary = current.get("last_scan_summary")
+    summary = summary if isinstance(summary, dict) else {}
+    provider_count = int(summary.get("provider_count") or 10)
+    return {
+        "runtime_state": "degraded" if current.get("last_error_code") else "running",
+        "agent_version": __version__,
+        "provider_count": max(0, min(10, provider_count)),
+        "installed_provider_count": max(0, min(10, int(summary.get("installed_provider_count") or 0))),
+        "running_provider_count": max(0, min(10, int(summary.get("running_provider_count") or 0))),
+        "last_scan_at": current.get("last_scan_at"),
+    }
+
+
+class AgentTransportClient:
+    """Reconnects with bounded backoff and signs each fresh WebSocket challenge."""
+
+    def __init__(
+        self,
+        *,
+        identity: DeviceIdentity,
+        state_store: AgentStateStore,
+        logger: logging.Logger | None = None,
+        heartbeat_interval_seconds: int = 15,
+        connector=websocket_connect,
+        http_client_factory=httpx.AsyncClient,
+        random_source=random.random,
+    ) -> None:
+        self.identity = identity
+        self.state_store = state_store
+        self.logger = logger or logging.getLogger("ttl_windows_agent")
+        self.heartbeat_interval_seconds = max(5, min(30, int(heartbeat_interval_seconds)))
+        self.connector = connector
+        self.http_client_factory = http_client_factory
+        self.random_source = random_source
+
+    async def run_forever(self, stop_event: threading.Event) -> None:
+        attempt = 0
+        while not stop_event.is_set():
+            try:
+                await self._run_connection(stop_event)
+                attempt = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                close_code = self._close_code(exc)
+                if close_code in {4401, 4403, 4409}:
+                    self.state_store.update(
+                        cloud_connection_state="revoked" if close_code == 4403 else "reauth_required",
+                        cloud_last_error_code=f"WS_CLOSE_{close_code}",
+                    )
+                    self.logger.error("Agent cloud session stopped by server; close_code=%s", close_code)
+                    return
+
+                attempt += 1
+                delay = min(60.0, 2.0 ** min(attempt - 1, 6))
+                delay *= 0.75 + (self.random_source() * 0.5)
+                self.state_store.update(
+                    cloud_connection_state="reconnecting",
+                    cloud_last_error_code=f"TRANSPORT_{type(exc).__name__.upper()}"[:96],
+                )
+                self.logger.warning(
+                    "Agent cloud connection unavailable; error_type=%s retry_seconds=%.1f",
+                    type(exc).__name__,
+                    delay,
+                )
+                await asyncio.to_thread(stop_event.wait, delay)
+
+    async def _run_connection(self, stop_event: threading.Event) -> None:
+        headers = {"Authorization": f"Bearer {self.identity.access_token}"}
+        challenge_url = (
+            f"{self.identity.api_base_url}/api/ttl-windows-agent/v1/"
+            f"agents/{self.identity.agent_id}/challenge"
+        )
+        async with self.http_client_factory(
+            verify=True,
+            timeout=httpx.Timeout(15.0, connect=8.0),
+            follow_redirects=False,
+        ) as client:
+            response = await client.get(challenge_url, headers=headers)
+            if response.status_code in {401, 403, 404, 410}:
+                raise AgentTransportError("Agent challenge request was rejected.")
+            response.raise_for_status()
+            challenge = response.json()
+
+        challenge_id = str(challenge["challenge_id"])
+        nonce = str(challenge["nonce"])
+        signature = self.identity.sign(
+            build_signed_challenge_message(self.identity.agent_id, challenge_id, nonce)
+        )
+        websocket_headers = {
+            "Authorization": f"Bearer {self.identity.access_token}",
+            "X-TTL-Agent-Challenge": challenge_id,
+            "X-TTL-Agent-Nonce": nonce,
+            "X-TTL-Agent-Signature": base64.urlsafe_b64encode(signature).decode("ascii").rstrip("="),
+        }
+
+        async with self.connector(
+            _websocket_url(self.identity.api_base_url, self.identity.agent_id),
+            additional_headers=websocket_headers,
+            open_timeout=10,
+            close_timeout=5,
+            ping_interval=20,
+            ping_timeout=20,
+            max_size=16_384,
+            compression=None,
+        ) as websocket:
+            greeting = json.loads(await asyncio.wait_for(websocket.recv(), timeout=10))
+            if greeting.get("type") != "session.ready" or greeting.get("schema_version") != 1:
+                raise AgentTransportError("Agent stream greeting is not supported.")
+
+            self.state_store.update(
+                cloud_connection_state="connected",
+                cloud_connected_at=datetime.now(timezone.utc).isoformat(),
+                cloud_last_error_code=None,
+            )
+
+            while not stop_event.is_set():
+                state = self.state_store.read() or {}
+                sequence = self.state_store.next_transport_sequence()
+                message = {
+                    "schema_version": 1,
+                    "type": "heartbeat",
+                    "message_id": str(uuid.uuid4()),
+                    "sequence": sequence,
+                    "sent_at": datetime.now(timezone.utc).isoformat(),
+                    "payload": _health_payload(state),
+                }
+                await websocket.send(json.dumps(message, separators=(",", ":")))
+                raw_ack = await asyncio.wait_for(
+                    websocket.recv(),
+                    timeout=self.heartbeat_interval_seconds + 10,
+                )
+                ack = json.loads(raw_ack)
+                if ack.get("schema_version") != 1:
+                    raise AgentTransportError("Unsupported TTL Agent stream protocol version.")
+                if ack.get("type") == "session.revoked":
+                    self.state_store.update(
+                        cloud_connection_state="revoked",
+                        cloud_last_error_code="DEVICE_REVOKED",
+                    )
+                    return
+                if ack.get("type") != "heartbeat.ack" or ack.get("sequence") != sequence:
+                    raise AgentTransportError("Heartbeat acknowledgement did not match the request.")
+                await asyncio.to_thread(stop_event.wait, self.heartbeat_interval_seconds)
+
+            await websocket.close(code=1000, reason="Agent stopping")
+        self.state_store.update(
+            cloud_connection_state="disconnected",
+            cloud_disconnected_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+    @staticmethod
+    def _close_code(exc: Exception) -> int | None:
+        code = getattr(exc, "code", None)
+        if code is not None:
+            return int(code)
+        received = getattr(exc, "rcvd", None)
+        return int(received.code) if received is not None and getattr(received, "code", None) is not None else None

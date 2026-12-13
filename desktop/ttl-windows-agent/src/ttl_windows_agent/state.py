@@ -1,4 +1,4 @@
-"""Atomic local agent health-state persistence."""
+"""Atomic local Agent health-state persistence."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def utc_iso_now() -> str:
 
 
 class AgentStateStore:
-    """Persist operational health only; never persist provider secrets."""
+    """Persist operational health and replay sequence; never persist secrets."""
 
     def __init__(self, state_file: Path) -> None:
         self.state_file = Path(state_file)
@@ -35,14 +35,16 @@ class AgentStateStore:
             return current
 
     def initialize(self, *, pid: int) -> dict[str, Any]:
+        current = self.read() or {}
         return self.update(
             status="starting",
             pid=int(pid),
             started_at=utc_iso_now(),
             heartbeat_at=utc_iso_now(),
-            last_scan_at=None,
-            last_scan_summary=None,
+            last_scan_at=current.get("last_scan_at"),
+            last_scan_summary=current.get("last_scan_summary"),
             last_error_code=None,
+            transport_sequence=int(current.get("transport_sequence") or 0),
         )
 
     def heartbeat(self, *, status: str, last_error_code: str | None = None) -> dict[str, Any]:
@@ -59,6 +61,17 @@ class AgentStateStore:
             last_error_code=None,
             status="running",
         )
+
+    def next_transport_sequence(self) -> int:
+        with self._lock:
+            current = self.read() or {}
+            value = int(current.get("transport_sequence") or 0) + 1
+            current["transport_sequence"] = value
+            current["schema_version"] = 1
+            current["agent_version"] = __version__
+            current["updated_at"] = utc_iso_now()
+            self._write_atomic(current)
+            return value
 
     def read(self) -> dict[str, Any] | None:
         with self._lock:
