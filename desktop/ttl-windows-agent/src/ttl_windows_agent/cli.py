@@ -1,40 +1,231 @@
-"""Command-line entry point for local TTL Windows Agent diagnostics."""
+"""Command-line interface and packaged Agent entry point."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 import sys
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
+from . import __version__
 from .discovery import discover_local_providers
+from .instance_lock import AgentInstanceLock
 from .inventory import collect_host_inventory
+from .logging_config import configure_agent_logging
+from .paths import AgentPaths
+from .runtime import AgentRuntime
+from .startup import StartupRegistrationError, install_startup, remove_startup
+from .state import AgentStateStore
+from .support import create_support_bundle
+from .tray import SystemTrayController, TrayUnavailableError
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ttl-windows-agent",
-        description="Read-only local discovery of TTL-supported Desktop trading applications.",
+        description="Trading Truth Layer customer-side Windows discovery Agent.",
     )
+    parser.add_argument("--version", action="version", version=f"TTL Windows Agent {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    scan = subparsers.add_parser("scan", help="Scan installed and running Desktop provider applications.")
-    scan.add_argument(
-        "--include-local-paths",
-        action="store_true",
-        help="Include local install/executable paths and process IDs in diagnostic output.",
-    )
+
+    scan = subparsers.add_parser("scan", help="Run one read-only Desktop provider discovery scan.")
+    scan.add_argument("--include-local-paths", action="store_true")
+
+    run = subparsers.add_parser("run", help="Run the per-user Agent lifecycle.")
+    run.add_argument("--tray", action="store_true", help="Show the Windows system-tray control.")
+    run.add_argument("--no-tray", action="store_true", help="Run without a tray UI (diagnostics/development).")
+    run.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+
+    subparsers.add_parser("status", help="Show local Agent health and heartbeat status.")
+    subparsers.add_parser("install-startup", help="Enable Agent startup at this Windows user's sign-in.")
+    subparsers.add_parser("remove-startup", help="Disable Agent startup at this Windows user's sign-in.")
+
+    support = subparsers.add_parser("support-bundle", help="Create a local privacy-minimized diagnostic ZIP.")
+    support.add_argument("--output", type=Path, default=None)
+
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command != "scan":
+def health_projection(
+    state: dict[str, Any] | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    current = now or datetime.now(timezone.utc)
+    if not state:
+        return {
+            "runtime_state": "not_running",
+            "reported_state": None,
+            "heartbeat_age_seconds": None,
+        }
+
+    heartbeat = state.get("heartbeat_at")
+    age_seconds: float | None = None
+    if isinstance(heartbeat, str):
+        try:
+            timestamp = datetime.fromisoformat(heartbeat.replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            age_seconds = max(0.0, (current - timestamp).total_seconds())
+        except ValueError:
+            age_seconds = None
+
+    reported = state.get("status")
+    alive = (
+        reported in {"starting", "running", "degraded"}
+        and age_seconds is not None
+        and age_seconds <= 45
+    )
+    return {
+        "runtime_state": reported if alive else "not_running",
+        "reported_state": reported,
+        "heartbeat_age_seconds": round(age_seconds, 1) if age_seconds is not None else None,
+        "agent_version": state.get("agent_version"),
+        "started_at": state.get("started_at"),
+        "last_scan_at": state.get("last_scan_at"),
+        "last_scan_summary": state.get("last_scan_summary"),
+        "last_error_code": state.get("last_error_code"),
+    }
+
+
+def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
+    if sys.platform != "win32":
+        print("The persistent TTL Windows Agent runtime is supported only on Windows.", file=sys.stderr)
         return 2
 
-    inventory = collect_host_inventory()
-    report = discover_local_providers(inventory)
-    print(json.dumps(report.to_dict(include_local_paths=args.include_local_paths), indent=2))
-    return 0 if inventory.platform_supported else 2
+    paths.ensure_directories()
+    logger = configure_agent_logging(paths.log_file)
+    state_store = AgentStateStore(paths.state_file)
+    instance_lock = AgentInstanceLock(paths.lock_file)
+    if not instance_lock.acquire():
+        print("TTL Windows Agent is already running for this Windows user session.")
+        return 0
+
+    runtime = AgentRuntime(state_store=state_store, logger=logger)
+    worker = threading.Thread(
+        target=runtime.run_forever,
+        name="TTLWindowsAgentRuntime",
+        daemon=False,
+    )
+
+    def request_stop(_signal: int | None = None, _frame: object | None = None) -> None:
+        runtime.stop()
+
+    previous_handlers: dict[int, Any] = {}
+    for signal_name in ("SIGINT", "SIGTERM"):
+        signal_value = getattr(signal, signal_name, None)
+        if signal_value is not None:
+            try:
+                previous_handlers[signal_value] = signal.getsignal(signal_value)
+                signal.signal(signal_value, request_stop)
+            except (ValueError, OSError):
+                pass
+
+    try:
+        state_store.initialize(pid=os.getpid())
+        worker.start()
+
+        if use_tray:
+            controller = SystemTrayController(
+                request_scan=runtime.request_scan,
+                stop_agent=runtime.stop,
+                log_file=paths.log_file,
+                logger=logger,
+            )
+            try:
+                controller.run()
+            except TrayUnavailableError as exc:
+                logger.error("Tray UI unavailable: %s", type(exc).__name__)
+                runtime.stop()
+                worker.join(timeout=15)
+                print(str(exc), file=sys.stderr)
+                return 2
+        else:
+            worker.join()
+
+        runtime.stop()
+        worker.join(timeout=15)
+        if worker.is_alive():
+            logger.error("Runtime did not stop within the shutdown grace period")
+            return 3
+        return 0
+    except KeyboardInterrupt:
+        runtime.stop()
+        worker.join(timeout=15)
+        return 0
+    finally:
+        runtime.stop()
+        if worker.is_alive():
+            worker.join(timeout=15)
+        instance_lock.release()
+        for signal_value, previous_handler in previous_handlers.items():
+            try:
+                signal.signal(signal_value, previous_handler)
+            except (ValueError, OSError):
+                pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+        if not argv and getattr(sys, "frozen", False):
+            argv = ["run", "--tray"]
+
+    args = build_parser().parse_args(argv)
+    paths = AgentPaths.from_environment()
+    state_store = AgentStateStore(paths.state_file)
+
+    if args.command == "scan":
+        inventory = collect_host_inventory()
+        report = discover_local_providers(inventory)
+        print(json.dumps(report.to_dict(include_local_paths=args.include_local_paths), indent=2))
+        return 0 if inventory.platform_supported else 2
+
+    if args.command == "run":
+        if args.tray and args.no_tray:
+            print("Choose either --tray or --no-tray, not both.", file=sys.stderr)
+            return 2
+        return _run_agent(paths=paths, use_tray=not args.no_tray)
+
+    if args.command == "status":
+        paths.ensure_directories()
+        print(json.dumps(health_projection(state_store.read()), indent=2))
+        return 0
+
+    if args.command == "install-startup":
+        try:
+            install_startup()
+        except StartupRegistrationError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print("TTL Windows Agent startup enabled for this Windows user.")
+        return 0
+
+    if args.command == "remove-startup":
+        try:
+            removed = remove_startup()
+        except StartupRegistrationError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(
+            "TTL Windows Agent startup entry removed."
+            if removed
+            else "No TTL Windows Agent startup entry was present."
+        )
+        return 0
+
+    if args.command == "support-bundle":
+        destination = create_support_bundle(paths, args.output)
+        print(str(destination))
+        return 0
+
+    return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

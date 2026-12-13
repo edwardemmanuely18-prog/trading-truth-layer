@@ -4,17 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ttl-windows-agent"
-version = "0.1.0"
-description = "Customer-side Windows discovery runtime for Trading Truth Layer provider applications"
+version = "0.2.0"
+description = "Customer-side Windows runtime for Trading Truth Layer provider discovery"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "psutil>=5.9,<8",
+    "pystray>=0.19.5,<1",
+    "Pillow>=10,<13",
+    "cryptography>=42,<47",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8,<10",
+]
+build = [
+    "pyinstaller>=6.10,<7",
 ]
 
 [project.scripts]
