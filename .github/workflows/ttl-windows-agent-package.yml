@@ -83,6 +83,6 @@ jobs:
       - name: Upload Windows Agent artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TTLWindowsAgent-\${{ github.run_number }}
+          name: TTLWindowsAgent-${{ github.run_number }}
           path: desktop/ttl-windows-agent/dist/
           if-no-files-found: error
