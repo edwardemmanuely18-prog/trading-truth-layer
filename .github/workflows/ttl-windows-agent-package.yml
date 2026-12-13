@@ -40,8 +40,8 @@ jobs:
       - name: Smoke-test packaged executable
         shell: pwsh
         run: |
-          & ".\dist\TTLWindowsAgent.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "Packaged Agent executable failed its version smoke test." }
+          $agentProcess = Start-Process -FilePath ".\dist\TTLWindowsAgent.exe" -ArgumentList "--version" -Wait -PassThru
+          if ($agentProcess.ExitCode -ne 0) { throw "Packaged Agent executable failed its version smoke test with exit code $($agentProcess.ExitCode)." }
       - name: Sign tagged release executable
         if: startsWith(github.ref, 'refs/tags/ttl-agent-v')
         shell: pwsh
