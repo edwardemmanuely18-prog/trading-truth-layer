@@ -75,24 +75,90 @@ def resolve_credential_reference(
     return dict(value)
 
 
-def resolve_connection_credentials(configuration: Mapping[str, Any]) -> dict[str, Any]:
-    """Resolve persisted configuration, preferring reference-only storage.
+def _sensitive_credential_fields(credentials: Mapping[str, Any]) -> list[str]:
+    """Return credential keys that must never arrive in a new browser/API request."""
+    sensitive_fragments = (
+        "password", "passwd", "username", "user_name", "login",
+        "api_key", "apikey", "api_secret", "client_secret",
+        "access_token", "refresh_token", "auth_token", "bearer_token",
+        "authorization", "private_key", "passphrase", "flex_token",
+        "bridge_token", "pairing_token",
+    )
+    rejected: list[str] = []
+    for key in credentials:
+        normalized = re.sub(r"[^a-z0-9]+", "_", str(key).strip().lower()).strip("_")
+        if any(fragment in normalized for fragment in sensitive_fragments):
+            rejected.append(str(key))
+    return sorted(set(rejected))
 
-    A record that contains both a reference and non-empty inline credentials is
-    rejected rather than guessing which source is authoritative.
+
+def prepare_provider_connection_credentials(
+    *,
+    credentials: Mapping[str, Any] | None,
+    credential_reference: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve secrets server-side and return a persistence-safe configuration fragment.
+
+    Browser/API-submitted provider settings may contain endpoint and other
+    non-secret configuration only. Authentication material must come from a
+    server-side environment-backed reference. Persistence receives either
+    non-secret settings or a reference plus separate non-secret settings.
+    """
+    settings = dict(credentials or {})
+    rejected = _sensitive_credential_fields(settings)
+    if rejected:
+        raise CredentialReferenceError(
+            "Inline secret credential fields are not accepted. Configure the provider credential bundle on the backend and supply its env:// reference."
+        )
+
+    if not credential_reference:
+        return settings, ({"credentials": settings} if settings else {})
+
+    reference = validate_credential_reference(credential_reference)
+    resolved = resolve_credential_reference(reference)
+    overlaps = sorted(set(settings).intersection(resolved))
+    if overlaps:
+        raise CredentialReferenceError(
+            "Provider settings and the referenced credential bundle contain overlapping keys; remove the duplicate settings or bundle entries."
+        )
+    return (
+        {**resolved, **settings},
+        {
+            "credential_reference": reference,
+            "provider_settings": settings,
+        },
+    )
+
+
+def resolve_connection_credentials(configuration: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve persisted credentials, keeping references authoritative.
+
+    New records may store credential_reference plus provider_settings.
+    Legacy inline credential records remain readable for backward
+    compatibility. A reference may never coexist with legacy inline secrets.
     """
     reference = configuration.get("credential_reference")
     inline = configuration.get("credentials")
     inline_credentials = dict(inline) if isinstance(inline, Mapping) else {}
+    settings = configuration.get("provider_settings")
+    provider_settings = dict(settings) if isinstance(settings, Mapping) else {}
+
     if reference:
         if inline_credentials:
             raise CredentialReferenceError(
                 "Provider Connection contains both credential_reference and inline credentials; reconcile it before use."
             )
-        return resolve_credential_reference(str(reference))
-    # Read legacy records for compatibility. The creation path for new MT5
-    # connections below no longer persists inline credentials.
-    return inline_credentials
+        resolved = resolve_credential_reference(str(reference))
+        overlaps = sorted(set(provider_settings).intersection(resolved))
+        if overlaps:
+            raise CredentialReferenceError(
+                "Provider settings and the referenced credential bundle contain overlapping keys."
+            )
+        return {**resolved, **provider_settings}
+
+    if inline_credentials:
+        return inline_credentials
+    return provider_settings
 
 
 def prepare_desktop_connection_credentials(
@@ -103,33 +169,30 @@ def prepare_desktop_connection_credentials(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return runtime credentials and a persistence-safe config fragment.
 
-    MT5 creation is reference-only. Other providers retain the existing inline
-    credential flow for compatibility until their onboarding contracts are
-    migrated; callers can opt into a reference for those providers as well.
+    New desktop onboarding rejects inline usernames, passwords, tokens, API
+    keys and other secret material. Provider-issued secret bundles are resolved
+    only on the backend. Existing non-secret settings and legacy persisted
+    credentials remain compatible.
     """
     provider_key = " ".join(str(provider or "").strip().lower().split())
-    raw = dict(credentials or {})
-    if credential_reference:
-        if raw:
-            raise CredentialReferenceError(
-                "Supply credential_reference or inline credentials, not both."
-            )
-        reference = validate_credential_reference(credential_reference)
-        resolved = resolve_credential_reference(reference)
-        if provider_key in {"mt5", "metatrader 5"}:
-            missing = sorted(key for key in _MT5_KEYS if resolved.get(key) in (None, ""))
-            if missing:
-                raise CredentialReferenceError(
-                    "MT5 credential bundle is missing required keys: " + ", ".join(missing)
-                )
-            try:
-                int(resolved["login"])
-            except (TypeError, ValueError) as exc:
-                raise CredentialReferenceError("MT5 credential field 'login' must be an integer account ID.") from exc
-        return resolved, {"credential_reference": reference}
+    runtime_credentials, persisted_config = prepare_provider_connection_credentials(
+        credentials=credentials,
+        credential_reference=credential_reference,
+    )
 
     if provider_key in {"mt5", "metatrader 5"}:
-        raise CredentialReferenceError(
-            "New MT5 connections must use a server-side credential_reference; inline MT5 credentials are not accepted."
-        )
-    return raw, {"credentials": raw}
+        missing = sorted(key for key in _MT5_KEYS if runtime_credentials.get(key) in (None, ""))
+        if missing:
+            if not credential_reference:
+                raise CredentialReferenceError(
+                    "New MT5 connections must use a server-side credential_reference; inline MT5 credentials are not accepted."
+                )
+            raise CredentialReferenceError(
+                "MT5 credential bundle is missing required keys: " + ", ".join(missing)
+            )
+        try:
+            int(runtime_credentials["login"])
+        except (TypeError, ValueError) as exc:
+            raise CredentialReferenceError("MT5 credential field 'login' must be an integer account ID.") from exc
+
+    return runtime_credentials, persisted_config
