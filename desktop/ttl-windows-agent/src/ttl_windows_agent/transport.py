@@ -25,6 +25,11 @@ class AgentTransportError(RuntimeError):
     pass
 
 
+class AgentAuthorizationError(AgentTransportError):
+    """The server no longer accepts this device identity."""
+
+
+
 def build_signed_challenge_message(agent_id: str, challenge_id: str, nonce: str) -> bytes:
     return (
         "ttl-agent-ws-v1\n"
@@ -45,7 +50,7 @@ def _health_payload(state: dict[str, Any] | None) -> dict[str, Any]:
     current = state or {}
     summary = current.get("last_scan_summary")
     summary = summary if isinstance(summary, dict) else {}
-    provider_count = int(summary.get("provider_count") or 10)
+    provider_count = int(summary.get("provider_count") or 0)
     return {
         "runtime_state": "degraded" if current.get("last_error_code") else "running",
         "agent_version": __version__,
@@ -88,12 +93,13 @@ class AgentTransportClient:
                 raise
             except Exception as exc:
                 close_code = self._close_code(exc)
-                if close_code in {4401, 4403, 4409}:
+                if isinstance(exc, AgentAuthorizationError) or close_code in {4401, 4403, 4409}:
+                    revoked = close_code == 4403 or "revoked" in str(exc).casefold()
                     self.state_store.update(
-                        cloud_connection_state="revoked" if close_code == 4403 else "reauth_required",
-                        cloud_last_error_code=f"WS_CLOSE_{close_code}",
+                        cloud_connection_state="revoked" if revoked else "reauth_required",
+                        cloud_last_error_code=f"WS_CLOSE_{close_code}" if close_code else type(exc).__name__.upper(),
                     )
-                    self.logger.error("Agent cloud session stopped by server; close_code=%s", close_code)
+                    self.logger.error("Agent cloud session is no longer authorized; close_code=%s", close_code)
                     return
 
                 attempt += 1
@@ -123,10 +129,13 @@ class AgentTransportClient:
         ) as client:
             response = await client.get(challenge_url, headers=headers)
             if response.status_code in {401, 403, 404, 410}:
-                raise AgentTransportError("Agent challenge request was rejected.")
+                raise AgentAuthorizationError("Agent identity is unknown, expired, or revoked.")
             response.raise_for_status()
             challenge = response.json()
 
+        if challenge.get("agent_status") == "revoked":
+            raise AgentAuthorizationError("Agent identity has been revoked.")
+        self.state_store.ensure_transport_sequence(int(challenge.get("last_sequence") or 0))
         challenge_id = str(challenge["challenge_id"])
         nonce = str(challenge["nonce"])
         signature = self.identity.sign(

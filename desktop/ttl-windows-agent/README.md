@@ -4,7 +4,7 @@ The TTL Windows Agent is a customer-side Windows runtime for discovering support
 
 **This package is additive.** It does not replace or modify the existing TTL Desktop application, Desktop Trading Engine, Gateway Engine, provider bridges, provider adapters, provider registries, UEA, or PSC.
 
-## Current delivery: Stages 1 and 2
+## Current delivery: Stages 1, 2 and 3
 
 ### Discovery foundation
 - Read-only Windows uninstall-registry application inventory.
@@ -24,7 +24,28 @@ The TTL Windows Agent is a customer-side Windows runtime for discovering support
 - Rotating local logs and privacy-minimized diagnostic support ZIP.
 - Ed25519 signed-update manifest verification, failing closed without pinned keys.
 
-Stage 2 does not pair with TTL Cloud, create Provider Connections, authenticate to brokers, collect credentials, execute trades, or acquire evidence.
+### Secure TTL pairing and outbound transport
+
+- One-time workspace pairing code, shown once and expires after ten minutes.
+- Device-generated Ed25519 key pair; private key never leaves the Windows host.
+- Device token and private key stored in a Windows DPAPI current-user-protected envelope.
+- Outbound HTTPS challenge retrieval and WSS session; each handshake signs a fresh 60-second challenge.
+- Strict heartbeat-only protocol with bounded payloads, timestamp and sequence validation, acknowledgements and bounded reconnect.
+- Workspace-scoped Agent listing/revocation API; explicit local `unpair` command.
+- Additive backend API and SQL installation package are in the feature branch.
+
+The stream accepts **only operational heartbeat messages**. It does not execute cloud commands, start provider adapters, create Provider Connections, authenticate broker accounts, collect broker credentials, execute trades or acquire evidence. The SQL package has not been applied to a Neon database.
+
+Pair a Windows installation using a one-time code supplied by the TTL workspace control plane:
+
+```powershell
+ttl-windows-agent pair --api-base-url https://api.your-ttl-domain.example
+ttl-windows-agent run --tray
+ttl-windows-agent status
+ttl-windows-agent unpair
+```
+
+Pairing input is hidden in the terminal. The pairing code is not the Agent's device token.
 
 ## Provider family boundary
 

@@ -62,6 +62,20 @@ class AgentStateStore:
             status="running",
         )
 
+    def ensure_transport_sequence(self, minimum: int) -> int:
+        """Advance local sequence to at least the server's last accepted value."""
+        if minimum < 0:
+            raise ValueError("minimum transport sequence cannot be negative")
+        with self._lock:
+            current = self.read() or {}
+            value = max(int(current.get("transport_sequence") or 0), int(minimum))
+            current["transport_sequence"] = value
+            current["schema_version"] = 1
+            current["agent_version"] = __version__
+            current["updated_at"] = utc_iso_now()
+            self._write_atomic(current)
+            return value
+
     def next_transport_sequence(self) -> int:
         with self._lock:
             current = self.read() or {}

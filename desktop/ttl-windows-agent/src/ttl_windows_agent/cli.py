@@ -49,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     pair.add_argument("--api-base-url", required=True)
     pair.add_argument("--label", default="TTL Windows Agent")
 
+    subparsers.add_parser("unpair", help="Remove the local DPAPI-protected Agent identity.")
     subparsers.add_parser("status", help="Show local Agent health and heartbeat status.")
     subparsers.add_parser("install-startup", help="Enable Agent startup at this Windows user's sign-in.")
     subparsers.add_parser("remove-startup", help="Disable Agent startup at this Windows user's sign-in.")
@@ -241,6 +242,14 @@ def main(argv: list[str] | None = None) -> int:
             print("Choose either --tray or --no-tray, not both.", file=sys.stderr)
             return 2
         return _run_agent(paths=paths, use_tray=not args.no_tray)
+
+    if args.command == "unpair":
+        if sys.platform != "win32":
+            print("Unpair is supported only on Windows.", file=sys.stderr)
+            return 2
+        removed = DeviceIdentityStore(paths.identity_file).delete()
+        print("Local TTL Agent identity removed." if removed else "No local TTL Agent identity was present.")
+        return 0
 
     if args.command == "status":
         paths.ensure_directories()

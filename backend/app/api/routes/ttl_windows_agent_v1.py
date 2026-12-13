@@ -317,6 +317,7 @@ def redeem_agent_pairing_code(
 def issue_agent_stream_challenge(
     agent_id: UUID,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     token = _require_agent_bearer(request.headers.get("authorization"))
@@ -325,7 +326,7 @@ def issue_agent_stream_challenge(
         row = _execute_scalar(
             db,
             """
-            SELECT challenge_id, expires_at
+            SELECT challenge_id, expires_at, last_sequence, agent_status
             FROM public.ttl_windows_agent_issue_challenge_v1(
                 :token_hash, :agent_id, :nonce_hash
             )
@@ -339,6 +340,12 @@ def issue_agent_stream_challenge(
         if row is None:
             db.rollback()
             raise HTTPException(status_code=401, detail="Agent authorization required.")
+        if row.agent_status == "revoked":
+            db.rollback()
+            raise HTTPException(status_code=410, detail={"code": "agent_revoked"})
+        if row.agent_status != "active" or row.challenge_id is None:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="Agent authorization required.")
         db.commit()
     except HTTPException:
         raise
@@ -346,11 +353,16 @@ def issue_agent_stream_challenge(
         db.rollback()
         raise _function_not_installed(exc) from exc
 
-    return {
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    result = {
         "challenge_id": str(row.challenge_id),
         "nonce": nonce,
         "expires_at": row.expires_at.isoformat(),
+        "last_sequence": int(row.last_sequence or 0),
     }
+    return result
 
 
 async def _serve_agent_stream(
@@ -394,21 +406,6 @@ async def _serve_agent_stream(
             await websocket.close(code=4401, reason="Agent authentication failed")
             return
 
-        signed_message = (
-            "ttl-agent-ws-v1\n"
-            f"{agent_id}\n"
-            f"{challenge_id}\n"
-            f"{nonce}"
-        ).encode("utf-8")
-        try:
-            Ed25519PublicKey.from_public_bytes(
-                bytes.fromhex(challenge.public_key_hex)
-            ).verify(signature_raw, signed_message)
-        except (ValueError, InvalidSignature):
-            db.rollback()
-            await websocket.close(code=4401, reason="Agent signature invalid")
-            return
-
         consumed = _execute_scalar(
             db,
             """
@@ -429,6 +426,22 @@ async def _serve_agent_stream(
             await websocket.close(code=4409, reason="Agent challenge already used or expired")
             return
         db.commit()
+
+        signed_message = (
+            "ttl-agent-ws-v1\n"
+            f"{agent_id}\n"
+            f"{challenge_id}\n"
+            f"{nonce}"
+        ).encode("utf-8")
+        try:
+            Ed25519PublicKey.from_public_bytes(
+                bytes.fromhex(challenge.public_key_hex)
+            ).verify(signature_raw, signed_message)
+        except (ValueError, InvalidSignature):
+            db.rollback()
+            await websocket.close(code=4401, reason="Agent signature invalid")
+            return
+
     except (HTTPException, ValueError, TypeError, binascii.Error):
         db.rollback()
         await websocket.close(code=4401, reason="Agent authentication failed")
@@ -473,7 +486,7 @@ async def _serve_agent_stream(
                 result = _execute_scalar(
                     db,
                     """
-                    SELECT accepted
+                    SELECT accepted, agent_revoked
                     FROM public.ttl_windows_agent_record_heartbeat_v1(
                         :token_hash, :message_id, :sequence, :sent_at,
                         :runtime_state, :agent_version, :provider_count,
@@ -488,9 +501,13 @@ async def _serve_agent_stream(
                         **health,
                     },
                 )
-                if result is None or not bool(result.accepted):
+                if result is None or bool(result.agent_revoked):
                     db.rollback()
-                    await websocket.close(code=4409, reason="Stale, replayed, or revoked Agent session")
+                    await websocket.close(code=4403, reason="Agent revoked")
+                    return
+                if not bool(result.accepted):
+                    db.rollback()
+                    await websocket.close(code=4409, reason="Stale or replayed Agent heartbeat")
                     return
                 db.commit()
             except SQLAlchemyError:

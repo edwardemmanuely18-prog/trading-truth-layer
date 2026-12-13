@@ -349,7 +349,7 @@ CREATE FUNCTION public.ttl_windows_agent_issue_challenge_v1(
     p_agent_id uuid,
     p_nonce_hash char(64)
 )
-RETURNS TABLE(challenge_id uuid, expires_at timestamptz)
+RETURNS TABLE(challenge_id uuid, expires_at timestamptz, last_sequence bigint, agent_status text)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO pg_catalog, public
@@ -357,19 +357,337 @@ AS $function$
 DECLARE
     v_workspace_id integer;
     v_challenge_id uuid;
+    v_status text;
+    v_last_sequence bigint;
 BEGIN
     IF session_user <> 'ttl_app_runtime' THEN
         RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent function requires ttl_app_runtime';
     END IF;
-    SELECT a.workspace_id INTO v_workspace_id
+    SELECT a.workspace_id, a.agent_status, a.last_sequence
+      INTO v_workspace_id, v_status, v_last_sequence
     FROM public.ttl_windows_agents_v2 a
     WHERE a.agent_id = p_agent_id
-      AND a.token_hash = p_token_hash
-      AND a.agent_status = 'active';
+      AND a.token_hash = p_token_hash;
     IF NOT FOUND THEN
         RETURN;
     END IF;
-    IF p_nonce_hash !~ '^[0-9a-f]{64}$' THEN
+    agent_status := v_status;
+    last_sequence := v_last_sequence;
+    IF v_status = 'revoked' THEN
+        challenge_id := NULL;
+        expires_at := NULL;
+        RETURN NEXT;
+        RETURN;
+    END IF;
+    IF p_nonce_hash !~ '^[0-9a-f]{64}
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='TTL Windows Agent nonce hash invalid';
+    END IF;
+
+    INSERT INTO public.ttl_windows_agent_challenges_v2(
+        workspace_id, agent_id, nonce_hash, expires_at
+    ) VALUES (
+        v_workspace_id, p_agent_id, p_nonce_hash, clock_timestamp() + interval '60 seconds'
+    ) RETURNING ttl_windows_agent_challenges_v2.challenge_id,
+                ttl_windows_agent_challenges_v2.expires_at
+      INTO v_challenge_id, expires_at;
+
+    INSERT INTO public.ttl_windows_agent_events_v2(
+        workspace_id, agent_id, event_type, event_identity, event_metadata
+    ) VALUES (
+        v_workspace_id, p_agent_id, 'challenge_issued',
+        'challenge-issued:' || v_challenge_id::text, '{}'::jsonb
+    );
+
+    challenge_id := v_challenge_id;
+    last_sequence := v_last_sequence;
+    agent_status := 'active';
+    RETURN NEXT;
+END;
+$function$;
+
+CREATE FUNCTION public.ttl_windows_agent_get_challenge_v1(
+    p_token_hash char(64),
+    p_agent_id uuid,
+    p_challenge_id uuid,
+    p_nonce_hash char(64)
+)
+RETURNS TABLE(public_key_hex text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public
+AS $function$
+BEGIN
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent function requires ttl_app_runtime';
+    END IF;
+    RETURN QUERY
+    SELECT a.public_key_hex::text
+    FROM public.ttl_windows_agents_v2 a
+    JOIN public.ttl_windows_agent_challenges_v2 c
+      ON c.workspace_id = a.workspace_id AND c.agent_id = a.agent_id
+    WHERE a.agent_id = p_agent_id
+      AND a.token_hash = p_token_hash
+      AND a.agent_status = 'active'
+      AND c.challenge_id = p_challenge_id
+      AND c.nonce_hash = p_nonce_hash
+      AND c.consumed_at IS NULL
+      AND c.expires_at > clock_timestamp();
+END;
+$function$;
+
+CREATE FUNCTION public.ttl_windows_agent_consume_challenge_v1(
+    p_token_hash char(64),
+    p_agent_id uuid,
+    p_challenge_id uuid,
+    p_nonce_hash char(64)
+)
+RETURNS TABLE(consumed boolean)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public
+AS $function$
+DECLARE
+    v_rows integer;
+BEGIN
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent function requires ttl_app_runtime';
+    END IF;
+    UPDATE public.ttl_windows_agent_challenges_v2 c
+    SET consumed_at = clock_timestamp()
+    WHERE c.challenge_id = p_challenge_id
+      AND c.agent_id = p_agent_id
+      AND c.nonce_hash = p_nonce_hash
+      AND c.consumed_at IS NULL
+      AND c.expires_at > clock_timestamp()
+      AND EXISTS (
+          SELECT 1 FROM public.ttl_windows_agents_v2 a
+          WHERE a.agent_id = p_agent_id
+            AND a.workspace_id = c.workspace_id
+            AND a.token_hash = p_token_hash
+            AND a.agent_status = 'active'
+      );
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    consumed := v_rows = 1;
+    RETURN NEXT;
+END;
+$function$;
+
+CREATE FUNCTION public.ttl_windows_agent_record_heartbeat_v1(
+    p_token_hash char(64),
+    p_message_id uuid,
+    p_sequence bigint,
+    p_sent_at timestamptz,
+    p_runtime_state text,
+    p_agent_version text,
+    p_provider_count smallint,
+    p_installed_provider_count smallint,
+    p_running_provider_count smallint,
+    p_last_scan_at timestamptz
+)
+RETURNS TABLE(accepted boolean, agent_revoked boolean)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public
+AS $function$
+DECLARE
+    v_agent public.ttl_windows_agents_v2%ROWTYPE;
+    v_now timestamptz := clock_timestamp();
+BEGIN
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent function requires ttl_app_runtime';
+    END IF;
+    IF p_message_id IS NULL
+       OR p_sequence < 1
+       OR p_sent_at < v_now - interval '5 minutes'
+       OR p_sent_at > v_now + interval '2 minutes'
+       OR p_runtime_state NOT IN ('running','degraded')
+       OR length(btrim(p_agent_version)) NOT BETWEEN 1 AND 32
+       OR p_provider_count NOT BETWEEN 0 AND 10
+       OR p_installed_provider_count NOT BETWEEN 0 AND 10
+       OR p_running_provider_count NOT BETWEEN 0 AND 10 THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='TTL Windows Agent heartbeat parameters invalid';
+    END IF;
+
+    SELECT a.* INTO v_agent
+    FROM public.ttl_windows_agents_v2 a
+    WHERE a.token_hash = p_token_hash
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        accepted := false;
+        agent_revoked := false;
+        RETURN NEXT;
+        RETURN;
+    END IF;
+    IF v_agent.agent_status = 'revoked' THEN
+        accepted := false;
+        agent_revoked := true;
+        RETURN NEXT;
+        RETURN;
+    END IF;
+    IF p_message_id IS NULL
+       OR p_sequence <= v_agent.last_sequence
+       OR p_message_id IS NOT DISTINCT FROM v_agent.last_message_id THEN
+        accepted := false;
+        agent_revoked := false;
+        RETURN NEXT;
+        RETURN;
+    END IF;
+
+    UPDATE public.ttl_windows_agents_v2
+    SET last_seen_at = v_now,
+        last_sequence = p_sequence,
+        last_message_id = p_message_id,
+        last_message_at = p_sent_at,
+        last_runtime_state = p_runtime_state,
+        last_provider_count = p_provider_count,
+        last_installed_provider_count = p_installed_provider_count,
+        last_running_provider_count = p_running_provider_count,
+        last_scan_at = p_last_scan_at,
+        agent_version = p_agent_version,
+        updated_at = v_now
+    WHERE agent_id = v_agent.agent_id
+      AND workspace_id = v_agent.workspace_id
+      AND agent_status = 'active';
+
+    -- Keep one latest heartbeat on the Agent row. Append an audit snapshot only
+    -- when runtime state changes or at most once per 15-minute interval.
+    IF v_agent.last_runtime_state IS DISTINCT FROM p_runtime_state
+       OR NOT EXISTS (
+           SELECT 1
+           FROM public.ttl_windows_agent_events_v2 e
+           WHERE e.agent_id = v_agent.agent_id
+             AND e.event_type = 'heartbeat'
+             AND e.occurred_at > v_now - interval '15 minutes'
+       ) THEN
+        INSERT INTO public.ttl_windows_agent_events_v2(
+            workspace_id, agent_id, event_type, message_id, event_identity, event_metadata, occurred_at
+        ) VALUES (
+            v_agent.workspace_id, v_agent.agent_id, 'heartbeat', p_message_id,
+            'heartbeat-snapshot:' || p_sequence::text,
+            jsonb_build_object(
+                'sequence', p_sequence,
+                'runtime_state', p_runtime_state,
+                'provider_count', p_provider_count,
+                'installed_provider_count', p_installed_provider_count,
+                'running_provider_count', p_running_provider_count
+            ),
+            v_now
+        );
+    END IF;
+
+    accepted := true;
+    agent_revoked := false;
+    RETURN NEXT;
+END;
+$function$;
+
+CREATE FUNCTION public.ttl_windows_agent_revoke_v1(
+    p_workspace_id integer,
+    p_agent_id uuid,
+    p_actor_user_id integer,
+    p_reason text
+)
+RETURNS TABLE(changed boolean)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public
+AS $function$
+DECLARE
+    v_agent public.ttl_windows_agents_v2%ROWTYPE;
+    v_workspace_context integer;
+    v_user_context integer;
+BEGIN
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent function requires ttl_app_runtime';
+    END IF;
+    v_workspace_context := NULLIF(current_setting('ttl.workspace_id', true), '')::integer;
+    v_user_context := NULLIF(current_setting('ttl.user_id', true), '')::integer;
+    IF v_workspace_context IS DISTINCT FROM p_workspace_id
+       OR v_user_context IS DISTINCT FROM p_actor_user_id
+       OR NOT EXISTS (
+          SELECT 1 FROM public.workspace_memberships wm
+          WHERE wm.workspace_id = p_workspace_id
+            AND wm.user_id = p_actor_user_id
+            AND wm.membership_status = 'active'
+       ) THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent revoke context mismatch';
+    END IF;
+    IF length(btrim(p_reason)) NOT BETWEEN 10 AND 500 THEN
+        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='Revocation reason invalid';
+    END IF;
+
+    SELECT a.* INTO v_agent
+    FROM public.ttl_windows_agents_v2 a
+    WHERE a.workspace_id = p_workspace_id AND a.agent_id = p_agent_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        changed := false;
+        RETURN NEXT;
+        RETURN;
+    END IF;
+    IF v_agent.agent_status = 'revoked' THEN
+        changed := false;
+        RETURN NEXT;
+        RETURN;
+    END IF;
+
+    UPDATE public.ttl_windows_agents_v2
+    SET agent_status = 'revoked',
+        revoked_at = clock_timestamp(),
+        revoked_by_user_id = p_actor_user_id,
+        revocation_reason = btrim(p_reason),
+        updated_at = clock_timestamp()
+    WHERE workspace_id = p_workspace_id AND agent_id = p_agent_id;
+
+    INSERT INTO public.ttl_windows_agent_events_v2(
+        workspace_id, agent_id, event_type, event_identity, actor_user_id, event_metadata
+    ) VALUES (
+        p_workspace_id, p_agent_id, 'agent_revoked',
+        'agent-revoked:' || p_agent_id::text, p_actor_user_id,
+        jsonb_build_object('reason', btrim(p_reason))
+    );
+
+    -- Pairing codes that have not yet been redeemed cannot create more devices
+    -- after the workspace administrator revokes an agent? Pair codes are scoped
+    -- separately and must be explicitly revoked through their own lifecycle.
+    changed := true;
+    RETURN NEXT;
+END;
+$function$;
+
+DO $permissions$
+DECLARE
+    v_signature regprocedure;
+BEGIN
+    FOREACH v_signature IN ARRAY ARRAY[
+        to_regprocedure('public.ttl_windows_agent_create_pairing_code_v1(integer,character,text,text,timestamp with time zone)'),
+        to_regprocedure('public.ttl_windows_agent_redeem_pairing_code_v1(character,text,text,text,text,text,character)'),
+        to_regprocedure('public.ttl_windows_agent_issue_challenge_v1(character,uuid,character)'),
+        to_regprocedure('public.ttl_windows_agent_get_challenge_v1(character,uuid,uuid,character)'),
+        to_regprocedure('public.ttl_windows_agent_consume_challenge_v1(character,uuid,uuid,character)'),
+        to_regprocedure('public.ttl_windows_agent_record_heartbeat_v1(character,uuid,bigint,timestamp with time zone,text,text,smallint,smallint,smallint,timestamp with time zone)'),
+        to_regprocedure('public.ttl_windows_agent_revoke_v1(integer,uuid,integer,text)')
+    ] LOOP
+        IF v_signature IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_WINDOWS_AGENT_FUNCTION_SIGNATURE_MISMATCH';
+        END IF;
+        EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, ttl_app_runtime', v_signature);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO ttl_app_runtime', v_signature);
+    END LOOP;
+END;
+$permissions$;
+
+COMMENT ON TABLE public.ttl_windows_agents_v2 IS
+'Stage 3 Windows Agent device identity and latest aggregate heartbeat. Stores only token hash and public signing key, never device private key or raw bearer token.';
+COMMENT ON TABLE public.ttl_windows_agent_pairing_codes_v2 IS
+'Stage 3 one-time, hashed, short-lived workspace pairing codes. Raw codes are shown once and never persisted.';
+COMMENT ON TABLE public.ttl_windows_agent_challenges_v2 IS
+'Stage 3 one-use, 60-second nonce challenges used to bind the device bearer token to the registered Ed25519 private key.';
+COMMENT ON TABLE public.ttl_windows_agent_events_v2 IS
+'Stage 3 append-only lifecycle and aggregate heartbeat audit records. No raw credentials, private keys, nonce values, or trading account data are stored.';
+
+COMMIT;
+ THEN
         RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='TTL Windows Agent nonce hash invalid';
     END IF;
 

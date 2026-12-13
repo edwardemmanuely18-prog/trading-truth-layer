@@ -29,11 +29,18 @@
 
 ## Stage 3 — Pairing and authenticated transport
 
-- [ ] TTL-scoped one-time pairing authorization.
-- [ ] Revocable device identity and Windows DPAPI key protection.
-- [ ] Agent-initiated outbound TLS/WebSocket transport.
-- [ ] Heartbeat, reconnect, expiry and revocation.
-- [ ] Strict typed job protocol; no arbitrary remote command execution.
+- [x] TTL-scoped one-time pairing codes with ten-minute expiry and one-time redemption.
+- [x] Separate Agent device bearer token; only its SHA-256 verifier is persisted server-side.
+- [x] Agent-generated Ed25519 key pair; private key and device token protected with Windows DPAPI current-user scope.
+- [x] Fresh 60-second server challenge, signed handshake and one-time challenge consumption.
+- [x] Agent-initiated outbound HTTPS/WSS transport with bounded reconnect backoff.
+- [x] Strict heartbeat-only schema, 16 KB message limit, timestamp validation and monotonic replay sequence.
+- [x] Workspace-scoped Agent listing/revocation with append-only lifecycle events.
+- [x] Aggregate heartbeat snapshots are sampled; latest health remains on the Agent row.
+- [x] Explicit local unpair command; no remote shell or provider command handler exists.
+- [ ] Apply the additive SQL package using the approved Neon preflight/apply/postcheck procedure.
+- [ ] Frontend workspace control-plane UI for issuing/revoking pairing codes and managing paired Agents.
+
 
 ## Stage 4 — Provider-native plugins
 
