@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
@@ -136,7 +136,7 @@ export default function WindowsAgentControlPlaneClient({
         void loadAgents();
     }, [loadAgents]);
 
-    async function handleCreatePairingCode(event: React.FormEvent<HTMLFormElement>) {
+    async function handleCreatePairingCode(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         const normalizedLabel = label.trim();
         if (normalizedLabel.length < 1 || normalizedLabel.length > 80) {
