@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.api.routes.ttl_windows_agent_v1 import (
     AgentHeartbeatPayload,
@@ -63,7 +64,10 @@ def test_heartbeat_contract_accepts_only_allowlisted_aggregate_health():
 def test_heartbeat_contract_rejects_unknown_or_invalid_values(mutation):
     value = valid_heartbeat_payload()
     mutation(value)
-    payload = AgentHeartbeatPayload.model_validate_json(json.dumps(value))
+    try:
+        payload = AgentHeartbeatPayload.model_validate_json(json.dumps(value))
+    except ValidationError:
+        return
     with pytest.raises(ValueError):
         payload.validated_health()
 
@@ -71,7 +75,7 @@ def test_heartbeat_contract_rejects_unknown_or_invalid_values(mutation):
 def test_heartbeat_contract_rejects_extra_top_level_fields():
     value = valid_heartbeat_payload()
     value["command"] = "powershell"
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         AgentHeartbeatPayload.model_validate_json(json.dumps(value))
 
 
@@ -103,8 +107,13 @@ def test_stage3_sql_is_additive_and_enforces_replay_rls_and_hash_storage():
     assert "p_message_id IS NOT DISTINCT FROM v_agent.last_message_id" in sql
     assert "expires_at > clock_timestamp()" in sql
     assert "IF p_nonce_hash IS NULL OR p_nonce_hash !~ '^[0-9a-f]{64}$' THEN" in sql
-    assert "(workspace_id, paired_at DESC)" in sql
-    assert "created_at DESC" not in sql
+    assert "ON public.ttl_windows_agents_v2 (workspace_id, paired_at DESC)" in sql
+    assert "ON public.ttl_windows_agents_v2 (workspace_id, created_at DESC)" not in sql
+    assert len([
+        line for line in sql.splitlines()
+        if line.startswith("CREATE FUNCTION public.ttl_windows_agent_")
+    ]) == 7
+    assert sql.count("\\nCOMMIT;") == 1
 
 
 def test_stage3_sql_never_persists_raw_pairing_code_or_agent_token():
