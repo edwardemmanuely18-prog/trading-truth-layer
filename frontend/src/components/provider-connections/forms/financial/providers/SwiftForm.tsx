@@ -3,9 +3,9 @@ import type { ProviderFormDefinition } from "../../types";
 const definition: ProviderFormDefinition = {
     provider: "swift",
     engine: "financial",
-    title: "SWIFT",
+    title: "SWIFT Financial Provider",
     description:
-        "Connect TTL to the provider-native SWIFT Financial Infrastructure Engine adapter. Supply the exact provider-issued OAuth and API endpoint configuration for the selected environment.",
+        "Connect to the provider-issued SWIFT API endpoint. The OAuth client secret is provisioned on the backend; only public identifiers and endpoint metadata are entered here.",
     fields: [
         {
             name: "token_url",
@@ -13,26 +13,14 @@ const definition: ProviderFormDefinition = {
             type: "url",
             placeholder: "Provider-issued OAuth token URL",
             required: true,
-            description:
-                "Required provider-issued OAuth token endpoint. TTL does not infer or invent this endpoint.",
+            description: "Explicit provider-issued OAuth token endpoint. TTL does not infer or invent this endpoint.",
         },
         {
             name: "client_id",
-            label: "Client ID",
+            label: "OAuth Client ID",
             type: "text",
-            placeholder: "Provider-issued client ID",
+            placeholder: "Provider-issued public client ID",
             required: true,
-            description:
-                "OAuth client identifier issued for the SWIFT integration.",
-        },
-        {
-            name: "client_secret",
-            label: "Client Secret",
-            type: "password",
-            placeholder: "••••••••••••",
-            required: true,
-            description:
-                "OAuth client secret. Keep this value confidential; it is sent only to the backend connection workflow.",
         },
         {
             name: "api_base_url",
@@ -40,20 +28,22 @@ const definition: ProviderFormDefinition = {
             type: "url",
             placeholder: "Provider-issued SWIFT API base URL",
             required: true,
-            description:
-                "Explicit provider API base URL. TTL does not synthesize a SWIFT demo or sandbox endpoint.",
         },
         {
             name: "timeout",
             label: "Request Timeout (seconds)",
             type: "number",
             defaultValue: "30",
-            placeholder: "30",
             required: true,
-            description:
-                "HTTP/API timeout used by the SWIFT connector. The backend validates this value.",
         },
     ],
+    credentialReference: {
+        label: "Server-side SWIFT credential reference",
+        required: true,
+        placeholder: "env://TTL_SWIFT_CREDENTIALS",
+        description:
+            "The backend environment variable contains a JSON bundle with client_secret. This page never asks for a password, client secret, access token or refresh token.",
+    },
 };
 
 export const swiftFormDefinition = definition;

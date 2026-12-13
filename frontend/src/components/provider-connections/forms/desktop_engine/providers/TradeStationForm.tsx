@@ -1,36 +1,31 @@
-﻿import type { ProviderFormDefinition } from "../../types";
+import type { ProviderFormDefinition } from "../../types";
 
 export const tradeStationFormDefinition: ProviderFormDefinition = {
     provider: "TradeStation",
     engine: "desktop_engine",
-    title: "TradeStation Connection",
+    title: "TradeStation Desktop Connection",
     description:
-        "Configure the provider-specific TradeStation authentication and account context required by the active adapter.",
+        "Use the supported TradeStation desktop authentication integration. OAuth client secrets and access tokens are provisioned by the backend; the selected account remains connection-scoped metadata.",
     fields: [
         {
             name: "client_id",
-            label: "Client ID",
-            placeholder: "Application client ID",
+            label: "OAuth Client ID",
+            placeholder: "Provider-issued public application ID",
             required: true,
         },
         {
-            name: "client_secret",
-            label: "Client Secret",
-            type: "password",
-            placeholder: "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢",
-        },
-        {
-            name: "access_token",
-            label: "Access Token",
-            type: "password",
-            placeholder: "Optional / integration managed",
-        },
-        {
             name: "account_id",
-            label: "Account ID",
-            placeholder: "Optional / auto-discovered",
+            label: "Account ID (optional)",
+            placeholder: "Leave blank for provider discovery",
         },
     ],
+    credentialReference: {
+        label: "Server-side TradeStation credential reference",
+        required: true,
+        placeholder: "env://TTL_TRADESTATION_CREDENTIALS",
+        description:
+            "The backend bundle contains the provider OAuth secret and token material required by the adapter. No client secret, access token or refresh token is entered in TTL.",
+    },
 };
 
 export default tradeStationFormDefinition;

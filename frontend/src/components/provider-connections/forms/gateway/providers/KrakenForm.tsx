@@ -5,24 +5,8 @@ const definition: ProviderFormDefinition = {
     engine: "gateway",
     title: "Kraken Spot",
     description:
-        "Connect TTL to Kraken Spot through the provider-native REST evidence acquisition adapter. Kraken's private API uses an API key plus API-Sign authentication.",
+        "Connect to Kraken Spot through the provider-native REST adapter. Private API authentication is supplied by the backend credential environment.",
     fields: [
-        {
-            name: "api_key",
-            label: "API Key",
-            type: "password",
-            placeholder: "Kraken API key",
-            description:
-                "Kraken API key. Leave blank when the backend environment is configured to supply the credential.",
-        },
-        {
-            name: "api_secret",
-            label: "Private API Secret",
-            type: "password",
-            placeholder: "••••••••",
-            description:
-                "Kraken private API secret used to generate API-Sign.",
-        },
         {
             name: "base_url",
             label: "REST Base URL",
@@ -32,6 +16,12 @@ const definition: ProviderFormDefinition = {
             required: true,
         },
     ],
+    credentialReference: {
+        label: "Server-side Kraken credential reference",
+        required: true,
+        placeholder: "env://TTL_KRAKEN_CREDENTIALS",
+        description: "The backend environment variable contains a JSON bundle with api_key and api_secret. Neither value is entered in TTL.",
+    },
 };
 
 export const krakenFormDefinition = definition;

@@ -62,6 +62,8 @@ export default function ProviderConnectionForm({
     definition,
     values,
     onChange,
+    credentialReference = "",
+    onCredentialReferenceChange,
 }: ProviderFormProps & {
     definition: ProviderFormDefinition;
 }) {
@@ -76,6 +78,33 @@ export default function ProviderConnectionForm({
                     {definition.description}
                 </p>
             </div>
+
+            {definition.credentialReference && onCredentialReferenceChange ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5">
+                    <div className="text-sm font-semibold text-slate-900">
+                        {definition.credentialReference.label}
+                        {definition.credentialReference.required ? (
+                            <span className="ml-1 text-rose-600">*</span>
+                        ) : null}
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">
+                        {definition.credentialReference.description}
+                    </p>
+                    <input
+                        type="text"
+                        value={credentialReference}
+                        onChange={(event) => onCredentialReferenceChange(event.target.value)}
+                        placeholder={definition.credentialReference.placeholder ?? "env://TTL_PROVIDER_CREDENTIALS"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label={definition.credentialReference.label}
+                        className="mt-3 w-full rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-mono text-sm outline-none transition focus:border-amber-500 focus:ring-2 focus:ring-amber-100"
+                    />
+                    <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                        This reference is not a password or token. TTL resolves the secret bundle inside the backend; the reference is never saved in a browser draft.
+                    </p>
+                </div>
+            ) : null}
 
             {definition.fields.length > 0 ? (
                 <div className="grid gap-6 lg:grid-cols-2">

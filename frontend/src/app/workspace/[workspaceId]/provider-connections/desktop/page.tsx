@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 
 import Navbar from "../../../../../components/Navbar";
 
@@ -19,7 +19,8 @@ export default function DesktopTradingEnginePage() {
 
     const router = useRouter();
 
-    const workspaceId = 1;
+    const params = useParams<{ workspaceId: string }>();
+    const workspaceId = Number(params.workspaceId);
 
     const [overview, setOverview] =
         useState<EvidenceAcquisitionOverview | null>(null);
@@ -41,6 +42,9 @@ export default function DesktopTradingEnginePage() {
 
     const [synchronizingConnectionId, setSynchronizingConnectionId] =
         useState<string | null>(null);
+
+    const [selectedSynchronizationProfile, setSelectedSynchronizationProfile] =
+        useState("complete_verification");
 
     useEffect(() => {
 
@@ -213,44 +217,39 @@ export default function DesktopTradingEnginePage() {
                 {/* Executive Runtime Metrics */}
                 {/* ====================================================== */}
 
-                <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-6 mb-10">
-
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6 mb-10">
                     <EngineMetricCard
-                        title="Operational Providers"
-                        value="6"
-                        subtitle="Validated connection adapters"
+                        title="Provider Identities"
+                        value={String(new Set((overview?.provider_definitions ?? [])
+                            .filter((item) => ["desktop", "desktop_trading", "desktop_trading_engine"].includes(item.engine.toLowerCase()))
+                            .map((item) => item.name.toLowerCase())).size || new Set(connections.map((item) => item.provider.toLowerCase())).size)}
+                        subtitle="Registered or persisted Desktop providers"
                     />
-
                     <EngineMetricCard
                         title="Configured Connections"
-                        value={String(overview?.runtime.active_connections ?? 0)}
-                        subtitle="Active connections"
+                        value={String(overview?.engines.desktop.configured_connections ?? connections.length)}
+                        subtitle="Persisted Desktop connection records"
                     />
-
                     <EngineMetricCard
                         title="Healthy Connections"
-                        value={String(overview?.providers.active ?? 0)}
-                        subtitle="Active provider sources"
+                        value={String(overview?.engines.desktop.healthy_connections ?? connections.filter((item) => item.health.toLowerCase() === "healthy").length)}
+                        subtitle="Connection instances reporting healthy"
                     />
-
                     <EngineMetricCard
-                        title="Synchronizations"
-                        value={String(overview?.summary.active_synchronizations ?? 0)}
-                        subtitle="Active synchronization jobs"
+                        title="Verified Connections"
+                        value={String(overview?.engines.desktop.verified_connections ?? connections.filter((item) => item.verified).length)}
+                        subtitle="Connection instances with recorded verification"
                     />
-
                     <EngineMetricCard
-                        title="Evidence Packages"
-                        value={String(overview?.summary.evidence_packages ?? 0)}
-                        subtitle="Generated packages"
+                        title="Synchronizing"
+                        value={String(overview?.engines.desktop.synchronizing_connections ?? 0)}
+                        subtitle="Desktop connection instances in synchronization"
                     />
-
                     <EngineMetricCard
                         title="Runtime State"
-                        value={overview?.runtime.state ?? "Unknown"}
-                        subtitle="Actual runtime state"
+                        value={overview?.runtime.state ?? "Not reported"}
+                        subtitle="Evidence Acquisition runtime process state"
                     />
-
                 </div>
 
                 {/* ====================================================== */}
@@ -508,29 +507,50 @@ export default function DesktopTradingEnginePage() {
 
                     </div>
 
-                    <div className="mt-8 grid gap-6 lg:grid-cols-2">
-
+                    <div className="mt-8 grid gap-4 lg:grid-cols-2">
                         <SynchronizationProfileCard
+                            profile="complete_verification"
                             title="Complete Verification"
                             description="Acquire every canonical evidence category required for institutional verification."
-                            selected
+                            selected={selectedSynchronizationProfile === "complete_verification"}
+                            onSelect={setSelectedSynchronizationProfile}
                         />
-
                         <SynchronizationProfileCard
+                            profile="performance_analytics"
                             title="Performance Analytics"
-                            description="Acquire only performance-related evidence."
+                            description="Acquire trading, execution and account-performance evidence."
+                            selected={selectedSynchronizationProfile === "performance_analytics"}
+                            onSelect={setSelectedSynchronizationProfile}
                         />
-
                         <SynchronizationProfileCard
+                            profile="risk_monitoring"
                             title="Risk Monitoring"
                             description="Acquire balance, equity, margin and exposure evidence."
+                            selected={selectedSynchronizationProfile === "risk_monitoring"}
+                            onSelect={setSelectedSynchronizationProfile}
                         />
-
                         <SynchronizationProfileCard
+                            profile="custom"
                             title="Custom Profile"
-                            description="Select individual evidence categories."
+                            description="Open the creation form to choose individual evidence categories."
+                            selected={selectedSynchronizationProfile === "custom"}
+                            onSelect={setSelectedSynchronizationProfile}
                         />
-
+                    </div>
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                        <div>
+                            <p className="text-xs font-semibold text-slate-900">Selected profile</p>
+                            <p className="mt-1 text-xs text-slate-500">{selectedSynchronizationProfile.replace(/_/g, " ")}</p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => router.push(
+                                `/workspace/${workspaceId}/provider-connections/desktop/new?provider=MetaTrader%205&synchronization_profile=${encodeURIComponent(selectedSynchronizationProfile)}`,
+                            )}
+                            className="rounded-lg bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                        >
+                            Create connection with this profile
+                        </button>
                     </div>
 
                 </div>
@@ -934,6 +954,8 @@ export default function DesktopTradingEnginePage() {
                         </div>
 
                         <button
+                            type="button"
+                            onClick={() => window.location.reload()}
                             className="rounded-lg border px-5 py-3 text-sm font-medium hover:bg-slate-100"
                         >
 
@@ -946,42 +968,42 @@ export default function DesktopTradingEnginePage() {
                     <div className="mt-8 grid gap-6 lg:grid-cols-2">
 
                         <DiagnosticCard
-                            title="Runtime"
+                            title="Desktop Runtime"
                             rows={[
-                                ["State", "READY"],
-                                ["Version", "1.0.0"],
-                                ["Registered Engines", "1"],
-                                ["Running Engines", "1"],
+                                ["Runtime State", overview?.runtime.state ?? "Not reported"],
+                                ["Engine Registered", overview?.engines.desktop.registered ? "Yes" : "No / not reported"],
+                                ["Engine Healthy", overview?.engines.desktop.healthy ? "Yes" : "Not confirmed"],
+                                ["Engine Entitled", overview?.engines.desktop.entitled ? "Yes" : "No"],
                             ]}
                         />
 
                         <DiagnosticCard
-                            title="Provider Registry"
+                            title="Desktop Provider Registry"
                             rows={[
-                                ["Registered Providers", "0"],
-                                ["Healthy Providers", "0"],
-                                ["Failed Providers", "0"],
-                                ["Synchronization Queue", "0"],
+                                ["Provider Definitions", String((overview?.provider_definitions ?? []).filter((item) => ["desktop", "desktop_trading", "desktop_trading_engine"].includes(item.engine.toLowerCase())).length)],
+                                ["Persisted Connections", String(connections.length)],
+                                ["Healthy Connections", String(overview?.engines.desktop.healthy_connections ?? 0)],
+                                ["Failed Connections", String(overview?.engines.desktop.failed_connections ?? 0)],
                             ]}
                         />
 
                         <DiagnosticCard
-                            title="Connector Infrastructure"
+                            title="Connection Verification"
                             rows={[
-                                ["Connector Factory", "READY"],
-                                ["Translation Pipeline", "READY"],
-                                ["Synchronization Pipeline", "READY"],
-                                ["Evidence Pipeline", "READY"],
+                                ["Verified Connections", String(overview?.engines.desktop.verified_connections ?? 0)],
+                                ["Connected Connections", String(overview?.engines.desktop.connected_connections ?? 0)],
+                                ["Configured Connections", String(overview?.engines.desktop.configured_connections ?? 0)],
+                                ["Synchronizing Connections", String(overview?.engines.desktop.synchronizing_connections ?? 0)],
                             ]}
                         />
 
                         <DiagnosticCard
-                            title="Evidence Runtime"
+                            title="Evidence Footprint"
                             rows={[
-                                ["Evidence Packages", "0"],
-                                ["Published Packages", "0"],
-                                ["Verification Queue", "0"],
-                                ["Last Synchronization", "--"],
+                                ["Evidence Packages", String(overview?.engines.desktop.evidence_packages ?? 0)],
+                                ["Workspace Evidence Packages", String(overview?.summary.evidence_packages ?? 0)],
+                                ["Synchronization Attempts", String(overview?.summary.synchronization_count ?? 0)],
+                                ["Successful Synchronizations", String(overview?.summary.successful_synchronizations ?? 0)],
                             ]}
                         />
 
@@ -1513,13 +1535,17 @@ function EmptyDesktopConnectionRow() {
 }
 
 function SynchronizationProfileCard({
+    profile,
     title,
     description,
     selected = false,
+    onSelect,
 }: {
+    profile: string;
     title: string;
     description: string;
     selected?: boolean;
+    onSelect: (profile: string) => void;
 }) {
 
     return (
@@ -1551,7 +1577,10 @@ function SynchronizationProfileCard({
                 </div>
 
                 <button
-                    className={`rounded-lg px-4 py-2 text-sm font-medium ${
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onSelect(profile)}
+                    className={`rounded-lg px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${
                         selected
                             ? "bg-slate-900 text-white"
                             : "border bg-white hover:bg-slate-100"

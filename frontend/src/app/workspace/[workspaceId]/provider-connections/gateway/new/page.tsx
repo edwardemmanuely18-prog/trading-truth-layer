@@ -107,7 +107,14 @@ type GatewayConnectionConfiguration = {
 const PROVIDERS = [
     ["interactive_brokers", "Interactive Brokers Gateway"],
     ["binance", "Binance Spot"],
+    ["bybit", "Bybit V5"],
     ["kraken", "Kraken Spot"],
+    ["tradestation", "TradeStation Gateway"],
+    ["fix", "FIX Gateway"],
+    ["rest", "REST Gateway"],
+    ["websocket", "WebSocket Gateway"],
+    ["grpc", "gRPC Gateway"],
+    ["openapi", "OpenAPI Gateway"],
 ] as const;
 
 const OPERATIONAL_GATEWAY_PROVIDERS: ReadonlySet<string> =
@@ -287,6 +294,7 @@ export default function GatewayProviderConnectionNewPage() {
                 "gateway",
             ),
         );
+    const [credentialReference, setCredentialReference] = useState("");
 
     const [actionFeedback, setActionFeedback] =
         useState<{
@@ -337,6 +345,7 @@ export default function GatewayProviderConnectionNewPage() {
                 "gateway",
             ),
         );
+        setCredentialReference("");
 
         setSubmitting(false);
         setCreating(false);
@@ -379,6 +388,7 @@ export default function GatewayProviderConnectionNewPage() {
                 "gateway",
             ),
         );
+        setCredentialReference("");
 
         setWorkflowState("idle");
         setTestResponse(null);
@@ -667,36 +677,48 @@ export default function GatewayProviderConnectionNewPage() {
             return false;
         }
 
+        if (
+            providerFormDefinition.credentialReference?.required &&
+            !credentialReference.trim()
+        ) {
+            showFeedback(
+                "error",
+                "A server-side credential reference is required. Do not enter passwords, API keys or tokens here.",
+            );
+            return false;
+        }
+
         return true;
     }
 
     function buildSubmittedCredentials(): ProviderFormValues {
+        const sensitiveName = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
+        const sensitiveFields = new Set(
+            providerFormDefinition.fields
+                .filter((field) => field.sensitive || field.type === "password")
+                .map((field) => field.name),
+        );
         return Object.fromEntries(
-            Object.entries(credentials).map(
-                ([key, value]) => [
+            Object.entries(credentials)
+                .filter(([key]) => !sensitiveFields.has(key) && !sensitiveName.test(key))
+                .map(([key, value]) => [
                     key,
-                    typeof value === "string"
-                        ? value.trim()
-                        : value,
-                ],
-            ),
+                    typeof value === "string" ? value.trim() : value,
+                ]),
         );
     }
 
     function buildDraftCredentials(): ProviderFormValues {
+        const sensitiveName = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
         const sensitiveFields = new Set(
             providerFormDefinition.fields
-                .filter(
-                    (field) =>
-                        field.sensitive ||
-                        field.type === "password",
-                )
+                .filter((field) => field.sensitive || field.type === "password")
                 .map((field) => field.name),
         );
 
         return Object.fromEntries(
             Object.entries(credentials)
-                .filter(([key]) => !sensitiveFields.has(key))
+                .filter(([key]) => !sensitiveFields.has(key) && !sensitiveName.test(key))
                 .map(([key, value]) => [
                     key,
                     typeof value === "string"
@@ -731,22 +753,26 @@ export default function GatewayProviderConnectionNewPage() {
                 return;
             }
 
+            const sensitiveName = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
             const sanitizedCredentials = Object.fromEntries(
                 Object.entries(parsed.credentials ?? {}).filter(
                     ([key]) =>
+                        !sensitiveName.test(key) &&
                         !providerFormDefinition.fields.some(
                             (field) =>
                                 field.name === key &&
-                                (field.sensitive ||
-                                    field.type === "password"),
+                                (field.sensitive || field.type === "password"),
                         ),
                 ),
             );
 
+            // References are not secrets, but we deliberately do not retain
+            // server environment names in browser drafts.
+            const safeDraft = { ...parsed, credential_reference: undefined };
             window.localStorage.setItem(
                 draftKey,
                 JSON.stringify({
-                    ...parsed,
+                    ...safeDraft,
                     credentials: sanitizedCredentials,
                 }),
             );
@@ -1503,6 +1529,8 @@ export default function GatewayProviderConnectionNewPage() {
                             values={credentials}
                             onChange={setCredentials}
                             definition={providerFormDefinition}
+                            credentialReference={credentialReference}
+                            onCredentialReferenceChange={setCredentialReference}
                         />
                     </div>
 

@@ -223,10 +223,15 @@ export default function DesktopProviderConnectionPage() {
             () => getInitialProviderFormValues(provider, "desktop_engine"),
         );
 
+    const [credentialReference, setCredentialReference] = useState("");
+
     useEffect(() => {
         setCredentials(
             getInitialProviderFormValues(provider, "desktop_engine"),
         );
+        // Environment-backed credential references are intentionally never
+        // restored from or written into browser drafts.
+        setCredentialReference("");
     }, [provider]);
 
     // ============================================================
@@ -312,6 +317,45 @@ export default function DesktopProviderConnectionPage() {
                         ? value.trim()
                         : value,
                 ],
+            ),
+        );
+    }
+
+    function validateCredentialReference(): boolean {
+        const reference = credentialReference.trim();
+        const definition = providerFormDefinition.credentialReference;
+
+        if (definition?.required && !reference) {
+            showActionFeedback(
+                "error",
+                "A server-side credential reference is required for this provider. Do not enter passwords, API keys or tokens here.",
+            );
+            return false;
+        }
+
+        if (reference && !/^env:\/\/[A-Za-z_][A-Za-z0-9_]*$/.test(reference)) {
+            showActionFeedback(
+                "error",
+                "Credential references must use the supported env://VARIABLE_NAME format.",
+            );
+            return false;
+        }
+
+        return true;
+    }
+
+    function buildDraftCredentials(): ProviderFormValues {
+        const sensitiveName =
+            /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
+        const sensitiveFields = new Set(
+            providerFormDefinition.fields
+                .filter((field) => field.sensitive || field.type === "password")
+                .map((field) => field.name),
+        );
+
+        return Object.fromEntries(
+            Object.entries(credentials).filter(
+                ([key]) => !sensitiveFields.has(key) && !sensitiveName.test(key),
             ),
         );
     }
@@ -650,6 +694,7 @@ export default function DesktopProviderConnectionPage() {
         setCredentials(
             getInitialProviderFormValues(provider, "desktop_engine"),
         );
+        setCredentialReference("");
 
         setProgressOpen(false);
         setCreating(false);
@@ -801,6 +846,8 @@ export default function DesktopProviderConnectionPage() {
                 return;
             }
 
+            if (!validateCredentialReference()) return;
+
             const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
             if (providerValidationError) {
                 showActionFeedback("error", providerValidationError);
@@ -819,6 +866,7 @@ export default function DesktopProviderConnectionPage() {
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
                 credentials: buildSubmittedCredentials(),
+                credential_reference: credentialReference.trim() || undefined,
             });
 
             setTestResponse(response);
@@ -870,6 +918,8 @@ export default function DesktopProviderConnectionPage() {
                 }
             }
 
+            if (!validateCredentialReference()) return;
+
             const providerValidationError = isCTrader
                 ? null
                 : validateProviderConfiguration(provider, credentials, "desktop_engine");
@@ -897,6 +947,9 @@ export default function DesktopProviderConnectionPage() {
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
                 credentials: isCTrader ? {} : buildSubmittedCredentials(),
+                credential_reference: isCTrader
+                    ? undefined
+                    : credentialReference.trim() || undefined,
             });
 
             if (!response?.id) {
@@ -954,7 +1007,9 @@ export default function DesktopProviderConnectionPage() {
                 provider,
                 workspaceId,
                 configuration,
-                credentials,
+                credentials: buildDraftCredentials(),
+                // credentialReference is deliberately excluded: drafts store
+                // non-secret connection metadata only.
             };
 
             localStorage.setItem(
@@ -1457,6 +1512,8 @@ export default function DesktopProviderConnectionPage() {
                                 values={credentials}
                                 onChange={setCredentials}
                                 definition={providerFormDefinition}
+                                credentialReference={credentialReference}
+                                onCredentialReferenceChange={setCredentialReference}
                             />
                         )}
 

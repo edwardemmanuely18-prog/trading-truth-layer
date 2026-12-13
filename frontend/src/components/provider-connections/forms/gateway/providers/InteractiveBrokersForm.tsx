@@ -1,4 +1,3 @@
-
 import type { ProviderFormDefinition } from "../../types";
 
 const definition: ProviderFormDefinition = {
@@ -6,7 +5,7 @@ const definition: ProviderFormDefinition = {
     engine: "gateway",
     title: "Interactive Brokers Gateway",
     description:
-        "Connect TTL to an IB Gateway / TWS API session through the canonical Gateway Engine adapter.",
+        "Connect TTL to an already authenticated IB Gateway or Trader Workstation API session. Authenticate in the customer-side IBKR application; TTL never asks for IBKR usernames or passwords.",
     fields: [
         {
             name: "host",
@@ -22,35 +21,15 @@ const definition: ProviderFormDefinition = {
             defaultValue: "4002",
             placeholder: "4002",
             required: true,
-            description:
-                "Use the port configured for the IB Gateway/TWS API session.",
+            description: "Use the port configured in IB Gateway or TWS API settings.",
         },
         {
             name: "client_id",
-            label: "Client ID",
+            label: "API Client ID",
             type: "number",
             defaultValue: "1",
             placeholder: "1",
             required: true,
-        },
-        {
-            name: "flex_query_id",
-            label: "IBKR Flex Query ID",
-            type: "text",
-            placeholder: "Saved IBKR Flex Query ID",
-            required: true,
-            description:
-                "The saved IBKR Flex Query ID used by Provider Reporting for direct API synchronization.",
-        },
-        {
-            name: "flex_token",
-            label: "IBKR Flex Web Service Token",
-            type: "password",
-            placeholder: "IBKR Flex Web Service token",
-            required: true,
-            sensitive: true,
-            description:
-                "Server-side IBKR Flex Web Service token. It is used only for Provider Reporting acquisition and is excluded from browser draft storage.",
         },
     ],
 };

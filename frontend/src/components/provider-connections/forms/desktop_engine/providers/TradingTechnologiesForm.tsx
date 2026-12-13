@@ -1,30 +1,25 @@
-﻿import type { ProviderFormDefinition } from "../../types";
+import type { ProviderFormDefinition } from "../../types";
 
 export const tradingTechnologiesFormDefinition: ProviderFormDefinition = {
     provider: "Trading Technologies",
     engine: "desktop_engine",
-    title: "Trading Technologies Connection",
+    title: "Trading Technologies Desktop Connection",
     description:
-        "Configure the provider-specific Trading Technologies authentication and account context required by the adapter.",
+        "Configure only the non-secret account scope here. API keys and private credentials must be provisioned in the backend runtime.",
     fields: [
         {
-            name: "api_key",
-            label: "API Key",
-            type: "password",
-            placeholder: "Provider API key",
-        },
-        {
-            name: "api_secret",
-            label: "API Secret",
-            type: "password",
-            placeholder: "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢",
-        },
-        {
             name: "account_id",
-            label: "Account ID",
-            placeholder: "Optional / auto-discovered",
+            label: "Account ID (optional)",
+            placeholder: "Optional / adapter-discovered",
         },
     ],
+    credentialReference: {
+        label: "Server-side Trading Technologies credential reference",
+        required: true,
+        placeholder: "env://TTL_TRADING_TECHNOLOGIES_CREDENTIALS",
+        description:
+            "Backend-managed bundle for the provider API key and secret. TTL never requests those values in the browser.",
+    },
 };
 
 export default tradingTechnologiesFormDefinition;

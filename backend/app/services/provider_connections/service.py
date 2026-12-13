@@ -161,7 +161,9 @@ from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_pro
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
+    persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
+    prepare_provider_connection_credentials,
     resolve_connection_credentials,
 )
 
@@ -6362,12 +6364,27 @@ class ProviderConnectionsService:
             return
 
         configuration = dict(connection.configuration or {})
-        credentials = dict(configuration.get("credentials") or {})
-        if credentials.get("refresh_token") == rotated_token:
+        try:
+            current_credentials = resolve_connection_credentials(configuration)
+        except CredentialReferenceError as exc:
+            raise RuntimeError(
+                "The provider credential bundle could not be resolved; the rotated token was not persisted."
+            ) from exc
+
+        if str(current_credentials.get("refresh_token") or "") == str(rotated_token):
             return
 
-        credentials["refresh_token"] = str(rotated_token)
-        configuration["credentials"] = credentials
+        try:
+            configuration = persist_provider_credential_overrides(
+                configuration,
+                {"refresh_token": str(rotated_token)},
+            )
+        except CredentialReferenceError as exc:
+            raise RuntimeError(
+                "The provider rotated its OAuth refresh token, but encrypted server-side persistence "
+                "is unavailable. Configure TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY before retrying."
+            ) from exc
+
         connection.configuration = configuration
         connection.updated_at = datetime.utcnow()
         persistence.update(connection)
@@ -7099,11 +7116,16 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
     ) -> dict[str, Any]:
         """Test Gateway connectivity/authentication without synchronizing evidence."""
         connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
+        runtime_credentials, _ = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         connector = None
         adapter = None
         connected = False
@@ -7118,7 +7140,7 @@ class ProviderConnectionsService:
                 environment=environment,
                 synchronization_profile=synchronization_profile or "institutional",
                 evidence_categories=list(evidence_categories or []),
-                credentials=dict(credentials or {}),
+                credentials=runtime_credentials,
             )
             adapter = connector.adapter
             connector.initialize()
@@ -7277,7 +7299,8 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
         db: Any | None = None,
         actor_user_id: int | None = None,
     ) -> dict[str, Any]:
@@ -7285,7 +7308,10 @@ class ProviderConnectionsService:
         connection_name = " ".join(connection_name.strip().split())
         provider = provider.strip()
         provider_key = provider.lower()
-        normalized_credentials = dict(credentials)
+        normalized_credentials, persisted_credential_config = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
         existing = self._find_existing_connection_for_create(
             workspace_id=workspace_id, connection_id=runtime_connection_id,
@@ -7311,7 +7337,7 @@ class ProviderConnectionsService:
             engine="gateway_trading_engine",
             environment=ConnectionEnvironment(environment.lower()),
             configuration={
-                "credentials": normalized_credentials,
+                **persisted_credential_config,
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),
             },
@@ -7334,7 +7360,8 @@ class ProviderConnectionsService:
                     connection_name=connection_name, environment=environment,
                     synchronization_profile=synchronization_profile,
                     evidence_categories=evidence_categories,
-                    credentials=normalized_credentials,
+                    credentials=credentials,
+                    credential_reference=credential_reference,
                 )
                 if not test_result.get("success") or not test_result.get("cleanup_complete", True):
                     raise RuntimeError(test_result.get("message", "Gateway connection test failed."))
@@ -7371,11 +7398,36 @@ class ProviderConnectionsService:
             raise
 
         rotated_refresh_token = getattr(getattr(connector, "adapter", None), "refresh_token", None)
-        if rotated_refresh_token:
-            normalized_credentials["refresh_token"] = str(rotated_refresh_token)
-        configuration = dict(runtime_connection.configuration or {})
-        configuration["credentials"] = normalized_credentials
-        runtime_connection.configuration = configuration
+        current_refresh_token = normalized_credentials.get("refresh_token")
+        if (
+            rotated_refresh_token not in (None, "")
+            and str(rotated_refresh_token) != str(current_refresh_token or "")
+        ):
+            try:
+                runtime_connection.configuration = persist_provider_credential_overrides(
+                    dict(runtime_connection.configuration or {}),
+                    {"refresh_token": str(rotated_refresh_token)},
+                )
+            except CredentialReferenceError as exc:
+                if staged:
+                    self._abort_staged_provider_connection_create(
+                        runtime_connection,
+                        db=db,
+                        runtime=runtime,
+                        error_code="gateway_credential_rotation_store_unavailable",
+                    )
+                else:
+                    self._disconnect_runtime_after_failed_create(runtime)
+                raise RuntimeError(
+                    "The provider rotated its OAuth refresh token, but encrypted server-side "
+                    "persistence is unavailable. Configure TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY "
+                    "before retrying."
+                ) from exc
+
+        # Persist only the safe configuration fragment created before provider
+        # I/O plus an encrypted provider-issued refresh-token override. Adapter
+        # credentials and rotated tokens are never stored as plaintext.
+        runtime_connection.configuration = dict(runtime_connection.configuration or {})
         runtime_connection.status = ConnectionStatus.CONNECTED
         runtime_connection.health = ConnectionHealth.HEALTHY
         runtime_connection.connected = True
@@ -7505,14 +7557,19 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
     ) -> dict[str, Any]:
         """Connect/authenticate a Financial provider without persisting it."""
+        runtime_credentials, _ = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         financial_provider = self._build_financial_provider(
             workspace_id=workspace_id,
             provider=provider,
             environment=environment,
-            credentials=credentials,
+            credentials=runtime_credentials,
             connect=False,
         )
         try:
@@ -7745,13 +7802,18 @@ class ProviderConnectionsService:
         environment: str,
         synchronization_profile: str,
         evidence_categories: list[str],
-        credentials: dict[str, Any],
+        credentials: dict[str, Any] | None = None,
+        credential_reference: str | None = None,
         db: Any | None = None,
         actor_user_id: int | None = None,
     ) -> dict[str, Any]:
         """Create a Financial connection after pre-network capacity reservation."""
         provider = provider.strip()
         connection_name = " ".join(connection_name.strip().split())
+        runtime_credentials, persisted_credential_config = prepare_provider_connection_credentials(
+            credentials=credentials,
+            credential_reference=credential_reference,
+        )
         connection_environment = ConnectionEnvironment(environment.lower())
         runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
         existing = self._find_existing_connection_for_create(
@@ -7768,7 +7830,7 @@ class ProviderConnectionsService:
         # staging; connect/authenticate are strictly after capacity commit.
         financial_provider = self._build_financial_provider(
             workspace_id=workspace_id, provider=provider, environment=environment,
-            credentials=credentials, connect=False,
+            credentials=runtime_credentials, connect=False,
         )
 
         runtime_connection = ProviderConnection(
@@ -7776,7 +7838,7 @@ class ProviderConnectionsService:
             connection_name=connection_name, provider=provider,
             engine="financial_engine", environment=connection_environment,
             configuration={
-                "credentials": dict(credentials),
+                **persisted_credential_config,
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),
             },

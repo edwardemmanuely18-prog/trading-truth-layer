@@ -362,32 +362,31 @@ class DesktopConnectionRequest(BaseModel):
 class FinancialConnectionRequest(BaseModel):
     """
     Provider-neutral Financial connection request.
-    Provider-specific credentials are interpreted by the Financial Engine.
+    Provider secrets are resolved from a server-side credential reference.
     The API never returns credential material.
     """
     provider: str
     connection_name: str
     environment: str
     synchronization_profile: str = "institutional"
-    evidence_categories: list[str] = []
-    credentials: dict[str, Any]
+    evidence_categories: list[str] = Field(default_factory=list)
+    credentials: dict[str, Any] = Field(default_factory=dict)
+    credential_reference: str | None = None
 
 
 
 class GatewayConnectionRequest(BaseModel):
     """
     Canonical request contract shared by Gateway test/create operations.
-    The Gateway route layer remains provider-neutral. Provider-specific
-    interpretation belongs to ProviderConnectionsService and the Gateway
-    Engine.
-
+    Provider secrets are resolved by the service from a server-side reference.
     """
     provider: str
     connection_name: str
     environment: str
     synchronization_profile: str
-    evidence_categories: list[str]
-    credentials: dict[str, Any]
+    evidence_categories: list[str] = Field(default_factory=list)
+    credentials: dict[str, Any] = Field(default_factory=dict)
+    credential_reference: str | None = None
 
 
 
@@ -712,8 +711,11 @@ def test_financial_connection(
             synchronization_profile=request.synchronization_profile,
             evidence_categories=request.evidence_categories,
             credentials=request.credentials,
+            credential_reference=request.credential_reference,
         )
 
+    except CredentialReferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(
             status_code=404,
@@ -765,10 +767,13 @@ def create_financial_connection(
             synchronization_profile=request.synchronization_profile,
             evidence_categories=request.evidence_categories,
             credentials=request.credentials,
+            credential_reference=request.credential_reference,
             db=db,
             actor_user_id=int(current_user.id),
         )
 
+    except CredentialReferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except EntitlementError as exc:
         raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
 
@@ -830,8 +835,11 @@ def test_gateway_connection(
             synchronization_profile=request.synchronization_profile,
             evidence_categories=request.evidence_categories,
             credentials=request.credentials,
+            credential_reference=request.credential_reference,
         )
 
+    except CredentialReferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ProviderDependencyUnavailable as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.as_detail()) from exc
     except KeyError as exc:
@@ -883,10 +891,13 @@ def create_gateway_connection(
             synchronization_profile=request.synchronization_profile,
             evidence_categories=request.evidence_categories,
             credentials=request.credentials,
+            credential_reference=request.credential_reference,
             db=db,
             actor_user_id=int(current_user.id),
         )
 
+    except CredentialReferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except EntitlementError as exc:
         raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
     except ProviderDependencyUnavailable as exc:

@@ -32,12 +32,20 @@ export type ProviderFieldDefinition = {
     sensitive?: boolean;
 };
 
+export type ProviderCredentialReferenceDefinition = {
+    label: string;
+    description: string;
+    placeholder?: string;
+    required?: boolean;
+};
+
 export type ProviderFormDefinition = {
     provider: string;
     engine: ProviderEngine;
     title: string;
     description: string;
     fields: ProviderFieldDefinition[];
+    credentialReference?: ProviderCredentialReferenceDefinition;
     emptyState?: ReactNode;
 };
 
@@ -45,4 +53,6 @@ export type ProviderFormProps = {
     provider: string;
     values: ProviderFormValues;
     onChange: (values: ProviderFormValues) => void;
+    credentialReference?: string;
+    onCredentialReferenceChange?: (value: string) => void;
 };
