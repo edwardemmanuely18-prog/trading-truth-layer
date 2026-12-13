@@ -290,6 +290,7 @@ export default function GatewayProviderConnectionNewPage() {
         useState<{
             state:
                 | "idle"
+                | "working"
                 | "success"
                 | "error";
             message: string;
@@ -346,7 +347,7 @@ export default function GatewayProviderConnectionNewPage() {
             ),
         [provider],
     );function showFeedback(
-        state: "idle" | "success" | "error",
+        state: "idle" | "working" | "success" | "error",
         message: string,
     ) {
         setActionFeedback({
@@ -697,7 +698,7 @@ export default function GatewayProviderConnectionNewPage() {
             setWorkflowState("testing");
 
             showFeedback(
-                "success",
+                "working",
                 "Testing Gateway provider connection...",
             );
 
@@ -784,7 +785,7 @@ export default function GatewayProviderConnectionNewPage() {
             setWorkflowState("creating");
 
             showFeedback(
-                "success",
+                "working",
                 "Creating Gateway provider connection...",
             );
 
@@ -1145,17 +1146,21 @@ export default function GatewayProviderConnectionNewPage() {
                     {actionFeedback.state !== "idle" ? (
                         <div
                             className={`mt-6 rounded-xl border p-5 ${
-                                actionFeedback.state === "success"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                    : "border-red-200 bg-red-50 text-red-800"
+                                actionFeedback.state === "working"
+                                    ? "border-blue-200 bg-blue-50 text-blue-800"
+                                    : actionFeedback.state === "success"
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                        : "border-red-200 bg-red-50 text-red-800"
                             }`}
                         >
                             <div className="flex items-center gap-3">
-                                <span className="font-bold">
-                                    {actionFeedback.state === "success"
-                                        ? "✓"
-                                        : "!"}
-                                </span>
+                                {actionFeedback.state === "working" ? (
+                                    <span className="h-3 w-3 animate-pulse rounded-full bg-blue-600" />
+                                ) : (
+                                    <span className="font-bold">
+                                        {actionFeedback.state === "success" ? "✓" : "!"}
+                                    </span>
+                                )}
 
                                 <span className="font-medium">
                                     {actionFeedback.message}
