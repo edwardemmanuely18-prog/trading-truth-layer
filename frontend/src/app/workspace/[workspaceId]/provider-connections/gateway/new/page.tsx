@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import Navbar from "../../../../../../components/Navbar";
+import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 
 import ConnectionProgressDialog from "../../../../../../components/provider-connections/ConnectionProgressDialog";
 
@@ -361,13 +362,7 @@ export default function GatewayProviderConnectionNewPage() {
                 "gateway",
             ),
         [provider],
-    );
-
-    useEffect(() => {
-        sanitizePersistedDraft();
-    }, [provider, providerFormDefinition, workspaceId]);
-
-    function showFeedback(
+    );function showFeedback(
         state: "idle" | "success" | "error",
         message: string,
     ) {
@@ -728,59 +723,6 @@ export default function GatewayProviderConnectionNewPage() {
         );
     }
 
-    function sanitizePersistedDraft() {
-        if (typeof window === "undefined") {
-            return;
-        }
-
-        const draftKey = `ttl:gateway-provider-connection-draft:${workspaceId}:${provider}`;
-
-        try {
-            const rawDraft = window.localStorage.getItem(draftKey);
-            if (!rawDraft) {
-                return;
-            }
-
-            const parsed = JSON.parse(rawDraft) as {
-                provider?: string;
-                workspaceId?: number;
-                configuration?: GatewayConnectionConfiguration;
-                credentials?: ProviderFormValues;
-            };
-
-            if (!parsed || typeof parsed !== "object") {
-                window.localStorage.removeItem(draftKey);
-                return;
-            }
-
-            const sensitiveName = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
-            const sanitizedCredentials = Object.fromEntries(
-                Object.entries(parsed.credentials ?? {}).filter(
-                    ([key]) =>
-                        !sensitiveName.test(key) &&
-                        !providerFormDefinition.fields.some(
-                            (field) =>
-                                field.name === key &&
-                                (field.sensitive || field.type === "password"),
-                        ),
-                ),
-            );
-
-            // References are not secrets, but we deliberately do not retain
-            // server environment names in browser drafts.
-            const safeDraft = { ...parsed, credential_reference: undefined };
-            window.localStorage.setItem(
-                draftKey,
-                JSON.stringify({
-                    ...safeDraft,
-                    credentials: sanitizedCredentials,
-                }),
-            );
-        } catch {
-            window.localStorage.removeItem(draftKey);
-        }
-    }
-
     async function handleTestConnection() {
         try {
             if (!validateCurrentConfiguration()) {
@@ -1039,46 +981,6 @@ export default function GatewayProviderConnectionNewPage() {
     ];
 
 
-    function handleSaveDraft() {
-        if (!Number.isFinite(workspaceId)) {
-            showFeedback(
-                "error",
-                "Unable to save the draft because the workspace identifier is invalid.",
-            );
-
-            return;
-        }
-
-        try {
-            const draft = {
-                provider,
-                workspaceId,
-                configuration,
-                credentials: buildDraftCredentials(),
-            };
-
-            localStorage.setItem(
-                `ttl:gateway-provider-connection-draft:${workspaceId}:${provider}`,
-                JSON.stringify(draft),
-            );
-
-            showFeedback(
-                "success",
-                "Gateway provider connection draft saved locally.",
-            );
-        } catch (error) {
-            console.error(
-                "Unable to save Gateway draft:",
-                error,
-            );
-
-            showFeedback(
-                "error",
-                "Unable to save Gateway provider connection draft.",
-            );
-        }
-    }
-
     function handleReset() {
         setConfiguration({
             ...DEFAULT_CONNECTION_CONFIGURATION,
@@ -1119,318 +1021,69 @@ export default function GatewayProviderConnectionNewPage() {
         <div className="min-h-screen bg-slate-50">
             <Navbar />
 
-            <div className="mx-auto max-w-7xl px-6 py-10">
+            <div className="mx-auto max-w-[1440px] px-5 pb-12 pt-6 sm:px-7 lg:px-9">
                 {/* ====================================================== */}
-                {/* Hero */}
-                {/* ====================================================== */}
+                <ProviderSetupHeader
+                    workspaceId={workspaceId}
+                    engineLabel="Gateway Engine"
+                    provider={getProviderDisplayName()}
+                    title="Create gateway provider connection"
+                    description="Configure the provider endpoint and its server-side credential reference, test the connection, then create the workspace connection."
+                    backHref={`/workspace/${workspaceId}/provider-connections/gateway`}
+                    steps={[
+                        { title: "Connection identity", instruction: "Give the connection a recognizable name and select the provider environment." },
+                        { title: "Provider configuration", instruction: "Enter only the provider-specific endpoint fields and a server-side credential reference when required." },
+                        { title: "Test connection", instruction: "Run the Gateway test and review its authentication, endpoint and discovery result." },
+                        { title: "Create connection", instruction: "Create the workspace record after the provider test succeeds." },
+                    ]}
+                />
 
-                <div className="flex flex-col gap-8 xl:flex-row xl:items-start xl:justify-between">
-                    <div className="max-w-5xl">
-                        <button
-                            type="button"
-                            onClick={() =>
-                                router.push(
-                                    `/workspace/${workspaceId}/provider-connections/gateway`,
-                                )
-                            }
-                            className="text-sm font-medium text-slate-500 hover:text-slate-900"
-                        >
-                            ← Back to Gateway Engine
-                        </button>
-
-                        <div className="mt-8 text-xs uppercase tracking-[0.22em] text-slate-500">
-                            GATEWAY ENGINE
-                        </div>
-
-                        <h1 className="mt-3 text-5xl font-bold tracking-tight text-slate-900">
-                            Gateway Provider Connection
-                        </h1>
-
-                        <p className="mt-6 text-lg leading-8 text-slate-600">
-                            Configure a Gateway provider connection using the
-                            institutional Gateway Engine workflow. The
-                            configuration is structured to preserve provider
-                            ownership, canonical Gateway evidence categories,
-                            synchronization policy, verification controls and
-                            security requirements without inventing provider
-                            connection APIs.
-                        </p>
-                    </div>
-
-                    <div className="w-full max-w-sm rounded-2xl border bg-white p-8 shadow-sm">
-                        <div className="text-sm uppercase tracking-wider text-slate-500">
-                            Selected Provider
-                        </div>
-
-                        <div className="mt-4 text-3xl font-bold text-slate-900">
-                            {getProviderDisplayName()}
-                        </div>
-
-                        <div className="mt-8 space-y-4">
-                            <StatusRow
-                                label="Engine"
-                                value="Gateway Engine"
-                            />
-
-                            <StatusRow
-                                label="Environment"
-                                value={formatEnvironment(
-                                    configuration.environment,
-                                )}
-                            />
-
-                            <StatusRow
-                                label="Evidence"
-                                value={`${configuration.evidenceCategories.length} / 13`}
-                            />
-
-                            <StatusRow
-                                label="Workspace"
-                                value={`Workspace #${workspaceId}`}
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                {/* ====================================================== */}
                 {/* Connection Details */}
-                {/* ====================================================== */}
-
-                <section className="mt-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Connection Details
-                        </h2>
-
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-600">
-                            Define the institutional identity of the Gateway
-                            connection independently from provider credentials.
-                            Provider endpoint fields remain provider-specific
-                            and are supplied through the registered Gateway
-                            provider form.
-                        </p>
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
+                    <div className="mb-4">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Connection identity</p>
+                        <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Name and environment</h2>
+                        <p className="mt-1 text-xs leading-5 text-slate-500">This identifies the connection in the current workspace. Provider-specific endpoint values are configured below.</p>
                     </div>
-
-                    <div className="mt-10 grid gap-8 lg:grid-cols-2">
-                        <div className="space-y-6">
-                            <div>
-                                <label className="mb-2 block text-sm font-semibold text-slate-900">
-                                    Connection Name
-                                </label>
-
-                                <input
-                                    type="text"
-                                    value={
-                                        configuration.connectionName
-                                    }
-                                    onChange={(event) =>
-                                        updateConfiguration({
-                                            connectionName:
-                                                event.target.value,
-                                        })
-                                    }
-                                    placeholder="Example: IBKR Gateway Main"
-                                    className="w-full rounded-xl border px-4 py-3 outline-none focus:border-slate-900"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="mb-2 block text-sm font-semibold text-slate-900">
-                                    Description
-                                </label>
-
-                                <textarea
-                                    rows={5}
-                                    value={
-                                        configuration.description
-                                    }
-                                    onChange={(event) =>
-                                        updateConfiguration({
-                                            description:
-                                                event.target.value,
-                                        })
-                                    }
-                                    placeholder="Optional institutional description for this Gateway connection."
-                                    className="w-full rounded-xl border px-4 py-3 outline-none focus:border-slate-900"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="mb-2 block text-sm font-semibold text-slate-900">
-                                    Workspace
-                                </label>
-
-                                <input
-                                    type="text"
-                                    value={`Workspace #${workspaceId}`}
-                                    readOnly
-                                    className="w-full rounded-xl border bg-slate-100 px-4 py-3"
-                                />
-                            </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        <div>
+                            <label className="mb-2 block text-xs font-semibold text-slate-700" htmlFor="gateway-connection-name">Connection name</label>
+                            <input id="gateway-connection-name" type="text" value={configuration.connectionName}
+                                onChange={(event) => updateConfiguration({ connectionName: event.target.value })}
+                                placeholder="Example: IBKR Gateway Main"
+                                className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
                         </div>
-
-                        <div className="space-y-8">
-                            <div>
-                                <label className="mb-4 block text-sm font-semibold text-slate-900">
-                                    Trading Environment
+                        <fieldset>
+                            <legend className="mb-2 block text-xs font-semibold text-slate-700">Provider environment</legend>
+                            <div className="grid grid-cols-2 gap-2">
+                                <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
+                                    <input type="radio" name="environment" value="demo" checked={configuration.environment === "demo"}
+                                        onChange={() => updateConfiguration({ environment: "demo" })} className="mr-2" />
+                                    <span className="font-semibold text-slate-900">Development / demo</span>
+                                    <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Provider test, sandbox or paper endpoint.</span>
                                 </label>
-
-                                <div className="grid grid-cols-2 gap-4">
-                                    <label className="cursor-pointer rounded-xl border p-5 hover:border-slate-900">
-                                        <input
-                                            type="radio"
-                                            name="environment"
-                                            value="demo"
-                                            checked={
-                                                configuration.environment ===
-                                                "demo"
-                                            }
-                                            onChange={() =>
-                                                updateConfiguration({
-                                                    environment:
-                                                        "demo",
-                                                })
-                                            }
-                                            className="mr-3"
-                                        />
-
-                                        <span className="font-semibold text-slate-900">
-                                            Development / Demo
-                                        </span>
-
-                                        <div className="mt-2 text-sm leading-6 text-slate-500">
-                                            Use the provider's development or
-                                            simulated environment where
-                                            supported.
-                                        </div>
-                                    </label>
-
-                                    <label className="cursor-pointer rounded-xl border p-5 hover:border-slate-900">
-                                        <input
-                                            type="radio"
-                                            name="environment"
-                                            value="live"
-                                            checked={
-                                                configuration.environment ===
-                                                "live"
-                                            }
-                                            onChange={() =>
-                                                updateConfiguration({
-                                                    environment:
-                                                        "live",
-                                                })
-                                            }
-                                            className="mr-3"
-                                        />
-
-                                        <span className="font-semibold text-slate-900">
-                                            Live
-                                        </span>
-
-                                        <div className="mt-2 text-sm leading-6 text-slate-500">
-                                            Use the provider's live trading or
-                                            production environment.
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="mb-4 block text-sm font-semibold text-slate-900">
-                                    Synchronization Mode
+                                <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "live" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
+                                    <input type="radio" name="environment" value="live" checked={configuration.environment === "live"}
+                                        onChange={() => updateConfiguration({ environment: "live" })} className="mr-2" />
+                                    <span className="font-semibold text-slate-900">Live</span>
+                                    <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Production provider endpoint.</span>
                                 </label>
-
-                                <select
-                                    value={
-                                        configuration
-                                            .synchronization.mode
-                                    }
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            mode: event
-                                                .target
-                                                .value as SynchronizationMode,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="manual">
-                                        Manual
-                                    </option>
-
-                                    <option value="automatic">
-                                        Automatic
-                                    </option>
-
-                                    <option value="scheduled">
-                                        Scheduled
-                                    </option>
-                                </select>
                             </div>
-
-                            <div className="rounded-xl border bg-slate-50 p-6">
-                                <div className="text-lg font-semibold text-slate-900">
-                                    Connection Preview
-                                </div>
-
-                                <div className="mt-5 space-y-3 text-sm">
-                                    <PreviewRow
-                                        label="Provider"
-                                        value={
-                                            getProviderDisplayName()
-                                        }
-                                    />
-
-                                    <PreviewRow
-                                        label="Engine"
-                                        value="Gateway Engine"
-                                    />
-
-                                    <PreviewRow
-                                        label="Environment"
-                                        value={formatEnvironment(
-                                            configuration.environment,
-                                        )}
-                                    />
-
-                                    <PreviewRow
-                                        label="Synchronization"
-                                        value={formatSynchronizationMode(
-                                            configuration
-                                                .synchronization
-                                                .mode,
-                                        )}
-                                    />
-
-                                    <PreviewRow
-                                        label="Evidence Scope"
-                                        value={`${configuration.evidenceCategories.length} of 13 categories`}
-                                    />
-
-                                    <PreviewRow
-                                        label="Profile"
-                                        value={formatProfile(
-                                            configuration.synchronizationProfile,
-                                        )}
-                                    />
-                                </div>
-                            </div>
-                        </div>
+                        </fieldset>
                     </div>
                 </section>
 
-                {/* ====================================================== */}
                 {/* Provider Credentials */}
                 {/* ====================================================== */}
 
-                <section className="mt-10 rounded-2xl border bg-white p-8">
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
                     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
                         <div>
-                            <h2 className="text-3xl font-semibold text-slate-900">
+                            <h2 className="text-base font-semibold tracking-tight text-slate-950">
                                 Provider Credentials
                             </h2>
 
-                            <p className="mt-2 max-w-5xl leading-7 text-slate-600">
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
                                 Enter only the fields defined by the registered
                                 Gateway provider form. Provider-specific
                                 authentication and endpoint requirements remain
@@ -1461,14 +1114,14 @@ export default function GatewayProviderConnectionNewPage() {
                 {/* Evidence Selection */}
                 {/* ====================================================== */}
 
-                <section className="mt-10 rounded-2xl border bg-white p-8">
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
                     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
                         <div>
-                            <h2 className="text-3xl font-semibold text-slate-900">
+                            <h2 className="text-base font-semibold tracking-tight text-slate-950">
                                 Evidence Selection
                             </h2>
 
-                            <p className="mt-2 max-w-5xl leading-7 text-slate-600">
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
                                 Select the canonical Gateway evidence categories
                                 that should be included in the connection's
                                 acquisition scope.
@@ -1513,13 +1166,13 @@ export default function GatewayProviderConnectionNewPage() {
                 {/* Synchronization Profile */}
                 {/* ====================================================== */}
 
-                <section className="mt-10 rounded-2xl border bg-white p-8">
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
                     <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
+                        <h2 className="text-base font-semibold tracking-tight text-slate-950">
                             Synchronization Profile
                         </h2>
 
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-600">
+                        <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
                             Profiles provide a predefined Gateway evidence
                             acquisition scope. Selecting a profile updates the
                             evidence selection above.
@@ -1554,750 +1207,16 @@ export default function GatewayProviderConnectionNewPage() {
                 </section>
 
                 {/* ====================================================== */}
-                {/* Synchronization Configuration */}
-                {/* ====================================================== */}
-
-                <section className="mt-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Synchronization Configuration
-                        </h2>
-
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-600">
-                            Configure how the Gateway Engine should process
-                            evidence acquisition for this connection.
-                        </p>
-                    </div>
-
-                    <div className="mt-10 grid gap-10 lg:grid-cols-2">
-                        <div className="space-y-8">
-                            <div>
-                                <label className="mb-3 block text-sm font-semibold text-slate-900">
-                                    Synchronization Mode
-                                </label>
-
-                                <select
-                                    value={
-                                        configuration
-                                            .synchronization
-                                            .mode
-                                    }
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            mode: event
-                                                .target
-                                                .value as SynchronizationMode,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="manual">
-                                        Manual
-                                    </option>
-
-                                    <option value="automatic">
-                                        Automatic
-                                    </option>
-
-                                    <option value="scheduled">
-                                        Scheduled
-                                    </option>
-                                </select>
-                            </div>
-
-                            <div>
-                                <label className="mb-3 block text-sm font-semibold text-slate-900">
-                                    Synchronization Frequency
-                                </label>
-
-                                <select
-                                    value={
-                                        configuration
-                                            .synchronization
-                                            .frequency
-                                    }
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            frequency:
-                                                event
-                                                    .target
-                                                    .value as SynchronizationFrequency,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="5">
-                                        Every 5 Minutes
-                                    </option>
-
-                                    <option value="15">
-                                        Every 15 Minutes
-                                    </option>
-
-                                    <option value="30">
-                                        Every 30 Minutes
-                                    </option>
-
-                                    <option value="60">
-                                        Every Hour
-                                    </option>
-
-                                    <option value="daily">
-                                        Daily
-                                    </option>
-                                </select>
-                            </div>
-
-                            <div>
-                                <label className="mb-3 block text-sm font-semibold text-slate-900">
-                                    Initial Synchronization
-                                </label>
-
-                                <select
-                                    value={
-                                        configuration
-                                            .synchronization
-                                            .initialSynchronization
-                                    }
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            initialSynchronization:
-                                                event
-                                                    .target
-                                                    .value as InitialSynchronization,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="historical">
-                                        Historical + Live
-                                    </option>
-
-                                    <option value="historical_only">
-                                        Historical Only
-                                    </option>
-
-                                    <option value="live_only">
-                                        Live Only
-                                    </option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div className="space-y-6">
-                            <ToggleRow
-                                title="Incremental Synchronization"
-                                description="Process newly available Gateway evidence after the initial acquisition."
-                                enabled={
-                                    configuration
-                                        .synchronization
-                                        .incrementalSynchronization
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSynchronization(
-                                        {
-                                            incrementalSynchronization:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Automatic Retry"
-                                description="Retry failed Gateway synchronization operations automatically."
-                                enabled={
-                                    configuration
-                                        .synchronization
-                                        .automaticRetry
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSynchronization(
-                                        {
-                                            automaticRetry:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Health Monitoring"
-                                description="Monitor Gateway connection health during the synchronization lifecycle."
-                                enabled={
-                                    configuration
-                                        .synchronization
-                                        .healthMonitoring
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSynchronization(
-                                        {
-                                            healthMonitoring:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Publish Evidence Automatically"
-                                description="Publish validated Gateway evidence packages after synchronization."
-                                enabled={
-                                    configuration
-                                        .synchronization
-                                        .publishEvidenceAutomatically
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSynchronization(
-                                        {
-                                            publishEvidenceAutomatically:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Notify Verification Runtime"
-                                description="Notify the verification runtime after successful Gateway synchronization."
-                                enabled={
-                                    configuration
-                                        .synchronization
-                                        .notifyVerificationRuntime
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSynchronization(
-                                        {
-                                            notifyVerificationRuntime:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-                        </div>
-                    </div>
-                </section>
-
-                {/* ====================================================== */}
-                {/* Verification & Security */}
-                {/* ====================================================== */}
-
-                <section className="mt-10 rounded-2xl border bg-white p-8">
-                    <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                        <div>
-                            <h2 className="text-3xl font-semibold text-slate-900">
-                                Verification & Security
-                            </h2>
-
-                            <p className="mt-2 max-w-5xl leading-7 text-slate-600">
-                                Configure admission controls for the Gateway
-                                connection. These settings describe the
-                                required verification and security posture
-                                without independently calculating trust or
-                                verification outcomes in the frontend.
-                            </p>
-                        </div>
-
-                        <div className="rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
-                            INSTITUTIONAL CONTROLS
-                        </div>
-                    </div>
-
-                    <div className="mt-10 grid gap-8 lg:grid-cols-2">
-                        <div className="space-y-5">
-                            <VerificationOption
-                                title="Validate Provider Credentials"
-                                description="Validate the supplied Gateway provider credentials according to the provider integration contract."
-                                enabled={
-                                    configuration
-                                        .verification
-                                        .validateProviderCredentials
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateVerification(
-                                        {
-                                            validateProviderCredentials:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Verify Provider Identity"
-                                description="Confirm the identity of the Gateway provider represented by the selected adapter."
-                                enabled={
-                                    configuration
-                                        .verification
-                                        .verifyProviderIdentity
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateVerification(
-                                        {
-                                            verifyProviderIdentity:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Verify Gateway Session"
-                                description="Require successful Gateway session establishment before evidence acquisition."
-                                enabled={
-                                    configuration
-                                        .verification
-                                        .verifyGatewaySession
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateVerification(
-                                        {
-                                            verifyGatewaySession:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Validate Endpoint Identity"
-                                description="Validate that the provider endpoint configuration matches the selected Gateway connection."
-                                enabled={
-                                    configuration
-                                        .verification
-                                        .validateEndpointIdentity
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateVerification(
-                                        {
-                                            validateEndpointIdentity:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Verify Evidence Translation"
-                                description="Validate the translation boundary before canonical evidence is admitted downstream."
-                                enabled={
-                                    configuration
-                                        .verification
-                                        .verifyEvidenceTranslation
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateVerification(
-                                        {
-                                            verifyEvidenceTranslation:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-                        </div>
-
-                        <div className="space-y-5">
-                            <VerificationOption
-                                title="Encrypted Credential Storage"
-                                description="Store provider credentials using the existing credential-storage security boundary."
-                                enabled={
-                                    configuration
-                                        .security
-                                        .encryptedCredentialStorage
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSecurity(
-                                        {
-                                            encryptedCredentialStorage:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Secure Connector Session"
-                                description="Require an authenticated Gateway connector session."
-                                enabled={
-                                    configuration
-                                        .security
-                                        .secureConnectorSession
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSecurity(
-                                        {
-                                            secureConnectorSession:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Enable Runtime Health Monitoring"
-                                description="Monitor the operational integrity of the Gateway connection."
-                                enabled={
-                                    configuration
-                                        .security
-                                        .enableRuntimeHealthMonitoring
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSecurity(
-                                        {
-                                            enableRuntimeHealthMonitoring:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Publish Verification Events"
-                                description="Record Gateway verification lifecycle events through the existing runtime activity infrastructure."
-                                enabled={
-                                    configuration
-                                        .security
-                                        .publishVerificationEvents
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSecurity(
-                                        {
-                                            publishVerificationEvents:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Require Successful Verification"
-                                description="Prevent admission to the Gateway synchronization workflow until required verification stages succeed."
-                                enabled={
-                                    configuration
-                                        .security
-                                        .requireSuccessfulVerification
-                                }
-                                onChange={(
-                                    enabled,
-                                ) =>
-                                    updateSecurity(
-                                        {
-                                            requireSuccessfulVerification:
-                                                enabled,
-                                        },
-                                    )
-                                }
-                            />
-                        </div>
-                    </div>
-                </section>
-
-                {/* ====================================================== */}
-                {/* Connection Review */}
-                {/* ====================================================== */}
-
-                <section className="mt-10 rounded-2xl border bg-white p-8">
-                    <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                        <div>
-                            <h2 className="text-3xl font-semibold text-slate-900">
-                                Connection Review
-                            </h2>
-
-                            <p className="mt-2 max-w-5xl leading-7 text-slate-600">
-                                Review the complete Gateway configuration before
-                                it is submitted through an authenticated backend
-                                workflow. The current frontend does not invent a
-                                Gateway create endpoint.
-                            </p>
-                        </div>
-
-                        <div className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-700">
-                            CONFIGURATION REVIEW
-                        </div>
-                    </div>
-
-                    <div className="mt-10 grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
-                        <ReviewCard
-                            title="Provider"
-                            rows={[
-                                [
-                                    "Provider",
-                                    getProviderDisplayName(),
-                                ],
-                                [
-                                    "Engine",
-                                    "Gateway Engine",
-                                ],
-                                [
-                                    "Adapter",
-                                    provider ===
-                                    "interactive_brokers"
-                                        ? "IBKRGatewayAdapter"
-                                        : `${provider} Adapter`,
-                                ],
-                                [
-                                    "Ownership",
-                                    "Gateway",
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Connection"
-                            rows={[
-                                [
-                                    "Environment",
-                                    formatEnvironment(
-                                        configuration.environment,
-                                    ),
-                                ],
-                                [
-                                    "Workspace",
-                                    `Workspace #${workspaceId}`,
-                                ],
-                                [
-                                    "Connection Name",
-                                    configuration
-                                        .connectionName
-                                        .trim() ||
-                                        "Not configured",
-                                ],
-                                [
-                                    "Synchronization",
-                                    formatSynchronizationMode(
-                                        configuration
-                                            .synchronization
-                                            .mode,
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Evidence"
-                            rows={[
-                                [
-                                    "Infrastructure",
-                                    formatBoolean(
-                                        [
-                                            "gateways",
-                                            "sessions",
-                                            "authentications",
-                                            "endpoints",
-                                            "connections",
-                                            "accounts",
-                                        ].some(
-                                            (
-                                                category,
-                                            ) =>
-                                                configuration
-                                                    .evidenceCategories
-                                                    .includes(
-                                                        category as GatewayEvidenceCategory,
-                                                    ),
-                                        ),
-                                    ),
-                                ],
-                                [
-                                    "Market",
-                                    formatBoolean(
-                                        [
-                                            "instruments",
-                                            "market_data",
-                                            "quotes",
-                                        ].some(
-                                            (
-                                                category,
-                                            ) =>
-                                                configuration
-                                                    .evidenceCategories
-                                                    .includes(
-                                                        category as GatewayEvidenceCategory,
-                                                    ),
-                                        ),
-                                    ),
-                                ],
-                                [
-                                    "Trading",
-                                    formatBoolean(
-                                        [
-                                            "orders",
-                                            "executions",
-                                            "positions",
-                                            "trades",
-                                        ].some(
-                                            (
-                                                category,
-                                            ) =>
-                                                configuration
-                                                    .evidenceCategories
-                                                    .includes(
-                                                        category as GatewayEvidenceCategory,
-                                                    ),
-                                        ),
-                                    ),
-                                ],
-                                [
-                                    "Selected",
-                                    `${configuration.evidenceCategories.length} / 13`,
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Synchronization"
-                            rows={[
-                                [
-                                    "Profile",
-                                    formatProfile(
-                                        configuration
-                                            .synchronizationProfile,
-                                    ),
-                                ],
-                                [
-                                    "Initial Sync",
-                                    formatInitialSynchronization(
-                                        configuration
-                                            .synchronization
-                                            .initialSynchronization,
-                                    ),
-                                ],
-                                [
-                                    "Incremental",
-                                    formatBoolean(
-                                        configuration
-                                            .synchronization
-                                            .incrementalSynchronization,
-                                    ),
-                                ],
-                                [
-                                    "Retry",
-                                    formatBoolean(
-                                        configuration
-                                            .synchronization
-                                            .automaticRetry,
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Verification"
-                            rows={[
-                                [
-                                    "Credentials",
-                                    formatBoolean(
-                                        configuration
-                                            .verification
-                                            .validateProviderCredentials,
-                                    ),
-                                ],
-                                [
-                                    "Provider Identity",
-                                    formatBoolean(
-                                        configuration
-                                            .verification
-                                            .verifyProviderIdentity,
-                                    ),
-                                ],
-                                [
-                                    "Gateway Session",
-                                    formatBoolean(
-                                        configuration
-                                            .verification
-                                            .verifyGatewaySession,
-                                    ),
-                                ],
-                                [
-                                    "Translation",
-                                    formatBoolean(
-                                        configuration
-                                            .verification
-                                            .verifyEvidenceTranslation,
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Security"
-                            rows={[
-                                [
-                                    "Credential Encryption",
-                                    formatBoolean(
-                                        configuration
-                                            .security
-                                            .encryptedCredentialStorage,
-                                    ),
-                                ],
-                                [
-                                    "Secure Session",
-                                    formatBoolean(
-                                        configuration
-                                            .security
-                                            .secureConnectorSession,
-                                    ),
-                                ],
-                                [
-                                    "Health Monitoring",
-                                    formatBoolean(
-                                        configuration
-                                            .security
-                                            .enableRuntimeHealthMonitoring,
-                                    ),
-                                ],
-                                [
-                                    "Verification Required",
-                                    configuration
-                                        .security
-                                        .requireSuccessfulVerification
-                                        ? "Yes"
-                                        : "No",
-                                ],
-                            ]}
-                        />
-                    </div>
-                </section>
-
-                {/* ====================================================== */}
                 {/* Connection Actions */}
                 {/* ====================================================== */}
 
-                <section className="mt-10 rounded-2xl border bg-white p-8">
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
                     <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
+                        <h2 className="text-base font-semibold tracking-tight text-slate-950">
                             Connection Actions
                         </h2>
 
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-600">
+                        <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
                             Execute the Gateway Engine provider connection workflow.
                             Test Connection performs the authenticated backend test
                             against the selected provider. Create Provider Connection
@@ -2305,80 +1224,9 @@ export default function GatewayProviderConnectionNewPage() {
                         </p>
                     </div>
 
-                    <div className="mt-10 rounded-xl border bg-slate-50 p-6">
-                        <div className="text-lg font-semibold text-slate-900">
-                            Gateway Connection Workflow
-                        </div>
 
-                        <div className="mt-6 grid gap-4 md:grid-cols-3 xl:grid-cols-7">
-                            <WorkflowStep
-                                label="Provider"
-                                active
-                            />
 
-                            <WorkflowStep
-                                label="Credentials"
-                                active={
-                                    workflowState === "testing" ||
-                                    workflowState === "test_success" ||
-                                    workflowState === "creating" ||
-                                    workflowState === "created"
-                                }
-                            />
 
-                            <WorkflowStep
-                                label="Authentication"
-                                active={
-                                    workflowState === "test_success" ||
-                                    workflowState === "creating" ||
-                                    workflowState === "created"
-                                }
-                            />
-
-                            <WorkflowStep
-                                label="Verification"
-                                active={
-                                    workflowState === "test_success" ||
-                                    workflowState === "creating" ||
-                                    workflowState === "created"
-                                }
-                            />
-
-                            <WorkflowStep
-                                label="Acquisition"
-                                active={
-                                    workflowState === "creating" ||
-                                    workflowState === "created"
-                                }
-                            />
-
-                            <WorkflowStep
-                                label="Evidence Package"
-                                active={
-                                    workflowState === "creating" ||
-                                    workflowState === "created"
-                                }
-                            />
-
-                            <WorkflowStep
-                                label="Evidence Registry"
-                                active={
-                                    workflowState === "created"
-                                }
-                            />
-                        </div>
-                    </div>
-
-                    <div className="mt-8 rounded-xl border border-dashed p-6">
-                        <div className="text-lg font-semibold text-slate-900">
-                            Runtime Status
-                        </div>
-
-                        <div className="mt-4 leading-7 text-slate-500">
-                            {actionFeedback.message ||
-                                `Ready for Gateway provider configuration. Status: ${getConnectionStatusLabel()}.`}
-                        </div>
-                    </div>
 
                     {actionFeedback.state !== "idle" ? (
                         <div
@@ -2476,15 +1324,6 @@ export default function GatewayProviderConnectionNewPage() {
                     <div className="mt-10 flex flex-wrap gap-4">
                         <button
                             type="button"
-                            onClick={handleSaveDraft}
-                            disabled={submitting}
-                            className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            Save Draft
-                        </button>
-
-                        <button
-                            type="button"
                             onClick={handleTestConnection}
                             disabled={submitting}
                             className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
@@ -2531,20 +1370,7 @@ export default function GatewayProviderConnectionNewPage() {
                         </button>
                     </div>
 
-                    <div className="mt-10 rounded-xl border border-blue-200 bg-blue-50 p-6">
-                        <div className="text-lg font-semibold text-slate-900">
-                            Gateway Backend Workflow
-                        </div>
 
-                        <p className="mt-2 max-w-5xl text-sm leading-6 text-blue-800">
-                            Test Connection and Create Provider Connection now use
-                            the dedicated Gateway API contract. The backend must
-                            route these operations through the Gateway Engine so
-                            provider authentication, connection verification,
-                            canonical evidence acquisition and persistence remain
-                            inside the server-side architecture.
-                        </p>
-                    </div>
                 </section>
             </div>
 
