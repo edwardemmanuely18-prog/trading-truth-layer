@@ -107,6 +107,49 @@ class CredentialReferenceTests(unittest.TestCase):
                     "credentials": {"password": "legacy"},
                 })
 
+
+    def test_secret_bearing_desktop_providers_require_server_side_references(self):
+        for provider in ("TradeStation", "Trading Technologies"):
+            with self.subTest(provider=provider):
+                with self.assertRaisesRegex(
+                    CredentialReferenceError,
+                    "must use a server-side credential_reference",
+                ):
+                    prepare_desktop_connection_credentials(
+                        provider=provider,
+                        credentials={"account_id": "synthetic-account"},
+                        credential_reference=None,
+                    )
+
+    def test_desktop_provider_reference_resolves_secrets_without_persisting_them(self):
+        cases = (
+            (
+                "TradeStation",
+                "TTL_TEST_DESKTOP_TRADE_STATION",
+                {"client_secret": "synthetic-fixture-client-secret", "refresh_token": "synthetic-fixture-refresh-token"},
+                {"client_id": "synthetic-public-client-id"},
+            ),
+            (
+                "Trading Technologies",
+                "TTL_TEST_DESKTOP_TT",
+                {"api_key": "synthetic-fixture-api-key", "api_secret": "synthetic-fixture-api-secret"},
+                {"account_id": "synthetic-account-id"},
+            ),
+        )
+        for provider, variable, secret_bundle, provider_settings in cases:
+            with self.subTest(provider=provider):
+                with patch.dict("os.environ", {variable: json.dumps(secret_bundle)}):
+                    runtime, persisted = prepare_desktop_connection_credentials(
+                        provider=provider,
+                        credentials=provider_settings,
+                        credential_reference=f"env://{variable}",
+                    )
+                self.assertEqual(runtime, {**secret_bundle, **provider_settings})
+                self.assertEqual(persisted["credential_reference"], f"env://{variable}")
+                serialized = json.dumps(persisted)
+                for secret in secret_bundle.values():
+                    self.assertNotIn(secret, serialized)
+
     def test_legacy_non_mt5_credentials_remain_readable(self):
         old = {"account": "a", "password": "legacy"}
         runtime = resolve_connection_credentials({"credentials": old})
