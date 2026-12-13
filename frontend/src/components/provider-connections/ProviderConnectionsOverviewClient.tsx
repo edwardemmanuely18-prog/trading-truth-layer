@@ -115,6 +115,15 @@ function MetricCard({ label, value, detail, accent = "slate" }: {
     );
 }
 
+function MiniMetric({ label, value }: { label: string; value: string | number }) {
+    return (
+        <div className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2">
+            <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">{label}</p>
+            <p className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{value}</p>
+        </div>
+    );
+}
+
 export default function ProviderConnectionsOverviewClient() {
     const params = useParams<{ workspaceId: string }>();
     const workspaceId = Number(params.workspaceId);
