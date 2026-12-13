@@ -5,7 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import Navbar from "../../../../../../components/Navbar";
+import { getGatewayProviderFormDefinition } from "../../../../../../components/provider-connections/forms/gateway/GatewayEngineProviderForm";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
+import ProviderSetupUnavailable from "../../../../../../components/provider-connections/ProviderSetupUnavailable";
 
 
 import {
@@ -117,10 +119,7 @@ const PROVIDERS = [
     ["openapi", "OpenAPI Gateway"],
 ] as const;
 
-const OPERATIONAL_GATEWAY_PROVIDERS: ReadonlySet<string> =
-    new Set<string>(
-        PROVIDERS.map(([value]) => value),
-    );
+
 
 const ALL_GATEWAY_EVIDENCE_CATEGORIES: GatewayEvidenceCategory[] = [
     "gateways",
@@ -260,27 +259,18 @@ export default function GatewayProviderConnectionNewPage() {
     const workspaceId = Number(params.workspaceId);
 
     const queryProvider =
-        searchParams.get("provider")?.trim().toLowerCase() ??
-        "interactive_brokers";
-
-    const initialProvider: string =
-        OPERATIONAL_GATEWAY_PROVIDERS.has(queryProvider)
-            ? queryProvider
-            : "interactive_brokers";
+        searchParams.get("provider")?.trim() ?? "interactive_brokers";
+    const gatewayProviderDefinition = useMemo(
+        () => getGatewayProviderFormDefinition(queryProvider),
+        [queryProvider],
+    );
+    const providerAvailable = gatewayProviderDefinition.fields.length > 0;
+    const initialProvider = providerAvailable
+        ? gatewayProviderDefinition.provider
+        : queryProvider;
 
     const [provider, setProvider] =
         useState<string>(initialProvider);
-
-    useEffect(() => {
-        if (
-            queryProvider &&
-            !OPERATIONAL_GATEWAY_PROVIDERS.has(queryProvider)
-        ) {
-            router.replace(
-                `/workspace/${workspaceId}/provider-connections/gateway`,
-            );
-        }
-    }, [queryProvider, router, workspaceId]);
 
     const [configuration, setConfiguration] =
         useState<GatewayConnectionConfiguration>(
@@ -726,6 +716,7 @@ export default function GatewayProviderConnectionNewPage() {
                             configuration.evidenceCategories,
                         credentials:
                             buildSubmittedCredentials(),
+                        credential_reference: credentialReference.trim() || undefined,
                     },
                 );
 
@@ -812,6 +803,7 @@ export default function GatewayProviderConnectionNewPage() {
                             configuration.evidenceCategories,
                         credentials:
                             buildSubmittedCredentials(),
+                        credential_reference: credentialReference.trim() || undefined,
                     },
                 );
 
@@ -921,6 +913,21 @@ export default function GatewayProviderConnectionNewPage() {
         showFeedback(
             "success",
             "Gateway connection form reset to its default configuration.",
+        );
+    }
+
+    if (!providerAvailable) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <Navbar />
+                <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
+                    <ProviderSetupUnavailable
+                        engineLabel="Gateway Engine"
+                        provider={queryProvider}
+                        backHref={`/workspace/${workspaceId}/provider-connections/gateway`}
+                    />
+                </main>
+            </div>
         );
     }
 
