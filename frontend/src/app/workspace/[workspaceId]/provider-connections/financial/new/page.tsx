@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import Navbar from "../../../../../../components/Navbar";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
+import ProviderSetupUnavailable from "../../../../../../components/provider-connections/ProviderSetupUnavailable";
 
 import {
     getInitialProviderFormValues,
@@ -187,7 +188,10 @@ type WorkflowState =
     | "created"
     | "create_failed";
 
-const OPERATIONAL_FINANCIAL_PROVIDERS = new Set<string>(["swift"]);
+const FINANCIAL_PROVIDER_ALIASES: Record<string, string> = {
+    "swift api": "swift",
+    "swift api connection": "swift",
+};
 
 export default function FinancialProviderConnectionNewPage() {
     const params = useParams<{ workspaceId: string }>();
@@ -197,26 +201,13 @@ export default function FinancialProviderConnectionNewPage() {
     const workspaceId = Number(params.workspaceId);
     const queryProvider =
         searchParams.get("provider")?.trim().toLowerCase() ?? "swift";
-
-    const initialProvider =
-        PROVIDERS.some(([value]) => value === queryProvider)
-            ? queryProvider
-            : "swift";
+    const normalizedProvider =
+        FINANCIAL_PROVIDER_ALIASES[queryProvider] ?? queryProvider;
+    const providerMatch = PROVIDERS.find(([value]) => value === normalizedProvider);
+    const providerAvailable = providerMatch !== undefined;
+    const initialProvider = providerMatch?.[0] ?? queryProvider;
 
     const [provider, setProvider] = useState<string>(initialProvider);
-
-    useEffect(() => {
-        if (
-            provider &&
-            !OPERATIONAL_FINANCIAL_PROVIDERS.has(
-                provider.toLowerCase(),
-            )
-        ) {
-            router.replace(
-                `/workspace/${workspaceId}/provider-connections/financial`,
-            );
-        }
-    }, [provider, router, workspaceId]);
     const [configuration, setConfiguration] =
         useState<Configuration>(DEFAULT_CONFIGURATION);
     const [credentials, setCredentials] = useState<ProviderFormValues>(() =>
@@ -499,6 +490,21 @@ export default function FinancialProviderConnectionNewPage() {
     }
 
 
+
+    if (!providerAvailable) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <Navbar />
+                <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
+                    <ProviderSetupUnavailable
+                        engineLabel="Financial Engine"
+                        provider={queryProvider}
+                        backHref={`/workspace/${workspaceId}/provider-connections/financial`}
+                    />
+                </main>
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-slate-50">
