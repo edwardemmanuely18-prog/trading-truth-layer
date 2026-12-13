@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
+import ProviderSetupUnavailable from "../../../../../../components/provider-connections/ProviderSetupUnavailable";
 
 
 import { ProviderConnectionForm,
@@ -66,6 +67,10 @@ type EvidenceCategory =
     | "history";
 
 
+function normalizeDesktopProviderKey(value: string): string {
+    return value.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+}
+
 const OPERATIONAL_DESKTOP_PROVIDERS = new Set([
     "MetaTrader 5",
     "MetaTrader 4",
@@ -73,7 +78,9 @@ const OPERATIONAL_DESKTOP_PROVIDERS = new Set([
     "NinjaTrader",
     "MotiveWave",
     "Sierra Chart",
-].map((value) => value.toLowerCase()));
+    "MT4",
+    "MT5",
+].map(normalizeDesktopProviderKey));
 
 export default function DesktopProviderConnectionPage() {
 
@@ -88,18 +95,8 @@ export default function DesktopProviderConnectionPage() {
     const provider =
         searchParams.get("provider")?.trim() ?? "";
 
-    const providerKey = provider.toLowerCase();
-
-    useEffect(() => {
-        if (
-            provider &&
-            !OPERATIONAL_DESKTOP_PROVIDERS.has(providerKey)
-        ) {
-            router.replace(
-                `/workspace/${workspaceId}/provider-connections/desktop`,
-            );
-        }
-    }, [provider, providerKey, router, workspaceId]);
+    const providerKey = normalizeDesktopProviderKey(provider);
+    const providerAvailable = OPERATIONAL_DESKTOP_PROVIDERS.has(providerKey);
 
     // ============================================================
     // Desktop Connection Configuration
@@ -939,6 +936,21 @@ export default function DesktopProviderConnectionPage() {
         } finally {
             setSubmitting(false);
         }
+    }
+
+    if (!providerAvailable) {
+        return (
+            <div className="min-h-screen bg-slate-50">
+                <Navbar />
+                <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
+                    <ProviderSetupUnavailable
+                        engineLabel="Desktop Trading Engine"
+                        provider={provider}
+                        backHref={`/workspace/${workspaceId}/provider-connections/desktop`}
+                    />
+                </main>
+            </div>
+        );
     }
 
     return (
