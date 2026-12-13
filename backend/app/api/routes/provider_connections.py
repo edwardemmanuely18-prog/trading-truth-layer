@@ -835,8 +835,11 @@ def test_gateway_connection(
             synchronization_profile=request.synchronization_profile,
             evidence_categories=request.evidence_categories,
             credentials=request.credentials,
+            credential_reference=request.credential_reference,
         )
 
+    except CredentialReferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ProviderDependencyUnavailable as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.as_detail()) from exc
     except KeyError as exc:
