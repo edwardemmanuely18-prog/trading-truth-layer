@@ -1,15 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
 import {
-    createTTLWindowsAgentPairingCode,
     getTTLWindowsAgents,
     revokeTTLWindowsAgent,
-    type TTLWindowsAgentPairingCode,
     type TTLWindowsAgentRecord,
 } from "@/lib/api";
 
@@ -75,34 +73,18 @@ function NoticeBanner({ notice }: { notice: Notice }) {
     );
 }
 
-export default function WindowsAgentControlPlaneClient({
-    apiBaseUrl,
-}: {
-    apiBaseUrl: string | null;
-}) {
+export default function WindowsAgentControlPlaneClient() {
     const params = useParams<{ workspaceId: string }>();
     const workspaceId = Number(params.workspaceId);
 
     const [agents, setAgents] = useState<TTLWindowsAgentRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-    const [createLoading, setCreateLoading] = useState(false);
-    const [label, setLabel] = useState("TTL Windows Agent — Workstation");
-    const [pairingCode, setPairingCode] = useState<TTLWindowsAgentPairingCode | null>(null);
     const [notice, setNotice] = useState<Notice | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [revokeTarget, setRevokeTarget] = useState<TTLWindowsAgentRecord | null>(null);
     const [revokeReason, setRevokeReason] = useState("Device retired by workspace administrator");
     const [revokeLoading, setRevokeLoading] = useState(false);
-    const [copied, setCopied] = useState<"code" | "command" | null>(null);
-
-    const backendOrigin = useMemo(
-        () => String(apiBaseUrl || "").trim().replace(/\/+$/, ""),
-        [apiBaseUrl],
-    );
-    const pairCommand = backendOrigin
-        ? "TTLWindowsAgentCLI.exe pair --api-base-url " + backendOrigin
-        : "";
 
     const activeCount = agents.filter((agent) => agent.agent_status === "active").length;
     const revokedCount = agents.filter((agent) => agent.agent_status === "revoked").length;
@@ -135,49 +117,6 @@ export default function WindowsAgentControlPlaneClient({
     useEffect(() => {
         void loadAgents();
     }, [loadAgents]);
-
-    async function handleCreatePairingCode(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        const normalizedLabel = label.trim();
-        if (normalizedLabel.length < 1 || normalizedLabel.length > 80) {
-            setNotice({ tone: "error", message: "Use an installation label between 1 and 80 characters." });
-            return;
-        }
-        setCreateLoading(true);
-        setPairingCode(null);
-        setNotice(null);
-        setCopied(null);
-        try {
-            const result = await createTTLWindowsAgentPairingCode(workspaceId, normalizedLabel);
-            setPairingCode(result);
-            setNotice({
-                tone: "success",
-                message: "A one-time pairing code was created. Copy it now; the raw code is not stored in the workspace register and cannot be retrieved later.",
-            });
-            await loadAgents(true);
-        } catch (error) {
-            setNotice({ tone: "error", message: getErrorMessage(error) });
-        } finally {
-            setCreateLoading(false);
-        }
-    }
-
-    async function copyText(value: string, kind: "code" | "command") {
-        try {
-            await navigator.clipboard.writeText(value);
-            setCopied(kind);
-            setNotice({
-                tone: "success",
-                message: kind === "code" ? "The one-time pairing code was copied." : "The pairing command was copied.",
-            });
-        } catch {
-            setCopied(null);
-            setNotice({
-                tone: "error",
-                message: "Clipboard access was unavailable. Select the text and copy it directly.",
-            });
-        }
-    }
 
     async function handleRevoke() {
         if (!revokeTarget) return;
@@ -247,93 +186,25 @@ export default function WindowsAgentControlPlaneClient({
                     </article>
                 </section>
 
-                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6">
+                <section className="mt-5 rounded-xl border border-blue-200 bg-blue-50/50 p-5 sm:p-6">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                            <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Secure enrollment</p>
-                            <h2 className="mt-1 text-base font-semibold text-slate-950">Pair a Windows installation</h2>
-                            <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">
-                                Generate a short-lived code for one Windows installation. The Agent generates its signing key locally and protects the private key and device token using Windows DPAPI for the current Windows user.
+                            <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-blue-800">Self-service enrollment</p>
+                            <h2 className="mt-1 text-base font-semibold text-slate-950">Add a Windows computer</h2>
+                            <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-600">
+                                Start TTLWindowsAgent.exe on the Windows computer. Its first-run window displays a short activation code. Open the relevant Desktop provider setup page, enter that code, review the computer and approve it. No PowerShell or console commands are required.
                             </p>
                         </div>
-                        <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[9px] font-bold uppercase tracking-[0.1em] text-slate-600">10-minute code · single use</span>
-                    </div>
-
-                    <form onSubmit={handleCreatePairingCode} className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-                        <div>
-                            <label htmlFor="ttl-agent-label" className="mb-1.5 block text-xs font-semibold text-slate-700">Installation label</label>
-                            <input
-                                id="ttl-agent-label"
-                                value={label}
-                                onChange={(event) => setLabel(event.target.value)}
-                                maxLength={80}
-                                required
-                                className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                                placeholder="e.g. Trading desk — Workstation 01"
-                            />
-                        </div>
-                        <button
-                            type="submit"
-                            disabled={createLoading || !backendOrigin}
-                            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        <Link
+                            href={"/workspace/" + workspaceId + "/provider-connections/desktop"}
+                            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                         >
-                            {createLoading ? "Creating code…" : "Generate pairing code"}
-                        </button>
-                    </form>
-
-                    {!backendOrigin ? (
-                        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                            The backend origin is not configured for this deployment. Pairing-code creation is disabled until the server-side backend URL is available.
-                        </p>
-                    ) : null}
-
-                    {pairingCode ? (
-                        <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div>
-                                    <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-800">One-time pairing code</p>
-                                    <p className="mt-1 text-xs text-slate-600">Give this code to the person pairing the named Windows installation. It cannot be retrieved after leaving this page or generating another code.</p>
-                                </div>
-                                <span className="text-[10px] font-semibold text-blue-900">Expires {formatDate(pairingCode.expires_at)}</span>
-                            </div>
-                            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                                <input
-                                    aria-label="One-time pairing code"
-                                    readOnly
-                                    value={pairingCode.pairing_code}
-                                    onFocus={(event) => event.currentTarget.select()}
-                                    className="min-h-11 min-w-0 flex-1 rounded-lg border border-blue-200 bg-white px-3 font-mono text-sm font-semibold tracking-wide text-slate-950"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={() => void copyText(pairingCode.pairing_code, "code")}
-                                    className="min-h-11 rounded-lg border border-blue-300 bg-white px-4 text-xs font-semibold text-blue-900 hover:bg-blue-100"
-                                >
-                                    {copied === "code" ? "Copied" : "Copy code"}
-                                </button>
-                            </div>
-                            <div className="mt-4 rounded-lg border border-blue-100 bg-white p-3">
-                                <p className="text-[9px] font-bold uppercase tracking-[0.13em] text-slate-500">On the Windows computer</p>
-                                <p className="mt-1 text-xs leading-5 text-slate-600">Open PowerShell in the folder containing the console companion and run:</p>
-                                <code className="mt-2 block overflow-x-auto rounded-md bg-slate-950 px-3 py-2 text-[11px] leading-5 text-slate-100">{pairCommand}</code>
-                                <button
-                                    type="button"
-                                    onClick={() => void copyText(pairCommand, "command")}
-                                    className="mt-2 min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
-                                >
-                                    {copied === "command" ? "Command copied" : "Copy command"}
-                                </button>
-                                <ol className="mt-3 list-decimal space-y-1 pl-4 text-[11px] leading-5 text-slate-600">
-                                    <li>When prompted, paste the one-time code. Input is hidden while typing.</li>
-                                    <li>After pairing succeeds, start <code className="font-semibold text-slate-800">TTLWindowsAgent.exe</code> to launch the tray runtime.</li>
-                                    <li>Return here and refresh the paired-device register to see its first heartbeat.</li>
-                                </ol>
-                            </div>
-                            <p className="mt-3 text-[10px] leading-4 text-blue-900">
-                                Security: the pairing code is single-use. The private key never leaves the Windows computer; TTL stores only its public key and a hash of the revocable device token.
-                            </p>
-                        </div>
-                    ) : null}
+                            Open Desktop providers
+                        </Link>
+                    </div>
+                    <p className="mt-3 text-[10px] leading-4 text-slate-600">
+                        Device approval registers the computer only. It does not authenticate a broker account, create a provider connection, or authorize trading operations.
+                    </p>
                 </section>
 
                 <section className="mt-6 rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -359,7 +230,7 @@ export default function WindowsAgentControlPlaneClient({
                             <p className="text-xs font-semibold text-rose-900">Agent register could not be loaded</p>
                             <p className="mt-1 text-xs leading-5 text-rose-800">{loadError}</p>
                             <p className="mt-2 text-[10px] leading-4 text-rose-800">
-                                If the Stage 3 database contract has not been installed, these endpoints return a contract-not-installed response. This page does not apply database changes.
+                                If the Stage 3 completion database contract has not been installed, the device register will remain unavailable. This page never applies database changes.
                             </p>
                             <button type="button" onClick={() => void loadAgents()} className="mt-3 min-h-9 rounded-lg border border-rose-300 bg-white px-3 text-[10px] font-semibold text-rose-800">Retry</button>
                         </div>
@@ -368,7 +239,7 @@ export default function WindowsAgentControlPlaneClient({
                     ) : agents.length === 0 ? (
                         <div className="p-7 text-center">
                             <p className="text-sm font-semibold text-slate-800">No Windows Agents have been paired</p>
-                            <p className="mt-1 text-xs text-slate-500">Generate a one-time pairing code above to enroll the first installation.</p>
+                            <p className="mt-1 text-xs text-slate-500">Start the Windows Agent and approve its activation code from a Desktop provider setup page.</p>
                         </div>
                     ) : (
                         <div className="divide-y divide-slate-100">
@@ -442,7 +313,7 @@ export default function WindowsAgentControlPlaneClient({
                 <section className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
                     <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-amber-900">Release boundary</p>
                     <p className="mt-1 text-xs leading-5 text-amber-900">
-                        The available Windows package is an internal test artifact, not a signed customer installer. Customer rollout still requires a signed Windows release package and the approved Stage 3 database installation.
+                        The available Windows package is an internal test artifact, not a signed customer installer. Self-service enrollment requires the additive Stage 3 completion migration. Customer rollout also requires a signed Windows release package and installer.
                     </p>
                 </section>
             </main>

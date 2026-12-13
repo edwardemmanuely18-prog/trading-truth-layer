@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feat/ttl-windows-agent-foundation-20261213
+      - feat/ttl-windows-agent-stage3-self-service-enrollment-20261213
     tags:
       - "ttl-agent-v*"
     paths:

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
+import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 import ProviderSetupUnavailable from "../../../../../../components/provider-connections/ProviderSetupUnavailable";
 
@@ -943,6 +944,7 @@ export default function DesktopProviderConnectionPage() {
             <div className="min-h-screen bg-slate-50">
                 <Navbar />
                 <main className="mx-auto max-w-[1440px] px-5 py-6 sm:px-7 lg:px-9">
+                    <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
                     <ProviderSetupUnavailable
                         engineLabel="Desktop Trading Engine"
                         provider={provider}
@@ -1043,6 +1045,8 @@ export default function DesktopProviderConnectionPage() {
                         </fieldset>
                     </div>
                 </section>
+
+                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
 
                 {/* ====================================================== */}
                 {/* Provider Credentials */}

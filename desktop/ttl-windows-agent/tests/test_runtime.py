@@ -3,13 +3,12 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from ttl_windows_agent.catalogue import DESKTOP_PROVIDER_SPECS
 from ttl_windows_agent.models import (
     AgentDiscoveryReport,
     DiscoveryStatus,
     HostInventory,
-    IntegrationKind,
     ProviderDiscoveryResult,
-    ProviderFamily,
 )
 from ttl_windows_agent.runtime import AgentRuntime
 from ttl_windows_agent.state import AgentStateStore
@@ -17,19 +16,20 @@ from ttl_windows_agent.state import AgentStateStore
 
 def _empty_report():
     return AgentDiscoveryReport(
-        agent_version="0.2.0",
+        agent_version="0.4.0",
         platform_name="Windows",
         architecture="AMD64",
         platform_supported=True,
         discovered_at=datetime.now(timezone.utc),
-        providers=(
+        providers=tuple(
             ProviderDiscoveryResult(
-                provider_key="mt5",
-                display_name="MetaTrader 5",
-                family=ProviderFamily.DESKTOP,
-                integration_kind=IntegrationKind.NATIVE,
+                provider_key=spec.key,
+                display_name=spec.display_name,
+                family=spec.family,
+                integration_kind=spec.integration_kind,
                 status=DiscoveryStatus.NOT_DETECTED,
-            ),
+            )
+            for spec in DESKTOP_PROVIDER_SPECS
         ),
     )
 
@@ -68,7 +68,9 @@ def test_runtime_scans_and_stops_gracefully(tmp_path):
     assert scans
     state = store.read()
     assert state["status"] == "stopped"
-    assert state["last_scan_summary"]["provider_count"] == 1
+    assert state["last_scan_summary"]["provider_count"] == 10
+    projection = state["last_inventory_projection"]
+    assert len(projection["providers"]) == 10
 
 
 def test_runtime_marks_unsupported_host_as_degraded(tmp_path):

@@ -13129,3 +13129,84 @@ export async function createTTLWindowsAgentPairingCode(workspaceId: number, labe
 export async function revokeTTLWindowsAgent(workspaceId: number, agentId: string, reason: string): Promise<TTLWindowsAgentRevokeResult> {
     return apiFetch<TTLWindowsAgentRevokeResult>("/ttl-windows-agent/v1/workspaces/" + workspaceId + "/agents/" + encodeURIComponent(agentId) + "/revoke", { method: "POST", body: JSON.stringify({ reason }), cache: "no-store" });
 }
+
+
+// TTL Windows Agent Stage 3 self-service device authorization and inventory.
+export type TTLWindowsAgentDeviceAuthorization = {
+    authorization_id: string;
+    agent_label: string;
+    agent_version: string;
+    platform: "windows";
+    public_key_fingerprint: string;
+    status: "pending";
+    expires_at: string;
+};
+export type TTLWindowsAgentDeviceApproval = {
+    approved: true;
+    agent_id: string;
+    agent_label: string;
+};
+export type TTLWindowsAgentInventoryInstallation = {
+    installation_id: string;
+    display_name: string;
+    publisher: string | null;
+    display_version: string | null;
+};
+export type TTLWindowsAgentInventoryProvider = {
+    provider_key: string;
+    display_name: string;
+    family: "desktop";
+    integration_kind: "native" | "ttl_bridge" | "oauth" | "sdk";
+    status: "not_detected" | "installed" | "running";
+    installation_count: number;
+    running_instance_count: number;
+    installations: TTLWindowsAgentInventoryInstallation[];
+};
+export type TTLWindowsAgentInventoryResponse = {
+    available: boolean;
+    inventory: null | {
+        schema_version: 1;
+        platform: "windows";
+        architecture: "x86" | "x64" | "arm64" | "unknown";
+        discovered_at: string;
+        providers: TTLWindowsAgentInventoryProvider[];
+    };
+    inventory_sha256?: string;
+    collected_at?: string;
+    received_at?: string;
+};
+export async function lookupTTLWindowsAgentDeviceAuthorization(
+    workspaceId: number,
+    userCode: string,
+): Promise<TTLWindowsAgentDeviceAuthorization> {
+    return apiFetch<TTLWindowsAgentDeviceAuthorization>(
+        "/ttl-windows-agent/v1/workspaces/" + workspaceId + "/device-authorizations/lookup",
+        {
+            method: "POST",
+            body: JSON.stringify({ user_code: userCode }),
+            cache: "no-store",
+        },
+    );
+}
+export async function approveTTLWindowsAgentDeviceAuthorization(
+    workspaceId: number,
+    userCode: string,
+): Promise<TTLWindowsAgentDeviceApproval> {
+    return apiFetch<TTLWindowsAgentDeviceApproval>(
+        "/ttl-windows-agent/v1/workspaces/" + workspaceId + "/device-authorizations/approve",
+        {
+            method: "POST",
+            body: JSON.stringify({ user_code: userCode }),
+            cache: "no-store",
+        },
+    );
+}
+export async function getTTLWindowsAgentInventory(
+    workspaceId: number,
+    agentId: string,
+): Promise<TTLWindowsAgentInventoryResponse> {
+    return apiFetch<TTLWindowsAgentInventoryResponse>(
+        "/ttl-windows-agent/v1/workspaces/" + workspaceId + "/agents/" + encodeURIComponent(agentId) + "/inventory",
+        { cache: "no-store" },
+    );
+}

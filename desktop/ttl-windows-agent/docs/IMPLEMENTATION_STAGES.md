@@ -27,20 +27,27 @@
 - [ ] Customer-facing installer/MSI and uninstall/upgrade acceptance.
 - [ ] Pin production Ed25519 update public key and trusted artifact origin.
 
-## Stage 3 — Pairing and authenticated transport
+## Stage 3 — Pairing, self-service enrollment and authenticated transport
 
-- [x] TTL-scoped one-time pairing codes with ten-minute expiry and one-time redemption.
+- [x] Agent-initiated one-time device authorization with a ten-minute, human-readable activation code.
+- [x] Authenticated workspace review and explicit device approval from the Desktop Provider Connection form.
+- [x] Locally generated device secret, bearer token and Ed25519 key; private material remains DPAPI-protected on Windows.
+- [x] Backward-compatible legacy direct-pair CLI/API path retained for internal use.
 - [x] Separate Agent device bearer token; only its SHA-256 verifier is persisted server-side.
 - [x] Agent-generated Ed25519 key pair; private key and device token protected with Windows DPAPI current-user scope.
 - [x] Fresh 60-second server challenge, signed handshake and one-time challenge consumption.
 - [x] Agent-initiated outbound HTTPS/WSS transport with bounded reconnect backoff.
-- [x] Strict heartbeat-only schema, 16 KB message limit, timestamp validation and monotonic replay sequence.
+- [x] Strict heartbeat and read-only ten-provider inventory schemas, bounded message size, timestamp validation and monotonic replay sequence.
+- [x] Privacy-minimized inventory snapshot synchronization with opaque installation IDs and local paths/PIDs/account identifiers excluded.
+- [x] Device activation request and human-code lookup rate limiting with workspace/user scope.
 - [x] Workspace-scoped Agent listing/revocation with append-only lifecycle events.
 - [x] Aggregate heartbeat snapshots are sampled; latest health remains on the Agent row.
 - [x] Explicit local unpair command; no remote shell or provider command handler exists.
 - [x] Separate windowed tray and console companion executables so pairing can accept hidden terminal input.
-- [ ] Apply the additive SQL package using the approved Neon preflight/apply/postcheck procedure.
-- [x] Frontend workspace control-plane UI for issuing/revoking pairing codes and managing paired Agents.
+- [ ] Apply the additive Stage 3 completion SQL package using the approved Neon preflight/apply/postcheck procedure and validate live-device lifecycle acceptance.
+- [x] Frontend workspace device register and revocation management retained.
+- [x] Self-service activation-code entry, device review and approval embedded in Desktop Provider Connection setup.
+- [x] Windows Agent management page redirects new enrollment to the Desktop provider onboarding flow; no PowerShell instructions for normal customers.
 
 
 ## Stage 4 — Provider-native plugins
