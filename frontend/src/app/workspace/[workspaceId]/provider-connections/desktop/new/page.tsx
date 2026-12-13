@@ -1204,205 +1204,45 @@ export default function DesktopProviderConnectionPage() {
                         </section>
                     ) : null}
 
-                    <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
-
-                        <div className="flex items-center justify-between">
-
-                            <div>
-
-                                <h3 className="text-sm font-semibold">
-                                    Automatic Provider Discovery
-                                </h3>
-
-                                <p className="mt-2 text-slate-600 leading-7">
-
-                                    {provider.trim().toLowerCase() === "metatrader 4" ||
-                                    provider.trim().toLowerCase() === "mt4"
-                                        ? "After the MT4 Bridge pairs successfully, the Desktop Trading Engine will discover the terminal, broker, server and trading-account context from the authenticated MetaTrader 4 terminal. These provider-native facts become the canonical provider identity."
-                                        : "During Test Connection the Desktop Trading Engine will automatically discover terminal metadata, broker metadata and account information. These values become the canonical provider identity stored by Trading Truth Layer."}
-
-                                </p>
-
+                    {testResponse && !isMT4 ? (
+                        <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5" aria-live="polite">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-400">Provider test result</p>
+                                    <h2 className="mt-1 text-sm font-semibold text-slate-950">Discovered provider and terminal state</h2>
+                                    <p className="mt-1 text-xs leading-5 text-slate-500">These values are returned by the live Desktop Engine test. No discovery values are assumed before the test runs.</p>
+                                </div>
+                                <span className={"rounded-md border px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.1em] " + (testResponse.success ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800")}>
+                                    {testResponse.success ? "Test successful" : "Test failed"}
+                                </span>
                             </div>
+                            {testResponse.message ? <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">{testResponse.message}</p> : null}
+                            <dl className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                                {[
+                                    ["Provider", formatDiscoveryValue(testResponse.discovery?.provider)],
+                                    ["Registration", testResponse.discovery?.provider_registered ? "Registered" : "Not registered"],
+                                    ["Broker", formatDiscoveryValue(testResponse.discovery?.broker_name)],
+                                    ["Server", formatDiscoveryValue(testResponse.discovery?.server)],
+                                    ["Account", formatDiscoveryValue(testResponse.discovery?.account_number)],
+                                    ["Terminal version", formatDiscoveryValue(testResponse.discovery?.terminal_version)],
+                                    ["Engine", testResponse.discovery?.engine_running ? "Running" : "Not running"],
+                                    ["Health", testResponse.discovery?.healthy ? "Healthy" : "Unhealthy"],
+                                ].map(([label, value]) => (
+                                    <div key={label} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5">
+                                        <dt className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">{label}</dt>
+                                        <dd className="mt-1 break-words text-xs font-semibold text-slate-800">{value}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                            {testResponse.discovery?.supported_evidence?.length ? (
+                                <div className="mt-3">
+                                    <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">Reported evidence capabilities</p>
+                                    <p className="mt-1 text-xs leading-5 text-slate-700">{testResponse.discovery.supported_evidence.join(", ")}</p>
+                                </div>
+                            ) : null}
+                        </section>
+                    ) : null}
 
-                            <div className="rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
-
-                                Auto Discovery
-
-                            </div>
-
-                        </div>
-
-                        <div className="mt-8 grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
-
-                            <DiscoveryRow
-                                label="Provider"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.provider,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Provider Registration"
-                                value={
-                                    testResponse
-                                        ? testResponse.discovery.provider_registered
-                                            ? "Registered"
-                                            : "Not Registered"
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Engine Version"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.engine_version,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Terminal Company"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.terminal_company,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Terminal Version"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.terminal_version,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Terminal Build"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.terminal_build,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Terminal Architecture"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.terminal_architecture,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Terminal Path"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.terminal_path,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Broker Company"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.broker_name,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Broker Server"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.server,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Trading Account"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.discovery.account_number,
-                                        )
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Evidence Capabilities"
-                                value={
-                                    testResponse
-                                        ? testResponse.discovery.supported_evidence.length > 0
-                                            ? testResponse.discovery.supported_evidence.join(", ")
-                                            : "None reported"
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Engine Status"
-                                value={
-                                    testResponse
-                                        ? testResponse.discovery.engine_running
-                                            ? "Running"
-                                            : "Stopped"
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Engine Health"
-                                value={
-                                    testResponse
-                                        ? testResponse.discovery.healthy
-                                            ? "Healthy"
-                                            : "Unhealthy"
-                                        : "Awaiting Test Connection"
-                                }
-                            />
-
-                            <DiscoveryRow
-                                label="Connection Status"
-                                value={
-                                    testResponse
-                                        ? formatDiscoveryValue(
-                                            testResponse.connection.connection_status,
-                                        )
-                                        : getConnectionStatusLabel()
-                                }
-                            />
-
-                        </div>
-
-                    </div>
 
                 </div>
 
