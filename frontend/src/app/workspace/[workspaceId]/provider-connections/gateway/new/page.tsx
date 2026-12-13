@@ -107,7 +107,14 @@ type GatewayConnectionConfiguration = {
 const PROVIDERS = [
     ["interactive_brokers", "Interactive Brokers Gateway"],
     ["binance", "Binance Spot"],
+    ["bybit", "Bybit V5"],
     ["kraken", "Kraken Spot"],
+    ["tradestation", "TradeStation Gateway"],
+    ["fix", "FIX Gateway"],
+    ["rest", "REST Gateway"],
+    ["websocket", "WebSocket Gateway"],
+    ["grpc", "gRPC Gateway"],
+    ["openapi", "OpenAPI Gateway"],
 ] as const;
 
 const OPERATIONAL_GATEWAY_PROVIDERS: ReadonlySet<string> =

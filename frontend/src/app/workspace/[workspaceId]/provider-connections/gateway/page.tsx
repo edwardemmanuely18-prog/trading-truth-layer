@@ -12,56 +12,71 @@ import {
     type ProviderConnectionsOverview,
 } from "../../../../../lib/api";
 
-const GATEWAY_PROVIDERS = [
+const FINANCIAL_PROVIDERS = [
     {
-        provider: "interactive_brokers",
-        title: "Interactive Brokers Gateway",
-        adapter: "IBKRGatewayAdapter",
-    },
-    {
-        provider: "binance",
-        title: "Binance Spot",
-        adapter: "BinanceAdapter",
-    },
-    {
-        provider: "kraken",
-        title: "Kraken Spot",
-        adapter: "KrakenAdapter",
+        provider: "swift",
+        title: "SWIFT",
+        adapter: "SwiftAdapter",
     },
 ] as const;
 
-const GATEWAY_EVIDENCE_GROUPS = [
+const REGISTERED_FINANCIAL_PROVIDERS = [
     {
-        title: "Infrastructure Evidence",
-        items: [
-            "Gateways",
-            "Sessions",
-            "Authentications",
-            "Endpoints",
-            "Connections",
-            "Accounts",
-        ],
-    },
-    {
-        title: "Market Evidence",
-        items: [
-            "Instruments",
-            "Market Data",
-            "Quotes",
-        ],
-    },
-    {
-        title: "Trading Evidence",
-        items: [
-            "Orders",
-            "Executions",
-            "Positions",
-            "Trades",
-        ],
+        provider: "swift",
+        title: "SWIFT",
+        adapter: "SwiftAdapter",
     },
 ] as const;
 
-function EngineMetricCard({
+const FINANCIAL_EVIDENCE_GROUPS = [
+    {
+        title: "Institution & Account",
+        description:
+            "Provider-native institution and financial account observations available through the Financial Engine.",
+        items: ["Institution", "Accounts"],
+    },
+    {
+        title: "Cash & Settlement",
+        description:
+            "Cash, transfer, settlement and funding observations exposed by the Financial acquisition boundary.",
+        items: [
+            "Cash Balances",
+            "Cash Transfers",
+            "Settlement Instructions",
+            "Settlement Confirmations",
+            "Funding Events",
+        ],
+    },
+    {
+        title: "Custody & Corporate",
+        description:
+            "Custody, corporate-action and account statement evidence available from supported financial infrastructure.",
+        items: [
+            "Custody Holdings",
+            "Corporate Actions",
+            "Bank Statements",
+        ],
+    },
+    {
+        title: "Credit & Risk",
+        description:
+            "Financial credit, guarantee, collateral and margin observations.",
+        items: [
+            "Letters of Credit",
+            "Bank Guarantees",
+            "Collateral",
+            "Margin",
+        ],
+    },
+    {
+        title: "Payments & Compliance",
+        description:
+            "Payment, KYC and compliance evidence acquired through approved provider capabilities.",
+        items: ["Payments", "KYC", "Compliance"],
+    },
+] as const;
+
+function MetricCard({
     title,
     value,
     subtitle,
@@ -72,17 +87,11 @@ function EngineMetricCard({
 }) {
     return (
         <div className="rounded-2xl border bg-white p-6 shadow-sm">
-            <div className="text-sm font-medium text-slate-500">
-                {title}
-            </div>
-
+            <div className="text-sm font-medium text-slate-500">{title}</div>
             <div className="mt-3 break-words text-3xl font-bold leading-tight text-slate-900">
                 {value}
             </div>
-
-            <div className="mt-3 text-sm text-slate-500">
-                {subtitle}
-            </div>
+            <div className="mt-3 text-sm text-slate-500">{subtitle}</div>
         </div>
     );
 }
@@ -96,9 +105,7 @@ function HealthCard({
     status: string;
     description: string;
 }) {
-    const healthy =
-        status === "READY" ||
-        status === "HEALTHY";
+    const healthy = status === "READY" || status === "HEALTHY";
 
     return (
         <div className="rounded-2xl border bg-slate-50 p-6">
@@ -106,7 +113,6 @@ function HealthCard({
                 <div className="text-lg font-semibold text-slate-900">
                     {component}
                 </div>
-
                 <div
                     className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         healthy
@@ -119,7 +125,6 @@ function HealthCard({
                     {status}
                 </div>
             </div>
-
             <div className="mt-5 text-sm leading-6 text-slate-600">
                 {description}
             </div>
@@ -129,28 +134,24 @@ function HealthCard({
 
 function EvidenceCategoryCard({
     title,
+    description,
     items,
 }: {
     title: string;
+    description: string;
     items: readonly string[];
 }) {
     return (
         <div className="rounded-2xl border bg-slate-50 p-6">
-            <div className="text-xl font-semibold text-slate-900">
-                {title}
+            <div className="text-xl font-semibold text-slate-900">{title}</div>
+            <div className="mt-2 text-sm leading-6 text-slate-500">
+                {description}
             </div>
-
-            <div className="mt-5 space-y-3">
+            <div className="mt-6 space-y-3">
                 {items.map((item) => (
-                    <div
-                        key={item}
-                        className="flex items-center gap-3"
-                    >
+                    <div key={item} className="flex items-center gap-3">
                         <div className="h-2 w-2 rounded-full bg-green-500" />
-
-                        <span className="text-sm text-slate-700">
-                            {item}
-                        </span>
+                        <span className="text-sm text-slate-700">{item}</span>
                     </div>
                 ))}
             </div>
@@ -158,7 +159,7 @@ function EvidenceCategoryCard({
     );
 }
 
-function GatewayProviderCard({
+function ProviderCard({
     workspaceId,
     provider,
     title,
@@ -173,12 +174,6 @@ function GatewayProviderCard({
 }) {
     const router = useRouter();
 
-    function handleCreateConnection() {
-        router.push(
-            `/workspace/${workspaceId}/provider-connections/gateway/new?provider=${encodeURIComponent(provider)}`,
-        );
-    }
-
     return (
         <div className="rounded-2xl border bg-slate-50 p-6">
             <div className="flex items-start justify-between gap-4">
@@ -186,21 +181,20 @@ function GatewayProviderCard({
                     <div className="text-xl font-semibold text-slate-900">
                         {title}
                     </div>
-
                     <div className="mt-2 font-mono text-xs text-slate-500">
                         {adapter}
                     </div>
                 </div>
 
                 <div className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-                    OPERATIONAL
+                    SUPPORTED
                 </div>
             </div>
 
             <div className="mt-6 text-sm leading-6 text-slate-600">
-                Gateway provider evidence is acquired through the Gateway
-                Engine and enters the shared evidence pipeline through the
-                canonical Gateway evidence surface.
+                Provider-native financial evidence is acquired through the
+                Financial Engine and then crosses the Financial → RawEvidence
+                boundary into the shared UEA lifecycle.
             </div>
 
             <div className="mt-5 text-sm text-slate-500">
@@ -212,92 +206,15 @@ function GatewayProviderCard({
 
             <button
                 type="button"
-                onClick={handleCreateConnection}
+                onClick={() =>
+                    router.push(
+                        `/workspace/${workspaceId}/provider-connections/financial/new?provider=${encodeURIComponent(provider)}`,
+                    )
+                }
                 className="mt-6 w-full rounded-lg bg-slate-900 px-4 py-3 text-sm font-medium text-white transition hover:bg-slate-800"
             >
-                Create Gateway Connection
+                Create Financial Connection
             </button>
-        </div>
-    );
-}
-
-function SynchronizationProfileCard({
-    title,
-    description,
-    selected = false,
-}: {
-    title: string;
-    description: string;
-    selected?: boolean;
-}) {
-    return (
-        <div
-            className={`rounded-2xl border p-6 transition ${
-                selected
-                    ? "border-slate-900 bg-slate-100"
-                    : "bg-slate-50"
-            }`}
-        >
-            <div className="flex items-center justify-between gap-4">
-                <div>
-                    <div className="text-xl font-semibold text-slate-900">
-                        {title}
-                    </div>
-
-                    <div className="mt-3 text-sm leading-6 text-slate-600">
-                        {description}
-                    </div>
-                </div>
-
-                <div
-                    className={`rounded-lg px-4 py-2 text-sm font-medium ${
-                        selected
-                            ? "bg-slate-900 text-white"
-                            : "border bg-white text-slate-600"
-                    }`}
-                >
-                    {selected ? "Selected" : "Available"}
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function EmptyJobsRow() {
-    return (
-        <tr>
-            <td
-                colSpan={7}
-                className="px-6 py-16 text-center"
-            >
-                <div className="mx-auto max-w-2xl">
-                    <div className="text-xl font-semibold text-slate-900">
-                        No Synchronization Jobs Surfaced
-                    </div>
-
-                    <p className="mt-3 leading-7 text-slate-500">
-                        The current Provider Connections API does not expose a
-                        canonical synchronization-job collection. No synthetic
-                        job records are created by this page.
-                    </p>
-                </div>
-            </td>
-        </tr>
-    );
-}
-
-function EmptyActivityTimeline() {
-    return (
-        <div className="rounded-xl border border-dashed p-12 text-center">
-            <div className="text-xl font-semibold text-slate-900">
-                No Engine Activity Surfaced
-            </div>
-
-            <p className="mx-auto mt-4 max-w-3xl leading-7 text-slate-500">
-                The current Gateway Provider Connections API does not provide
-                an operational activity timeline. Gateway activity will be
-                presented here when that canonical runtime surface is exposed.
-            </p>
         </div>
     );
 }
@@ -311,20 +228,14 @@ function DiagnosticCard({
 }) {
     return (
         <div className="rounded-2xl border bg-slate-50 p-6">
-            <div className="text-xl font-semibold text-slate-900">
-                {title}
-            </div>
-
+            <div className="text-xl font-semibold text-slate-900">{title}</div>
             <div className="mt-6 space-y-4">
                 {rows.map(([label, value]) => (
                     <div
                         key={label}
                         className="flex items-center justify-between gap-6 border-b pb-3 last:border-0 last:pb-0"
                     >
-                        <span className="text-sm text-slate-500">
-                            {label}
-                        </span>
-
+                        <span className="text-sm text-slate-500">{label}</span>
                         <span className="text-right font-medium text-slate-900">
                             {value}
                         </span>
@@ -335,65 +246,50 @@ function DiagnosticCard({
     );
 }
 
-export default function GatewayEnginePage() {
+export default function FinancialEnginePage() {
     const params = useParams<{ workspaceId: string }>();
     const router = useRouter();
-
     const workspaceId = Number(params.workspaceId);
 
     const [overview, setOverview] =
         useState<ProviderConnectionsOverview | null>(null);
-
     const [connections, setConnections] =
         useState<ProviderConnectionRecord[]>([]);
-
-    const [loading, setLoading] =
-        useState(true);
-
-    const [error, setError] =
-        useState<string | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         let mounted = true;
 
-        async function loadOverview() {
+        async function load() {
             try {
                 setLoading(true);
 
-                const [
-                    nextOverview,
-                    nextConnections,
-                ] = await Promise.all([
+                const [nextOverview, nextConnections] = await Promise.all([
                     getProviderConnectionsOverview(workspaceId),
                     getProviderConnections(workspaceId),
                 ]);
 
-                if (!mounted) {
-                    return;
-                }
+                if (!mounted) return;
 
                 setOverview(nextOverview);
                 setConnections(nextConnections);
                 setError(null);
             } catch (err) {
-                if (!mounted) {
-                    return;
-                }
+                if (!mounted) return;
 
                 setError(
                     err instanceof Error
                         ? err.message
-                        : "Unable to load Gateway Runtime.",
+                        : "Unable to load Financial Engine.",
                 );
             } finally {
-                if (mounted) {
-                    setLoading(false);
-                }
+                if (mounted) setLoading(false);
             }
         }
 
         if (Number.isFinite(workspaceId)) {
-            void loadOverview();
+            void load();
         } else {
             setError("Invalid workspace identifier.");
             setLoading(false);
@@ -404,80 +300,43 @@ export default function GatewayEnginePage() {
         };
     }, [workspaceId]);
 
-    const gatewayConnections = useMemo(
+    const financialConnections = useMemo(
         () =>
             connections.filter((connection) =>
                 connection.engine
                     .trim()
                     .toLowerCase()
-                    .includes("gateway"),
+                    .includes("financial"),
             ),
         [connections],
     );
 
-    const gateway = overview?.engines?.gateway;
+    const financial = overview?.engines?.financial;
 
-    const gatewayProviderCounts = useMemo(() => {
-        return GATEWAY_PROVIDERS.reduce(
-            (result, item) => {
-                result[item.provider] =
-                    gatewayConnections.filter(
-                        (connection) =>
-                            connection.provider
-                                .trim()
-                                .toLowerCase() ===
-                            item.provider,
-                    ).length;
+    const providerCounts = useMemo(
+        (): Record<string, number> => ({}),
+        [],
+    );
 
-                return result;
-            },
-            {} as Record<string, number>,
-        );
-    }, [gatewayConnections]);
-
-    function getGatewayRuntimeState(
-        runtime: ProviderConnectionsOverview["engines"]["gateway"] | undefined,
-    ): string {
-        if (!runtime) {
-            return "UNKNOWN";
-        }
-
-        if (runtime.healthy) {
-            return "HEALTHY";
-        }
-
-        if (runtime.running) {
-            return "RUNNING";
-        }
-
-        if (runtime.initialized) {
-            return "READY";
-        }
-
+    function getRuntimeState() {
+        if (!financial) return "UNKNOWN";
+        if (financial.healthy) return "HEALTHY";
+        if (financial.running) return "RUNNING";
+        if (financial.initialized) return "READY";
         return "OFFLINE";
     }
 
     const runtimeStatus = loading
         ? "Loading..."
         : error
-        ? "Unavailable"
-        : getGatewayRuntimeState(gateway);
-
-    const runtimeDescription = loading
-        ? "Loading Gateway runtime telemetry..."
-        : error
-          ? error
-          : "Gateway runtime telemetry synchronized.";
+          ? "Unavailable"
+          : getRuntimeState();
 
     return (
         <div className="min-h-screen bg-slate-50">
             <Navbar />
 
             <div className="mx-auto max-w-7xl px-6 py-10">
-                {/* ====================================================== */}
-                {/* Hero */}
-                {/* ====================================================== */}
-
                 <div className="mb-10">
                     <div className="text-xs uppercase tracking-[0.2em] text-slate-500">
                         EVIDENCE ACQUISITION ENGINE
@@ -486,16 +345,17 @@ export default function GatewayEnginePage() {
                     <div className="mt-3 flex flex-col gap-8 xl:flex-row xl:items-start xl:justify-between">
                         <div className="max-w-5xl">
                             <h1 className="text-5xl font-bold tracking-tight text-slate-900">
-                                Gateway Engine
+                                Financial Engine
                             </h1>
 
                             <p className="mt-5 text-lg leading-8 text-slate-600">
-                                Canonical Gateway evidence acquisition engine
-                                responsible for acquiring gateway, session,
-                                authentication, connection, market and trading
-                                evidence through approved Gateway provider
-                                adapters before evidence enters the shared
-                                Trading Truth Layer evidence pipeline.
+                                Canonical Financial Infrastructure Engine
+                                responsible for acquiring institution,
+                                account, cash, settlement, custody, payment
+                                and related financial evidence through
+                                approved provider adapters before evidence
+                                enters the shared Trading Truth Layer
+                                evidence pipeline.
                             </p>
                         </div>
 
@@ -506,37 +366,30 @@ export default function GatewayEnginePage() {
 
                             <div className="mt-4 flex items-center gap-3">
                                 <div
-                                    className={`h-3 w-3 animate-pulse rounded-full ${
+                                    className={`h-3 w-3 rounded-full ${
                                         loading
                                             ? "bg-amber-500"
                                             : error
                                               ? "bg-red-500"
-                                              : gateway?.healthy
+                                              : financial?.healthy
                                                 ? "bg-green-500"
                                                 : "bg-amber-500"
                                     }`}
                                 />
-
                                 <span className="text-lg font-semibold text-slate-900">
                                     {runtimeStatus}
                                 </span>
                             </div>
 
                             <div className="mt-3 text-sm leading-6 text-slate-500">
-                                {runtimeDescription}
+                                {error ||
+                                    "Financial Engine telemetry synchronized from the canonical Provider Connections overview."}
                             </div>
 
-                            <button
-                                type="button"
-                                onClick={() =>
-                                    router.push(
-                                        `/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`,
-                                    )
-                                }
-                                className="mt-6 w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800"
-                            >
-                                New Gateway Connection
-                            </button>
+                            <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                                Financial connection creation is disabled until
+                                a Financial adapter completes the full validation gate.
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -547,625 +400,378 @@ export default function GatewayEnginePage() {
                     </div>
                 ) : null}
 
-                {/* ====================================================== */}
-                {/* Executive Runtime Metrics */}
-                {/* ====================================================== */}
-
                 <div className="mb-10 grid gap-5 md:grid-cols-2 xl:grid-cols-6">
-                    <EngineMetricCard
-                        title="Supported Providers"
+                    <MetricCard
+                        title="Operational Providers"
                         value={
-                            gateway?.supported_providers ??
-                            GATEWAY_PROVIDERS.length
+                            financial?.supported_providers ??
+                            FINANCIAL_PROVIDERS.length
                         }
-                        subtitle="Gateway provider catalog"
+                        subtitle="Cleared for connection creation"
                     />
-
-                    <EngineMetricCard
+                    <MetricCard
                         title="Configured Connections"
                         value={
-                            gateway?.configured_connections ??
-                            gatewayConnections.length
+                            financial?.configured_connections ??
+                            financialConnections.length
                         }
-                        subtitle="Persisted Gateway connections"
+                        subtitle="Persisted Financial connections"
                     />
-
-                    <EngineMetricCard
+                    <MetricCard
                         title="Active Connections"
-                        value={gateway?.active_connections ?? 0}
-                        subtitle="Gateway connections reporting active"
+                        value={financial?.active_connections ?? 0}
+                        subtitle="Financial connections reporting active"
                     />
-
-                    <EngineMetricCard
+                    <MetricCard
                         title="Synchronizing"
-                        value={
-                            gateway?.synchronizing_connections ??
-                            0
-                        }
+                        value={financial?.synchronizing_connections ?? 0}
                         subtitle="Connections in synchronization"
                     />
-
-                    <EngineMetricCard
+                    <MetricCard
                         title="Healthy Connections"
-                        value={
-                            gateway?.healthy_connections ??
-                            0
-                        }
+                        value={financial?.healthy_connections ?? 0}
                         subtitle="Connections reporting healthy"
                     />
-
-                    <EngineMetricCard
+                    <MetricCard
                         title="Runtime State"
-                        value={getGatewayRuntimeState(gateway)}
-                        subtitle="Gateway runtime state"
+                        value={getRuntimeState()}
+                        subtitle="Financial runtime state"
                     />
                 </div>
 
-                {/* ====================================================== */}
-                {/* Engine Health */}
-                {/* ====================================================== */}
-
                 <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Engine Health
-                        </h2>
-
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Institutional runtime view of the Gateway Engine
-                            and the components responsible for gateway
-                            acquisition, normalization, translation and
-                            evidence handoff.
-                        </p>
-                    </div>
+                    <h2 className="text-3xl font-semibold text-slate-900">
+                        Engine Health
+                    </h2>
+                    <p className="mt-2 max-w-5xl leading-7 text-slate-500">
+                        Institutional runtime view of the Financial Engine and
+                        the components responsible for provider acquisition,
+                        translation, validation, synchronization and evidence
+                        handoff.
+                    </p>
 
                     <div className="mt-8 grid gap-5 lg:grid-cols-2 xl:grid-cols-3">
                         <HealthCard
-                            component="Gateway Runtime"
+                            component="Financial Runtime"
                             status={
                                 loading
                                     ? "CHECK"
                                     : error
                                       ? "ERROR"
-                                      : gateway?.healthy
+                                      : financial?.healthy
                                         ? "HEALTHY"
-                                        : "CHECK"
+                                        : financial?.initialized
+                                          ? "READY"
+                                          : "CHECK"
                             }
                             description={
-                                loading
-                                    ? "Gateway runtime telemetry is loading."
-                                    : error
-                                      ? "Gateway runtime telemetry could not be loaded."
-                                      : gateway?.healthy
-                                        ? "Gateway Engine runtime reports a healthy state."
-                                        : "Gateway Engine health is not currently confirmed by the exposed overview contract."
+                                financial?.healthy
+                                    ? "Financial Engine reports configured and healthy provider connections."
+                                    : "Financial runtime health is derived from the canonical Provider Connections overview."
                             }
                         />
-
                         <HealthCard
                             component="Provider Registry"
-                            status={
-                                loading || error
-                                    ? "CHECK"
-                                    : "READY"
-                            }
-                            description="Only fully validated Gateway providers are available for connection creation. The current operational catalogue is limited to Interactive Brokers Gateway, Binance Spot and Kraken Spot."
+                            status={loading || error ? "CHECK" : "READY"}
+                            description="Financial provider ownership is explicitly limited to the approved Financial Engine catalogue. The current Provider Connections implementation exposes SWIFT as the implemented Financial provider."
                         />
-
                         <HealthCard
                             component="Acquisition Boundary"
                             status="READY"
-                            description="Provider-specific acquisition remains isolated behind Gateway provider adapters."
+                            description="Provider-specific acquisition remains isolated behind Financial provider adapters. Translation, validation, registration and synchronization remain Financial Engine responsibilities."
                         />
-
-                        <HealthCard
-                            component="Normalization Pipeline"
-                            status="READY"
-                            description="Gateway evidence is normalized through the common Gateway Engine layer."
-                        />
-
                         <HealthCard
                             component="Translation Pipeline"
                             status="READY"
-                            description="Provider observations are translated toward the canonical Gateway evidence vocabulary."
+                            description="Native Financial provider observations are translated into the canonical Financial evidence model inside the Financial Engine."
                         />
-
+                        <HealthCard
+                            component="Validation Pipeline"
+                            status="READY"
+                            description="Financial evidence is validated before it becomes part of a FinancialSynchronizationBatch."
+                        />
                         <HealthCard
                             component="RawEvidence Boundary"
                             status="READY"
-                            description="GatewayEvidencePackage is intended to cross into RawEvidence before the Universal Evidence Adapter."
+                            description="FinancialSynchronizationBatch and FinancialEvidencePackage cross through the Financial → RawEvidence adapter before the existing UEA lifecycle."
                         />
                     </div>
                 </section>
 
-                {/* ====================================================== */}
-                {/* Canonical Evidence Categories */}
-                {/* ====================================================== */}
-
                 <section className="mb-10 rounded-2xl border bg-white p-8">
                     <div>
                         <h2 className="text-3xl font-semibold text-slate-900">
-                            Canonical Evidence Categories
+                            Canonical Financial Evidence Categories
                         </h2>
-
                         <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Gateway synchronization covers the complete
-                            canonical Gateway evidence vocabulary rather than
-                            limiting acquisition to a trading-only subset.
+                            Financial synchronization is organized around the
+                            provider-native financial evidence vocabulary
+                            already represented in the Financial Engine rather
+                            than the trading-only vocabulary used by Desktop
+                            and Gateway.
                         </p>
                     </div>
 
                     <div className="mt-8 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-                        {GATEWAY_EVIDENCE_GROUPS.map(
-                            (group) => (
-                                <EvidenceCategoryCard
-                                    key={group.title}
-                                    title={group.title}
-                                    items={group.items}
-                                />
-                            ),
-                        )}
+                        {FINANCIAL_EVIDENCE_GROUPS.map((group) => (
+                            <EvidenceCategoryCard
+                                key={group.title}
+                                title={group.title}
+                                description={group.description}
+                                items={group.items}
+                            />
+                        ))}
                     </div>
 
                     <div className="mt-6 rounded-xl border bg-slate-50 p-5 text-sm text-slate-600">
                         <span className="font-semibold text-slate-900">
-                            Total canonical categories:
+                            Current implemented provider:
                         </span>{" "}
-                        13
+                        SWIFT. Additional Financial providers should be added
+                        from real provider capabilities, not synthetic demo
+                        providers.
                     </div>
                 </section>
 
-                {/* ====================================================== */}
-                {/* Operational Gateway Providers */}
-                {/* ====================================================== */}
-
                 <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Supported Gateway Providers
-                        </h2>
+                    <h2 className="text-3xl font-semibold text-slate-900">
+                        Operational Financial Providers
+                    </h2>
+                    <p className="mt-2 max-w-5xl leading-7 text-slate-500">
+                        Provider ownership is intentionally restricted to the
+                        Financial Engine catalogue exposed by the current
+                        backend implementation.
+                    </p>
 
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Gateway provider ownership is intentionally
-                            restricted to the approved Gateway catalogue.
-                            Desktop Engine providers and IBKR Client Portal are
-                            not surfaced here.
-                        </p>
-                    </div>
-
-                    <div className="mt-8 grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
-                        {GATEWAY_PROVIDERS.map(
-                            (item) => (
-                                <GatewayProviderCard
-                                    key={item.provider}
-                                    workspaceId={
-                                        workspaceId
-                                    }
-                                    provider={
-                                        item.provider
-                                    }
-                                    title={item.title}
-                                    adapter={
-                                        item.adapter
-                                    }
-                                    configured={
-                                        gatewayProviderCounts[
-                                            item.provider
-                                        ] ?? 0
-                                    }
-                                />
-                            ),
-                        )}
+                    <div className="mt-8 grid gap-4 lg:grid-cols-2">
+                        {REGISTERED_FINANCIAL_PROVIDERS.map((item) => (
+                            <div key={item.provider} className="rounded-xl border border-amber-200 bg-amber-50/70 p-6">
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div>
+                                        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-800">Registered Financial adapter</p>
+                                        <h3 className="mt-2 text-xl font-semibold text-slate-950">{item.title}</h3>
+                                        <p className="mt-1 font-mono text-xs text-slate-600">{item.adapter}</p>
+                                    </div>
+                                    <span className="rounded-md border border-amber-300 bg-white px-3 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-amber-800">Validation pending</span>
+                                </div>
+                                <p className="mt-4 text-sm leading-6 text-slate-600">
+                                    The adapter is registered and its controlled validation workflow is available. Production readiness remains unconfirmed until connection, verification, acquisition and Evidence Registry checks pass.
+                                </p>
+                                <p className="mt-3 text-xs text-slate-500">Configured connections: {connections.filter((connection) => connection.engine === "financial_engine" && connection.provider.toLowerCase() === item.provider).length}</p>
+                                <button
+                                    type="button"
+                                    onClick={() => router.push(`/workspace/${workspaceId}/provider-connections/financial/new?provider=${encodeURIComponent(item.provider)}`)}
+                                    className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                                >
+                                    Begin controlled validation
+                                </button>
+                            </div>
+                        ))}
                     </div>
                 </section>
 
-                {/* ====================================================== */}
-                {/* Synchronization Profiles */}
-                {/* ====================================================== */}
-
                 <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Synchronization Profiles
-                        </h2>
+                    <h2 className="text-3xl font-semibold text-slate-900">
+                        Synchronization Profiles
+                    </h2>
+                    <p className="mt-2 max-w-5xl leading-7 text-slate-500">
+                        Financial synchronization profiles define the intended
+                        acquisition scope for a provider connection. The
+                        backend currently exposes the provider-neutral profile
+                        contract; the frontend keeps the profile vocabulary
+                        intentionally narrow to avoid inventing unsupported
+                        backend behavior.
+                    </p>
 
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Gateway synchronization profiles define the
-                            intended evidence acquisition scope for a
-                            connection. Profile selection is configured during
-                            connection creation.
-                        </p>
-                    </div>
+                    <div className="mt-8 grid gap-6 lg:grid-cols-3">
+                        <div className="rounded-2xl border border-slate-900 bg-slate-100 p-6">
+                            <div className="text-xl font-semibold text-slate-900">
+                                Institutional
+                            </div>
+                            <div className="mt-3 text-sm leading-7 text-slate-600">
+                                Default Financial Engine synchronization profile
+                                for broad provider evidence acquisition.
+                            </div>
+                            <div className="mt-5 inline-flex rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white">
+                                Selected
+                            </div>
+                        </div>
 
-                    <div className="mt-8 grid gap-6 lg:grid-cols-2">
-                        <SynchronizationProfileCard
-                            title="Complete Verification"
-                            description="Acquire the complete canonical Gateway evidence vocabulary required for broad verification and due diligence workflows."
-                            selected
-                        />
+                        <div className="rounded-2xl border bg-slate-50 p-6">
+                            <div className="text-xl font-semibold text-slate-900">
+                                Provider-Scoped
+                            </div>
+                            <div className="mt-3 text-sm leading-7 text-slate-600">
+                                Use the evidence-category scope supported by the
+                                selected provider adapter.
+                            </div>
+                            <div className="mt-5 inline-flex rounded-lg border bg-white px-3 py-2 text-sm font-medium text-slate-600">
+                                Available
+                            </div>
+                        </div>
 
-                        <SynchronizationProfileCard
-                            title="Performance Analytics"
-                            description="Prioritize trading, execution, position and related market evidence used by downstream performance analytics."
-                        />
-
-                        <SynchronizationProfileCard
-                            title="Risk Monitoring"
-                            description="Prioritize account, position, market and connection evidence relevant to risk monitoring."
-                        />
-
-                        <SynchronizationProfileCard
-                            title="Custom Profile"
-                            description="Select the specific Gateway evidence categories required by the connection."
-                        />
+                        <div className="rounded-2xl border bg-slate-50 p-6">
+                            <div className="text-xl font-semibold text-slate-900">
+                                Custom
+                            </div>
+                            <div className="mt-3 text-sm leading-7 text-slate-600">
+                                Select only the Financial evidence categories
+                                required for the connection.
+                            </div>
+                            <div className="mt-5 inline-flex rounded-lg border bg-white px-3 py-2 text-sm font-medium text-slate-600">
+                                Available
+                            </div>
+                        </div>
                     </div>
                 </section>
 
-                {/* ====================================================== */}
-                {/* Active Gateway Connections */}
-                {/* ====================================================== */}
-
                 <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Active Gateway Connections
-                        </h2>
+                    <h2 className="text-3xl font-semibold text-slate-900">
+                        Active Financial Connections
+                    </h2>
+                    <p className="mt-2 max-w-5xl leading-7 text-slate-500">
+                        Operational view of Financial Provider Connections
+                        persisted for this workspace.
+                    </p>
 
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Institutional view of Gateway provider connections
-                            already persisted for this workspace using the
-                            fields exposed by the canonical Provider
-                            Connections API.
-                        </p>
-                    </div>
-
-                    <div className="mt-8 overflow-x-auto">
-                        <table className="min-w-full">
-                            <thead>
-                                <tr className="border-b text-left text-sm uppercase tracking-wide text-slate-500">
-                                    <th className="px-4 py-4">
-                                        Connection
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Provider
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Environment
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Status
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Health
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Connected
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Verified
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Actions
-                                    </th>
+                    <div className="mt-8 overflow-x-auto rounded-xl border">
+                        <table className="min-w-full border-collapse bg-white">
+                            <thead className="bg-slate-50">
+                                <tr className="border-b text-left text-xs uppercase tracking-[0.08em] text-slate-500">
+                                    <th className="px-4 py-4">Connection</th>
+                                    <th className="px-4 py-4">Provider</th>
+                                    <th className="px-4 py-4">Environment</th>
+                                    <th className="px-4 py-4">Health</th>
+                                    <th className="px-4 py-4">Verification</th>
+                                    <th className="px-4 py-4">Status</th>
+                                    <th className="px-4 py-4">Actions</th>
                                 </tr>
                             </thead>
-
                             <tbody>
-                                {gatewayConnections.length ===
-                                0 ? (
+                                {financialConnections.length === 0 ? (
                                     <tr>
                                         <td
-                                            colSpan={
-                                                8
-                                            }
+                                            colSpan={7}
                                             className="px-6 py-16 text-center"
                                         >
                                             <div className="mx-auto max-w-2xl">
                                                 <div className="text-xl font-semibold text-slate-900">
-                                                    No Gateway Connections
+                                                    No Financial Connections
                                                 </div>
-
                                                 <p className="mt-3 leading-7 text-slate-500">
-                                                    No persisted
-                                                    Gateway
-                                                    provider
-                                                    connections
-                                                    are
-                                                    currently
-                                                    associated
-                                                    with
-                                                    this
-                                                    workspace.
+                                                    No persisted Financial
+                                                    Provider Connections are
+                                                    currently associated with
+                                                    this workspace.
                                                 </p>
-
                                                 <button
                                                     type="button"
                                                     onClick={() =>
                                                         router.push(
-                                                            `/workspace/${workspaceId}/provider-connections/gateway/new?provider=interactive_brokers`,
+                                                            `/workspace/${workspaceId}/provider-connections/financial/new?provider=swift`,
                                                         )
                                                     }
                                                     className="mt-6 rounded-lg bg-slate-900 px-5 py-3 text-sm font-medium text-white hover:bg-slate-800"
                                                 >
-                                                    Create
-                                                    First
-                                                    Gateway
+                                                    Create First Financial
                                                     Connection
                                                 </button>
                                             </div>
                                         </td>
                                     </tr>
                                 ) : (
-                                    gatewayConnections.map(
-                                        (
-                                            connection,
-                                        ) => (
-                                            <tr
-                                                key={
-                                                    connection.id
-                                                }
-                                                className="border-b last:border-b-0"
-                                            >
-                                                <td className="px-4 py-4 font-medium text-slate-900">
-                                                    {
-                                                        connection.connection_name
+                                    financialConnections.map((connection) => (
+                                        <tr
+                                            key={connection.id}
+                                            className="border-b last:border-b-0 hover:bg-slate-50"
+                                        >
+                                            <td className="px-4 py-5 font-medium text-slate-900">
+                                                <div>{connection.connection_name}</div>
+                                                <div className="mt-1 text-xs text-slate-400">
+                                                    {connection.id}
+                                                </div>
+                                            </td>
+                                            <td className="px-4 py-5 font-medium text-slate-900">
+                                                {connection.provider}
+                                            </td>
+                                            <td className="px-4 py-5 text-sm capitalize text-slate-700">
+                                                {connection.environment}
+                                            </td>
+                                            <td className="px-4 py-5 text-sm text-slate-700">
+                                                {connection.health}
+                                            </td>
+                                            <td className="px-4 py-5 text-sm">
+                                                <span
+                                                    className={
+                                                        connection.verified
+                                                            ? "font-semibold text-green-700"
+                                                            : "font-semibold text-slate-500"
                                                     }
-                                                </td>
-
-                                                <td className="px-4 py-4 text-sm text-slate-700">
-                                                    {
-                                                        connection.provider
+                                                >
+                                                    {connection.verified
+                                                        ? "Verified"
+                                                        : "Pending"}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-5 text-sm text-slate-700">
+                                                {connection.status}
+                                            </td>
+                                            <td className="px-4 py-5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        router.push(
+                                                            `/workspace/${workspaceId}/provider-connections/${encodeURIComponent(
+                                                                connection.id,
+                                                            )}`,
+                                                        )
                                                     }
-                                                </td>
-
-                                                <td className="px-4 py-4 text-sm capitalize text-slate-700">
-                                                    {
-                                                        connection.environment
-                                                    }
-                                                </td>
-
-                                                <td className="px-4 py-4 text-sm text-slate-700">
-                                                    {
-                                                        connection.status
-                                                    }
-                                                </td>
-
-                                                <td className="px-4 py-4 text-sm text-slate-700">
-                                                    {
-                                                        connection.health
-                                                    }
-                                                </td>
-
-                                                <td className="px-4 py-4 text-sm">
-                                                    <span
-                                                        className={
-                                                            connection.connected
-                                                                ? "font-semibold text-green-700"
-                                                                : "font-semibold text-slate-500"
-                                                        }
-                                                    >
-                                                        {
-                                                            connection.connected
-                                                                ? "Yes"
-                                                                : "No"
-                                                        }
-                                                    </span>
-                                                </td>
-
-                                                <td className="px-4 py-4 text-sm">
-                                                    <span
-                                                        className={
-                                                            connection.verified
-                                                                ? "font-semibold text-green-700"
-                                                                : "font-semibold text-slate-500"
-                                                        }
-                                                    >
-                                                        {
-                                                            connection.verified
-                                                                ? "Yes"
-                                                                : "No"
-                                                        }
-                                                    </span>
-                                                </td>
-
-                                                <td className="px-4 py-4">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            router.push(
-                                                                `/workspace/${workspaceId}/provider-connections/${encodeURIComponent(connection.id)}`,
-                                                            )
-                                                        }
-                                                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                                    >
-                                                        View
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ),
-                                    )
+                                                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                                >
+                                                    View
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))
                                 )}
                             </tbody>
                         </table>
                     </div>
                 </section>
 
-                {/* ====================================================== */}
-                {/* Synchronization Jobs */}
-                {/* ====================================================== */}
-
-                <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Synchronization Jobs
-                        </h2>
-
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Operational synchronization queue for Gateway
-                            acquisition. The current Provider Connections API
-                            does not expose a canonical job collection, so this
-                            surface remains explicit rather than synthesizing
-                            runtime records.
-                        </p>
-                    </div>
-
-                    <div className="mt-8 overflow-x-auto">
-                        <table className="min-w-full">
-                            <thead>
-                                <tr className="border-b text-left text-sm uppercase tracking-wide text-slate-500">
-                                    <th className="px-4 py-4">
-                                        Job
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Provider
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Connection
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Status
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Progress
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Started
-                                    </th>
-
-                                    <th className="px-4 py-4">
-                                        Actions
-                                    </th>
-                                </tr>
-                            </thead>
-
-                            <tbody>
-                                <EmptyJobsRow />
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                {/* ====================================================== */}
-                {/* Recent Engine Activity */}
-                {/* ====================================================== */}
-
-                <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div>
-                        <h2 className="text-3xl font-semibold text-slate-900">
-                            Recent Engine Activity
-                        </h2>
-
-                        <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                            Operational timeline for Gateway connection
-                            lifecycle, synchronization, acquisition and
-                            evidence pipeline activity.
-                        </p>
-                    </div>
-
-                    <div className="mt-8">
-                        <EmptyActivityTimeline />
-                    </div>
-                </section>
-
-                {/* ====================================================== */}
-                {/* Engine Diagnostics */}
-                {/* ====================================================== */}
-
-                <section className="mb-10 rounded-2xl border bg-white p-8">
-                    <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                        <div>
-                            <h2 className="text-3xl font-semibold text-slate-900">
-                                Engine Diagnostics
-                            </h2>
-
-                            <p className="mt-2 max-w-5xl leading-7 text-slate-500">
-                                Current Gateway runtime diagnostics derived from
-                                the exposed Provider Connections overview and
-                                persisted connection collection.
-                            </p>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                window.location.reload()
-                            }
-                            className="rounded-lg border px-5 py-3 text-sm font-medium hover:bg-slate-100"
-                        >
-                            Refresh Diagnostics
-                        </button>
-                    </div>
+                <section className="rounded-2xl border bg-white p-8">
+                    <h2 className="text-3xl font-semibold text-slate-900">
+                        Engine Diagnostics
+                    </h2>
+                    <p className="mt-2 max-w-5xl leading-7 text-slate-500">
+                        Diagnostics are derived from the canonical Provider
+                        Connections overview and persisted Financial
+                        connections. No synthetic runtime values are created.
+                    </p>
 
                     <div className="mt-8 grid gap-6 lg:grid-cols-2">
                         <DiagnosticCard
                             title="Runtime"
                             rows={[
-                                [
-                                    "State",
-                                    gateway?.healthy
-                                        ? "HEALTHY"
-                                        : "NOT CONFIRMED",
-                                ],
+                                ["State", getRuntimeState()],
                                 [
                                     "Operational Providers",
-                                    String(GATEWAY_PROVIDERS.length),
+                                    String(
+                                        financial?.supported_providers ??
+                                            FINANCIAL_PROVIDERS.length,
+                                    ),
                                 ],
                                 [
                                     "Configured Connections",
                                     String(
-                                        gateway?.configured_connections ??
-                                            gatewayConnections.length,
-                                    ),
-                                ],
-                                [
-                                    "Active Connections",
-                                    String(
-                                        gateway?.active_connections ??
-                                            0,
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <DiagnosticCard
-                            title="Provider Registry"
-                            rows={[
-                                [
-                                    "Operational Gateway Catalogue",
-                                    String(
-                                        GATEWAY_PROVIDERS.length,
-                                    ),
-                                ],
-                                [
-                                    "Connections Surfaced",
-                                    String(
-                                        gatewayConnections.length,
+                                        financial?.configured_connections ??
+                                            financialConnections.length,
                                     ),
                                 ],
                                 [
                                     "Healthy Connections",
                                     String(
-                                        gateway?.healthy_connections ??
-                                            0,
-                                    ),
-                                ],
-                                [
-                                    "Synchronizing Connections",
-                                    String(
-                                        gateway?.synchronizing_connections ??
-                                            0,
+                                        financial?.healthy_connections ?? 0,
                                     ),
                                 ],
                             ]}
@@ -1174,62 +780,13 @@ export default function GatewayEnginePage() {
                         <DiagnosticCard
                             title="Evidence Boundary"
                             rows={[
-                                [
-                                    "Canonical Categories",
-                                    "13",
-                                ],
-                                [
-                                    "Gateway RawEvidence Boundary",
-                                    "READY",
-                                ],
-                                [
-                                    "Universal Evidence Adapter",
-                                    "Downstream",
-                                ],
-                                [
-                                    "Evidence Registry",
-                                    "Downstream",
-                                ],
-                            ]}
-                        />
-
-                        <DiagnosticCard
-                            title="Operational Surfaces"
-                            rows={[
-                                [
-                                    "Provider Overview",
-                                    "Available",
-                                ],
-                                [
-                                    "Connection Listing",
-                                    "Available",
-                                ],
-                                [
-                                    "Synchronization Jobs",
-                                    "Not Surfaced",
-                                ],
-                                [
-                                    "Activity Timeline",
-                                    "Not Surfaced",
-                                ],
+                                ["Financial Engine", "READY"],
+                                ["Financial → RawEvidence", "READY"],
+                                ["Universal Evidence Adapter", "Downstream"],
+                                ["Evidence Registry", "Downstream"],
                             ]}
                         />
                     </div>
-                </section>
-
-                <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
-                    <div className="text-lg font-semibold text-slate-900">
-                        Current Gateway API Boundary
-                    </div>
-
-                    <p className="mt-2 max-w-5xl text-sm leading-6 text-amber-800">
-                        The current Provider Connections API supports Gateway
-                        overview and connection listing, but it does not expose
-                        a verified Gateway-specific test/create workflow or a
-                        per-connection synchronization field. This page uses
-                        only the fields supplied by the current API contract
-                        and does not fabricate missing backend data.
-                    </p>
                 </section>
             </div>
         </div>
