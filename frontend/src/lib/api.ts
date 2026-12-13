@@ -7094,6 +7094,7 @@ export interface DesktopConnectionTestRequest {
     synchronization_profile: string;
 
     credentials: Record<string, any>;
+    credential_reference?: string;
 }
 
 export interface DesktopConnectionConnection {
@@ -7179,6 +7180,7 @@ export interface DesktopConnectionCreateRequest {
     evidence_categories: string[];
 
     credentials: Record<string, any>;
+    credential_reference?: string;
 }
 
 export interface DesktopConnectionCreateResponse {
@@ -7241,6 +7243,7 @@ export interface GatewayConnectionTestRequest {
     synchronization_profile: string;
     evidence_categories: GatewayEvidenceType[];
     credentials: Record<string, any>;
+    credential_reference?: string;
 }
 
 export interface GatewayConnectionResponse {
@@ -7311,6 +7314,7 @@ export interface GatewayConnectionCreateRequest {
     synchronization_profile: string;
     evidence_categories: GatewayEvidenceType[];
     credentials: Record<string, any>;
+    credential_reference?: string;
 }
 
 export interface GatewayConnectionCreateResponse {
@@ -7348,6 +7352,7 @@ export interface FinancialConnectionTestRequest {
     synchronization_profile: string;
     evidence_categories: string[];
     credentials: Record<string, any>;
+    credential_reference?: string;
 }
 
 export interface FinancialConnectionResponse {
@@ -7411,6 +7416,7 @@ export interface FinancialConnectionCreateRequest {
     synchronization_profile: string;
     evidence_categories: string[];
     credentials: Record<string, any>;
+    credential_reference?: string;
 }
 
 export interface FinancialConnectionCreateResponse {
