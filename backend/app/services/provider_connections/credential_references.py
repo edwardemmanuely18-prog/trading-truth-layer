@@ -207,13 +207,10 @@ def prepare_provider_connection_credentials(
         raise CredentialReferenceError(
             "Provider settings and the referenced credential bundle contain overlapping keys; remove the duplicate settings or bundle entries."
         )
-    return (
-        {**resolved, **settings},
-        {
-            "credential_reference": reference,
-            "provider_settings": settings,
-        },
-    )
+    persisted = {"credential_reference": reference}
+    if settings:
+        persisted["provider_settings"] = settings
+    return {**resolved, **settings}, persisted
 
 
 def resolve_connection_credentials(configuration: Mapping[str, Any]) -> dict[str, Any]:
