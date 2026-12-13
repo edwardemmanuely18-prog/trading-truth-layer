@@ -158,6 +158,7 @@ def test_stage3_completion_sql_is_additive_hash_only_rls_and_rate_limited():
     assert "device_code text" not in apply_sql
     assert "private_key" not in apply_sql
     assert "attempt_count+1,1000" in apply_sql
+    assert apply_sql.count("LEAST(public.ttl_windows_agent_device_auth_attempts_v2.attempt_count+1,1000)") == 2
     assert "IF v_attempts>=1000 THEN rate_limited:=true" in apply_sql
     assert "left(btrim(token_prefix),10)='ttlwa_dev_'" in apply_sql
     assert "left(btrim(p_token_prefix),10)<>'ttlwa_dev_'" in apply_sql

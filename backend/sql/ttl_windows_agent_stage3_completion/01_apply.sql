@@ -232,7 +232,7 @@ BEGIN
  VALUES(p_workspace_id,p_user_id,v_now,1,v_now)
  ON CONFLICT(workspace_id,user_id) DO UPDATE SET
   window_started_at=CASE WHEN public.ttl_windows_agent_device_auth_attempts_v2.window_started_at<v_now-interval '10 minutes' THEN v_now ELSE public.ttl_windows_agent_device_auth_attempts_v2.window_started_at END,
-  attempt_count=CASE WHEN public.ttl_windows_agent_device_auth_attempts_v2.window_started_at<v_now-interval '10 minutes' THEN 1 ELSE public.ttl_windows_agent_device_auth_attempts_v2.attempt_count+1 END,
+  attempt_count=CASE WHEN public.ttl_windows_agent_device_auth_attempts_v2.window_started_at<v_now-interval '10 minutes' THEN 1 ELSE LEAST(public.ttl_windows_agent_device_auth_attempts_v2.attempt_count+1,1000) END,
   updated_at=v_now RETURNING attempt_count INTO v_attempts;
  IF v_attempts>30 THEN rate_limited:=true;changed:=false;RETURN NEXT;RETURN;END IF;
  SELECT a.* INTO v_auth FROM public.ttl_windows_agent_device_authorizations_v2 a
