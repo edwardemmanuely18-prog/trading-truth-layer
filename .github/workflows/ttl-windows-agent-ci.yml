@@ -7,18 +7,20 @@ on:
     paths:
       - "desktop/ttl-windows-agent/**"
       - ".github/workflows/ttl-windows-agent-ci.yml"
+      - ".github/workflows/ttl-windows-agent-package.yml"
   pull_request:
     paths:
       - "desktop/ttl-windows-agent/**"
       - ".github/workflows/ttl-windows-agent-ci.yml"
+      - ".github/workflows/ttl-windows-agent-package.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  discovery-tests:
-    name: Discovery tests (${{ matrix.os }})
+  agent-tests:
+    name: Agent tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
