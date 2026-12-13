@@ -26,6 +26,16 @@ class CredentialReferenceError(ValueError):
 
 _ENV_REFERENCE = re.compile(r"^env://([A-Za-z_][A-Za-z0-9_]*)$")
 _MT5_KEYS = {"login", "password", "server"}
+_DESKTOP_REFERENCE_REQUIRED_PROVIDERS = {
+    "mt5",
+    "metatrader 5",
+    "tradestation",
+    "trade station",
+    "trade_station",
+    "trading technologies",
+    "tradingtechnologies",
+    "tt",
+}
 _PROVIDER_CREDENTIAL_OVERRIDE_KEY = "provider_credential_override_v1"
 _PROVIDER_CREDENTIAL_OVERRIDE_ALLOWED = {"refresh_token"}
 
@@ -266,9 +276,9 @@ def prepare_desktop_connection_credentials(
     credentials remain compatible.
     """
     provider_key = " ".join(str(provider or "").strip().lower().split())
-    if provider_key in {"mt5", "metatrader 5"} and not credential_reference:
+    if provider_key in _DESKTOP_REFERENCE_REQUIRED_PROVIDERS and not credential_reference:
         raise CredentialReferenceError(
-            "New MT5 connections must use a server-side credential_reference; inline MT5 credentials are not accepted."
+            f"New {provider} connections must use a server-side credential_reference; inline provider secrets are not accepted."
         )
     runtime_credentials, persisted_config = prepare_provider_connection_credentials(
         credentials=credentials,
