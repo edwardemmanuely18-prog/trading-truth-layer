@@ -161,6 +161,7 @@ from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_pro
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
+    persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
     prepare_provider_connection_credentials,
     resolve_connection_credentials,
@@ -6363,12 +6364,27 @@ class ProviderConnectionsService:
             return
 
         configuration = dict(connection.configuration or {})
-        credentials = dict(configuration.get("credentials") or {})
-        if credentials.get("refresh_token") == rotated_token:
+        try:
+            current_credentials = resolve_connection_credentials(configuration)
+        except CredentialReferenceError as exc:
+            raise RuntimeError(
+                "The provider credential bundle could not be resolved; the rotated token was not persisted."
+            ) from exc
+
+        if str(current_credentials.get("refresh_token") or "") == str(rotated_token):
             return
 
-        credentials["refresh_token"] = str(rotated_token)
-        configuration["credentials"] = credentials
+        try:
+            configuration = persist_provider_credential_overrides(
+                configuration,
+                {"refresh_token": str(rotated_token)},
+            )
+        except CredentialReferenceError as exc:
+            raise RuntimeError(
+                "The provider rotated its OAuth refresh token, but encrypted server-side persistence "
+                "is unavailable. Configure TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY before retrying."
+            ) from exc
+
         connection.configuration = configuration
         connection.updated_at = datetime.utcnow()
         persistence.update(connection)
@@ -7387,26 +7403,30 @@ class ProviderConnectionsService:
             rotated_refresh_token not in (None, "")
             and str(rotated_refresh_token) != str(current_refresh_token or "")
         ):
-            rotation_error = (
-                "The provider rotated its OAuth refresh token, but this deployment has no "
-                "secure server-side token write-back store for generic Gateway credentials. "
-                "The connection was not persisted. Use a provider authorization flow with "
-                "managed token storage before enabling this adapter."
-            )
-            if staged:
-                self._abort_staged_provider_connection_create(
-                    runtime_connection,
-                    db=db,
-                    runtime=runtime,
-                    error_code="gateway_credential_rotation_store_unavailable",
+            try:
+                runtime_connection.configuration = persist_provider_credential_overrides(
+                    dict(runtime_connection.configuration or {}),
+                    {"refresh_token": str(rotated_refresh_token)},
                 )
-            else:
-                self._disconnect_runtime_after_failed_create(runtime)
-            raise RuntimeError(rotation_error)
+            except CredentialReferenceError as exc:
+                if staged:
+                    self._abort_staged_provider_connection_create(
+                        runtime_connection,
+                        db=db,
+                        runtime=runtime,
+                        error_code="gateway_credential_rotation_store_unavailable",
+                    )
+                else:
+                    self._disconnect_runtime_after_failed_create(runtime)
+                raise RuntimeError(
+                    "The provider rotated its OAuth refresh token, but encrypted server-side "
+                    "persistence is unavailable. Configure TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY "
+                    "before retrying."
+                ) from exc
 
         # Persist only the safe configuration fragment created before provider
-        # I/O. Never copy adapter-resolved credentials or rotated tokens into
-        # ProviderConnection.configuration.
+        # I/O plus an encrypted provider-issued refresh-token override. Adapter
+        # credentials and rotated tokens are never stored as plaintext.
         runtime_connection.configuration = dict(runtime_connection.configuration or {})
         runtime_connection.status = ConnectionStatus.CONNECTED
         runtime_connection.health = ConnectionHealth.HEALTHY
