@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
+import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 
 import ConnectionProgressDialog
 from "../../../../../../components/provider-connections/ConnectionProgressDialog";
@@ -893,6 +894,10 @@ export default function DesktopProviderConnectionPage() {
     async function handleCreateConnection() {
         try {
             if (!validateSelectedProvider()) return;
+            if (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success") {
+                showActionFeedback("error", "Run Test Connection successfully before creating this provider connection.");
+                return;
+            }
             if (!configuration.connectionName.trim()) {
                 showActionFeedback("error", "Connection name is required before creating the provider connection.");
                 return;
@@ -1037,359 +1042,108 @@ export default function DesktopProviderConnectionPage() {
 
             <Navbar />
 
-            <div className="mx-auto max-w-7xl px-6 py-10">
+            <div className="mx-auto max-w-[1440px] px-5 pb-12 pt-6 sm:px-7 lg:px-9">
 
-                {/* ====================================================== */}
-                {/* Hero */}
-                {/* ====================================================== */}
+                <ProviderSetupHeader
+                    workspaceId={workspaceId}
+                    engineLabel="Desktop Trading Engine"
+                    provider={provider}
+                    title="Create desktop provider connection"
+                    description={
+                        isCTrader
+                            ? "Create a workspace connection, authorize the cTrader identity through Spotware, then select the permitted demo or live account."
+                            : isMT4
+                                ? "Create the connection first, install its personalized MT4 bridge, then verify the paired terminal."
+                                : isMotiveWave
+                                    ? "Create the connection, pair the existing TTL MotiveWave Bridge with its connection-scoped credential, then verify the session."
+                                    : "Configure the selected desktop platform, test the provider connection and create the authenticated workspace connection."
+                    }
+                    backHref={`/workspace/${workspaceId}/provider-connections/desktop`}
+                    steps={
+                        isCTrader
+                            ? [
+                                { title: "Connection details", instruction: "Name the connection and choose the demo or live environment." },
+                                { title: "Create connection", instruction: "Create the workspace record before starting Spotware authorization." },
+                                { title: "Authorize identity", instruction: "Complete the read-only OAuth authorization with Spotware." },
+                                { title: "Select account", instruction: "Choose the exact permitted account from the OAuth callback, then verify the connection." },
+                            ]
+                            : isMT4
+                                ? [
+                                    { title: "Connection details", instruction: "Name the connection and select the environment." },
+                                    { title: "Create connection", instruction: "Provision a connection-scoped MT4 bridge credential." },
+                                    { title: "Install bridge", instruction: "Download the personalized bridge, install it in MQL4/Experts and attach it to the target terminal." },
+                                    { title: "Verify pairing", instruction: "Run Test Paired Connection after the terminal bridge is online." },
+                                ]
+                                : isMotiveWave
+                                    ? [
+                                        { title: "Connection details", instruction: "Name the connection, select the environment and connection mode." },
+                                        { title: "Create connection", instruction: "Generate the connection-scoped MotiveWave pairing credential." },
+                                        { title: "Pair bridge", instruction: "Configure the existing TTL MotiveWave Bridge with the displayed credential." },
+                                        { title: "Verify session", instruction: "Run Test Connection after the bridge session is established." },
+                                    ]
+                                    : [
+                                        { title: "Connection details", instruction: "Name the connection and select the demo or live environment." },
+                                        { title: "Provider configuration", instruction: "Complete the fields and server-side credential reference required by this provider." },
+                                        { title: "Test connection", instruction: "Run Test Connection and inspect the provider authentication and discovery result." },
+                                        { title: "Create connection", instruction: "Create the workspace connection after a successful test." },
+                                    ]
+                    }
+                />
 
-                <div className="flex flex-col gap-8 xl:flex-row xl:items-start xl:justify-between">
-
-                    <div className="max-w-5xl">
-
-                        <div className="text-xs uppercase tracking-[0.22em] text-slate-500">
-
-                            DESKTOP TRADING ENGINE
-
-                        </div>
-
-                        <h1 className="mt-3 text-5xl font-bold tracking-tight">
-
-                            Desktop Provider Connection
-
-                        </h1>
-
-                        <p className="mt-6 text-lg leading-8 text-slate-600">
-
-                            {isCTrader
-                                ? "Create a workspace-scoped cTrader connection, authorize the cTrader identity through Spotware and explicitly select a demo or live account. TTL requests read-only account access and manages the OAuth token lifecycle server-side."
-                                : isMT4
-                                    ? "Create the MT4 Provider Connection first, pair the TTL MT4 Bridge with the generated token, then test the paired terminal before synchronization."
-                                    : isMotiveWave
-                                        ? "Create the MotiveWave Provider Connection first, pair the existing TTL MotiveWave Bridge with the generated connection-scoped credential, then test the paired terminal before synchronization."
-                                        : "Establish an authenticated provider connection between the Trading Truth Layer Desktop Trading Engine and a supported desktop trading platform. The Desktop Trading Engine will authenticate the selected provider, validate the connection, synchronize the selected canonical evidence categories and publish standardized evidence into the institutional Evidence Acquisition Runtime."}
-
-                        </p>
-
-                    </div>
-
-                    <div className="w-full max-w-sm rounded-2xl border bg-white p-8 shadow-sm">
-
-                        <div className="text-sm uppercase tracking-wider text-slate-500">
-
-                            Selected Provider
-
-                        </div>
-
-                        <div className="mt-4 text-3xl font-bold">
-
-                            {provider}
-
-                        </div>
-
-                        <div className="mt-8 space-y-4">
-
-                            <StatusRow
-                                label="Engine"
-                                value="Desktop Trading Engine"
-                            />
-
-                            <StatusRow
-                                label="Connection Status"
-                                value={getConnectionStatusLabel()}
-                            />
-
-                            <StatusRow
-                                label="Workspace"
-                                value={`Workspace #${workspaceId}`}
-                            />
-
-                            <StatusRow
-                                label="Runtime"
-                                value={
-                                    actionFeedback.state === "working"
-                                        ? "Processing"
-                                        : "Ready"
-                                }
-                            />
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-                {/* ====================================================== */}
                 {/* Connection Details */}
-                {/* ====================================================== */}
-
-                <div className="mt-10 rounded-2xl border bg-white p-8">
-
-                    <div>
-
-                        <h2 className="text-3xl font-semibold">
-
-                            Connection Details
-
-                        </h2>
-
-                        <p className="mt-2 max-w-4xl text-slate-600 leading-7">
-
-                            Configure the institutional identity of this provider
-                            connection. These settings identify the connection inside
-                            the Trading Truth Layer Evidence Acquisition Runtime and are
-                            stored independently from provider credentials.
-
-                        </p>
-
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
+                    <div className="mb-4">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">Connection identity</p>
+                        <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Name and environment</h2>
+                        <p className="mt-1 text-xs leading-5 text-slate-500">Use a clear name to identify this provider connection in the workspace.</p>
                     </div>
-
-                    <div className="mt-10 grid gap-8 lg:grid-cols-2">
-
-                        {/* -------------------------------------------------- */}
-                        {/* Left */}
-                        {/* -------------------------------------------------- */}
-
-                        <div className="space-y-6">
-
-                            <div>
-
-                                <label className="mb-2 block text-sm font-semibold">
-
-                                    Connection Name
-
-                                </label>
-
-                                <input
-                                    type="text"
-                                    placeholder="Example: MT5 Primary Demo"
-                                    value={configuration.connectionName}
-                                    onChange={(event) =>
-                                        updateConfiguration({
-                                            connectionName: event.target.value,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3 outline-none focus:border-slate-900"
-                                />
-
-                            </div>
-
-                            <div>
-
-                                <label className="mb-2 block text-sm font-semibold">
-
-                                    Description
-
-                                </label>
-
-                                <textarea
-                                    rows={4}
-                                    placeholder="Optional description for this provider connection."
-                                    value={configuration.description}
-                                    onChange={(event) =>
-                                        updateConfiguration({
-                                            description: event.target.value,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3 outline-none focus:border-slate-900"
-                                />
-
-                            </div>
-
-                            <div>
-
-                                <label className="mb-2 block text-sm font-semibold">
-
-                                    Workspace
-
-                                </label>
-
-                                <input
-                                    type="text"
-                                    value={`Workspace #${workspaceId}`}
-                                    readOnly
-                                    className="w-full rounded-xl border bg-slate-100 px-4 py-3"
-                                />
-
-                            </div>
-
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        <div>
+                            <label className="mb-2 block text-xs font-semibold text-slate-700" htmlFor="desktop-connection-name">Connection name</label>
+                            <input
+                                id="desktop-connection-name"
+                                type="text"
+                                placeholder="Example: MT5 Primary Demo"
+                                value={configuration.connectionName}
+                                onChange={(event) => updateConfiguration({ connectionName: event.target.value })}
+                                className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                            />
                         </div>
-
-                        {/* -------------------------------------------------- */}
-                        {/* Right */}
-                        {/* -------------------------------------------------- */}
-
-                        <div className="space-y-8">
-
-                            <div>
-
-                                <label className="mb-4 block text-sm font-semibold">
-
-                                    Trading Environment
-
+                        <fieldset>
+                            <legend className="mb-2 block text-xs font-semibold text-slate-700">Provider environment</legend>
+                            <div className="grid grid-cols-2 gap-2">
+                                <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
+                                    <input type="radio" name="environment" value="demo" checked={configuration.environment === "demo"} onChange={() => updateConfiguration({ environment: "demo" })} className="mr-2" />
+                                    <span className="font-semibold text-slate-900">Demo</span>
+                                    <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Test or simulated account.</span>
                                 </label>
-
-                                <div className="grid grid-cols-2 gap-4">
-
-                                    <label className="cursor-pointer rounded-xl border p-5 hover:border-slate-900">
-                                        <input
-                                            type="radio"
-                                            name="environment"
-                                            value="demo"
-                                            checked={configuration.environment === "demo"}
-                                            onChange={() =>
-                                                updateConfiguration({
-                                                    environment: "demo",
-                                                })
-                                            }
-                                            className="mr-3"
-                                        />
-
-                                        <span className="font-semibold">
-                                            Demo
-                                        </span>
-
-                                        <div className="mt-2 text-sm text-slate-500">
-                                            Connect to a simulated trading account.
-                                        </div>
-                                    </label>
-
-                                    <label className="cursor-pointer rounded-xl border p-5 hover:border-slate-900">
-                                        <input
-                                            type="radio"
-                                            name="environment"
-                                            value="live"
-                                            checked={configuration.environment === "live"}
-                                            onChange={() =>
-                                                updateConfiguration({
-                                                    environment: "live",
-                                                })
-                                            }
-                                            className="mr-3"
-                                        />
-
-                                        <span className="font-semibold">
-                                            Live
-                                        </span>
-
-                                        <div className="mt-2 text-sm text-slate-500">
-                                            Connect to a production trading account.
-                                        </div>
-                                    </label>
-
-                                </div>
-
-                            </div>
-
-                            <div>
-
-                                <label className="mb-4 block text-sm font-semibold">
-
-                                    Synchronization Mode
-
+                                <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "live" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
+                                    <input type="radio" name="environment" value="live" checked={configuration.environment === "live"} onChange={() => updateConfiguration({ environment: "live" })} className="mr-2" />
+                                    <span className="font-semibold text-slate-900">Live</span>
+                                    <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Production trading account.</span>
                                 </label>
-
-                                <select
-                                    value={configuration.synchronization.mode}
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            mode: event.target.value as SynchronizationMode,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="manual">
-                                        Manual
-                                    </option>
-
-                                    <option value="automatic">
-                                        Automatic
-                                    </option>
-
-                                    <option value="scheduled">
-                                        Scheduled
-                                    </option>
-                                </select>
-
                             </div>
-
-                            <div className="rounded-xl border bg-slate-50 p-5">
-
-                                <div className="text-lg font-semibold">
-
-                                    Connection Preview
-
-                                </div>
-
-                                <div className="mt-4 space-y-3 text-sm">
-
-                                    <PreviewRow
-                                        label="Provider"
-                                        value={provider}
-                                    />
-
-                                    <PreviewRow
-                                        label="Engine"
-                                        value="Desktop Trading Engine"
-                                    />
-
-                                    <PreviewRow
-                                        label="Environment"
-                                        value={getEnvironmentLabel(
-                                            configuration.environment,
-                                        )}
-                                    />
-
-                                    <PreviewRow
-                                        label="Synchronization"
-                                        value={getSynchronizationModeLabel(
-                                            configuration.synchronization.mode,
-                                        )}
-                                    />
-
-                                    {provider.trim().toLowerCase() ===
-                                        "sierra chart" ? (
-                                        <PreviewRow
-                                            label="Sierra Account"
-                                            value={
-                                                credentials.account_id?.trim() ||
-                                                "Required"
-                                            }
-                                        />
-                                    ) : null}
-
-                                    <PreviewRow
-                                        label="Status"
-                                        value={getConnectionStatusLabel()}
-                                    />
-
-                                </div>
-
-                            </div>
-
-                        </div>
-
+                        </fieldset>
                     </div>
-
-                </div>
+                </section>
 
                 {/* ====================================================== */}
                 {/* Provider Credentials */}
                 {/* ====================================================== */}
 
-                <div className="mt-10 rounded-2xl border bg-white p-8">
+                <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
 
                     <div className="flex items-center justify-between">
 
                         <div>
 
-                            <h2 className="text-3xl font-semibold">
+                            <h2 className="text-base font-semibold tracking-tight">
 
                                 {isCTrader ? "cTrader OAuth Authorization" : "Provider Credentials"}
 
                             </h2>
 
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
 
                                 {isCTrader
                                     ? "TTL manages the cTrader application credentials on the backend. Authorize each cTrader identity through Spotware, then choose the exact demo or live trading account. Access tokens and refresh tokens are exchanged and encrypted server-side; they are never entered or displayed here."
@@ -1437,7 +1191,7 @@ export default function DesktopProviderConnectionPage() {
                                     <div className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-700">
                                         MT4 BRIDGE SETUP
                                     </div>
-                                    <h2 className="mt-2 text-2xl font-semibold text-slate-900">
+                                    <h2 className="mt-2 text-sm font-semibold text-slate-900">
                                         Your personalized bridge is ready
                                     </h2>
                                     <p className="mt-2 max-w-3xl leading-7 text-slate-600">
@@ -1481,7 +1235,7 @@ export default function DesktopProviderConnectionPage() {
                                     <div className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">
                                         MOTIVEWAVE PAIRING SETUP
                                     </div>
-                                    <h2 className="mt-2 text-2xl font-semibold text-slate-900">
+                                    <h2 className="mt-2 text-sm font-semibold text-slate-900">
                                         Connect the existing TTL MotiveWave Bridge
                                     </h2>
                                     <p className="mt-2 max-w-3xl leading-7 text-slate-600">
@@ -1545,13 +1299,13 @@ export default function DesktopProviderConnectionPage() {
                         </section>
                     ) : null}
 
-                    <div className="mt-10 rounded-2xl border bg-slate-50 p-8">
+                    <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
 
                         <div className="flex items-center justify-between">
 
                             <div>
 
-                                <h3 className="text-2xl font-semibold">
+                                <h3 className="text-sm font-semibold">
                                     Automatic Provider Discovery
                                 </h3>
 
@@ -1751,19 +1505,19 @@ export default function DesktopProviderConnectionPage() {
                 {/* Evidence Selection */}
                 {/* ====================================================== */}
 
-                <div className="mt-10 rounded-2xl border bg-white p-8">
+                <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
 
                     <div className="flex items-center justify-between">
 
                         <div>
 
-                            <h2 className="text-3xl font-semibold">
+                            <h2 className="text-base font-semibold tracking-tight">
 
                                 Evidence Selection
 
                             </h2>
 
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
 
                                 Select which canonical evidence categories should be
                                 synchronized from this provider. Every selected category
@@ -1808,19 +1562,19 @@ export default function DesktopProviderConnectionPage() {
                 {/* Synchronization Profile */}
                 {/* ====================================================== */}
 
-                <div className="mt-10 rounded-2xl border bg-white p-8">
+                <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
 
                     <div className="flex items-center justify-between">
 
                         <div>
 
-                            <h2 className="text-3xl font-semibold">
+                            <h2 className="text-base font-semibold tracking-tight">
 
                                 Synchronization Profile
 
                             </h2>
 
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
 
                                 Synchronization profiles define which canonical evidence
                                 categories will be acquired and how the Desktop Trading
@@ -1862,704 +1616,22 @@ export default function DesktopProviderConnectionPage() {
                 </div>
 
                 {/* ====================================================== */}
-                {/* Synchronization Configuration */}
-                {/* ====================================================== */}
-
-                <div className="mt-10 rounded-2xl border bg-white p-8">
-
-                    <div className="flex items-center justify-between">
-
-                        <div>
-
-                            <h2 className="text-3xl font-semibold">
-
-                                Synchronization Configuration
-
-                            </h2>
-
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
-
-                                Configure how the Desktop Trading Engine should execute
-                                evidence acquisition for this provider connection.
-                                These settings control synchronization scheduling,
-                                acquisition strategy and recovery behavior.
-
-                            </p>
-
-                        </div>
-
-                    </div>
-
-                    <div className="mt-10 grid gap-10 lg:grid-cols-2">
-
-                        {/* ------------------------------------------------ */}
-                        {/* Left Column                                     */}
-                        {/* ------------------------------------------------ */}
-
-                        <div className="space-y-8">
-
-                            <div>
-
-                                <label className="mb-3 block text-sm font-semibold">
-
-                                    Synchronization Mode
-
-                                </label>
-
-                                <select
-                                    value={configuration.synchronization.mode}
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            mode: event.target.value as SynchronizationMode,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-
-                                    <option value="manual">
-
-                                        Manual
-
-                                    </option>
-
-                                    <option value="automatic">
-
-                                        Automatic
-
-                                    </option>
-
-                                    <option value="scheduled">
-
-                                        Scheduled
-
-                                    </option>
-
-                                </select>
-
-                            </div>
-
-                            <div>
-
-                                <label className="mb-3 block text-sm font-semibold">
-
-                                    Synchronization Frequency
-
-                                </label>
-
-                                <select
-                                    value={configuration.synchronization.frequency}
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            frequency:
-                                                event.target.value as SynchronizationFrequency,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="5">
-                                        Every 5 Minutes
-                                    </option>
-
-                                    <option value="15">
-                                        Every 15 Minutes
-                                    </option>
-
-                                    <option value="30">
-                                        Every 30 Minutes
-                                    </option>
-
-                                    <option value="60">
-                                        Every Hour
-                                    </option>
-
-                                    <option value="daily">
-                                        Daily
-                                    </option>
-                                </select>
-
-                            </div>
-
-                            <div>
-
-                                <label className="mb-3 block text-sm font-semibold">
-
-                                    Initial Synchronization
-
-                                </label>
-
-                                <select
-                                    value={
-                                        configuration.synchronization.initialSynchronization
-                                    }
-                                    onChange={(event) =>
-                                        updateSynchronization({
-                                            initialSynchronization:
-                                                event.target.value as InitialSynchronization,
-                                        })
-                                    }
-                                    className="w-full rounded-xl border px-4 py-3"
-                                >
-                                    <option value="historical">
-                                        Historical + Live
-                                    </option>
-
-                                    <option value="historical_only">
-                                        Historical Only
-                                    </option>
-
-                                    <option value="live_only">
-                                        Live Only
-                                    </option>
-                                </select>
-
-                            </div>
-
-                        </div>
-
-                        {/* ------------------------------------------------ */}
-                        {/* Right Column                                    */}
-                        {/* ------------------------------------------------ */}
-
-                        <div className="space-y-6">
-
-                            <ToggleRow
-                                title="Incremental Synchronization"
-                                description="Synchronize only newly available evidence after the initial acquisition."
-                                enabled={
-                                    configuration.synchronization
-                                        .incrementalSynchronization
-                                }
-                                onChange={(enabled) =>
-                                    updateSynchronization({
-                                        incrementalSynchronization: enabled,
-                                    })
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Automatic Retry"
-                                description="Retry failed synchronization jobs automatically."
-                                enabled={
-                                    configuration.synchronization.automaticRetry
-                                }
-                                onChange={(enabled) =>
-                                    updateSynchronization({
-                                        automaticRetry: enabled,
-                                    })
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Health Monitoring"
-                                description="Continuously monitor provider connectivity."
-                                enabled={
-                                    configuration.synchronization.healthMonitoring
-                                }
-                                onChange={(enabled) =>
-                                    updateSynchronization({
-                                        healthMonitoring: enabled,
-                                    })
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Publish Evidence Automatically"
-                                description="Publish validated evidence packages immediately after synchronization."
-                                enabled={
-                                    configuration.synchronization
-                                        .publishEvidenceAutomatically
-                                }
-                                onChange={(enabled) =>
-                                    updateSynchronization({
-                                        publishEvidenceAutomatically: enabled,
-                                    })
-                                }
-                            />
-
-                            <ToggleRow
-                                title="Notify Verification Runtime"
-                                description="Automatically notify TVS after successful synchronization."
-                                enabled={
-                                    configuration.synchronization
-                                        .notifyVerificationRuntime
-                                }
-                                onChange={(enabled) =>
-                                    updateSynchronization({
-                                        notifyVerificationRuntime: enabled,
-                                    })
-                                }
-                            />
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-                {/* ====================================================== */}
-                {/* Verification & Security */}
-                {/* ====================================================== */}
-
-                <div className="mt-10 rounded-2xl border bg-white p-8">
-
-                    <div className="flex items-center justify-between">
-
-                        <div>
-
-                            <h2 className="text-3xl font-semibold">
-
-                                Verification & Security
-
-                            </h2>
-
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
-
-                                Configure the institutional verification and security
-                                controls that will be executed before this provider
-                                connection is admitted into the Evidence Acquisition
-                                Runtime. Every successful connection undergoes
-                                authentication, identity validation and integrity
-                                verification before synchronization begins.
-
-                            </p>
-
-                        </div>
-
-                        <div className="rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
-
-                            Institutional Verification
-
-                        </div>
-
-                    </div>
-
-                    <div className="mt-10 grid gap-8 lg:grid-cols-2">
-
-                        {/* ================================================= */}
-                        {/* Verification Controls                            */}
-                        {/* ================================================= */}
-
-                        <div className="space-y-5">
-
-                            <VerificationOption
-                                title="Validate Provider Credentials"
-                                description="Verify that the supplied credentials are accepted by the provider."
-                                enabled={
-                                    configuration.verification
-                                        .validateProviderCredentials
-                                }
-                                onChange={(enabled) =>
-                                    updateVerification({
-                                        validateProviderCredentials: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Verify Provider Identity"
-                                description="Confirm the provider identity and supported platform."
-                                enabled={
-                                    configuration.verification
-                                        .verifyProviderIdentity
-                                }
-                                onChange={(enabled) =>
-                                    updateVerification({
-                                        verifyProviderIdentity: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Verify Trading Account"
-                                description="Confirm ownership and accessibility of the selected trading account."
-                                enabled={
-                                    configuration.verification
-                                        .verifyTradingAccount
-                                }
-                                onChange={(enabled) =>
-                                    updateVerification({
-                                        verifyTradingAccount: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Validate Server Identity"
-                                description="Verify that the connection targets the expected trading server."
-                                enabled={
-                                    configuration.verification
-                                        .validateServerIdentity
-                                }
-                                onChange={(enabled) =>
-                                    updateVerification({
-                                        validateServerIdentity: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Verify Evidence Translation"
-                                description="Execute a translation validation before evidence acquisition."
-                                enabled={
-                                    configuration.verification
-                                        .verifyEvidenceTranslation
-                                }
-                                onChange={(enabled) =>
-                                    updateVerification({
-                                        verifyEvidenceTranslation: enabled,
-                                    })
-                                }
-                            />
-
-                        </div>
-
-                        {/* ================================================= */}
-                        {/* Security Controls                                */}
-                        {/* ================================================= */}
-
-                        <div className="space-y-5">
-
-                            <VerificationOption
-                                title="Encrypted Credential Storage"
-                                description="Store provider credentials using institutional encryption."
-                                enabled={
-                                    configuration.security.encryptedCredentialStorage
-                                }
-                                onChange={(enabled) =>
-                                    updateSecurity({
-                                        encryptedCredentialStorage: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Secure Connector Session"
-                                description="Require authenticated connector sessions."
-                                enabled={
-                                    configuration.security.secureConnectorSession
-                                }
-                                onChange={(enabled) =>
-                                    updateSecurity({
-                                        secureConnectorSession: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Enable Runtime Health Monitoring"
-                                description="Continuously monitor connection integrity."
-                                enabled={
-                                    configuration.security
-                                        .enableRuntimeHealthMonitoring
-                                }
-                                onChange={(enabled) =>
-                                    updateSecurity({
-                                        enableRuntimeHealthMonitoring: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Publish Verification Events"
-                                description="Record verification events in the runtime activity log."
-                                enabled={
-                                    configuration.security.publishVerificationEvents
-                                }
-                                onChange={(enabled) =>
-                                    updateSecurity({
-                                        publishVerificationEvents: enabled,
-                                    })
-                                }
-                            />
-
-                            <VerificationOption
-                                title="Require Successful Verification"
-                                description="Block synchronization until every verification stage succeeds."
-                                enabled={
-                                    configuration.security.requireSuccessfulVerification
-                                }
-                                onChange={(enabled) =>
-                                    updateSecurity({
-                                        requireSuccessfulVerification: enabled,
-                                    })
-                                }
-                            />
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-                {/* ====================================================== */}
-                {/* Connection Review */}
-                {/* ====================================================== */}
-
-                <div className="mt-10 rounded-2xl border bg-white p-8">
-
-                    <div className="flex items-center justify-between">
-
-                        <div>
-
-                            <h2 className="text-3xl font-semibold">
-
-                                Connection Review
-
-                            </h2>
-
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
-
-                                Review the complete provider connection configuration
-                                before creating the connection. This summary represents
-                                the configuration that will be submitted to the Desktop
-                                Trading Engine for authentication, registration,
-                                synchronization and evidence acquisition.
-
-                            </p>
-
-                        </div>
-
-                        <div className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-700">
-
-                            CONFIGURATION REVIEW
-
-                        </div>
-
-                    </div>
-
-                    <div className="mt-10 grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
-
-                        <ReviewCard
-                            title="Provider"
-                            rows={[
-                                ["Provider", provider],
-                                ["Engine", "Desktop Trading Engine"],
-                                ["Adapter", `${provider} Adapter`],
-                                ["Version", "1.0.0"],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Connection"
-                            rows={[
-                                [
-                                    "Environment",
-                                    getEnvironmentLabel(
-                                        configuration.environment,
-                                    ),
-                                ],
-                                [
-                                    "Synchronization",
-                                    getSynchronizationModeLabel(
-                                        configuration.synchronization.mode,
-                                    ),
-                                ],
-                                [
-                                    "Workspace",
-                                    `Workspace #${workspaceId}`,
-                                ],
-                                ...(provider.trim().toLowerCase() ===
-                                "sierra chart"
-                                    ? [
-                                          [
-                                              "Sierra Account",
-                                              credentials.account_id?.trim() ||
-                                                  "Not selected",
-                                          ] as [string, string],
-                                      ]
-                                    : []),
-                                [
-                                    "Status",
-                                    getConnectionStatusLabel(),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Evidence"
-                            rows={[
-                                [
-                                    "Trading",
-                                    formatBoolean(
-                                        configuration.evidenceCategories.some(
-                                            (category) =>
-                                                [
-                                                    "trades",
-                                                    "orders",
-                                                    "deals",
-                                                    "positions",
-                                                ].includes(category),
-                                        ),
-                                    ),
-                                ],
-                                [
-                                    "Account",
-                                    formatBoolean(
-                                        configuration.evidenceCategories.some(
-                                            (category) =>
-                                                [
-                                                    "account",
-                                                    "balance",
-                                                    "equity",
-                                                    "margin",
-                                                    "buying_power",
-                                                ].includes(category),
-                                        ),
-                                    ),
-                                ],
-                                [
-                                    "Infrastructure",
-                                    formatBoolean(
-                                        configuration.evidenceCategories.some(
-                                            (category) =>
-                                                [
-                                                    "broker",
-                                                    "server",
-                                                    "terminal",
-                                                    "user",
-                                                ].includes(category),
-                                        ),
-                                    ),
-                                ],
-                                [
-                                    "Market",
-                                    formatBoolean(
-                                        configuration.evidenceCategories.some(
-                                            (category) =>
-                                                [
-                                                    "symbols",
-                                                    "prices",
-                                                    "activity",
-                                                    "history",
-                                                ].includes(category),
-                                        ),
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Synchronization"
-                            rows={[
-                                [
-                                    "Profile",
-                                    formatProfile(
-                                        configuration.synchronizationProfile,
-                                    ),
-                                ],
-                                [
-                                    "Initial Sync",
-                                    formatInitialSynchronization(
-                                        configuration.synchronization
-                                            .initialSynchronization,
-                                    ),
-                                ],
-                                [
-                                    "Incremental",
-                                    formatBoolean(
-                                        configuration.synchronization
-                                            .incrementalSynchronization,
-                                    ),
-                                ],
-                                [
-                                    "Health Monitoring",
-                                    formatBoolean(
-                                        configuration.synchronization
-                                            .healthMonitoring,
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Verification"
-                            rows={[
-                                [
-                                    "Credential Validation",
-                                    formatBoolean(
-                                        configuration.verification
-                                            .validateProviderCredentials,
-                                    ),
-                                ],
-                                [
-                                    "Provider Identity",
-                                    formatBoolean(
-                                        configuration.verification
-                                            .verifyProviderIdentity,
-                                    ),
-                                ],
-                                [
-                                    "Account Verification",
-                                    formatBoolean(
-                                        configuration.verification
-                                            .verifyTradingAccount,
-                                    ),
-                                ],
-                                [
-                                    "Translation Validation",
-                                    formatBoolean(
-                                        configuration.verification
-                                            .verifyEvidenceTranslation,
-                                    ),
-                                ],
-                            ]}
-                        />
-
-                        <ReviewCard
-                            title="Security"
-                            rows={[
-                                [
-                                    "Credential Encryption",
-                                    formatBoolean(
-                                        configuration.security
-                                            .encryptedCredentialStorage,
-                                    ),
-                                ],
-                                [
-                                    "Secure Connector",
-                                    formatBoolean(
-                                        configuration.security
-                                            .secureConnectorSession,
-                                    ),
-                                ],
-                                [
-                                    "Runtime Monitoring",
-                                    formatBoolean(
-                                        configuration.security
-                                            .enableRuntimeHealthMonitoring,
-                                    ),
-                                ],
-                                [
-                                    "Verification Required",
-                                    configuration.security
-                                        .requireSuccessfulVerification
-                                        ? "Yes"
-                                        : "No",
-                                ],
-                            ]}
-                        />
-
-                    </div>
-
-                </div>
-
-                {/* ====================================================== */}
                 {/* Connection Actions */}
                 {/* ====================================================== */}
 
-                <div className="mt-10 rounded-2xl border bg-white p-8">
+                <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
 
                     <div className="flex items-center justify-between">
 
                         <div>
 
-                            <h2 className="text-3xl font-semibold">
+                            <h2 className="text-base font-semibold tracking-tight">
 
                                 Connection Actions
 
                             </h2>
 
-                            <p className="mt-2 max-w-5xl text-slate-600 leading-7">
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
 
                                 Execute the Desktop Trading Engine connection workflow.
                                 Test provider connectivity, validate credentials and
@@ -2573,104 +1645,9 @@ export default function DesktopProviderConnectionPage() {
 
                     </div>
 
-                    {/* ====================================================== */}
-                    {/* Workflow Preview */}
-                    {/* ====================================================== */}
 
-                    <div className="mt-10 rounded-xl border bg-slate-50 p-6">
 
-                        <div className="text-lg font-semibold">
 
-                            Connection Workflow
-
-                        </div>
-
-                        <div className="mt-6 grid gap-4 md:grid-cols-3 xl:grid-cols-7">
-
-                            <WorkflowStep label="Credentials" />
-
-                            <WorkflowStep label="Authentication" />
-
-                            <WorkflowStep label="Verification" />
-
-                            <WorkflowStep label="Connector" />
-
-                            <WorkflowStep label="Synchronization" />
-
-                            <WorkflowStep label="Evidence Runtime" />
-
-                            <WorkflowStep label="Completed" />
-
-                        </div>
-
-                    </div>
-
-                    {/* ====================================================== */}
-                    {/* Runtime Status */}
-                    {/* ====================================================== */}
-
-                    <div className="mt-8 rounded-xl border border-dashed p-6">
-
-                        <div className="text-lg font-semibold">
-
-                            Runtime Status
-
-                        </div>
-
-                        <div className="mt-4 text-slate-500 leading-7">
-                            {actionFeedback.message ||
-                                "Ready for provider connection configuration."}
-                        </div>
-
-                    </div>
-
-                    {createdConnectionId && provider.toLowerCase() === "metatrader 4" && (
-                        <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50 p-6">
-                            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                                <div>
-                                    <div className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-700">
-                                        MT4 BRIDGE SETUP
-                                    </div>
-                                    <div className="mt-1 text-lg font-semibold text-blue-950">
-                                        Personalized bridge artifact generated
-                                    </div>
-                                    <div className="mt-2 text-sm leading-6 text-blue-900">
-                                        The downloaded <strong>TTLBridge.mq4</strong> file already contains the connection-scoped pairing credential and the required bridge configuration. Do not copy, paste, or manually edit a pairing token.
-                                    </div>
-                                </div>
-                                <div className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-blue-700">
-                                    {workflowState === "test_success" ? "VERIFIED" : "WAITING FOR BRIDGE"}
-                                </div>
-                            </div>
-
-                            <div className="mt-5 grid gap-3 md:grid-cols-4">
-                                <div className="rounded-lg bg-white p-4">
-                                    <div className="font-semibold text-slate-900">1. Download</div>
-                                    <div className="mt-1 text-sm leading-6 text-slate-600">
-                                        Download the personalized bridge generated for this Provider Connection.
-                                    </div>
-                                </div>
-                                <div className="rounded-lg bg-white p-4">
-                                    <div className="font-semibold text-slate-900">2. Install</div>
-                                    <div className="mt-1 text-sm leading-6 text-slate-600">
-                                        Place the file in the MT4 MQL4 Experts folder and compile it in MetaEditor.
-                                    </div>
-                                </div>
-                                <div className="rounded-lg bg-white p-4">
-                                    <div className="font-semibold text-slate-900">3. Attach</div>
-                                    <div className="mt-1 text-sm leading-6 text-slate-600">
-                                        Attach the personalized TTLBridge to a chart on the intended MT4 account.
-                                    </div>
-                                </div>
-                                <div className="rounded-lg bg-white p-4">
-                                    <div className="font-semibold text-slate-900">4. Verify</div>
-                                    <div className="mt-1 text-sm leading-6 text-slate-600">
-                                        Return to TTL and use <strong>Test Paired Connection</strong>. Existing account and server verification gates remain authoritative.
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
 
                     {/* ====================================================== */}
                     {/* Actions */}
@@ -2708,15 +1685,6 @@ export default function DesktopProviderConnectionPage() {
 
                     <div className="mt-10 flex flex-wrap gap-4">
 
-                        <button
-                            type="button"
-                            onClick={handleSaveDraft}
-                            disabled={submitting}
-                            className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
-                        >
-                            Save Draft
-                        </button>
-
                         {!isCTrader ? (
                             <button
                                 type="button"
@@ -2734,94 +1702,17 @@ export default function DesktopProviderConnectionPage() {
 
                             className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
 
-                            disabled={submitting}
+                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
 
                         >
 
-                            {isMT4 ? "Generate Bridge" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
+                            {isMT4 ? "Create MT4 Connection" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
 
                         </button>
 
-                        <button
-                            type="button"
-                            onClick={() => {
-                                resetForm();
-
-                                showActionFeedback(
-                                    "success",
-                                    "Connection form has been reset to its default configuration.",
-                                );
-                            }}
-                            disabled={submitting}
-                            className="rounded-xl border border-red-300 px-6 py-3 font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-                        >
-                            Reset Form
-                        </button>
-
-                    </div>
-
-                    {/* ====================================================== */}
-                    {/* Expected Runtime Messages */}
-                    {/* ====================================================== */}
-
-                    <div className="mt-10 rounded-xl border bg-slate-50 p-6">
-
-                        <div className="text-lg font-semibold">
-
-                            Expected Runtime Messages
-
                         </div>
 
-                        <div className="mt-5 space-y-2 text-sm text-slate-600">
 
-                            {provider.trim().toLowerCase() === "metatrader 4" ||
-                            provider.trim().toLowerCase() === "mt4" ? (
-                                <>
-                                    <div>• Creating the MT4 Provider Connection...</div>
-                                    <div>• Generating the personalized MT4 Bridge artifact...</div>
-                                    <div>• Waiting for the personalized MT4 Bridge session...</div>
-                                    <div>• Discovering the paired terminal, broker, server and account...</div>
-                                    <div>• Running the existing account and server verification gates...</div>
-                                </>
-                            ) : (
-                                <>
-                                    <div>• Authenticating provider...</div>
-                                    <div>• Validating supplied credentials...</div>
-                                    <div>• Discovering installed trading terminal...</div>
-                                </>
-                            )}
-
-                            <div>• Reading terminal executable...</div>
-
-                            <div>• Reading terminal version...</div>
-
-                            <div>• Reading terminal build...</div>
-
-                            <div>• Detecting terminal architecture...</div>
-
-                            <div>• Discovering broker identity...</div>
-
-                            <div>• Discovering trading server...</div>
-
-                            <div>• Reading trading account information...</div>
-
-                            <div>• Reading account balances and equity...</div>
-
-                            <div>• Detecting supported evidence capabilities...</div>
-
-                            <div>• Validating Desktop Trading Engine compatibility...</div>
-
-                            <div>• Building Canonical Desktop Evidence Package...</div>
-
-                            <div>• Registering Desktop Connector...</div>
-
-                            <div>• Creating Synchronization Session...</div>
-
-                            <div>• Publishing Provider Connection...</div>
-
-                        </div>
-
-                    </div>
 
                 </div>
 
