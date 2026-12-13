@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import signal
@@ -14,6 +15,9 @@ from typing import Any
 
 from . import __version__
 from .discovery import discover_local_providers
+from .device_identity import DeviceIdentityStore
+from .pairing import PairingError, pair_agent
+from .transport import AgentTransportClient
 from .instance_lock import AgentInstanceLock
 from .inventory import collect_host_inventory
 from .logging_config import configure_agent_logging
@@ -40,6 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--tray", action="store_true", help="Show the Windows system-tray control.")
     run.add_argument("--no-tray", action="store_true", help="Run without a tray UI (diagnostics/development).")
     run.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+
+    pair = subparsers.add_parser("pair", help="Pair this Agent to a TTL workspace using a one-time code.")
+    pair.add_argument("--api-base-url", required=True)
+    pair.add_argument("--label", default="TTL Windows Agent")
 
     subparsers.add_parser("status", help="Show local Agent health and heartbeat status.")
     subparsers.add_parser("install-startup", help="Enable Agent startup at this Windows user's sign-in.")
@@ -90,6 +98,8 @@ def health_projection(
         "last_scan_at": state.get("last_scan_at"),
         "last_scan_summary": state.get("last_scan_summary"),
         "last_error_code": state.get("last_error_code"),
+        "cloud_connection_state": state.get("cloud_connection_state", "not_paired"),
+        "cloud_last_error_code": state.get("cloud_last_error_code"),
     }
 
 
@@ -107,6 +117,21 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
         return 0
 
     runtime = AgentRuntime(state_store=state_store, logger=logger)
+    transport_stop = threading.Event()
+    transport_worker: threading.Thread | None = None
+    try:
+        identity = DeviceIdentityStore(paths.identity_file).load()
+    except Exception as exc:
+        identity = None
+        logger.error("Stored Agent identity is unavailable; transport disabled; error_type=%s", type(exc).__name__)
+        state_store.update(cloud_connection_state="identity_error", cloud_last_error_code=type(exc).__name__.upper()[:96])
+
+    if identity is not None:
+        transport_client = AgentTransportClient(identity=identity, state_store=state_store, logger=logger)
+        def run_transport() -> None:
+            asyncio.run(transport_client.run_forever(transport_stop))
+        transport_worker = threading.Thread(target=run_transport, name="TTLWindowsAgentTransport", daemon=True)
+
     worker = threading.Thread(
         target=runtime.run_forever,
         name="TTLWindowsAgentRuntime",
@@ -129,6 +154,9 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
     try:
         state_store.initialize(pid=os.getpid())
         worker.start()
+        if transport_worker is not None:
+            transport_worker.start()
+            logger.info("Paired Agent outbound transport started")
 
         if use_tray:
             controller = SystemTrayController(
@@ -159,9 +187,12 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
         worker.join(timeout=15)
         return 0
     finally:
+        transport_stop.set()
         runtime.stop()
         if worker.is_alive():
             worker.join(timeout=15)
+        if transport_worker is not None and transport_worker.is_alive():
+            transport_worker.join(timeout=5)
         instance_lock.release()
         for signal_value, previous_handler in previous_handlers.items():
             try:
@@ -185,6 +216,25 @@ def main(argv: list[str] | None = None) -> int:
         report = discover_local_providers(inventory)
         print(json.dumps(report.to_dict(include_local_paths=args.include_local_paths), indent=2))
         return 0 if inventory.platform_supported else 2
+
+    if args.command == "pair":
+        if sys.platform != "win32":
+            print("Pairing is supported only on Windows.", file=sys.stderr)
+            return 2
+        paths.ensure_directories()
+        try:
+            identity = pair_agent(
+                api_base_url=args.api_base_url,
+                pairing_code=getpass("Paste one-time TTL pairing code (input hidden): "),
+                agent_label=args.label,
+                identity_store=DeviceIdentityStore(paths.identity_file),
+            )
+        except PairingError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(f"TTL Windows Agent paired successfully. Agent ID: {identity.agent_id}")
+        print("The device token and private key are protected using Windows DPAPI for this user.")
+        return 0
 
     if args.command == "run":
         if args.tray and args.no_tray:

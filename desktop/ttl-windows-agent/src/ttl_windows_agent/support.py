@@ -37,6 +37,10 @@ def create_support_bundle(
             "last_scan_at",
             "last_scan_summary",
             "last_error_code",
+            "cloud_connection_state",
+            "cloud_last_error_code",
+            "cloud_connected_at",
+            "cloud_disconnected_at",
             "updated_at",
         )
         if key in state

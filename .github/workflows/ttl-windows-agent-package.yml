@@ -36,7 +36,7 @@ jobs:
       - name: Build Windows executable
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --collect-all pystray --collect-all PIL --collect-all cryptography agent_entry.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets agent_entry.py
       - name: Smoke-test packaged executable
         shell: pwsh
         run: |
