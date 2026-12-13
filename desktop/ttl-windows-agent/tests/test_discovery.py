@@ -111,3 +111,9 @@ def test_discovery_registry_rejects_gateway_family_plugins():
         assert "Gateway providers" in str(exc)
     else:
         raise AssertionError("Gateway plugin was accepted into the Desktop catalogue")
+
+
+def test_host_inventory_collection_timestamp_uses_a_per_instance_factory():
+    first = HostInventory(platform_name="Windows", architecture="AMD64", platform_supported=True)
+    second = HostInventory(platform_name="Windows", architecture="AMD64", platform_supported=True)
+    assert first.collected_at is not second.collected_at

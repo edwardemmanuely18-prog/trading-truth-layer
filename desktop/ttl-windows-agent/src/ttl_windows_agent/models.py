@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
@@ -71,7 +71,7 @@ class HostInventory:
     platform_supported: bool
     installed_applications: tuple[InstalledApplication, ...] = ()
     running_processes: tuple[RunningProcess, ...] = ()
-    collected_at: datetime = utc_now()
+    collected_at: datetime = field(default_factory=utc_now)
 
 
 @dataclass(frozen=True, slots=True)
