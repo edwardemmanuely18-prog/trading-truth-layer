@@ -91,6 +91,19 @@ def persist_provider_credential_overrides(
         json.dumps(merged, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
     result = dict(configuration)
+    # When upgrading a legacy inline record, remove the rotated value from
+    # its old plaintext location. Other legacy fields remain readable until
+    # the connection is migrated to a reference-backed credential bundle.
+    legacy_credentials = result.get("credentials")
+    if isinstance(legacy_credentials, Mapping):
+        safe_legacy_credentials = dict(legacy_credentials)
+        for key in values:
+            safe_legacy_credentials.pop(key, None)
+        if safe_legacy_credentials:
+            result["credentials"] = safe_legacy_credentials
+        else:
+            result.pop("credentials", None)
+
     result[_PROVIDER_CREDENTIAL_OVERRIDE_KEY] = {
         "version": 1,
         "algorithm": "fernet",
