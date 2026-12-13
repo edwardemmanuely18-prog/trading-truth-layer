@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import random
@@ -161,7 +162,7 @@ class AgentTransportClient:
             close_timeout=5,
             ping_interval=20,
             ping_timeout=20,
-            max_size=16_384,
+            max_size=32_768,
             compression=None,
         ) as websocket:
             greeting = json.loads(await asyncio.wait_for(websocket.recv(), timeout=10))
@@ -201,6 +202,35 @@ class AgentTransportClient:
                     return
                 if ack.get("type") != "heartbeat.ack" or ack.get("sequence") != sequence:
                     raise AgentTransportError("Heartbeat acknowledgement did not match the request.")
+
+                current = self.state_store.read() or {}
+                inventory = current.get("last_inventory_projection")
+                if isinstance(inventory, dict):
+                    canonical_inventory = json.dumps(inventory, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    inventory_sha256 = hashlib.sha256(canonical_inventory.encode("utf-8")).hexdigest()
+                    if inventory_sha256 != current.get("last_inventory_sha256"):
+                        inventory_sequence = self.state_store.next_transport_sequence()
+                        inventory_message = {
+                            "schema_version": 1,
+                            "type": "inventory.snapshot",
+                            "message_id": str(uuid.uuid4()),
+                            "sequence": inventory_sequence,
+                            "sent_at": datetime.now(timezone.utc).isoformat(),
+                            "payload": inventory,
+                        }
+                        await websocket.send(json.dumps(inventory_message, separators=(",", ":"), ensure_ascii=False))
+                        raw_inventory_ack = await asyncio.wait_for(
+                            websocket.recv(), timeout=self.heartbeat_interval_seconds + 10
+                        )
+                        inventory_ack = json.loads(raw_inventory_ack)
+                        if (
+                            inventory_ack.get("schema_version") != 1
+                            or inventory_ack.get("type") != "inventory.ack"
+                            or inventory_ack.get("sequence") != inventory_sequence
+                        ):
+                            raise AgentTransportError("Inventory acknowledgement did not match the request.")
+                        self.state_store.update(last_inventory_sha256=inventory_sha256)
+
                 await asyncio.to_thread(stop_event.wait, self.heartbeat_interval_seconds)
 
             await websocket.close(code=1000, reason="Agent stopping")

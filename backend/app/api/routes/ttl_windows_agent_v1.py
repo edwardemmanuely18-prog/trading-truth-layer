@@ -1,8 +1,8 @@
-"""Authenticated TTL Windows Agent pairing and outbound transport API.
+"""Authenticated TTL Windows Agent enrollment, inventory and outbound transport API.
 
 The provider command surface is intentionally not implemented in Stage 3.
-Only lifecycle, signed session establishment, and allowlisted heartbeat frames
-are accepted by this router.
+This router handles device authorization, workspace approval, read-only
+inventory synchronization, lifecycle and allowlisted transport frames only.
 """
 
 from __future__ import annotations
@@ -10,11 +10,12 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
@@ -28,9 +29,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from app.api.authorization_v2_deps import (
     V2WorkspaceAuthorization,
     require_v2_capability_and_optional_mapped_entitlement,
+    require_v2_capability_and_optional_entitlement,
 )
 from app.core.db import get_db
-from app.services.authorization_v2.capabilities import IDENTITY_MANAGE
+from app.core.config import settings
+from app.services.authorization_v2.capabilities import IDENTITY_MANAGE, EVIDENCE_ACQUISITION_MANAGE
 
 
 router = APIRouter(prefix="/ttl-windows-agent/v1", tags=["TTL Windows Agent"])
@@ -41,6 +44,10 @@ _AGENT_MANAGE = require_v2_capability_and_optional_mapped_entitlement(
     _SETTINGS_ENTITLEMENT,
     "subdomain",
     "administration:settings",
+)
+_DESKTOP_AGENT_MANAGE = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_MANAGE,
+    "feature.evidence.acquisition.engine.desktop_trading",
 )
 
 _PAIRING_CODE_LIFETIME = timedelta(minutes=10)
@@ -65,6 +72,130 @@ class PairingRedeemPayload(BaseModel):
     agent_label: StrictStr = Field(min_length=1, max_length=80)
     agent_version: StrictStr = Field(min_length=1, max_length=32)
     platform: StrictStr = Field(pattern=r"^windows$")
+
+
+
+class DeviceAuthorizationStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    device_code_hash: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    user_code_hash: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    agent_token_prefix: StrictStr = Field(min_length=10, max_length=32, pattern=r"^ttlwa_dev_[A-Za-z0-9_-]{0,22}$")
+    agent_token_hash: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    device_public_key_hex: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    agent_label: StrictStr = Field(min_length=1, max_length=80)
+    agent_version: StrictStr = Field(min_length=1, max_length=32)
+    platform: Literal["windows"]
+
+
+class DeviceAuthorizationPollPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    device_code: StrictStr = Field(min_length=40, max_length=160)
+
+
+class DeviceAuthorizationUserCodePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    user_code: StrictStr = Field(min_length=10, max_length=16)
+
+
+class AgentInventoryInstallation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    installation_id: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    display_name: StrictStr = Field(min_length=1, max_length=64)
+    publisher: StrictStr | None = Field(default=None, max_length=32)
+    display_version: StrictStr | None = Field(default=None, max_length=16)
+
+
+class AgentInventoryProvider(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    provider_key: StrictStr
+    display_name: StrictStr = Field(min_length=1, max_length=100)
+    family: Literal["desktop"]
+    integration_kind: Literal["native", "ttl_bridge", "oauth", "sdk"]
+    status: Literal["not_detected", "installed", "running"]
+    installation_count: StrictInt = Field(ge=0, le=25)
+    running_instance_count: StrictInt = Field(ge=0, le=100)
+    installations: list[AgentInventoryInstallation] = Field(max_length=5)
+
+
+class AgentInventoryProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: StrictInt = Field(ge=1, le=1)
+    platform: Literal["windows"]
+    architecture: Literal["x86", "x64", "arm64", "unknown"]
+    discovered_at: datetime
+    providers: list[AgentInventoryProvider] = Field(min_length=10, max_length=10)
+
+
+class AgentInventoryMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: StrictInt = Field(ge=1, le=1)
+    type: Literal["inventory.snapshot"]
+    message_id: UUID
+    sequence: StrictInt = Field(ge=1, le=9_223_372_036_854_775_807)
+    sent_at: datetime
+    payload: AgentInventoryProjection
+
+
+_DESKTOP_AGENT_PROVIDER_KEYS = frozenset({
+    "mt4", "mt5", "ctrader", "motivewave", "multicharts",
+    "ninjatrader", "quantower", "sierra-chart", "tradestation",
+    "trading-technologies",
+})
+
+
+def _normalize_user_code(value: str) -> str:
+    normalized = re.sub(r"[\s\-‐‑‒–—]", "", str(value or "")).upper()
+    if not re.fullmatch(r"[A-HJ-NP-Z2-9]{10}", normalized):
+        raise HTTPException(status_code=422, detail={"code": "agent_user_code_invalid"})
+    return normalized
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+
+
+def _requester_hash(request: Request) -> str:
+    # Store only an HMAC of the direct peer address; never persist/log raw IP.
+    peer = request.client.host if request.client else "unknown"
+    key = str(settings.SECRET_KEY).encode("utf-8")
+    return hmac.new(key, peer.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str, Any]:
+    providers = value.providers
+    keys = [item.provider_key for item in providers]
+    if len(set(keys)) != 10 or frozenset(keys) != _DESKTOP_AGENT_PROVIDER_KEYS:
+        raise ValueError("Inventory must contain the ten registered Desktop providers exactly once.")
+    normalized_providers = []
+    for item in providers:
+        if len(item.installations) > item.installation_count:
+            raise ValueError("Inventory contains more installation records than the reported installation count.")
+        installation_ids = [record.installation_id for record in item.installations]
+        if len(installation_ids) != len(set(installation_ids)):
+            raise ValueError("Inventory contains duplicate installation identifiers.")
+        if item.status == "not_detected" and (item.installation_count or item.running_instance_count):
+            raise ValueError("Not-detected provider cannot contain installation or running counts.")
+        if item.status == "installed" and (item.installation_count < 1 or item.running_instance_count):
+            raise ValueError("Installed provider status is inconsistent with its counts.")
+        if item.status == "running" and item.running_instance_count < 1:
+            raise ValueError("Running provider must report at least one running instance.")
+        normalized_providers.append(item.model_dump(mode="json"))
+    discovered_at = value.discovered_at
+    if discovered_at.tzinfo is None or discovered_at.utcoffset() is None:
+        raise ValueError("Inventory discovery timestamp must include a timezone.")
+    now = datetime.now(timezone.utc)
+    discovered_at = discovered_at.astimezone(timezone.utc)
+    if not now - timedelta(minutes=10) <= discovered_at <= now + timedelta(minutes=2):
+        raise ValueError("Inventory discovery timestamp is outside permitted clock skew.")
+    return {
+        "schema_version": 1,
+        "platform": "windows",
+        "architecture": value.architecture,
+        "discovered_at": discovered_at.isoformat().replace("+00:00", "Z"),
+        "providers": normalized_providers,
+    }
 
 
 class AgentHeartbeatPayload(BaseModel):
@@ -144,6 +275,213 @@ def _function_not_installed(exc: SQLAlchemyError) -> HTTPException:
 
 def _execute_scalar(db: Session, sql: str, parameters: dict[str, Any]) -> Any:
     return db.execute(text(sql), parameters).first()
+
+
+
+@router.post("/device-authorizations", status_code=201)
+def begin_device_authorization(
+    payload: DeviceAuthorizationStartPayload,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    try:
+        row = _execute_scalar(
+            db,
+            """
+            SELECT authorization_id, expires_at, rate_limited
+            FROM public.ttl_windows_agent_begin_device_authorization_v1(
+                CAST(:device_code_hash AS char(64)),
+                CAST(:user_code_hash AS char(64)),
+                CAST(:requester_hash AS char(64)),
+                :token_prefix,
+                CAST(:token_hash AS char(64)),
+                :public_key_hex,
+                :agent_label,
+                :agent_version,
+                :platform,
+                :expires_at
+            )
+            """,
+            {
+                "device_code_hash": payload.device_code_hash,
+                "user_code_hash": payload.user_code_hash,
+                "requester_hash": _requester_hash(request),
+                "token_prefix": payload.agent_token_prefix,
+                "token_hash": payload.agent_token_hash,
+                "public_key_hex": payload.device_public_key_hex,
+                "agent_label": payload.agent_label,
+                "agent_version": payload.agent_version,
+                "platform": payload.platform,
+                "expires_at": now + _PAIRING_CODE_LIFETIME,
+            },
+        )
+        if row is None:
+            db.rollback()
+            raise HTTPException(status_code=503, detail={"code": "agent_device_authorization_unavailable"})
+        if bool(row.rate_limited):
+            db.commit()
+            raise HTTPException(status_code=429, detail={"code": "agent_enrollment_rate_limited"})
+        db.commit()
+    except HTTPException:
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    _no_store(response)
+    return {
+        "authorization_id": str(row.authorization_id),
+        "expires_at": row.expires_at.isoformat(),
+        "verification_uri": "https://www.tradingtruthlayer.com",
+        "instructions": "Open Provider Connections, choose a Desktop provider, and enter the code shown by this Windows Agent.",
+    }
+
+
+@router.post("/device-authorizations/poll")
+def poll_device_authorization(
+    payload: DeviceAuthorizationPollPayload,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    try:
+        row = _execute_scalar(
+            db,
+            """
+            SELECT authorization_status, agent_id, workspace_id, agent_label
+            FROM public.ttl_windows_agent_poll_device_authorization_v1(
+                CAST(:device_code_hash AS char(64))
+            )
+            """,
+            {"device_code_hash": _sha256(payload.device_code)},
+        )
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    _no_store(response)
+    if row is None:
+        return {"status": "invalid"}
+    result = {"status": str(row.authorization_status)}
+    if row.agent_id is not None:
+        result["agent_id"] = str(row.agent_id)
+        result["workspace_id"] = int(row.workspace_id)
+        result["agent_label"] = str(row.agent_label)
+    return result
+
+
+@router.post("/workspaces/{workspace_id}/device-authorizations/lookup")
+def lookup_device_authorization(
+    workspace_id: int,
+    payload: DeviceAuthorizationUserCodePayload,
+    response: Response,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(_DESKTOP_AGENT_MANAGE),
+):
+    if int(access.workspace_id) != int(workspace_id):
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    user_code_hash = _sha256(_normalize_user_code(payload.user_code))
+    try:
+        row = _execute_scalar(
+            db,
+            """
+            SELECT rate_limited, authorization_id, agent_label, agent_version,
+                   platform, public_key_fingerprint, authorization_status, expires_at
+            FROM public.ttl_windows_agent_lookup_device_authorization_v1(
+                :workspace_id, :user_id, CAST(:user_code_hash AS char(64))
+            )
+            """,
+            {"workspace_id": workspace_id, "user_id": access.user_id, "user_code_hash": user_code_hash},
+        )
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    if row is not None and bool(row.rate_limited):
+        raise HTTPException(status_code=429, detail={"code": "agent_code_lookup_rate_limited"})
+    if row is None or row.authorization_id is None:
+        raise HTTPException(status_code=404, detail={"code": "agent_code_invalid_or_expired"})
+    _no_store(response)
+    return {
+        "authorization_id": str(row.authorization_id),
+        "agent_label": str(row.agent_label),
+        "agent_version": str(row.agent_version),
+        "platform": str(row.platform),
+        "public_key_fingerprint": str(row.public_key_fingerprint),
+        "status": str(row.authorization_status),
+        "expires_at": row.expires_at.isoformat(),
+    }
+
+
+@router.post("/workspaces/{workspace_id}/device-authorizations/approve")
+def approve_device_authorization(
+    workspace_id: int,
+    payload: DeviceAuthorizationUserCodePayload,
+    response: Response,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(_DESKTOP_AGENT_MANAGE),
+):
+    if int(access.workspace_id) != int(workspace_id):
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    user_code_hash = _sha256(_normalize_user_code(payload.user_code))
+    try:
+        row = _execute_scalar(
+            db,
+            """
+            SELECT rate_limited, changed, agent_id, agent_label
+            FROM public.ttl_windows_agent_approve_device_authorization_v1(
+                :workspace_id, :user_id, CAST(:user_code_hash AS char(64))
+            )
+            """,
+            {"workspace_id": workspace_id, "user_id": access.user_id, "user_code_hash": user_code_hash},
+        )
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    if row is not None and bool(row.rate_limited):
+        raise HTTPException(status_code=429, detail={"code": "agent_approval_rate_limited"})
+    if row is None or row.agent_id is None:
+        raise HTTPException(status_code=404, detail={"code": "agent_code_invalid_expired_or_already_used"})
+    _no_store(response)
+    return {"approved": True, "agent_id": str(row.agent_id), "agent_label": str(row.agent_label)}
+
+
+@router.get("/workspaces/{workspace_id}/agents/{agent_id}/inventory")
+def get_workspace_agent_inventory(
+    workspace_id: int,
+    agent_id: UUID,
+    response: Response,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(_DESKTOP_AGENT_MANAGE),
+):
+    if int(access.workspace_id) != int(workspace_id):
+        raise HTTPException(status_code=404, detail="Agent inventory not found.")
+    try:
+        row = db.execute(
+            text(
+                """
+                SELECT inventory_sha256, collected_at, received_at, inventory_payload
+                FROM public.ttl_windows_agent_inventory_v2
+                WHERE workspace_id=:workspace_id AND agent_id=:agent_id
+                """
+            ),
+            {"workspace_id": workspace_id, "agent_id": str(agent_id)},
+        ).mappings().first()
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    _no_store(response)
+    if row is None:
+        return {"available": False, "inventory": None}
+    return {
+        "available": True,
+        "inventory_sha256": str(row["inventory_sha256"]).strip(),
+        "collected_at": row["collected_at"].isoformat(),
+        "received_at": row["received_at"].isoformat(),
+        "inventory": dict(row["inventory_payload"]),
+    }
 
 
 @router.post("/workspaces/{workspace_id}/pairing-codes", status_code=201)
@@ -368,7 +706,7 @@ async def _serve_agent_stream(
     agent_id: UUID,
     db: Session,
 ) -> None:
-    """Handle one authenticated, heartbeat-only outbound Agent session."""
+    """Handle one authenticated, heartbeat and inventory-only outbound Agent session."""
     try:
         token = _require_agent_bearer(websocket.headers.get("authorization"))
         challenge_id = str(UUID(websocket.headers.get("x-ttl-agent-challenge", "")))
@@ -464,59 +802,111 @@ async def _serve_agent_stream(
                 await websocket.close(code=4400, reason="Text heartbeat frames are required")
                 return
 
-            if len(raw.encode("utf-8")) > 16_384:
+            if len(raw.encode("utf-8")) > 32_768:
                 await websocket.close(code=4400, reason="Message too large")
                 return
             try:
-                payload = AgentHeartbeatPayload.model_validate_json(raw)
-                health = payload.validated_health()
-                if payload.sent_at.tzinfo is None or payload.sent_at.utcoffset() is None:
-                    raise ValueError("sent_at must include a timezone")
-                now = datetime.now(timezone.utc)
-                sent_at = payload.sent_at.astimezone(timezone.utc)
-                if not now - timedelta(minutes=5) <= sent_at <= now + timedelta(minutes=2):
-                    raise ValueError("sent_at is outside permitted clock skew")
-            except (ValidationError, ValueError, TypeError):
+                decoded = json.loads(raw)
+                message_type = decoded.get("type") if isinstance(decoded, dict) else None
+                if message_type == "heartbeat":
+                    payload = AgentHeartbeatPayload.model_validate(decoded)
+                    health = payload.validated_health()
+                    if payload.sent_at.tzinfo is None or payload.sent_at.utcoffset() is None:
+                        raise ValueError("sent_at must include a timezone")
+                    now = datetime.now(timezone.utc)
+                    sent_at = payload.sent_at.astimezone(timezone.utc)
+                    if not now - timedelta(minutes=5) <= sent_at <= now + timedelta(minutes=2):
+                        raise ValueError("sent_at is outside permitted clock skew")
+                    try:
+                        result = _execute_scalar(
+                            db,
+                            """
+                            SELECT accepted, agent_revoked
+                            FROM public.ttl_windows_agent_record_heartbeat_v1(
+                                CAST(:token_hash AS char(64)), :message_id, :sequence, :sent_at,
+                                :runtime_state, :agent_version, :provider_count,
+                                :installed_provider_count, :running_provider_count, :last_scan_at
+                            )
+                            """,
+                            {
+                                "token_hash": _sha256(token),
+                                "message_id": str(payload.message_id),
+                                "sequence": payload.sequence,
+                                "sent_at": sent_at,
+                                **health,
+                            },
+                        )
+                        if result is None or bool(result.agent_revoked):
+                            db.rollback()
+                            await websocket.close(code=4403, reason="Agent revoked")
+                            return
+                        if not bool(result.accepted):
+                            db.rollback()
+                            await websocket.close(code=4409, reason="Stale or replayed Agent heartbeat")
+                            return
+                        db.commit()
+                    except SQLAlchemyError:
+                        db.rollback()
+                        await websocket.close(code=1011, reason="Agent heartbeat could not be persisted")
+                        return
+                    ack_type = "heartbeat.ack"
+                    ack_sequence = payload.sequence
+                elif message_type == "inventory.snapshot":
+                    inventory_message = AgentInventoryMessage.model_validate(decoded)
+                    inventory_payload = _validate_inventory_projection(inventory_message.payload)
+                    sent_at = inventory_message.sent_at.astimezone(timezone.utc)
+                    if inventory_message.sent_at.tzinfo is None or inventory_message.sent_at.utcoffset() is None:
+                        raise ValueError("sent_at must include a timezone")
+                    now = datetime.now(timezone.utc)
+                    if not now - timedelta(minutes=5) <= sent_at <= now + timedelta(minutes=2):
+                        raise ValueError("sent_at is outside permitted clock skew")
+                    canonical = json.dumps(inventory_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    inventory_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                    try:
+                        result = _execute_scalar(
+                            db,
+                            """
+                            SELECT accepted, agent_revoked
+                            FROM public.ttl_windows_agent_record_inventory_v1(
+                                CAST(:token_hash AS char(64)), :agent_id, :message_id, :sequence,
+                                :sent_at, CAST(:inventory_sha256 AS char(64)), CAST(:inventory_payload AS jsonb)
+                            )
+                            """,
+                            {
+                                "token_hash": _sha256(token),
+                                "agent_id": str(agent_id),
+                                "message_id": str(inventory_message.message_id),
+                                "sequence": inventory_message.sequence,
+                                "sent_at": sent_at,
+                                "inventory_sha256": inventory_hash,
+                                "inventory_payload": canonical,
+                            },
+                        )
+                        if result is None or bool(result.agent_revoked):
+                            db.rollback()
+                            await websocket.close(code=4403, reason="Agent revoked")
+                            return
+                        if not bool(result.accepted):
+                            db.rollback()
+                            await websocket.close(code=4409, reason="Stale or replayed Agent inventory")
+                            return
+                        db.commit()
+                    except SQLAlchemyError:
+                        db.rollback()
+                        await websocket.close(code=1011, reason="Agent inventory could not be persisted")
+                        return
+                    ack_type = "inventory.ack"
+                    ack_sequence = inventory_message.sequence
+                else:
+                    raise ValueError("Unsupported Agent message type.")
+            except (json.JSONDecodeError, ValidationError, ValueError, TypeError):
                 await websocket.close(code=4400, reason="Unsupported Agent message")
-                return
-
-            try:
-                result = _execute_scalar(
-                    db,
-                    """
-                    SELECT accepted, agent_revoked
-                    FROM public.ttl_windows_agent_record_heartbeat_v1(
-                        CAST(:token_hash AS char(64)), :message_id, :sequence, :sent_at,
-                        :runtime_state, :agent_version, :provider_count,
-                        :installed_provider_count, :running_provider_count, :last_scan_at
-                    )
-                    """,
-                    {
-                        "token_hash": _sha256(token),
-                        "message_id": str(payload.message_id),
-                        "sequence": payload.sequence,
-                        "sent_at": sent_at,
-                        **health,
-                    },
-                )
-                if result is None or bool(result.agent_revoked):
-                    db.rollback()
-                    await websocket.close(code=4403, reason="Agent revoked")
-                    return
-                if not bool(result.accepted):
-                    db.rollback()
-                    await websocket.close(code=4409, reason="Stale or replayed Agent heartbeat")
-                    return
-                db.commit()
-            except SQLAlchemyError:
-                db.rollback()
-                await websocket.close(code=1011, reason="Agent heartbeat could not be persisted")
                 return
 
             await websocket.send_json({
                 "schema_version": 1,
-                "type": "heartbeat.ack",
-                "sequence": payload.sequence,
+                "type": ack_type,
+                "sequence": ack_sequence,
             })
     except WebSocketDisconnect:
         return

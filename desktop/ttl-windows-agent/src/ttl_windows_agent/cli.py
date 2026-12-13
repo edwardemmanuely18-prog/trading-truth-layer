@@ -9,11 +9,13 @@ import os
 import signal
 import sys
 import threading
+from getpass import getpass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .activation import ActivationError, run_first_launch_activation
 from .discovery import discover_local_providers
 from .device_identity import DeviceIdentityStore
 from .pairing import PairingError, pair_agent
@@ -104,6 +106,21 @@ def health_projection(
     }
 
 
+def _show_user_error(title: str, message: str) -> None:
+    """Show startup failures in the windowed build, which has no console."""
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(title, message, parent=root)
+        root.destroy()
+    except Exception:
+        # Logging remains the durable fallback when Tk itself is unavailable.
+        return
+
+
 def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
     if sys.platform != "win32":
         print("The persistent TTL Windows Agent runtime is supported only on Windows.", file=sys.stderr)
@@ -120,12 +137,42 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
     runtime = AgentRuntime(state_store=state_store, logger=logger)
     transport_stop = threading.Event()
     transport_worker: threading.Thread | None = None
+    identity_store = DeviceIdentityStore(paths.identity_file)
     try:
-        identity = DeviceIdentityStore(paths.identity_file).load()
+        identity = identity_store.load()
     except Exception as exc:
         identity = None
         logger.error("Stored Agent identity is unavailable; transport disabled; error_type=%s", type(exc).__name__)
         state_store.update(cloud_connection_state="identity_error", cloud_last_error_code=type(exc).__name__.upper()[:96])
+        message = "TTL Windows Agent could not read its protected identity. Contact your workspace administrator or TTL support to repair this installation."
+        _show_user_error("TTL Windows Agent", message)
+        print(message, file=sys.stderr)
+        instance_lock.release()
+        return 2
+
+    if identity is None and not identity_store.exists():
+        api_base_url = str(os.environ.get("TTL_API_BASE_URL", "https://trading-truth-layer.onrender.com")).strip()
+        try:
+            activated = run_first_launch_activation(
+                api_base_url=api_base_url,
+                identity_store=identity_store,
+                agent_label="TTL Windows Agent — " + os.environ.get("COMPUTERNAME", "Workstation")[:48],
+            )
+        except ActivationError as exc:
+            logger.error("First-run activation failed; error_code=%s", type(exc).__name__)
+            _show_user_error("TTL Windows Agent activation", str(exc))
+            print(str(exc), file=sys.stderr)
+            instance_lock.release()
+            return 2
+        if not activated:
+            logger.info("First-run activation was cancelled; runtime was not started.")
+            instance_lock.release()
+            return 0
+        identity = identity_store.load()
+        if identity is None:
+            logger.error("Activation completed without a persisted local identity.")
+            instance_lock.release()
+            return 2
 
     if identity is not None:
         transport_client = AgentTransportClient(identity=identity, state_store=state_store, logger=logger)

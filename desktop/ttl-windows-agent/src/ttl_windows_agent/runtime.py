@@ -11,6 +11,7 @@ from typing import Callable
 from .discovery import discover_local_providers
 from .inventory import collect_host_inventory
 from .models import AgentDiscoveryReport
+from .inventory_projection import build_inventory_projection
 from .state import AgentStateStore
 
 
@@ -120,6 +121,8 @@ class AgentRuntime:
                 "status_counts": dict(status_counts),
             }
             self.state_store.record_scan(summary=summary)
+            projection = build_inventory_projection(report, self.state_store)
+            self.state_store.update(last_inventory_projection=projection)
             self.logger.info(
                 "Local discovery completed: providers=%s installed=%s running=%s",
                 summary["provider_count"],
