@@ -3,32 +3,15 @@ import type { ProviderFormDefinition } from "../../types";
 const definition: ProviderFormDefinition = {
     provider: "tradestation",
     engine: "gateway",
-    title: "TradeStation",
+    title: "TradeStation Gateway",
     description:
-        "Connect TTL to TradeStation through the provider-native REST and OAuth2 Gateway adapter. Supply the application credentials and refresh token issued for the TradeStation API integration.",
+        "Connect through the provider-native REST and OAuth2 Gateway adapter. The OAuth client secret and refresh token are managed on the backend.",
     fields: [
         {
             name: "client_id",
-            label: "Client ID",
-            placeholder: "TradeStation application client ID",
-            description:
-                "OAuth2 client/application identifier. Leave blank when supplied by the backend environment.",
-        },
-        {
-            name: "client_secret",
-            label: "Client Secret",
-            type: "password",
-            placeholder: "••••••••",
-            description:
-                "OAuth2 client secret. Never expose it publicly.",
-        },
-        {
-            name: "refresh_token",
-            label: "Refresh Token",
-            type: "password",
-            placeholder: "••••••••",
-            description:
-                "OAuth2 refresh token used by the adapter to obtain an access token.",
+            label: "OAuth Client ID",
+            placeholder: "Provider-issued public application ID",
+            required: true,
         },
         {
             name: "api_base",
@@ -39,6 +22,12 @@ const definition: ProviderFormDefinition = {
             required: true,
         },
     ],
+    credentialReference: {
+        label: "Server-side TradeStation credential reference",
+        required: true,
+        placeholder: "env://TTL_GATEWAY_TRADESTATION_CREDENTIALS",
+        description: "Backend JSON bundle with client_secret and refresh_token. No OAuth secret or token is entered in TTL.",
+    },
 };
 
 export const tradeStationGatewayFormDefinition = definition;

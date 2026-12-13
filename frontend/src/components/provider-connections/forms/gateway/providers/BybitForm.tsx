@@ -3,26 +3,10 @@ import type { ProviderFormDefinition } from "../../types";
 const definition: ProviderFormDefinition = {
     provider: "bybit",
     engine: "gateway",
-    title: "Bybit",
+    title: "Bybit V5",
     description:
-        "Connect TTL to Bybit V5 through the provider-native REST evidence acquisition adapter. Use the testnet endpoint for a non-production connection or the mainnet endpoint for live credentials.",
+        "Connect to Bybit V5 through the provider-native REST adapter. Use testnet for non-production validation or mainnet for production.",
     fields: [
-        {
-            name: "api_key",
-            label: "API Key",
-            type: "password",
-            placeholder: "Bybit API key",
-            description:
-                "Bybit API key. Leave blank when the backend environment is configured to supply the credential.",
-        },
-        {
-            name: "api_secret",
-            label: "API Secret",
-            type: "password",
-            placeholder: "••••••••",
-            description:
-                "Bybit API secret corresponding to the API key.",
-        },
         {
             name: "base_url",
             label: "REST Base URL",
@@ -30,19 +14,21 @@ const definition: ProviderFormDefinition = {
             defaultValue: "https://api-testnet.bybit.com",
             placeholder: "https://api-testnet.bybit.com",
             required: true,
-            description:
-                "Testnet: https://api-testnet.bybit.com · Mainnet: https://api.bybit.com",
+            description: "Testnet: https://api-testnet.bybit.com · Mainnet: https://api.bybit.com",
         },
         {
             name: "recv_window",
-            label: "Receive Window",
+            label: "Receive Window (ms)",
             type: "number",
             defaultValue: "5000",
-            placeholder: "5000",
-            description:
-                "Signed-request receive window in milliseconds.",
         },
     ],
+    credentialReference: {
+        label: "Server-side Bybit credential reference",
+        required: true,
+        placeholder: "env://TTL_BYBIT_CREDENTIALS",
+        description: "The backend environment variable contains a JSON bundle with api_key and api_secret. Do not enter either value in TTL.",
+    },
 };
 
 export const bybitFormDefinition = definition;

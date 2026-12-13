@@ -5,24 +5,8 @@ const definition: ProviderFormDefinition = {
     engine: "gateway",
     title: "Binance Spot",
     description:
-        "Connect TTL to Binance Spot through the provider-native REST v3 evidence acquisition adapter. Use the Binance Demo endpoint for Demo credentials or the live endpoint for production credentials.",
+        "Connect to Binance Spot through the provider-native REST v3 adapter. Choose Demo or Live using the environment selector; private API credentials remain on the backend.",
     fields: [
-        {
-            name: "api_key",
-            label: "API Key",
-            type: "password",
-            placeholder: "Binance API key",
-            description:
-                "HMAC API key. Leave blank when the backend environment is configured to supply the credential.",
-        },
-        {
-            name: "api_secret",
-            label: "API Secret",
-            type: "password",
-            placeholder: "••••••••",
-            description:
-                "HMAC secret corresponding to the API key. Never expose this credential publicly.",
-        },
         {
             name: "base_url",
             label: "REST Base URL",
@@ -30,17 +14,21 @@ const definition: ProviderFormDefinition = {
             defaultValue: "https://demo-api.binance.com",
             placeholder: "https://demo-api.binance.com",
             required: true,
-            description:
-                "Demo Mode: https://demo-api.binance.com · Live: https://api.binance.com",
+            description: "Demo: https://demo-api.binance.com · Live: https://api.binance.com",
         },
         {
             name: "market_symbols",
-            label: "Market Symbols",
+            label: "Market Symbols (optional)",
             placeholder: "BTCUSDT,ETHUSDT",
-            description:
-                "Optional comma-separated Spot symbols used to bound market-data acquisition.",
+            description: "Comma-separated Spot symbols used to bound market-data acquisition.",
         },
     ],
+    credentialReference: {
+        label: "Server-side Binance credential reference",
+        required: true,
+        placeholder: "env://TTL_BINANCE_CREDENTIALS",
+        description: "The backend environment variable contains a JSON bundle with api_key and api_secret. Neither value is entered or stored in the browser.",
+    },
 };
 
 export const binanceFormDefinition = definition;
