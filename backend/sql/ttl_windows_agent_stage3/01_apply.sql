@@ -157,9 +157,6 @@ CREATE TABLE public.ttl_windows_agent_events_v2 (
 CREATE INDEX ix_ttl_windows_agent_events_workspace_agent_time
 ON public.ttl_windows_agent_events_v2 (workspace_id, agent_id, occurred_at DESC);
 
-CREATE UNIQUE INDEX uq_ttl_windows_agent_event_message
-ON public.ttl_windows_agent_events_v2 (agent_id, message_id)
-WHERE agent_id IS NOT NULL AND message_id IS NOT NULL;
 
 ALTER TABLE public.ttl_windows_agents_v2 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_windows_agent_pairing_codes_v2 ENABLE ROW LEVEL SECURITY;
@@ -532,20 +529,31 @@ BEGIN
       AND workspace_id = v_agent.workspace_id
       AND agent_status = 'active';
 
-    INSERT INTO public.ttl_windows_agent_events_v2(
-        workspace_id, agent_id, event_type, message_id, event_identity, event_metadata, occurred_at
-    ) VALUES (
-        v_agent.workspace_id, v_agent.agent_id, 'heartbeat', p_message_id,
-        'heartbeat:' || p_message_id::text,
-        jsonb_build_object(
-            'sequence', p_sequence,
-            'runtime_state', p_runtime_state,
-            'provider_count', p_provider_count,
-            'installed_provider_count', p_installed_provider_count,
-            'running_provider_count', p_running_provider_count
-        ),
-        v_now
-    );
+    -- Keep one latest heartbeat on the Agent row. Append an audit snapshot only
+    -- when runtime state changes or at most once per 15-minute interval.
+    IF v_agent.last_runtime_state IS DISTINCT FROM p_runtime_state
+       OR NOT EXISTS (
+           SELECT 1
+           FROM public.ttl_windows_agent_events_v2 e
+           WHERE e.agent_id = v_agent.agent_id
+             AND e.event_type = 'heartbeat'
+             AND e.occurred_at > v_now - interval '15 minutes'
+       ) THEN
+        INSERT INTO public.ttl_windows_agent_events_v2(
+            workspace_id, agent_id, event_type, message_id, event_identity, event_metadata, occurred_at
+        ) VALUES (
+            v_agent.workspace_id, v_agent.agent_id, 'heartbeat', p_message_id,
+            'heartbeat-snapshot:' || p_sequence::text,
+            jsonb_build_object(
+                'sequence', p_sequence,
+                'runtime_state', p_runtime_state,
+                'provider_count', p_provider_count,
+                'installed_provider_count', p_installed_provider_count,
+                'running_provider_count', p_running_provider_count
+            ),
+            v_now
+        );
+    END IF;
 
     accepted := true;
     RETURN NEXT;

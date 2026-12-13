@@ -206,7 +206,7 @@ def list_workspace_agents(
             text(
                 """
                 SELECT agent_id, agent_label, agent_version, platform,
-                       agent_status, created_at, last_seen_at, revoked_at,
+                       agent_status, paired_at, last_seen_at, revoked_at,
                        last_runtime_state, last_provider_count,
                        last_installed_provider_count, last_running_provider_count
                 FROM public.ttl_windows_agents_v2
@@ -230,8 +230,6 @@ def revoke_workspace_agent(
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(_AGENT_MANAGE),
 ):
-    from pydantic import TypeAdapter
-
     class RevokePayload(BaseModel):
         model_config = ConfigDict(extra="forbid")
         reason: StrictStr = Field(min_length=10, max_length=500)
