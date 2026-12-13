@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import os
+
+# App imports construct SQLAlchemy's engine at module load. Use a process-local
+# SQLite URL for this schema-free contract suite; no connection is opened.
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path
