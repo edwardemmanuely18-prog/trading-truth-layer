@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
 import {
+    deleteProviderConnection,
     downloadDesktopBridge,
     getEvidenceAcquisitionOverview,
     getProviderConnections,
@@ -23,7 +24,7 @@ import {
 export type ProviderEngineKey = "desktop" | "gateway" | "financial";
 
 type Tone = "success" | "warning" | "danger" | "neutral" | "info";
-type Action = "verify" | "synchronize" | "bridge";
+type Action = "verify" | "synchronize" | "bridge" | "delete";
 
 const ENGINE_META: Record<ProviderEngineKey, {
     label: string;
@@ -238,6 +239,9 @@ function ConnectionRow({
                     <button type="button" disabled={isBusy || !connection.verified} title={!connection.verified ? "Verification is required before synchronization." : "Synchronize this provider connection"} onClick={() => onAction(connection, "synchronize")} className="rounded-md bg-slate-900 px-2.5 py-1.5 text-[9px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
                         {pendingAction === connection.id + ":synchronize" ? "Syncing…" : "Sync"}
                     </button>
+                    <button type="button" disabled={isBusy} onClick={() => onAction(connection, "delete")} className="rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-[9px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                        {pendingAction === connection.id + ":delete" ? "Deleting…" : "Delete"}
+                    </button>
                 </div>
             </td>
         </tr>
@@ -334,10 +338,19 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
                 if (!connection.verified) throw new Error("Verify this provider connection before synchronization.");
                 await synchronizeProviderConnection(workspaceId, connection.id);
                 setFeedback({ tone: "success", message: "Synchronization was requested for " + connection.connection_name + "." });
-            } else {
+            } else if (action === "bridge") {
                 if (!isMt4(connection.provider)) throw new Error("A downloadable bridge is only available for MetaTrader 4.");
                 await downloadDesktopBridge(workspaceId, connection.id);
                 setFeedback({ tone: "success", message: "The personalized Desktop Bridge download was started." });
+            } else {
+                if (!window.confirm("Delete \"" + connection.connection_name + "\"? This removes the workspace connection and requests its configured runtime cleanup.")) return;
+                const result = await deleteProviderConnection(workspaceId, connection.id);
+                setFeedback({
+                    tone: result.cleanup_status === "complete" ? "success" : "error",
+                    message: result.cleanup_status === "complete"
+                        ? connection.connection_name + " was deleted and cleanup completed."
+                        : connection.connection_name + " was deleted. Runtime cleanup is queued for retry.",
+                });
             }
             await load(true);
         } catch (caught) {
