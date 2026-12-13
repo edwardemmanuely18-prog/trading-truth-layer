@@ -17,6 +17,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from cryptography.fernet import Fernet, InvalidToken
+
 
 class CredentialReferenceError(ValueError):
     """A provider credential reference is missing, unsupported or invalid."""
@@ -24,6 +26,77 @@ class CredentialReferenceError(ValueError):
 
 _ENV_REFERENCE = re.compile(r"^env://([A-Za-z_][A-Za-z0-9_]*)$")
 _MT5_KEYS = {"login", "password", "server"}
+_PROVIDER_CREDENTIAL_OVERRIDE_KEY = "provider_credential_override_v1"
+_PROVIDER_CREDENTIAL_OVERRIDE_ALLOWED = {"refresh_token"}
+
+
+def _provider_credential_fernet() -> Fernet:
+    """Build the dedicated at-rest encryption key for rotated provider secrets."""
+    raw_key = os.getenv("TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY")
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        raise CredentialReferenceError(
+            "Rotated provider credentials cannot be persisted until TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY is configured on the backend."
+        )
+    try:
+        return Fernet(raw_key.strip().encode("ascii"))
+    except (ValueError, TypeError, UnicodeEncodeError) as exc:
+        raise CredentialReferenceError(
+            "TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY must be a valid Fernet key."
+        ) from exc
+
+
+def _open_provider_credential_override(configuration: Mapping[str, Any]) -> dict[str, Any]:
+    envelope = configuration.get(_PROVIDER_CREDENTIAL_OVERRIDE_KEY)
+    if envelope is None:
+        return {}
+    if not isinstance(envelope, Mapping) or envelope.get("version") != 1:
+        raise CredentialReferenceError("Persisted provider credential override envelope is invalid.")
+    ciphertext = envelope.get("ciphertext")
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("Persisted provider credential override ciphertext is missing.")
+    try:
+        raw = _provider_credential_fernet().decrypt(ciphertext.encode("ascii"))
+        values = json.loads(raw.decode("utf-8"))
+    except (InvalidToken, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CredentialReferenceError("Persisted provider credential override could not be decrypted.") from exc
+    if not isinstance(values, dict) or any(
+        not isinstance(key, str) or not isinstance(value, (str, int, float, bool))
+        for key, value in values.items()
+    ):
+        raise CredentialReferenceError("Persisted provider credential override payload is invalid.")
+    return values
+
+
+def persist_provider_credential_overrides(
+    configuration: Mapping[str, Any],
+    updates: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Encrypt provider-issued rotating secrets before they enter durable config.
+
+    The current allowlist is intentionally narrow: only an OAuth refresh token
+    may be written back. API keys, passwords and other credential values remain
+    immutable environment-backed inputs.
+    """
+    values = dict(updates)
+    unsupported = sorted(set(values) - _PROVIDER_CREDENTIAL_OVERRIDE_ALLOWED)
+    if unsupported:
+        raise CredentialReferenceError(
+            "Only provider-issued refresh-token rotation is supported for encrypted credential write-back."
+        )
+    if any(value in (None, "") for value in values.values()):
+        raise CredentialReferenceError("Provider credential override values must be non-empty.")
+    merged = _open_provider_credential_override(configuration)
+    merged.update({key: str(value) for key, value in values.items()})
+    ciphertext = _provider_credential_fernet().encrypt(
+        json.dumps(merged, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    result = dict(configuration)
+    result[_PROVIDER_CREDENTIAL_OVERRIDE_KEY] = {
+        "version": 1,
+        "algorithm": "fernet",
+        "ciphertext": ciphertext,
+    }
+    return result
 
 
 def validate_credential_reference(reference: str) -> str:
@@ -154,7 +227,10 @@ def resolve_connection_credentials(configuration: Mapping[str, Any]) -> dict[str
             raise CredentialReferenceError(
                 "Provider settings and the referenced credential bundle contain overlapping keys."
             )
-        return {**resolved, **provider_settings}
+        # Provider-issued token rotations are stored as a Fernet envelope,
+        # never as plaintext inside ProviderConnection.configuration.
+        encrypted_overrides = _open_provider_credential_override(configuration)
+        return {**resolved, **provider_settings, **encrypted_overrides}
 
     if inline_credentials:
         return inline_credentials
