@@ -12,7 +12,9 @@ import {
     type ProviderFormValues,
 } from "../../../../../../components/provider-connections/forms";
 
-import FinancialProviderForm from "../../../../../../components/provider-connections/forms/financial/FinancialProviderForm";
+import FinancialProviderForm, {
+    getFinancialProviderFormDefinition,
+} from "../../../../../../components/provider-connections/forms/financial/FinancialProviderForm";
 
 import {
     createFinancialConnection,
@@ -185,7 +187,7 @@ type WorkflowState =
     | "created"
     | "create_failed";
 
-const OPERATIONAL_FINANCIAL_PROVIDERS = new Set<string>();
+const OPERATIONAL_FINANCIAL_PROVIDERS = new Set<string>(["swift"]);
 
 export default function FinancialProviderConnectionNewPage() {
     const params = useParams<{ workspaceId: string }>();
@@ -220,6 +222,7 @@ export default function FinancialProviderConnectionNewPage() {
     const [credentials, setCredentials] = useState<ProviderFormValues>(() =>
         getInitialProviderFormValues(initialProvider, "financial"),
     );
+    const [credentialReference, setCredentialReference] = useState("");
 
     const [workflowState, setWorkflowState] =
         useState<WorkflowState>("idle");
@@ -235,11 +238,17 @@ export default function FinancialProviderConnectionNewPage() {
         setCredentials(
             getInitialProviderFormValues(initialProvider, "financial"),
         );
+        setCredentialReference("");
         setWorkflowState("idle");
         setTestResponse(null);
         setFeedback("");
         setFeedbackType("idle");
     }, [initialProvider]);
+
+    const providerFormDefinition = useMemo(
+        () => getFinancialProviderFormDefinition(provider),
+        [provider],
+    );
 
     const providerDisplayName =
         useMemo(
@@ -347,6 +356,11 @@ export default function FinancialProviderConnectionNewPage() {
             return false;
         }
 
+        if (providerFormDefinition.credentialReference?.required && !credentialReference.trim()) {
+            showFeedback("error", "A server-side credential reference is required. Do not enter passwords or tokens here.");
+            return false;
+        }
+
         return true;
     }
 
@@ -375,6 +389,7 @@ export default function FinancialProviderConnectionNewPage() {
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
                 credentials: buildSubmittedCredentials(),
+                credential_reference: credentialReference.trim() || undefined,
             });
 
             setTestResponse(response);
@@ -435,6 +450,7 @@ export default function FinancialProviderConnectionNewPage() {
                 synchronization_profile: configuration.synchronizationProfile,
                 evidence_categories: configuration.evidenceCategories,
                 credentials: buildSubmittedCredentials(),
+                credential_reference: credentialReference.trim() || undefined,
             });
 
             if (!response?.id) {
@@ -470,6 +486,20 @@ export default function FinancialProviderConnectionNewPage() {
         }
     }
 
+    function buildDraftCredentials(): ProviderFormValues {
+        const sensitiveNames = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token/i;
+        const sensitiveFields = new Set(
+            providerFormDefinition.fields
+                .filter((field) => field.sensitive || field.type === "password")
+                .map((field) => field.name),
+        );
+        return Object.fromEntries(
+            Object.entries(credentials).filter(([key]) =>
+                !sensitiveFields.has(key) && !sensitiveNames.test(key),
+            ),
+        );
+    }
+
     function handleSaveDraft() {
         try {
             localStorage.setItem(
@@ -478,7 +508,7 @@ export default function FinancialProviderConnectionNewPage() {
                     provider,
                     workspaceId,
                     configuration,
-                    credentials,
+                    credentials: buildDraftCredentials(),
                 }),
             );
             showFeedback(
@@ -501,6 +531,7 @@ export default function FinancialProviderConnectionNewPage() {
         setCredentials(
             getInitialProviderFormValues(provider, "financial"),
         );
+        setCredentialReference("");
         setWorkflowState("idle");
         setSubmitting(false);
         setProgressOpen(false);
@@ -911,6 +942,8 @@ export default function FinancialProviderConnectionNewPage() {
                             provider={provider}
                             values={credentials}
                             onChange={setCredentials}
+                            credentialReference={credentialReference}
+                            onCredentialReferenceChange={setCredentialReference}
                         />
                     </div>
 

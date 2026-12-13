@@ -64,6 +64,8 @@ export function FinancialProviderForm(
         <ProviderConnectionForm
             {...props}
             definition={definition}
+            credentialReference={props.credentialReference}
+            onCredentialReferenceChange={props.onCredentialReferenceChange}
         />
     );
 }
