@@ -697,67 +697,6 @@ export default function FinancialProviderConnectionNewPage() {
                 </div>
 
                 <section className="mt-10 rounded-2xl border bg-white p-8">
-                    <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                        <div>
-                            <h2 className="text-3xl font-semibold text-slate-900">
-                                Provider Summary
-                            </h2>
-                            <p className="mt-2 max-w-5xl leading-7 text-slate-600">
-                                Provider identity remains distinct from the
-                                persisted ProviderConnection and credentials.
-                            </p>
-                        </div>
-
-                        <div className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-700">
-                            FINANCIAL PROVIDER
-                        </div>
-                    </div>
-
-                    <div className="mt-8 grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-                        <SummaryCard
-                            title="Provider"
-                            value={providerDisplayName}
-                            subtitle="Selected Financial provider"
-                        />
-                        <SummaryCard
-                            title="Engine"
-                            value="Financial Engine"
-                            subtitle="Canonical acquisition engine"
-                        />
-                        <SummaryCard
-                            title="Adapter"
-                            value="SwiftAdapter"
-                            subtitle="Provider-specific integration boundary"
-                        />
-                        <SummaryCard
-                            title="Ownership"
-                            value="Financial"
-                            subtitle="Financial provider catalogue"
-                        />
-                        <SummaryCard
-                            title="Evidence"
-                            value={`${configuration.evidenceCategories.length} Categories`}
-                            subtitle="Financial evidence acquisition scope"
-                        />
-                        <SummaryCard
-                            title="Raw Evidence"
-                            value="Boundary"
-                            subtitle="Financial package to RawEvidence"
-                        />
-                        <SummaryCard
-                            title="Synchronization"
-                            value="Configurable"
-                            subtitle="Financial synchronization profile"
-                        />
-                        <SummaryCard
-                            title="Verification"
-                            value="Backend Controlled"
-                            subtitle="Provider verification remains server-side"
-                        />
-                    </div>
-                </section>
-
-                <section className="mt-10 rounded-2xl border bg-white p-8">
                     <h2 className="text-3xl font-semibold text-slate-900">
                         Connection Details
                     </h2>
@@ -947,59 +886,6 @@ export default function FinancialProviderConnectionNewPage() {
                         />
                     </div>
 
-                    <div className="mt-10 rounded-2xl border bg-slate-50 p-8">
-                        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                            <div>
-                                <h3 className="text-2xl font-semibold text-slate-900">
-                                    Financial Acquisition Boundary
-                                </h3>
-                                <p className="mt-2 max-w-4xl leading-7 text-slate-600">
-                                    Provider-specific acquisition belongs to the
-                                    Financial provider adapter. The Financial
-                                    Engine then performs translation,
-                                    validation and FinancialSynchronizationBatch
-                                    assembly before the Financial → RawEvidence
-                                    boundary.
-                                </p>
-                            </div>
-                            <div className="rounded-full bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
-                                PROVIDER → FINANCIAL ENGINE
-                            </div>
-                        </div>
-
-                        <div className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-6">
-                            <BoundaryStep
-                                number="01"
-                                title="Provider Adapter"
-                                description="Native provider acquisition."
-                            />
-                            <BoundaryStep
-                                number="02"
-                                title="Translation"
-                                description="Project provider objects into canonical Financial evidence."
-                            />
-                            <BoundaryStep
-                                number="03"
-                                title="Validation"
-                                description="Validate Financial evidence before registration."
-                            />
-                            <BoundaryStep
-                                number="04"
-                                title="Synchronization Batch"
-                                description="Assemble the FinancialSynchronizationBatch."
-                            />
-                            <BoundaryStep
-                                number="05"
-                                title="RawEvidence"
-                                description="Cross the Financial → RawEvidence boundary."
-                            />
-                            <BoundaryStep
-                                number="06"
-                                title="UEA Registry"
-                                description="Continue through the existing UEA lifecycle."
-                            />
-                        </div>
-                    </div>
                 </section>
 
                 <section className="mt-10 rounded-2xl border bg-white p-8">
