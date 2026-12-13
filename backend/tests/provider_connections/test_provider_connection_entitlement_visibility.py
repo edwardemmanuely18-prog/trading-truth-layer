@@ -128,7 +128,11 @@ def test_provider_connections_page_preserves_canonical_localhost_presentation():
 
     page_source = (
         Path(__file__).resolve().parents[3]
-        / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
+        / "frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx"
+    ).read_text(encoding="utf-8")
+    engine_source = (
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/components/provider-connections/ProviderConnectionsEngineClient.tsx"
     ).read_text(encoding="utf-8")
     route_source = (
         Path(__file__).resolve().parents[2]
@@ -136,20 +140,19 @@ def test_provider_connections_page_preserves_canonical_localhost_presentation():
     ).read_text(encoding="utf-8")
     api_source = (Path(__file__).resolve().parents[3] / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
 
-    assert 'title="Supported Providers"' in page_source
-    assert 'providers="6"' in page_source
-    assert 'providers="3"' in page_source
-    assert 'providers="0"' in page_source
-    assert 'healthy="VALIDATED"' in page_source
-    assert 'status="READY"' in page_source
-    assert 'healthy="NOT VALIDATED"' in page_source
-    assert 'status="VALIDATION PENDING"' in page_source
-    assert 'label="Operational Providers"' in page_source
-    assert 'New Desktop Connection' in page_source
-    assert 'New Gateway Connection' in page_source
-    assert 'Financial Validation Status' in page_source
-    # Keep protected operational routes adapter-gated, even though the canonical
-    # page retains the normal connection actions.
+    # The overview uses registry-backed counts and exposes each canonical engine.
+    assert 'label="Provider identities"' in page_source
+    assert "acquisition?.provider_definitions" in page_source
+    assert 'title="Desktop Trading Engine"' in page_source or '"desktop"' in page_source
+    assert '"/provider-connections/" + engine.route' in page_source
+    assert '"/provider-connections/reporting"' in page_source
+    # The engine workspaces retain provider catalogue, live connection state and actions.
+    assert "Registered provider catalogue" in engine_source
+    assert "Configured connections" in engine_source
+    assert 'handleAction(connection, "verify")' in engine_source
+    assert 'handleAction(connection, "synchronize")' in engine_source
+    assert 'handleAction(connection, "delete")' in engine_source
+    # Keep protected operational routes adapter-gated.
     assert "ensure_acquisition_adapter_access(" in route_source
     assert "engines: {" in api_source
     evidence_api = api_source[
@@ -210,7 +213,7 @@ def test_provider_connections_overview_preserves_runtime_summary_semantics():
     ]
     page_source = (
         Path(__file__).resolve().parents[3]
-        / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
+        / "frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx"
     ).read_text(encoding="utf-8")
 
     assert 'overview = service.overview(workspace_id, connections=visible_connections)' not in overview_source
@@ -219,8 +222,8 @@ def test_provider_connections_overview_preserves_runtime_summary_semantics():
     assert 'summary["supported_providers"] = sum(' not in overview_source
     assert 'summary["evidence_packages"] = _connection_evidence_package_count(' not in overview_source
     assert 'summary["configured_provider_types"] =' not in overview_source
-    assert 'title="Supported Providers"' in page_source
-    assert 'overview?.summary.supported_providers ?? 0' in page_source
+    assert 'overview?.summary.supported_providers' in page_source
+    assert 'overview?.summary.last_successful_sync' in page_source
 
 
 
@@ -343,17 +346,13 @@ def test_provider_connections_page_reads_last_sync_from_overview_without_detail_
 
     page_source = (
         Path(__file__).resolve().parents[3]
-        / "frontend/src/app/workspace/[workspaceId]/provider-connections/page.tsx"
+        / "frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx"
     ).read_text(encoding="utf-8")
-    callback_start = page_source.index("const loadLastSuccessfulSync")
-    callback_end = page_source.index("useEffect(() => {", callback_start)
-    callback_source = page_source[callback_start:callback_end]
 
-    assert "getProviderConnection(" not in callback_source
-    assert "Promise.all(" not in callback_source
-    assert "setLastSuccessfulSync(lastSuccessfulSync ?? null)" in callback_source
-    assert "overview.summary.last_successful_sync" in page_source
-    assert "updatedOverview.summary.last_successful_sync" in page_source
+    assert "getProviderConnectionsOverview(workspaceId)" in page_source
+    assert "overview?.summary.last_successful_sync" in page_source
+    assert "getProviderConnection(" not in page_source
+    assert "Promise.all(" in page_source
 
 
 def test_readonly_connection_projection_includes_sync_summary_without_loading_configuration():
