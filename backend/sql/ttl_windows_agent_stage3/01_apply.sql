@@ -72,8 +72,8 @@ CREATE TABLE public.ttl_windows_agents_v2 (
     )
 );
 
-CREATE INDEX ix_ttl_windows_agents_workspace_created
-ON public.ttl_windows_agents_v2 (workspace_id, created_at DESC);
+CREATE INDEX ix_ttl_windows_agents_workspace_paired
+ON public.ttl_windows_agents_v2 (workspace_id, paired_at DESC);
 
 CREATE INDEX ix_ttl_windows_agents_workspace_seen
 ON public.ttl_windows_agents_v2 (workspace_id, last_seen_at DESC);
@@ -484,7 +484,8 @@ BEGIN
     IF session_user <> 'ttl_app_runtime' THEN
         RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='TTL Windows Agent function requires ttl_app_runtime';
     END IF;
-    IF p_sequence < 1
+    IF p_message_id IS NULL
+       OR p_sequence < 1
        OR p_sent_at < v_now - interval '5 minutes'
        OR p_sent_at > v_now + interval '2 minutes'
        OR p_runtime_state NOT IN ('running','degraded')
@@ -501,13 +502,9 @@ BEGIN
       AND a.agent_status = 'active'
     FOR UPDATE;
     IF NOT FOUND
+       OR p_message_id IS NULL
        OR p_sequence <= v_agent.last_sequence
-       OR EXISTS (
-           SELECT 1
-           FROM public.ttl_windows_agent_events_v2 e
-           WHERE e.agent_id = v_agent.agent_id
-             AND e.message_id = p_message_id
-       ) THEN
+       OR p_message_id IS NOT DISTINCT FROM v_agent.last_message_id THEN
         accepted := false;
         RETURN NEXT;
         RETURN;

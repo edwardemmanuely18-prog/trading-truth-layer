@@ -10,6 +10,8 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import binascii
+import re
 import hashlib
 import json
 import secrets
@@ -51,6 +53,11 @@ _PAIRING_CODE_PREFIX = "ttlwa_"
 class PairingCodeCreatePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(default="TTL Windows Agent", min_length=1, max_length=80)
+
+
+class AgentRevokePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: StrictStr = Field(min_length=10, max_length=500)
 
 
 class PairingRedeemPayload(BaseModel):
@@ -105,6 +112,7 @@ class AgentHeartbeatPayload(BaseModel):
                 raise ValueError("last_scan_at is invalid.") from exc
             if parsed.tzinfo is None:
                 raise ValueError("last_scan_at must include a timezone.")
+            last_scan_at = parsed.astimezone(timezone.utc)
         return {
             "runtime_state": state,
             "agent_version": version,
@@ -226,19 +234,10 @@ def list_workspace_agents(
 def revoke_workspace_agent(
     workspace_id: int,
     agent_id: UUID,
-    payload: dict[str, Any],
+    payload: AgentRevokePayload,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(_AGENT_MANAGE),
 ):
-    class RevokePayload(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        reason: StrictStr = Field(min_length=10, max_length=500)
-
-    try:
-        body = RevokePayload.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail="A revocation reason of 10 to 500 characters is required.") from exc
-
     if int(access.workspace_id) != int(workspace_id):
         raise HTTPException(status_code=404, detail="Agent not found.")
     try:
@@ -254,7 +253,7 @@ def revoke_workspace_agent(
                 "workspace_id": workspace_id,
                 "agent_id": str(agent_id),
                 "actor_user_id": access.user_id,
-                "reason": body.reason,
+                "reason": payload.reason,
             },
         )
         db.commit()
@@ -354,21 +353,26 @@ def issue_agent_stream_challenge(
     }
 
 
-@router.websocket("/agents/{agent_id}/stream")
-async def agent_stream(
+async def _serve_agent_stream(
     websocket: WebSocket,
     agent_id: UUID,
-    db: Session = Depends(get_db),
-):
-    token = None
+    db: Session,
+) -> None:
+    """Handle one authenticated, heartbeat-only outbound Agent session."""
     try:
         token = _require_agent_bearer(websocket.headers.get("authorization"))
         challenge_id = str(UUID(websocket.headers.get("x-ttl-agent-challenge", "")))
         nonce = str(websocket.headers.get("x-ttl-agent-nonce", ""))
         signature_text = str(websocket.headers.get("x-ttl-agent-signature", ""))
-        signature_raw = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
-        if len(signature_raw) != 64 or len(nonce) < 32 or len(nonce) > 128:
-            raise ValueError("invalid challenge signature envelope")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", nonce):
+            raise ValueError("Invalid challenge nonce.")
+        signature_raw = base64.b64decode(
+            signature_text + "=" * (-len(signature_text) % 4),
+            altchars=b"-_",
+            validate=True,
+        )
+        if len(signature_raw) != 64:
+            raise ValueError("Invalid challenge signature length.")
 
         challenge = _execute_scalar(
             db,
@@ -390,17 +394,16 @@ async def agent_stream(
             await websocket.close(code=4401, reason="Agent authentication failed")
             return
 
-        message = (
+        signed_message = (
             "ttl-agent-ws-v1\n"
             f"{agent_id}\n"
             f"{challenge_id}\n"
             f"{nonce}"
         ).encode("utf-8")
         try:
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(challenge.public_key_hex)).verify(
-                signature_raw,
-                message,
-            )
+            Ed25519PublicKey.from_public_bytes(
+                bytes.fromhex(challenge.public_key_hex)
+            ).verify(signature_raw, signed_message)
         except (ValueError, InvalidSignature):
             db.rollback()
             await websocket.close(code=4401, reason="Agent signature invalid")
@@ -426,7 +429,7 @@ async def agent_stream(
             await websocket.close(code=4409, reason="Agent challenge already used or expired")
             return
         db.commit()
-    except (HTTPException, ValueError, TypeError):
+    except (HTTPException, ValueError, TypeError, binascii.Error):
         db.rollback()
         await websocket.close(code=4401, reason="Agent authentication failed")
         return
@@ -436,11 +439,20 @@ async def agent_stream(
         return
 
     await websocket.accept()
-    await websocket.send_json({"schema_version": 1, "type": "session.ready", "heartbeat_interval_seconds": 15})
+    await websocket.send_json({
+        "schema_version": 1,
+        "type": "session.ready",
+        "heartbeat_interval_seconds": 15,
+    })
 
     try:
         while True:
-            raw = await websocket.receive_text()
+            try:
+                raw = await websocket.receive_text()
+            except RuntimeError:
+                await websocket.close(code=4400, reason="Text heartbeat frames are required")
+                return
+
             if len(raw.encode("utf-8")) > 16_384:
                 await websocket.close(code=4400, reason="Message too large")
                 return
@@ -450,7 +462,8 @@ async def agent_stream(
                 if payload.sent_at.tzinfo is None or payload.sent_at.utcoffset() is None:
                     raise ValueError("sent_at must include a timezone")
                 now = datetime.now(timezone.utc)
-                if not now - timedelta(minutes=5) <= payload.sent_at.astimezone(timezone.utc) <= now + timedelta(minutes=2):
+                sent_at = payload.sent_at.astimezone(timezone.utc)
+                if not now - timedelta(minutes=5) <= sent_at <= now + timedelta(minutes=2):
                     raise ValueError("sent_at is outside permitted clock skew")
             except (ValidationError, ValueError, TypeError):
                 await websocket.close(code=4400, reason="Unsupported Agent message")
@@ -471,7 +484,7 @@ async def agent_stream(
                         "token_hash": _sha256(token),
                         "message_id": str(payload.message_id),
                         "sequence": payload.sequence,
-                        "sent_at": payload.sent_at.astimezone(timezone.utc),
+                        "sent_at": sent_at,
                         **health,
                     },
                 )
@@ -485,10 +498,27 @@ async def agent_stream(
                 await websocket.close(code=1011, reason="Agent heartbeat could not be persisted")
                 return
 
-            await websocket.send_json(
-                {"schema_version": 1, "type": "heartbeat.ack", "sequence": payload.sequence}
-            )
+            await websocket.send_json({
+                "schema_version": 1,
+                "type": "heartbeat.ack",
+                "sequence": payload.sequence,
+            })
     except WebSocketDisconnect:
         return
+
+
+@router.websocket("/agents/{agent_id}/stream")
+async def agent_stream(
+    websocket: WebSocket,
+    agent_id: UUID,
+    db: Session = Depends(get_db),
+):
+    """Close the database session on every handshake, rejection, and stream exit."""
+    try:
+        await _serve_agent_stream(websocket, agent_id, db)
     finally:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         db.close()
