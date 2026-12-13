@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Navbar from "../../../../../components/Navbar";
+import CanonicalSourceRelationships from "../../../../../components/institutional/CanonicalSourceRelationships";
 import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
 import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 import {
@@ -136,24 +137,6 @@ function humanText(value?: string | null) {
   return /^[A-Z0-9\s]+$/.test(normalized) ? label(normalized) : normalized;
 }
 
-const RELATIONSHIP_EDGE_STYLES: Record<string, { color: string; dash: string; markerId: string }> = {
-  SAME_ACCOUNT_FAMILY: { color: "#0284c7", dash: "5 3", markerId: "iec-edge-arrow-same-account-family" },
-  CONTROLLED_BY: { color: "#7c3aed", dash: "2 3", markerId: "iec-edge-arrow-controlled-by" },
-  REPORTS_TO: { color: "#059669", dash: "8 3", markerId: "iec-edge-arrow-reports-to" },
-  OWNED_BY: { color: "#c2410c", dash: "6 2 1 2", markerId: "iec-edge-arrow-owned-by" },
-  CUSTODY_RELATIONSHIP: { color: "#db2777", dash: "3 2", markerId: "iec-edge-arrow-custody-relationship" },
-  SAME_PROVIDER: { color: "#0d9488", dash: "10 3", markerId: "iec-edge-arrow-same-provider" },
-  OTHER_DOCUMENTED: { color: "#64748b", dash: "5 4", markerId: "iec-edge-arrow-other-documented" },
-};
-
-function normalizeRelationshipType(value?: string | null): string {
-  return (value || "OTHER_DOCUMENTED").trim().toUpperCase().replace(/[\s-]+/g, "_");
-}
-
-function relationshipEdgeStyle(value?: string | null) {
-  const type = normalizeRelationshipType(value);
-  return RELATIONSHIP_EDGE_STYLES[type] || RELATIONSHIP_EDGE_STYLES.OTHER_DOCUMENTED;
-}
 
 function initials(value: string) {
   return value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
@@ -543,7 +526,6 @@ export default function InstitutionalEvidenceConnectivityProfilePage() {
   const [sourceLabel, setSourceLabel] = useState("");
   const [sourceCategory, setSourceCategory] = useState("");
   const [relationshipOpen, setRelationshipOpen] = useState(false);
-  const [selectedTopologyNodeId, setSelectedTopologyNodeId] = useState<string | null>(null);
   const [relationFrom, setRelationFrom] = useState("");
   const [relationTo, setRelationTo] = useState("");
   const [relationType, setRelationType] = useState("REPORTS_TO");
@@ -641,8 +623,6 @@ export default function InstitutionalEvidenceConnectivityProfilePage() {
 
   const nodes = topology?.source_nodes ?? [];
   const relationships = topology?.relationships ?? [];
-  const selectedTopologyNode = selectedTopologyNodeId ? nodes.find((node) => node.source_node_id === selectedTopologyNodeId) ?? null : null;
-  const selectedTopologyConnection = selectedTopologyNode ? connections.find((connection) => connection.id === selectedTopologyNode.connection_id) ?? null : null;
   const attachedPscIds = useMemo(() => new Set(nodes.map((node) => node.psc_id)), [nodes]);
   const attachableConnections = useMemo(
     () => connections.filter((connection) => Boolean(connection.provider_source_context_id) && !attachedPscIds.has(String(connection.provider_source_context_id))),
@@ -1795,8 +1775,6 @@ export default function InstitutionalEvidenceConnectivityProfilePage() {
     }
   }
 
-  const graphWidth = Math.max(960, nodes.length * 190);
-  const graphX = (index: number) => nodes.length === 1 ? graphWidth / 2 : 80 + index * ((graphWidth - 160) / (nodes.length - 1));
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -1853,16 +1831,13 @@ export default function InstitutionalEvidenceConnectivityProfilePage() {
           </ExpandableRegion>
         </section>
 
-        <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Source topology map">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6"><div><div className="text-[10px] font-bold uppercase tracking-[0.16em] text-cyan-800">Topology map</div><h2 className="mt-1 text-lg font-semibold tracking-tight text-slate-950">Canonical source relationships</h2><p className="mt-1 text-xs leading-5 text-slate-500">Edges are drawn only for relationships persisted in this profile. Declared relationships do not prove ownership or source independence.</p></div><div className="flex max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2 text-[10px] font-semibold text-slate-600"><span className="inline-flex items-center gap-1.5 whitespace-nowrap"><span className="h-2 w-2 rounded-full bg-cyan-600" />PSC-backed node</span>{Array.from(new Set(relationships.map((relationship) => normalizeRelationshipType(relationship.relationship_type)))).map((relationshipType) => { const edgeStyle = relationshipEdgeStyle(relationshipType); return <span key={relationshipType} className="inline-flex items-center gap-1.5 whitespace-nowrap"><svg aria-hidden="true" viewBox="0 0 28 10" width="28" height="10" className="shrink-0"><path d="M1 5 H22" stroke={edgeStyle.color} strokeWidth="2" strokeDasharray={edgeStyle.dash} /><path d="M19 1 L26 5 L19 9 Z" fill={edgeStyle.color} /></svg>{label(relationshipType)}</span>;})}</div></div>
-          <ExpandableRegion label="topology map details" defaultOpen={true} className="p-4 sm:p-6" bodyClassName="min-w-0">
-          {nodes.length === 0 ? <div className="grid min-h-[170px] place-items-center px-5 py-8 text-center"><div><div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-dashed border-slate-300 text-sm font-bold text-slate-400">∅</div><h3 className="mt-3 text-sm font-semibold text-slate-800">Topology has no mapped provider nodes</h3><p className="mt-1 text-xs text-slate-500">Attach an existing PSC-backed source to populate the graph.</p></div></div> : <><div className="overflow-x-auto px-4 py-5 sm:px-6"><svg role="img" aria-label="Graph of persisted provider source nodes and declared relationships" viewBox={`0 0 ${graphWidth} 220`} width={graphWidth} height="220" className="max-w-none">
-            <defs>{Object.values(RELATIONSHIP_EDGE_STYLES).map((edgeStyle) => <marker key={edgeStyle.markerId} id={edgeStyle.markerId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 Z" fill={edgeStyle.color} /></marker>)}</defs>
-            {relationships.map((relationship, index) => { const from = nodes.findIndex((node) => node.source_node_id === relationship.source_node_id); const to = nodes.findIndex((node) => node.source_node_id === relationship.related_source_node_id); if (from < 0 || to < 0) return null; const x1 = graphX(from); const x2 = graphX(to); const arc = 26 + (index % 3) * 12; const edgeStyle = relationshipEdgeStyle(relationship.relationship_type); return <g key={relationship.relationship_id}><path d={`M ${x1} 92 C ${x1} ${arc}, ${x2} ${arc}, ${x2} 92`} fill="none" stroke={edgeStyle.color} strokeWidth="2.25" strokeDasharray={edgeStyle.dash} markerEnd={`url(#${edgeStyle.markerId})`} /><text x={(x1 + x2) / 2} y={arc - 6} textAnchor="middle" fontSize="10" fontWeight="700" fill={edgeStyle.color} paintOrder="stroke" stroke="#ffffff" strokeWidth="3.5" strokeLinejoin="round">{label(relationship.relationship_type)}</text></g>; })}
-            {nodes.map((node, index) => { const x = graphX(index); const connection = connections.find((item) => item.id === node.connection_id); const title = node.source_label.length > 19 ? `${node.source_label.slice(0, 18)}…` : node.source_label; const isSelected = selectedTopologyNodeId === node.source_node_id; const activateNode = () => setSelectedTopologyNodeId(node.source_node_id); return <g key={node.source_node_id} role="button" tabIndex={0} aria-label={`Show full details for ${node.source_label}`} aria-pressed={isSelected} onClick={activateNode} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activateNode(); } }} style={{ cursor: "pointer", outline: "none" }}><title>{`${node.source_label} · ${node.psc_id}. Click or press Enter to show full source name and identifiers.`}</title><rect x={x - 76} y="92" width="152" height="84" rx="10" fill={isSelected ? "#172554" : "#0b1220"} stroke={isSelected ? "#fbbf24" : node.state.toUpperCase() === "ACTIVE" ? "#0891b2" : "#475569"} strokeWidth={isSelected ? "3" : "1.5"} /><circle cx={x - 57} cy="111" r="4" fill={connection?.connected ? "#34d399" : "#f59e0b"} /><text x={x - 45} y="115" fontSize="9" fontWeight="700" letterSpacing="1" fill="#a5f3fc">{label(node.source_category).toUpperCase().slice(0, 18)}</text><text x={x} y="137" textAnchor="middle" fontSize="11" fontWeight="700" fill="#f8fafc">{title}</text><text x={x} y="154" textAnchor="middle" fontSize="9" fill="#cbd5e1">{node.psc_id.length > 22 ? `${node.psc_id.slice(0, 21)}…` : node.psc_id}</text><text x={x} y="167" textAnchor="middle" fontSize="8" fill="#94a3b8">{connection?.connected ? "CONNECTED" : connection ? "DISCONNECTED" : label(node.state).toUpperCase()}</text></g>; })}
-          </svg></div>{selectedTopologyNode && <div className="mx-4 mb-4 rounded-xl border border-amber-200 bg-amber-50/80 p-4 sm:mx-6" role="status" aria-live="polite"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-800">Selected source node</div><h3 className="mt-1 break-words text-base font-semibold text-slate-950">{selectedTopologyNode.source_label}</h3><p className="mt-1 text-xs text-slate-600">{label(selectedTopologyNode.source_category)} · {selectedTopologyConnection?.connected ? "Connected" : selectedTopologyConnection ? "Disconnected" : label(selectedTopologyNode.state)}</p></div><button type="button" onClick={() => setSelectedTopologyNodeId(null)} className={secondary}>Close node details</button></div><div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3"><div className="min-w-0 rounded-lg border border-amber-200/80 bg-white p-3"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Provider source context</div><div className="mt-1 break-all font-mono text-xs text-slate-800">{selectedTopologyNode.psc_id || "Not recorded"}</div></div><div className="min-w-0 rounded-lg border border-amber-200/80 bg-white p-3"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Source node ID</div><div className="mt-1 break-all font-mono text-xs text-slate-800">{selectedTopologyNode.source_node_id}</div></div><div className="min-w-0 rounded-lg border border-amber-200/80 bg-white p-3"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Provider connection</div><div className="mt-1 break-all font-mono text-xs text-slate-800">{selectedTopologyNode.connection_id || "Not linked"}</div></div></div></div>}<div className="grid gap-3 border-t border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-3 sm:px-6"><div><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Provider nodes</div><div className="mt-1 text-sm font-semibold text-slate-900">{nodes.length} mapped</div></div><div><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Declared relationships</div><div className="mt-1 text-sm font-semibold text-slate-900">{relationships.length} persisted</div></div><div><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Institution-owned interfaces</div><div className="mt-1 text-sm font-semibold text-slate-900">{institutionalSystems.length} registered <span className="font-normal text-slate-500">· separate lane, no edge inferred</span></div></div></div></>}
-          </ExpandableRegion>
-        </section>
+        <CanonicalSourceRelationships
+          nodes={nodes}
+          relationships={relationships}
+          connections={connections}
+          institutionalSystemCount={institutionalSystems.length}
+          formatEffectiveDate={(value) => dateTime(value, workspaceTimezone, workspaceLocale, workspaceDateFormat)}
+        />
 
         <section id="sources" className="mb-8 scroll-mt-6 rounded-2xl border border-l-4 border-slate-200 border-l-cyan-500 bg-gradient-to-br from-white via-white to-cyan-50/30 p-4 shadow-sm sm:p-6">
           <SectionTitle eyebrow="01 · Institutional topology" title="Source nodes" description="Attach existing PSC-backed provider sources here. Institution-owned risk, portfolio, OMS/EMS and control systems have a separate onboarding path below; both use the same canonical PSC identity model." action={<div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setSourceFormOpen((open) => !open); setInstitutionalSystemFormOpen(false); }} className={secondary}>{sourceFormOpen ? "Close provider form" : "Attach provider source"}</button><button type="button" onClick={openInstitutionalSystemRegistration} className={primary}>{institutionalSystemFormOpen ? "Close system form" : "Connect institutional system"}</button></div>} />
@@ -2227,10 +2202,58 @@ export default function InstitutionalEvidenceConnectivityProfilePage() {
         </section>
 
         <section id="relationships" className="mb-8 scroll-mt-6 rounded-2xl border border-l-4 border-slate-200 border-l-indigo-500 bg-gradient-to-br from-white via-white to-indigo-50/25 p-4 shadow-sm sm:p-6">
-          <SectionTitle eyebrow="03 · Topology semantics" title="Source relationships" description="Explicitly describe how sources relate. Relationships are declared metadata and do not independently prove ownership, control or source independence." action={<button type="button" onClick={() => setRelationshipOpen((open) => !open)} disabled={nodes.length < 2} className={secondary}>{relationshipOpen ? "Close form" : "Add relationship"}</button>} />
-          <ExpandableRegion label="relationship details" defaultOpen={true} className="mt-4" bodyClassName="min-w-0">
-          {relationshipOpen && <div className={`${panel} mb-4 p-5`}><form onSubmit={handleCreateRelationship} className="grid gap-4 md:grid-cols-4"><label className="text-xs font-semibold text-slate-700">Source node<select className={field} value={relationFrom} onChange={(event) => setRelationFrom(event.target.value)} required><option value="">Select source</option>{nodes.map((node) => <option key={node.source_node_id} value={node.source_node_id}>{node.source_label}</option>)}</select></label><label className="text-xs font-semibold text-slate-700">Related source node<select className={field} value={relationTo} onChange={(event) => setRelationTo(event.target.value)} required><option value="">Select related source</option>{nodes.filter((node) => node.source_node_id !== relationFrom).map((node) => <option key={node.source_node_id} value={node.source_node_id}>{node.source_label}</option>)}</select></label><label className="text-xs font-semibold text-slate-700">Relationship type<select className={field} value={relationType} onChange={(event) => setRelationType(event.target.value)}><option value="REPORTS_TO">Reports to</option><option value="CONTROLLED_BY">Controlled by</option><option value="OWNED_BY">Owned by</option><option value="CUSTODY_RELATIONSHIP">Custody relationship</option><option value="SAME_ACCOUNT_FAMILY">Same account family</option><option value="SAME_PROVIDER">Same provider</option><option value="OTHER">Other / documented</option></select></label><div className="flex items-end gap-2"><button type="submit" disabled={savingRelationship || !relationFrom || !relationTo || relationFrom === relationTo} className={primary}>{savingRelationship ? "Saving…" : "Record relationship"}</button></div></form></div>}
-          {relationships.length === 0 ? <div className={`${panel} p-5 text-sm text-slate-500`}>No relationships have been declared for this topology.</div> : <div className={`${panel} overflow-hidden`}><div className="max-h-[60vh] overflow-y-auto overscroll-contain"><div className="hidden sticky top-0 z-10 gap-4 border-b border-slate-200 bg-slate-50/95 px-4 py-3 text-[9px] font-bold uppercase tracking-wider text-slate-500 backdrop-blur lg:sticky lg:top-0 lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(12rem,0.85fr)_minmax(0,1.2fr)_minmax(10rem,auto)]"><div>Source</div><div className="lg:text-center">Relationship type</div><div>Related source</div><div>Effective from</div></div><div className="divide-y divide-slate-100">{relationships.map((relationship) => <div key={relationship.relationship_id} className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(12rem,0.85fr)_minmax(0,1.2fr)_minmax(10rem,auto)] lg:items-center"><div className="min-w-0"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 lg:hidden">Source</div><div title={nodeById.get(relationship.source_node_id)?.source_label || relationship.source_node_id} className="mt-1 truncate text-sm font-semibold text-slate-800">{nodeById.get(relationship.source_node_id)?.source_label || relationship.source_node_id}</div></div><div className="min-w-0 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs font-bold uppercase tracking-wider text-sky-800 break-words whitespace-normal lg:text-center"><div className="mb-1 text-[10px] font-bold tracking-wider text-slate-500 lg:hidden">Relationship type</div>{label(relationship.relationship_type)}</div><div className="min-w-0"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 lg:hidden">Related source</div><div title={nodeById.get(relationship.related_source_node_id)?.source_label || relationship.related_source_node_id} className="mt-1 truncate text-sm font-semibold text-slate-800">{nodeById.get(relationship.related_source_node_id)?.source_label || relationship.related_source_node_id}</div></div><div className="min-w-0 text-xs text-slate-500"> <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 lg:hidden">Effective from</div>{dateTime(relationship.effective_from, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></div>)}</div></div></div>}
+          <SectionTitle
+            eyebrow="03 · Topology semantics"
+            title="Manage relationship declarations"
+            description="Record an explicit source-to-source relationship. The declaration is persisted as topology metadata and is displayed in the directed topology and register above; it does not establish ownership, control or source independence."
+            action={<button type="button" onClick={() => setRelationshipOpen((open) => !open)} disabled={nodes.length < 2} className={secondary}>{relationshipOpen ? "Close form" : "Add relationship"}</button>}
+          />
+          <ExpandableRegion label="relationship declaration controls" defaultOpen={relationshipOpen} className="mt-4" bodyClassName="min-w-0">
+            {relationshipOpen ? (
+              <div className={`${panel} p-5`}>
+                <form onSubmit={handleCreateRelationship} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Source node
+                    <select className={field} value={relationFrom} onChange={(event) => setRelationFrom(event.target.value)} required>
+                      <option value="">Select source</option>
+                      {nodes.map((node) => <option key={node.source_node_id} value={node.source_node_id}>{node.source_label}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-700">
+                    Related source node
+                    <select className={field} value={relationTo} onChange={(event) => setRelationTo(event.target.value)} required>
+                      <option value="">Select related source</option>
+                      {nodes.filter((node) => node.source_node_id !== relationFrom).map((node) => <option key={node.source_node_id} value={node.source_node_id}>{node.source_label}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-700">
+                    Relationship type
+                    <select className={field} value={relationType} onChange={(event) => setRelationType(event.target.value)}>
+                      <option value="REPORTS_TO">Reports to</option>
+                      <option value="CONTROLLED_BY">Controlled by</option>
+                      <option value="OWNED_BY">Owned by</option>
+                      <option value="CUSTODY_RELATIONSHIP">Custody relationship</option>
+                      <option value="SAME_ACCOUNT_FAMILY">Same account family</option>
+                      <option value="SAME_PROVIDER">Same provider</option>
+                      <option value="OTHER">Other / documented</option>
+                    </select>
+                  </label>
+                  <div className="flex items-end gap-2">
+                    <button type="submit" disabled={savingRelationship || !relationFrom || !relationTo || relationFrom === relationTo} className={primary}>
+                      {savingRelationship ? "Saving…" : "Record relationship"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : (
+              <div className={`${panel} flex flex-wrap items-center justify-between gap-3 p-4`}>
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">{relationships.length} persisted relationship{relationships.length === 1 ? "" : "s"}</p>
+                  <p className="mt-1 text-[10px] leading-4 text-slate-500">The authoritative register and directional pathways are displayed in Canonical Source Relationships above.</p>
+                </div>
+                <button type="button" onClick={() => setRelationshipOpen(true)} disabled={nodes.length < 2} className={secondary}>Add relationship</button>
+              </div>
+            )}
           </ExpandableRegion>
         </section>
 
