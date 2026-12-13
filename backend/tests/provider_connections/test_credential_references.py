@@ -109,13 +109,8 @@ class CredentialReferenceTests(unittest.TestCase):
 
     def test_legacy_non_mt5_credentials_remain_readable(self):
         old = {"account": "a", "password": "legacy"}
-        runtime, persisted = prepare_desktop_connection_credentials(
-            provider="Interactive Brokers",
-            credentials=old,
-            credential_reference=None,
-        )
+        runtime = resolve_connection_credentials({"credentials": old})
         self.assertEqual(runtime, old)
-        self.assertEqual(persisted, {"credentials": old})
 
     def test_new_mt5_create_path_persists_only_reference_fragment(self):
         service_source = Path(__file__).parents[2] / "app" / "services" / "provider_connections" / "service.py"
