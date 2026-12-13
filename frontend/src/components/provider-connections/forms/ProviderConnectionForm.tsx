@@ -15,7 +15,7 @@ function Field({
     value: string;
     onChange: (value: string) => void;
 }) {
-    const fieldId = \`provider-field-\${definition.name.replace(/[^a-zA-Z0-9_-]/g, "-")}\`;
+    const fieldId = "provider-field-" + definition.name.replace(/[^a-zA-Z0-9_-]/g, "-");
     const inputClass =
         "min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100";
 
