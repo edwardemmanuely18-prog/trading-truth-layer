@@ -381,6 +381,7 @@ BEGIN
     END IF;
     IF p_nonce_hash IS NULL OR p_nonce_hash !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='TTL Windows Agent nonce hash invalid';
+    END IF;
 
     DELETE FROM public.ttl_windows_agent_challenges_v2 c
     WHERE c.agent_id = p_agent_id
