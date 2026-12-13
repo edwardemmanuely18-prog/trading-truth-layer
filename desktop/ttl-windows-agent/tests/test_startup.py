@@ -1,3 +1,5 @@
+import pytest
+
 from ttl_windows_agent.startup import (
     StartupRegistrationError,
     install_startup,

@@ -2,39 +2,37 @@
 
 The TTL Windows Agent is a customer-side Windows runtime for discovering supported trading applications and, in later stages, brokering explicitly authorized provider-native operations to TTL.
 
-**This package is additive.** It does not replace or modify the existing TTL Desktop application, Desktop Trading Engine, Gateway Engine, provider bridges, provider adapters, provider registries, Universal Evidence Adapter (UEA), or Provider Source Context (PSC).
+**This package is additive.** It does not replace or modify the existing TTL Desktop application, Desktop Trading Engine, Gateway Engine, provider bridges, provider adapters, provider registries, UEA, or PSC.
 
-## Current delivery: discovery foundation
+## Current delivery: Stages 1 and 2
 
-Version 0.1 establishes a read-only local discovery slice:
+### Discovery foundation
+- Read-only Windows uninstall-registry application inventory.
+- Running-process inventory with conservative provider-specific matching.
+- Ten Desktop provider discovery plugins.
+- Multiple installations and running terminal instances are preserved.
+- Local filesystem paths and process IDs are omitted from default reports.
 
-- inventories Windows uninstall-registry application records;
-- inventories running process names and executable paths;
-- matches inventory against ten Desktop provider discovery plugins;
-- reports multiple installations and multiple running instances independently;
-- keeps local filesystem paths and process IDs out of the default machine-readable output;
-- provides a common plugin contract for provider-specific discovery enhancements.
+### Per-user Agent runtime
+- Runs in the signed-in Windows user's session, not as a SYSTEM service.
+- Cross-platform-tested single-instance process lock.
+- Graceful shutdown and signal handling.
+- Immediate and periodic discovery (90-second default interval).
+- Local health heartbeat (10-second default interval).
+- Optional system-tray controls: run discovery, open logs and exit.
+- Opt-in current-user startup registration through HKCU Run.
+- Rotating local logs and privacy-minimized diagnostic support ZIP.
+- Ed25519 signed-update manifest verification, failing closed without pinned keys.
 
-It does **not** pair with TTL Cloud, create Provider Connections, authenticate to brokers, collect account credentials, execute trades, or acquire evidence. Those are separate, gated implementation stages.
+Stage 2 does not pair with TTL Cloud, create Provider Connections, authenticate to brokers, collect credentials, execute trades, or acquire evidence.
 
 ## Provider family boundary
 
-The initial Desktop Agent catalogue contains these ten Desktop providers:
+The Desktop Agent catalogue contains exactly ten Desktop providers: MetaTrader 4, MetaTrader 5, cTrader, MotiveWave, MultiCharts, NinjaTrader, Quantower, Sierra Chart, TradeStation and Trading Technologies.
 
-1. MetaTrader 4
-2. MetaTrader 5
-3. cTrader
-4. MotiveWave
-5. MultiCharts
-6. NinjaTrader
-7. Quantower
-8. Sierra Chart
-9. TradeStation
-10. Trading Technologies
+**Interactive Brokers (IBKR) belongs to the TTL Gateway Engine and is deliberately excluded from the Desktop Agent catalogue.**
 
-**Interactive Brokers (IBKR) is not a Desktop provider. It belongs to the TTL Gateway Engine and is deliberately excluded from the Desktop Agent catalogue.** The existing Gateway Engine remains the owner of IBKR connectivity. This package does not move, duplicate, or re-register IBKR.
-
-## Install for development
+## Development setup
 
 Use Python 3.11 or later on Windows:
 
@@ -43,45 +41,67 @@ cd desktop/ttl-windows-agent
 py -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-\`\`\`
-
-Run the tests:
-
-\`\`\`powershell
+python -m pip install -e ".[dev,build]"
 python -m pytest
 \`\`\`
 
-Run a read-only discovery scan:
+Run one discovery scan:
 
 \`\`\`powershell
 ttl-windows-agent scan
 \`\`\`
 
-The JSON output is privacy-minimized by default. To include local executable/install paths for local diagnostics only:
+Run with the tray:
 
 \`\`\`powershell
-ttl-windows-agent scan --include-local-paths
+ttl-windows-agent run --tray
 \`\`\`
 
-On non-Windows platforms, the scanner returns an explicit unsupported-platform report; it does not pretend to have scanned Windows installations.
+Run headless for development:
 
-## Architecture
+\`\`\`powershell
+ttl-windows-agent run --no-tray
+\`\`\`
 
-- \`src/ttl_windows_agent/models.py\`: normalized discovery records and privacy-safe projections.
-- \`src/ttl_windows_agent/catalogue.py\`: ten-provider Desktop catalogue and matching rules.
-- \`src/ttl_windows_agent/inventory.py\`: read-only Windows registry/process inventory.
-- \`src/ttl_windows_agent/discovery.py\`: provider plugin contract, registry and discovery orchestration.
-- \`src/ttl_windows_agent/cli.py\`: local diagnostic command.
+Inspect local health:
 
-See [Architecture](docs/ARCHITECTURE.md), [Provider Matrix](docs/PROVIDER_MATRIX.md), [Security Model](docs/SECURITY_MODEL.md), and [Implementation Stages](docs/IMPLEMENTATION_STAGES.md).
+\`\`\`powershell
+ttl-windows-agent status
+\`\`\`
 
-## Non-negotiable preservation rules
+Enable or remove per-user sign-in startup (packaged executable only):
 
-- Existing provider bridges and their protocol contracts remain unchanged.
-- Existing provider adapters and their constructors/lifecycle remain unchanged.
+\`\`\`powershell
+ttl-windows-agent install-startup
+ttl-windows-agent remove-startup
+\`\`\`
+
+Create a privacy-minimized support ZIP:
+
+\`\`\`powershell
+ttl-windows-agent support-bundle
+\`\`\`
+
+State and logs are stored under the current user's Local AppData. Startup writes only to the current user's HKCU Run key and is never enabled automatically.
+
+## Packaging and signing
+
+The Windows packaging workflow creates a one-file executable for internal testing. Manual builds are unsigned. Tagged releases require GitHub Actions secrets \`TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64\` and \`TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD\`; the workflow signs with SHA-256 and a trusted timestamp, then verifies Authenticode before uploading.
+
+Do not distribute unsigned internal artifacts as production releases. A customer installer/MSI remains a release gate.
+
+The update verifier validates Ed25519 signatures, expiry, semantic-version syntax, artifact SHA-256 syntax and an explicit HTTPS hostname allowlist. It does not download or install updates. A production public key and release origin must be pinned into a signed release before update checks can be enabled.
+
+## Privacy
+
+The Agent does not inspect process command lines, environment blocks, process memory, browser profiles, cookies, password stores, broker credentials or API tokens. Support ZIPs contain an allowlisted operational-health projection and Agent logs; review logs before sharing a bundle.
+
+## Preservation rules
+
+- Existing provider bridges and protocol contracts remain unchanged.
+- Existing provider adapters and lifecycle contracts remain unchanged.
 - Existing Desktop/Gateway engine ownership remains unchanged.
-- Existing registry and UEA mechanisms remain unchanged.
-- The agent's discovery catalogue is a local inventory catalogue, not a replacement for TTL's provider registry.
-- Discovery never automatically creates, verifies, activates, or synchronizes a Provider Connection.
-- Provider-native operations must be implemented through explicit provider plugins and the existing engine/adapter boundaries, not generic command execution.
+- Existing registries, UEA and PSC remain unchanged.
+- The Agent's discovery catalogue is local inventory, not a replacement for TTL provider registries.
+- Discovery never automatically creates, verifies, activates or synchronizes Provider Connections.
+- Provider-native operations remain behind explicit provider plugins and existing TTL engine/adapter boundaries.

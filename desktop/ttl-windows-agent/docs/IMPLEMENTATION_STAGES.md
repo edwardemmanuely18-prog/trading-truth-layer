@@ -1,21 +1,31 @@
 # TTL Windows Agent — Implementation Stages
 
-## Stage 1 — Discovery foundation (this commit)
+## Stage 1 — Discovery foundation
 
-- [x] Standalone package boundary.
+- [x] Standalone additive package boundary.
 - [x] Ten Desktop provider discovery manifests.
-- [x] IBKR excluded from Desktop catalogue and identified as Gateway-owned.
+- [x] IBKR excluded from Desktop Agent catalogue and identified as Gateway-owned.
 - [x] Read-only Windows registry/process inventory.
 - [x] Multi-installation and multi-instance result model.
 - [x] Privacy-minimized report projection.
-- [x] Unit tests for provider boundaries, detection and privacy behavior.
+- [x] Provider boundary, matching and privacy tests.
 
-## Stage 2 — Windows agent lifecycle
+## Stage 2 — Windows Agent runtime and lifecycle
 
-- [ ] Signed Windows executable/installer.
-- [ ] User-session startup, tray/health surface and graceful shutdown.
-- [ ] Version/capability manifest and controlled update mechanism.
-- [ ] Agent diagnostics and local support bundle.
+- [x] Per-user runtime directories under Local AppData.
+- [x] Cross-platform-tested single-instance OS file lock.
+- [x] Immediate and periodic read-only discovery.
+- [x] Local operational heartbeat and atomic health-state persistence.
+- [x] Graceful stop and process signal handling.
+- [x] Windows system-tray controls for scan, logs and exit.
+- [x] Opt-in HKCU Run startup registration; no automatic enrollment.
+- [x] Rotating local logs.
+- [x] Privacy-minimized diagnostic support ZIP.
+- [x] Ed25519 signed-update manifest verification; no update download/install without pinned keys.
+- [x] Windows executable packaging workflow for internal test artifacts.
+- [ ] Production Authenticode certificate and signed release build.
+- [ ] Customer-facing installer/MSI and uninstall/upgrade acceptance.
+- [ ] Pin production Ed25519 update public key and trusted artifact origin.
 
 ## Stage 3 — Pairing and authenticated transport
 
@@ -52,6 +62,6 @@
 - [ ] Per-provider detection tests on supported Windows versions.
 - [ ] Per-provider authenticated connection tests.
 - [ ] Multiple installations/accounts and environment isolation tests.
-- [ ] Disconnect, agent loss, terminal restart and revocation tests.
+- [ ] Disconnect, Agent loss, terminal restart and revocation tests.
 - [ ] Security, packaging, signing and upgrade regression.
 - [ ] Explicit acceptance before enabling each provider for customers.

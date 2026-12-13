@@ -132,7 +132,9 @@ class AgentRuntime:
                 status="degraded",
                 last_error_code=error_code[:96],
             )
-            self.logger.exception(
+            # OS exceptions can contain personal filesystem paths. Keep logs
+            # diagnostic without persisting raw exception text or tracebacks.
+            self.logger.error(
                 "Local discovery failed; error_type=%s",
                 type(exc).__name__,
             )

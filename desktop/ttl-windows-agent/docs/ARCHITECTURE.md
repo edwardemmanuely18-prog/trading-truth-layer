@@ -1,53 +1,46 @@
 # TTL Windows Agent — Architecture
 
-## Purpose
+## Preservation boundaries
 
-Provide one customer-side Windows runtime for discovering supported trading applications and, in later stages, carrying out explicitly authorized provider-native operations. Provider-specific plugins share an agent lifecycle and a normalized discovery/reporting contract.
+The Agent is an additive subsystem. It does not replace or become the owner of TTL Desktop, Desktop Trading Engine, Gateway Engine, existing adapters, bridges, registries, UEA, PSC, API routes or database schemas. The Agent's local discovery registry is private to this package and does not mutate TTL engine registries.
 
-## Boundaries
+## Stage 1 — Discovery
 
-The Agent is an additive runtime. It does not replace or become the owner of:
+1. Host inventory reads Windows uninstall-registry metadata and process identity/path metadata.
+2. Provider discovery plugins match one immutable inventory snapshot.
+3. A local family-scoped registry prevents Gateway plugins entering the Desktop catalogue.
+4. Discovery service produces a normalized report.
+5. Privacy projection omits installation paths, executable paths and process IDs by default.
 
-- TTL Desktop application or its Tauri runtime;
-- Desktop Trading Engine or Gateway Engine;
-- existing provider adapters and their lifecycle contracts;
-- existing MT4, MotiveWave, NinjaTrader, Quantower, Sierra Chart, or MultiCharts bridges;
-- existing provider registries;
-- Universal Evidence Adapter (UEA);
-- Provider Source Context (PSC), connection binding, provenance, or evidence lifecycle;
-- existing API routes or database schemas.
+## Stage 2 — User-session runtime
 
-The Agent discovery registry is local to this package. It is not imported into, or used to mutate, TTL's engine registries.
+1. AgentPaths resolves per-user Local AppData storage on Windows.
+2. AgentInstanceLock prevents duplicate runtime instances using an OS-managed file lock.
+3. AgentRuntime performs an immediate scan, repeats every 90 seconds by default and writes health heartbeats every 10 seconds.
+4. AgentStateStore atomically persists local operational health.
+5. SystemTrayController offers scan-now, open-log and exit controls.
+6. Startup registration is explicit and writes only to the current user's HKCU Run key. Source/development runs cannot register themselves.
+7. Rotating logs and a privacy-minimized support ZIP support local diagnosis.
+8. Update manifest verification uses Ed25519 and an explicitly supplied trust-key map. Empty trust configuration fails closed.
+
+## Lifecycle health is not provider health
+
+The Agent reports its own process state, heartbeat and last scan summary. A detected terminal process does not prove a user is logged in, a broker is connected, a bridge is paired, or an account is verified. Those facts require later provider-native authorized plugins and the existing TTL verification lifecycle.
 
 ## Provider family ownership
 
-The Desktop discovery catalogue contains exactly ten Desktop providers. IBKR is excluded because it belongs to the Gateway Engine. A future Gateway-side agent capability must use a separate Gateway plugin namespace and the Gateway Engine's existing contracts. It must not register IBKR as a Desktop provider.
+The Desktop discovery catalogue contains ten Desktop providers. IBKR belongs to the Gateway Engine and is excluded. A future Gateway-side Agent capability must use a separate Gateway namespace and Gateway Engine contracts.
 
-## Runtime layers
+## Security posture
 
-1. **Host inventory** — read-only Windows uninstall registry and process metadata.
-2. **Provider discovery plugins** — one declarative plugin per Desktop provider. Plugins match installation metadata and running process metadata.
-3. **Discovery registry** — local, family-scoped plugin collection with duplicate/family checks.
-4. **Discovery service** — runs each plugin against one immutable host inventory snapshot.
-5. **Privacy projection** — default output excludes install paths, executable paths and process IDs. Local diagnostic output may include them only when explicitly requested.
+- Runtime operates in the signed-in user's session, not as SYSTEM.
+- No inbound network listener is exposed.
+- Broker secrets, process command lines and process memory are not read.
+- Startup is opt-in and current-user scoped.
+- Support ZIP content is allowlisted.
+- Update metadata is accepted only after Ed25519 signature and release-origin verification.
+- No update download or installation is enabled in Stage 2.
 
-## Discovery semantics
+## Future transport
 
-- \`not_detected\`: no matching uninstall record or running process found.
-- \`installed\`: one or more matching installation records found, with no matching process.
-- \`running\`: one or more matching processes found. Installation records may also be present.
-- Multiple installation records and multiple runtime instances are preserved; they are not collapsed to a single provider boolean.
-- A process match means only that a process resembles the provider manifest. It does not prove account authentication, broker connectivity, bridge health, or acquisition capability.
-- Provider readiness is established only by later provider-native probes and the existing TTL engine verification mechanisms.
-
-## Extension contract
-
-A provider plugin receives a normalized, read-only \`HostInventory\` and returns a \`ProviderDiscoveryResult\`. Native probes may be added later behind this contract. The plugin must not access arbitrary process memory, read passwords/tokens, execute shell commands supplied by cloud payloads, create Provider Connections, or bypass the existing provider adapter/bridge boundaries.
-
-## Future communication architecture
-
-Pairing, agent identity, outbound TLS transport, command/job authorization, heartbeats, revocation and update verification are intentionally not implemented in this first discovery foundation. They must be designed as a distinct authenticated transport layer. The agent should initiate outbound communication; no inbound customer-PC listener or publicly exposed port is required.
-
-## Deployment direction
-
-The eventual Windows distribution should run in the signed-in user's session so it can see that user's installed applications and authorized terminal instances. A privileged Windows service is not the default architecture. The first distribution milestone must include code signing, controlled updates, health reporting and explicit user consent for provider access.
+Pairing, Agent identity, outbound TLS/WebSocket transport, authorization, heartbeat exchange with TTL Cloud and revocation remain Stage 3. Provider commands must use a typed allowlisted protocol; arbitrary cloud-supplied shell commands are prohibited.

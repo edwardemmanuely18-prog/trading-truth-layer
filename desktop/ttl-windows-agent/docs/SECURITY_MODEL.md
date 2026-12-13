@@ -1,48 +1,49 @@
 # TTL Windows Agent — Security Model
 
-## v0.1 security posture
+## Stage 1 and Stage 2 posture
 
-The first release slice is read-only local discovery. It does not authenticate to TTL Cloud and does not access broker credentials.
+The Agent performs read-only local discovery and persists local operational health. It does not authenticate to TTL Cloud or broker accounts.
 
-### Allowed in v0.1
-
+### Allowed
 - Read standard Windows uninstall-registry display metadata.
-- Read process ID, process name and executable path through the operating-system process inventory API.
-- Match these records against the local Desktop provider catalogue.
-- Display full paths/process IDs in local diagnostic mode when explicitly requested.
+- Read process ID, process name and executable path through the OS process inventory API.
+- Match these records against the local Desktop discovery catalogue.
+- Persist Agent status, timestamps, aggregate scan counts and error class codes.
+- Write rotating local logs.
+- Register opt-in current-user startup using HKCU Run.
+- Create a support ZIP with an allowlisted health projection and Agent logs.
+- Verify update manifest signatures against explicitly pinned public keys.
 
 ### Prohibited
-
 - Reading process command lines or environment blocks.
 - Reading process memory, browser profiles, cookies or password stores.
 - Collecting, prompting for, transmitting or persisting broker passwords, API keys, OAuth tokens or refresh tokens.
-- Automatically logging into a broker or switching the currently active terminal account.
+- Automatically logging into a broker or switching the active terminal account.
 - Issuing trades, orders, transfers, withdrawals or other financial actions.
 - Creating, testing, verifying, activating or synchronizing TTL Provider Connections as a side effect of discovery.
 - Exposing an inbound listener on the customer's computer.
 - Executing arbitrary commands or scripts received from TTL Cloud.
+- Installing an update whose signature, origin, expiry or artifact hash has not been validated.
 
-## Data minimization
+## Runtime isolation and storage
 
-Default report serialization omits:
-- install locations;
-- executable paths;
-- process IDs.
+- Runtime is per Windows user, not a SYSTEM service.
+- State and logs are stored under the user's Local AppData.
+- Single-instance lock is OS-managed and released at process exit.
+- State writes use a same-directory temporary file and atomic replace.
+- Startup registration writes only to HKCU and is opt-in; source runs are refused.
+- Health fields contain no account identifiers or credential values.
 
-The \`--include-local-paths\` CLI option is for local diagnostic use only. A future cloud transport must use a separately defined allowlisted DTO and must never forward local diagnostic fields by default.
+## Diagnostics
+
+Default discovery output omits install paths, executable paths and process IDs. Support bundles use an explicit state-field allowlist; they do not include environment variables, command lines, account data, registry dumps or arbitrary filesystem content. Local logs are included and should be reviewed before sharing.
+
+## Update verification contract
+
+Signed manifest verification uses Ed25519. A pinned public-key map is supplied by a signed build. Verification covers signature, schema, semantic version, release channel, timestamp validity, artifact SHA-256 syntax and HTTPS hostname allowlist.
+
+An empty trust-key map fails closed. The verifier does not download, execute or install artifacts. No production update channel is enabled until the public trust anchor, artifact origin, code-signing certificate and release pipeline are provisioned.
 
 ## Future pairing/transport requirements
 
-Before cloud pairing is implemented, a separate security design and tests must cover:
-
-- short-lived, single-use pairing authorization scoped to a TTL user and workspace;
-- unique revocable agent identity;
-- outbound TLS connections with server identity validation;
-- device key protection using Windows DPAPI or an equivalent OS-backed secret facility;
-- replay protection, request IDs, expiry and bounded message sizes;
-- provider/action allowlists with workspace and connection authorization;
-- signed agent updates and rollback protection;
-- explicit user consent for account discovery and data categories;
-- redacted audit events without secret values.
-
-No cloud-provided payload may be interpreted as an operating-system shell command.
+Before cloud pairing, a separate security design and tests must cover one-time TTL pairing authorization, revocable Agent identity, Windows DPAPI-protected keys, outbound TLS, replay protection, workspace/action allowlists, signed updates, explicit user consent and redacted audit events. No cloud payload may become an operating-system shell command.
