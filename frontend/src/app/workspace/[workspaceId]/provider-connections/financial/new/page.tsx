@@ -220,7 +220,7 @@ export default function FinancialProviderConnectionNewPage() {
     const [submitting, setSubmitting] = useState(false);
     const [feedback, setFeedback] = useState<string>("");
     const [feedbackType, setFeedbackType] =
-        useState<"success" | "error" | "idle">("idle");
+        useState<"success" | "working" | "error" | "idle">("idle");
     const [testResponse, setTestResponse] = useState<unknown>(null);
 
     useEffect(() => {
@@ -249,7 +249,7 @@ export default function FinancialProviderConnectionNewPage() {
         );
 
     function showFeedback(
-        type: "success" | "error",
+        type: "success" | "working" | "error",
         message: string,
     ) {
         setFeedbackType(type);
@@ -370,7 +370,7 @@ export default function FinancialProviderConnectionNewPage() {
             setSubmitting(true);
             setWorkflowState("testing");
             setTestResponse(null);
-            showFeedback("success", "Testing Financial provider connection...");
+            showFeedback("working", "Testing Financial provider connection...");
 
             const response = await testFinancialConnection(workspaceId, {
                 provider,
@@ -428,7 +428,7 @@ export default function FinancialProviderConnectionNewPage() {
             setSubmitting(true);
             setWorkflowState("creating");
             showFeedback(
-                "success",
+                "working",
                 "Creating Financial provider connection...",
             );
 
@@ -703,12 +703,23 @@ export default function FinancialProviderConnectionNewPage() {
                     {feedbackType !== "idle" ? (
                         <div
                             className={`mt-6 rounded-xl border p-5 ${
-                                feedbackType === "success"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                    : "border-red-200 bg-red-50 text-red-800"
+                                feedbackType === "working"
+                                    ? "border-blue-200 bg-blue-50 text-blue-800"
+                                    : feedbackType === "success"
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                        : "border-red-200 bg-red-50 text-red-800"
                             }`}
                         >
-                            {feedback}
+                            <div className="flex items-center gap-3">
+                                {feedbackType === "working" ? (
+                                    <span className="h-3 w-3 animate-pulse rounded-full bg-blue-600" />
+                                ) : (
+                                    <span className="font-bold">
+                                        {feedbackType === "success" ? "✓" : "!"}
+                                    </span>
+                                )}
+                                <span>{feedback}</span>
+                            </div>
                         </div>
                     ) : null}
 
