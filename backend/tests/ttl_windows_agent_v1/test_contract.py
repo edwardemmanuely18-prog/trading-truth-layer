@@ -113,7 +113,7 @@ def test_stage3_sql_is_additive_and_enforces_replay_rls_and_hash_storage():
         line for line in sql.splitlines()
         if line.startswith("CREATE FUNCTION public.ttl_windows_agent_")
     ]) == 7
-    assert sql.count("\\nCOMMIT;") == 1
+    assert sql.count("\nCOMMIT;") == 1
 
 
 def test_stage3_sql_never_persists_raw_pairing_code_or_agent_token():
