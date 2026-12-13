@@ -503,7 +503,14 @@ BEGIN
     WHERE a.token_hash = p_token_hash
       AND a.agent_status = 'active'
     FOR UPDATE;
-    IF NOT FOUND OR p_sequence <= v_agent.last_sequence THEN
+    IF NOT FOUND
+       OR p_sequence <= v_agent.last_sequence
+       OR EXISTS (
+           SELECT 1
+           FROM public.ttl_windows_agent_events_v2 e
+           WHERE e.agent_id = v_agent.agent_id
+             AND e.message_id = p_message_id
+       ) THEN
         accepted := false;
         RETURN NEXT;
         RETURN;

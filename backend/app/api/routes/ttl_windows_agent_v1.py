@@ -8,6 +8,8 @@ are accepted by this router.
 from __future__ import annotations
 
 import base64
+import binascii
+import re
 import hashlib
 import json
 import secrets
@@ -107,7 +109,7 @@ class AgentHeartbeatPayload(BaseModel):
             "runtime_state": state,
             "agent_version": version,
             **counts,
-            "last_scan_at": last_scan_at,
+            "last_scan_at": parsed.astimezone(timezone.utc) if last_scan_at is not None else None,
         }
 
 
@@ -209,7 +211,7 @@ def list_workspace_agents(
                        last_installed_provider_count, last_running_provider_count
                 FROM public.ttl_windows_agents_v2
                 WHERE workspace_id = :workspace_id
-                ORDER BY created_at DESC, agent_id
+                ORDER BY paired_at DESC, agent_id
                 """
             ),
             {"workspace_id": workspace_id},

@@ -148,6 +148,7 @@ from app.api.routes import evidence_acquisition
 from app.api.routes import evidence_registry_v2
 
 from app.api.routes import provider_connections
+from app.api.routes.ttl_windows_agent_v1 import router as ttl_windows_agent_v1_router
 
 from app.api.routes import provider_reporting
 
@@ -816,6 +817,10 @@ app.include_router(
 )
 app.include_router(
     provider_connections.router,
+    prefix="/api",
+)
+app.include_router(
+    ttl_windows_agent_v1_router,
     prefix="/api",
 )
 app.include_router(
