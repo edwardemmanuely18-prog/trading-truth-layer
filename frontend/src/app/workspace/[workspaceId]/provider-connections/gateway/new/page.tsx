@@ -7,7 +7,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 
-import ConnectionProgressDialog from "../../../../../../components/provider-connections/ConnectionProgressDialog";
 
 import {
     getInitialProviderFormValues,
@@ -321,11 +320,7 @@ export default function GatewayProviderConnectionNewPage() {
     const [submitting, setSubmitting] =
         useState(false);
 
-    const [creating, setCreating] =
-        useState(false);
 
-    const [progressOpen, setProgressOpen] =
-        useState(false);
 
     const [workflowState, setWorkflowState] =
         useState<ConnectionWorkflowState>("idle");
@@ -349,8 +344,6 @@ export default function GatewayProviderConnectionNewPage() {
         setCredentialReference("");
 
         setSubmitting(false);
-        setCreating(false);
-        setProgressOpen(false);
         setWorkflowState("idle");
         setTestResponse(null);
     }, [initialProvider]);
@@ -703,26 +696,6 @@ export default function GatewayProviderConnectionNewPage() {
         );
     }
 
-    function buildDraftCredentials(): ProviderFormValues {
-        const sensitiveName = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token|secret/i;
-        const sensitiveFields = new Set(
-            providerFormDefinition.fields
-                .filter((field) => field.sensitive || field.type === "password")
-                .map((field) => field.name),
-        );
-
-        return Object.fromEntries(
-            Object.entries(credentials)
-                .filter(([key]) => !sensitiveFields.has(key) && !sensitiveName.test(key))
-                .map(([key, value]) => [
-                    key,
-                    typeof value === "string"
-                        ? value.trim()
-                        : value,
-                ]),
-        );
-    }
-
     async function handleTestConnection() {
         try {
             if (!validateCurrentConfiguration()) {
@@ -817,8 +790,6 @@ export default function GatewayProviderConnectionNewPage() {
             }
 
             setSubmitting(true);
-            setCreating(true);
-            setProgressOpen(true);
             setWorkflowState("creating");
 
             showFeedback(
@@ -867,8 +838,6 @@ export default function GatewayProviderConnectionNewPage() {
                 `Gateway provider connection "${response.connection_name}" created successfully.`,
             );
 
-            setCreating(false);
-            setProgressOpen(false);
 
             router.push(
                 `/workspace/${workspaceId}/provider-connections`,
@@ -889,7 +858,6 @@ export default function GatewayProviderConnectionNewPage() {
             );
         } finally {
             setSubmitting(false);
-            setCreating(false);
         }
     }
 
@@ -919,66 +887,7 @@ export default function GatewayProviderConnectionNewPage() {
         }
     }
 
-    const progressSteps: {
-        title: string;
-        status:
-            | "pending"
-            | "running"
-            | "completed"
-            | "failed";
-    }[] = [
-        {
-            title: "Submit Connection Request",
-            status:
-                workflowState === "creating"
-                    ? "running"
-                    : workflowState === "created"
-                        ? "completed"
-                        : workflowState === "create_failed"
-                            ? "failed"
-                            : "pending",
-        },
-        {
-            title: "Gateway Processing",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : workflowState === "creating"
-                            ? "running"
-                            : "pending",
-        },
-        {
-            title: "Verification",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "Evidence Synchronization",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : workflowState === "creating"
-                            ? "running"
-                            : "pending",
-        },
-        {
-            title: "Provider Connection",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-    ];
+
 
 
     function handleReset() {
@@ -1006,8 +915,6 @@ export default function GatewayProviderConnectionNewPage() {
         );
 
         setSubmitting(false);
-        setCreating(false);
-        setProgressOpen(false);
         setWorkflowState("idle");
         setTestResponse(null);
 
@@ -1374,13 +1281,7 @@ export default function GatewayProviderConnectionNewPage() {
                 </section>
             </div>
 
-            <ConnectionProgressDialog
-                open={progressOpen && creating}
-                title="Creating Gateway Provider Connection"
-                message="Gateway Engine is executing the institutional provider connection workflow."
-                onClose={() => setProgressOpen(false)}
-                steps={progressSteps}
-            />
+            
         </div>
     );
 }
