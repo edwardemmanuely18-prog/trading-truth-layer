@@ -5,7 +5,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import Navbar from "../../../../../../components/Navbar";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
-import ConnectionProgressDialog from "../../../../../../components/provider-connections/ConnectionProgressDialog";
 
 import {
     getInitialProviderFormValues,
@@ -228,7 +227,6 @@ export default function FinancialProviderConnectionNewPage() {
     const [workflowState, setWorkflowState] =
         useState<WorkflowState>("idle");
     const [submitting, setSubmitting] = useState(false);
-    const [progressOpen, setProgressOpen] = useState(false);
     const [feedback, setFeedback] = useState<string>("");
     const [feedbackType, setFeedbackType] =
         useState<"success" | "error" | "idle">("idle");
@@ -437,7 +435,6 @@ export default function FinancialProviderConnectionNewPage() {
 
         try {
             setSubmitting(true);
-            setProgressOpen(true);
             setWorkflowState("creating");
             showFeedback(
                 "success",
@@ -469,7 +466,6 @@ export default function FinancialProviderConnectionNewPage() {
                 `Financial provider connection "${response.connection_name}" created successfully.`,
             );
 
-            setProgressOpen(false);
             router.push(
                 `/workspace/${workspaceId}/provider-connections`,
             );
@@ -483,44 +479,6 @@ export default function FinancialProviderConnectionNewPage() {
             );
         } finally {
             setSubmitting(false);
-            setProgressOpen(false);
-        }
-    }
-
-    function buildDraftCredentials(): ProviderFormValues {
-        const sensitiveNames = /password|passwd|username|user_name|login|api.?key|api.?secret|client.?secret|access.?token|refresh.?token|authorization|private.?key|passphrase|flex.?token/i;
-        const sensitiveFields = new Set(
-            providerFormDefinition.fields
-                .filter((field) => field.sensitive || field.type === "password")
-                .map((field) => field.name),
-        );
-        return Object.fromEntries(
-            Object.entries(credentials).filter(([key]) =>
-                !sensitiveFields.has(key) && !sensitiveNames.test(key),
-            ),
-        );
-    }
-
-    function handleSaveDraft() {
-        try {
-            localStorage.setItem(
-                `ttl:financial-provider-connection-draft:${workspaceId}:${provider}`,
-                JSON.stringify({
-                    provider,
-                    workspaceId,
-                    configuration,
-                    credentials: buildDraftCredentials(),
-                }),
-            );
-            showFeedback(
-                "success",
-                "Financial provider connection draft saved locally.",
-            );
-        } catch {
-            showFeedback(
-                "error",
-                "Unable to save Financial provider connection draft.",
-            );
         }
     }
 
@@ -535,96 +493,12 @@ export default function FinancialProviderConnectionNewPage() {
         setCredentialReference("");
         setWorkflowState("idle");
         setSubmitting(false);
-        setProgressOpen(false);
         setTestResponse(null);
         setFeedback("");
         setFeedbackType("idle");
     }
 
-    const progressSteps: {
-        title: string;
-        status:
-            | "pending"
-            | "running"
-            | "completed"
-            | "failed";
-    }[] = [
-        {
-            title: "Submit Connection Request",
-            status:
-                workflowState === "creating"
-                    ? "running"
-                    : workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "Financial Provider Processing",
-            status:
-                workflowState === "creating"
-                    ? "running"
-                    : workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "Authentication",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "creating"
-                    ? "running"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "Provider Verification",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "creating"
-                    ? "running"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "Evidence Acquisition",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "creating"
-                    ? "running"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "Financial Evidence Package",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "creating"
-                    ? "running"
-                    : workflowState === "create_failed"
-                        ? "failed"
-                        : "pending",
-        },
-        {
-            title: "UEA / Evidence Registry",
-            status:
-                workflowState === "created"
-                    ? "completed"
-                    : workflowState === "create_failed"
-                    ? "failed"
-                    : "pending",
-        },
-    ];
+
 
     return (
         <div className="min-h-screen bg-slate-50">
@@ -898,13 +772,7 @@ export default function FinancialProviderConnectionNewPage() {
                 </section>
             </div>
 
-            <ConnectionProgressDialog
-                open={progressOpen}
-                title="Creating Financial Provider Connection"
-                message="Financial Engine is executing the institutional provider connection workflow."
-                onClose={() => setProgressOpen(false)}
-                steps={progressSteps}
-            />
+            
         </div>
     );
 }
