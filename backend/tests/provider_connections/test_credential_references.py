@@ -7,6 +7,7 @@ from unittest.mock import patch
 from app.services.provider_connections.credential_references import (
     CredentialReferenceError,
     prepare_desktop_connection_credentials,
+    prepare_provider_connection_credentials,
     resolve_connection_credentials,
     resolve_credential_reference,
     validate_credential_reference,
@@ -83,7 +84,7 @@ class CredentialReferenceTests(unittest.TestCase):
 
     def test_reference_and_inline_credentials_cannot_coexist(self):
         with patch.dict("os.environ", {"TTL_TEST_MT5": json.dumps({"login": 1, "password": "p", "server": "s"})}):
-            with self.assertRaisesRegex(CredentialReferenceError, "not both"):
+            with self.assertRaisesRegex(CredentialReferenceError, "Inline secret credential fields are not accepted"):
                 prepare_desktop_connection_credentials(
                     provider="mt5",
                     credentials={"password": "inline"},
@@ -127,6 +128,66 @@ class CredentialReferenceTests(unittest.TestCase):
         self.assertIn("prepare_desktop_connection_credentials", code)
         self.assertIn("**persisted_credential_config", code)
         self.assertNotIn('"credentials": desktop_credentials', code)
+
+
+
+    def test_gateway_reference_returns_only_reference_and_non_secret_settings_for_storage(self):
+        secret_payload = {"api_key": "runtime-key", "api_secret": "runtime-secret"}
+        with patch.dict("os.environ", {"TTL_TEST_GATEWAY": json.dumps(secret_payload)}):
+            runtime, persisted = prepare_provider_connection_credentials(
+                credentials={"base_url": "https://api.example.com"},
+                credential_reference="env://TTL_TEST_GATEWAY",
+            )
+        self.assertEqual(runtime, {**secret_payload, "base_url": "https://api.example.com"})
+        self.assertEqual(
+            persisted,
+            {
+                "credential_reference": "env://TTL_TEST_GATEWAY",
+                "provider_settings": {"base_url": "https://api.example.com"},
+            },
+        )
+        self.assertNotIn("api_secret", json.dumps(persisted))
+
+    def test_new_gateway_and_financial_requests_reject_inline_secrets(self):
+        for credentials in (
+            {"api_key": "k", "api_secret": "s"},
+            {"client_secret": "s"},
+            {"username": "u", "password": "p"},
+            {"authorization": "Bearer token"},
+        ):
+            with self.subTest(credentials=tuple(credentials)):
+                with self.assertRaises(CredentialReferenceError):
+                    prepare_provider_connection_credentials(
+                        credentials=credentials,
+                        credential_reference=None,
+                    )
+
+    def test_reference_and_provider_settings_round_trip_without_inline_secret_storage(self):
+        secret_payload = {"client_secret": "runtime-only-secret"}
+        with patch.dict("os.environ", {"TTL_TEST_SWIFT": json.dumps(secret_payload)}):
+            runtime, persisted = prepare_provider_connection_credentials(
+                credentials={
+                    "token_url": "https://provider.example/token",
+                    "client_id": "public-client-id",
+                    "api_base_url": "https://provider.example/api",
+                    "timeout": "30",
+                },
+                credential_reference="env://TTL_TEST_SWIFT",
+            )
+            hydrated = resolve_connection_credentials(persisted)
+        self.assertEqual(runtime, hydrated)
+        serialized = json.dumps(persisted)
+        self.assertNotIn("runtime-only-secret", serialized)
+        self.assertNotIn("client_secret", serialized)
+        self.assertEqual(hydrated["client_id"], "public-client-id")
+
+    def test_reference_and_safe_settings_reject_duplicate_keys(self):
+        with patch.dict("os.environ", {"TTL_TEST_DUPLICATE": json.dumps({"base_url": "https://secret.example"})}):
+            with self.assertRaisesRegex(CredentialReferenceError, "overlapping keys"):
+                prepare_provider_connection_credentials(
+                    credentials={"base_url": "https://public.example"},
+                    credential_reference="env://TTL_TEST_DUPLICATE",
+                )
 
     def test_mt5_adapter_constructor_has_no_print_calls(self):
         adapter_source = Path(__file__).parents[2] / "app" / "services" / "evidence_acquisition" / "desktop_trading_engine" / "adapters" / "mt5_adapter.py"

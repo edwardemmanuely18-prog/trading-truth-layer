@@ -896,8 +896,9 @@ def create_gateway_connection(
             actor_user_id=int(current_user.id),
         )
 
+    except CredentialReferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except EntitlementError as exc:
-        
         raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
     except ProviderDependencyUnavailable as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.as_detail()) from exc

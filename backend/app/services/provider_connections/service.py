@@ -7382,11 +7382,32 @@ class ProviderConnectionsService:
             raise
 
         rotated_refresh_token = getattr(getattr(connector, "adapter", None), "refresh_token", None)
-        if rotated_refresh_token:
-            normalized_credentials["refresh_token"] = str(rotated_refresh_token)
-        configuration = dict(runtime_connection.configuration or {})
-        configuration["credentials"] = normalized_credentials
-        runtime_connection.configuration = configuration
+        current_refresh_token = normalized_credentials.get("refresh_token")
+        if (
+            rotated_refresh_token not in (None, "")
+            and str(rotated_refresh_token) != str(current_refresh_token or "")
+        ):
+            rotation_error = (
+                "The provider rotated its OAuth refresh token, but this deployment has no "
+                "secure server-side token write-back store for generic Gateway credentials. "
+                "The connection was not persisted. Use a provider authorization flow with "
+                "managed token storage before enabling this adapter."
+            )
+            if staged:
+                self._abort_staged_provider_connection_create(
+                    runtime_connection,
+                    db=db,
+                    runtime=runtime,
+                    error_code="gateway_credential_rotation_store_unavailable",
+                )
+            else:
+                self._disconnect_runtime_after_failed_create(runtime)
+            raise RuntimeError(rotation_error)
+
+        # Persist only the safe configuration fragment created before provider
+        # I/O. Never copy adapter-resolved credentials or rotated tokens into
+        # ProviderConnection.configuration.
+        runtime_connection.configuration = dict(runtime_connection.configuration or {})
         runtime_connection.status = ConnectionStatus.CONNECTED
         runtime_connection.health = ConnectionHealth.HEALTHY
         runtime_connection.connected = True
