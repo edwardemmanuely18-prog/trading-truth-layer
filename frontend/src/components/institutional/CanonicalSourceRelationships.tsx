@@ -190,6 +190,7 @@ export default function CanonicalSourceRelationships({
   formatEffectiveDate: (value?: string | null) => string;
 }) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState(true);
 
   const nodeById = useMemo(
     () => new Map(nodes.map((node) => [node.source_node_id, node])),
@@ -253,6 +254,20 @@ export default function CanonicalSourceRelationships({
         </div>
       </header>
 
+      <div className="px-4 pt-4 sm:px-6">
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          aria-controls="canonical-source-relationships-content"
+          onClick={() => setIsExpanded((current) => !current)}
+          className="flex w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white/90 px-3 py-2 text-left text-[11px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+        >
+          <span>{isExpanded ? "Collapse canonical source relationships" : "Expand canonical source relationships"}</span>
+          <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-sm font-bold text-slate-600">{isExpanded ? "−" : "+"}</span>
+        </button>
+      </div>
+
+      <div id="canonical-source-relationships-content" hidden={!isExpanded}>
       <div className="space-y-5 p-4 sm:p-6">
         {nodes.length === 0 ? (
           <div className="grid min-h-[170px] place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
@@ -424,6 +439,7 @@ export default function CanonicalSourceRelationships({
       </footer>
       <div className="border-t border-slate-200 px-5 py-3 text-[10px] leading-5 text-slate-500 sm:px-6">
         A declared relationship is persisted topology metadata; it does not independently establish legal ownership, control, custody, source independence or claim sufficiency.
+      </div>
       </div>
     </section>
   );
