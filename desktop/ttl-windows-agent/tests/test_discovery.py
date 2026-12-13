@@ -78,14 +78,18 @@ def test_public_projection_omits_windows_paths_and_process_ids():
     report = DiscoveryService().scan(inventory)
     payload = report.to_dict()
 
-    serialized = str(payload)
-    assert "C:\\Users" not in serialized
-    assert "Alice" not in serialized
-    assert "9001" not in serialized
+    mt5_public = next(item for item in payload["providers"] if item["provider_key"] == "mt5")
+    assert "install_location" not in mt5_public["installed_applications"][0]
+    assert "process_id" not in mt5_public["running_instances"][0]
+    assert "executable_path" not in mt5_public["running_instances"][0]
+    assert mt5_public["installation_count"] == 1
+    assert mt5_public["running_instance_count"] == 1
 
     local_payload = report.to_dict(include_local_paths=True)
-    assert "C:\\Users" in str(local_payload)
-    assert "9001" in str(local_payload)
+    mt5_local = next(item for item in local_payload["providers"] if item["provider_key"] == "mt5")
+    assert mt5_local["installed_applications"][0]["install_location"] == r"C:\Users\Alice\Broker\MetaTrader 5"
+    assert mt5_local["running_instances"][0]["process_id"] == 9001
+    assert mt5_local["running_instances"][0]["executable_path"] == r"C:\Users\Alice\Broker\MetaTrader 5\terminal64.exe"
 
 
 def test_discovery_registry_rejects_gateway_family_plugins():

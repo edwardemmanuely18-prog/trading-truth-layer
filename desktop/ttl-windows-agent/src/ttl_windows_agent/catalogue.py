@@ -78,7 +78,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.OAUTH,
         registry_match_terms=("cTrader", "Spotware"),
         process_names=("ctrader.exe",),
-        notes=("Local application discovery is separate from the existing TTL/Spotware OAuth authorization flow."),
+        notes=("Local application discovery is separate from the existing TTL/Spotware OAuth authorization flow.",),
     ),
     ProviderSpec(
         key="motivewave",
@@ -87,7 +87,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.TTL_BRIDGE,
         registry_match_terms=("MotiveWave",),
         process_names=("motivewave.exe",),
-        notes=("Existing MotiveWave pairing and bridge contracts remain authoritative."),
+        notes=("Existing MotiveWave pairing and bridge contracts remain authoritative.",),
     ),
     ProviderSpec(
         key="multicharts",
@@ -96,7 +96,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.TTL_BRIDGE,
         registry_match_terms=("MultiCharts", "Multi Charts"),
         process_names=("multicharts.exe", "multicharts64.exe"),
-        notes=("Discovery does not install, configure, or replace the existing TTL MultiCharts bridge."),
+        notes=("Discovery does not install, configure, or replace the existing TTL MultiCharts bridge.",),
     ),
     ProviderSpec(
         key="ninjatrader",
@@ -105,7 +105,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.TTL_BRIDGE,
         registry_match_terms=("NinjaTrader",),
         process_names=("ninjatrader.exe",),
-        notes=("Existing NinjaTrader AddOn/bridge remains the provider communication boundary."),
+        notes=("Existing NinjaTrader AddOn/bridge remains the provider communication boundary.",),
     ),
     ProviderSpec(
         key="quantower",
@@ -114,7 +114,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.TTL_BRIDGE,
         registry_match_terms=("Quantower",),
         process_names=("quantower.exe",),
-        notes=("Existing Quantower bridge remains unchanged; account discovery requires its authorized native integration."),
+        notes=("Existing Quantower bridge remains unchanged; account discovery requires its authorized native integration.",),
     ),
     ProviderSpec(
         key="sierra-chart",
@@ -123,7 +123,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.TTL_BRIDGE,
         registry_match_terms=("Sierra Chart", "SierraChart"),
         process_names=("sierrachart.exe", "sierrachart_64.exe"),
-        notes=("Existing DTC configuration and adapter contracts remain unchanged."),
+        notes=("Existing DTC configuration and adapter contracts remain unchanged.",),
     ),
     ProviderSpec(
         key="tradestation",
@@ -132,7 +132,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.OAUTH,
         registry_match_terms=("TradeStation", "Trade Station"),
         process_names=("tradestation.exe",),
-        notes=("Desktop detection is supplementary; provider authentication remains within the existing TradeStation integration."),
+        notes=("Desktop detection is supplementary; provider authentication remains within the existing TradeStation integration.",),
     ),
     ProviderSpec(
         key="trading-technologies",
@@ -141,7 +141,7 @@ DESKTOP_PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         integration_kind=IntegrationKind.SDK,
         registry_match_terms=("Trading Technologies", "TT Desktop"),
         process_names=("tt.exe", "ttw.exe"),
-        notes=("Application detection does not imply an authenticated SDK session."),
+        notes=("Application detection does not imply an authenticated SDK session.",),
     ),
 )
 
