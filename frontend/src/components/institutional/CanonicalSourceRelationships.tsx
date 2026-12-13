@@ -99,7 +99,7 @@ function SourceNodeCard({
 }: {
   node?: IECSourceNode;
   sourceNodeId: string;
-  role: "Source" | "Related source";
+  role: "Source" | "Related source" | "Provider node";
   connection?: IECProviderConnection;
   selected: boolean;
   onSelect: (sourceNodeId: string) => void;
