@@ -30,6 +30,7 @@ _PROVIDER_KEYS = {
     "tradestation": "tradestation",
     "trade station": "tradestation",
     "trading technologies": "trading-technologies",
+    "tt": "trading-technologies",
 }
 
 
