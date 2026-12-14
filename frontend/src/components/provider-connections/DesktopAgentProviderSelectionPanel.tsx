@@ -107,6 +107,7 @@ const READINESS_LABELS: Record<string, string> = {
     application_not_detected: "Application not detected",
     application_not_running: "Installed · not running",
     native_session_attachment_required: "Native session attachment pending",
+    native_session_consent_required: "Enable MT5 read-only discovery on this Windows computer",
     native_runtime_unavailable: "Native runtime unavailable",
     native_terminal_disconnected: "Terminal is not connected",
     native_account_not_authorized: "Account metadata unavailable",
