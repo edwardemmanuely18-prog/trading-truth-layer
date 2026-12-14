@@ -113,7 +113,7 @@ jobs:
       - name: Install backend dependencies and pytest
         run: python -m pip install -r requirements.txt pytest
       - name: Run TTL Windows Agent backend contract tests
-        run: python -m pytest tests/ttl_windows_agent_v1 tests/ttl_windows_agent_stage3_completion tests/provider_connections/test_desktop_agent_binding.py app/services/provider_source_context/tests -q
+        run: PYTHONPATH=app/services python -m pytest tests/ttl_windows_agent_v1 tests/ttl_windows_agent_stage3_completion tests/provider_connections/test_desktop_agent_binding.py app/services/provider_source_context/tests -q
 
   frontend-typecheck:
     name: Windows Agent frontend TypeScript validation
