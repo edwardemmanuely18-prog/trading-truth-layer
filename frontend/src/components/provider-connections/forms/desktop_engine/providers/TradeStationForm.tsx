@@ -26,6 +26,11 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
         description:
             "The backend bundle contains the provider OAuth secret and token material required by the adapter. No client secret, access token or refresh token is entered in TTL.",
     },
+    agentWorkflow: {
+        discovery: "The Agent detects the local TradeStation application and process.",
+        readiness: "Application detection is not provider authorization; the existing TradeStation OAuth/API integration must authorize the identity.",
+        authentication: "OAuth client secrets and token lifecycle remain backend managed; the account remains scoped through the existing adapter.",
+    },
 };
 
 export default tradeStationFormDefinition;
