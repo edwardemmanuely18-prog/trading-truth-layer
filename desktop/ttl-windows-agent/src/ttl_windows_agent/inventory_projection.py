@@ -71,6 +71,27 @@ def build_inventory_projection(
                         "display_version": application.display_version[:16] if application.display_version else None,
                     }
                 )
+        visible_installation_ids = {item["installation_id"] for item in installations}
+        account_projection: list[dict[str, Any]] = []
+        for account in provider.provider_accounts[:20]:
+            installation_ref = _account_installation_ref(account, installation_identities)
+            if not installation_ref and len(installation_identities) == 1:
+                installation_ref = installation_identities[0][1]
+            # Do not expose an account preview unless it can be associated with
+            # one installation that is present in this bounded inventory.
+            if installation_ref not in visible_installation_ids:
+                continue
+            account_projection.append(
+                {
+                    "account_ref": hmac.new(
+                        salt,
+                        (spec.key + "\0" + installation_ref + "\0" + str(account.account_id)).encode("utf-8"),
+                        hashlib.sha256,
+                    ).hexdigest(),
+                    "installation_ref": installation_ref,
+                    **account.to_safe_dict(),
+                }
+            )
         running_count = min(100, len(provider.running_instances))
         installation_count = min(25, len(provider.installed_applications))
         if provider.status is DiscoveryStatus.NOT_DETECTED:
@@ -90,24 +111,7 @@ def build_inventory_projection(
                 "running_instance_count": running_count,
                 "installations": installations,
                 "readiness": dict(provider.readiness) if provider.readiness else None,
-                "accounts": [
-                    {
-                        "account_ref": hmac.new(
-                            salt,
-                            (
-                                spec.key
-                                + "\0"
-                                + _account_installation_ref(account, installation_identities)
-                                + "\0"
-                                + str(account.account_id)
-                            ).encode("utf-8"),
-                            hashlib.sha256,
-                        ).hexdigest(),
-                        "installation_ref": _account_installation_ref(account, installation_identities) or None,
-                        **account.to_safe_dict(),
-                    }
-                    for account in provider.provider_accounts[:20]
-                ],
+                "accounts": account_projection,
             }
         )
 
