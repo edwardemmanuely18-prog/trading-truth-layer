@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import logging
 import hmac
-from uuid import uuid4
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 from app.api.workspace_rls_scope import with_workspace_rls_context
 from app.api.route_policy_dependencies import require_route_policy
@@ -34,6 +35,8 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
 from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -43,6 +46,7 @@ from app.api.deps import (
 )
 from app.core.db import get_db
 from app.models.user import User
+from app.models.provider_connection import ProviderConnectionModel
 
 from app.services.provider_connections.service import (
     ProviderConnectionsService,
@@ -55,6 +59,10 @@ from app.services.provider_connections.provider_dependencies import (
     ProviderDependencyUnavailable,
 )
 from app.services.provider_connections.credential_references import CredentialReferenceError
+from app.services.provider_connections.desktop_agent_binding import (
+    DesktopAgentBindingValidationError,
+    build_desktop_agent_binding,
+)
 from app.services.provider_connections.ctrader_oauth_authorization import (
     CTraderOAuthAuthorizationError,
     oauth_state_cookie_name,
@@ -102,6 +110,16 @@ class CTraderOAuthCompletionRequest(BaseModel):
 
 class CTraderOAuthAccountSelectionRequest(BaseModel):
     ctid_trader_account_id: str = Field(min_length=1, max_length=40, pattern=r"^[0-9]+$")
+
+
+class DesktopAgentBindingRequest(BaseModel):
+    """Opaque selection from the latest approved Windows Agent inventory."""
+
+    agent_id: UUID
+    installation_id: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    account_ref: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    inventory_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    replace_existing: bool = False
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -624,6 +642,155 @@ def create_desktop_connection(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail={"code": "provider_connection_create_conflict", "message": str(exc)}) from exc
+
+
+# ============================================================================
+# Desktop Agent connection binding
+# ============================================================================
+
+@router.post(
+    "/{connection_id}/desktop-agent-binding",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+        Depends(_STANDARD_CONNECTORS_MANAGE),
+    ],
+    summary="Bind an approved Windows Agent installation/account to a Desktop Provider Connection",
+)
+@with_workspace_rls_context
+def bind_desktop_agent_connection(
+    workspace_id: int,
+    connection_id: str,
+    payload: DesktopAgentBindingRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
+):
+    """Attach privacy-minimized Agent discovery context to an existing connection.
+
+    Provider Connection creation, credentials, adapter authentication and
+    verification remain owned by the existing Provider Connections service.
+    This endpoint only records an opaque device/installation/account selection.
+    """
+    try:
+        connection = (
+            db.query(ProviderConnectionModel)
+            .filter(
+                ProviderConnectionModel.id == str(connection_id),
+                ProviderConnectionModel.workspace_id == int(workspace_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if connection is None:
+            raise HTTPException(status_code=404, detail="Provider connection not found.")
+        if str(connection.engine or "").strip().lower() != "desktop_trading_engine":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "desktop_agent_binding_engine_mismatch",
+                    "message": "A Windows Agent can only be bound to a Desktop Trading Engine Provider Connection.",
+                },
+            )
+
+        agent_inventory = db.execute(
+            text(
+                """
+                SELECT
+                    a.agent_id,
+                    a.agent_label,
+                    a.agent_status,
+                    a.last_seen_at,
+                    i.inventory_sha256,
+                    i.collected_at,
+                    i.received_at,
+                    i.inventory_payload
+                FROM public.ttl_windows_agents_v2 a
+                JOIN public.ttl_windows_agent_inventory_v2 i
+                  ON i.workspace_id = a.workspace_id
+                 AND i.agent_id = a.agent_id
+                WHERE a.workspace_id = :workspace_id
+                  AND a.agent_id = :agent_id
+                """
+            ),
+            {
+                "workspace_id": int(workspace_id),
+                "agent_id": str(payload.agent_id),
+            },
+        ).mappings().first()
+        if agent_inventory is None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "desktop_agent_inventory_unavailable",
+                    "message": "The approved computer has no current inventory snapshot. Keep the Agent running and reload its inventory.",
+                },
+            )
+
+        binding = build_desktop_agent_binding(
+            connection_provider=str(connection.provider or ""),
+            connection_environment=str(connection.environment or ""),
+            agent_row=agent_inventory,
+            inventory_row=agent_inventory,
+            installation_id=payload.installation_id,
+            account_ref=payload.account_ref,
+            expected_inventory_sha256=payload.inventory_sha256,
+            bound_by_user_id=int(current_user.id),
+        )
+
+        configuration = dict(connection.configuration or {})
+        existing = configuration.get("desktop_agent_binding")
+        if isinstance(existing, dict) and not payload.replace_existing:
+            existing_agent = existing.get("agent") if isinstance(existing.get("agent"), dict) else {}
+            existing_installation = existing.get("installation") if isinstance(existing.get("installation"), dict) else {}
+            existing_account = existing.get("account") if isinstance(existing.get("account"), dict) else {}
+            new_account = binding.get("account") if isinstance(binding.get("account"), dict) else {}
+            same_target = (
+                existing_agent.get("agent_id") == binding["agent"]["agent_id"]
+                and existing_installation.get("installation_id") == binding["installation"]["installation_id"]
+                and existing_account.get("account_ref") == new_account.get("account_ref")
+            )
+            if not same_target:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "desktop_agent_binding_already_exists",
+                        "message": "This Provider Connection is already bound to another Windows installation or account. Explicitly confirm a replacement before changing its binding.",
+                    },
+                )
+
+        configuration["desktop_agent_binding"] = binding
+        connection.configuration = configuration
+        connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+        return {
+            "connection_id": str(connection_id),
+            "bound": True,
+            "binding": binding,
+        }
+    except DesktopAgentBindingValidationError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        _LOGGER.exception(
+            "Desktop Agent connection binding failed: workspace_id=%s connection_id=%s",
+            int(workspace_id),
+            str(connection_id),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "desktop_agent_binding_storage_unavailable",
+                "message": "TTL could not save the Windows Agent selection. No provider credentials or verification state were changed.",
+            },
+        ) from exc
 
 
 # ============================================================================
