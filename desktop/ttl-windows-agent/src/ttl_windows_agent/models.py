@@ -84,6 +84,7 @@ class ProviderDiscoveryResult:
     installed_applications: tuple[InstalledApplication, ...] = ()
     running_instances: tuple[RunningProcess, ...] = ()
     notes: tuple[str, ...] = ()
+    readiness: dict[str, str] | None = None
 
     def to_dict(self, *, include_local_paths: bool = False) -> dict[str, Any]:
         return {
@@ -103,6 +104,7 @@ class ProviderDiscoveryResult:
                 for item in self.running_instances
             ],
             "notes": list(self.notes),
+            "readiness": dict(self.readiness) if self.readiness else None,
         }
 
 
