@@ -152,6 +152,7 @@ export default function DesktopAgentProviderSelectionPanel({
     const [agents, setAgents] = useState<TTLWindowsAgentRecord[]>([]);
     const [selectedAgentId, setSelectedAgentId] = useState("");
     const [providerInventory, setProviderInventory] = useState<TTLWindowsAgentInventoryProvider | null>(null);
+    const [inventoryDiscoveredAt, setInventoryDiscoveredAt] = useState<string | null>(null);
     const [selectedInstallationId, setSelectedInstallationId] = useState("");
     const [loadingAgents, setLoadingAgents] = useState(true);
     const [loadingInventory, setLoadingInventory] = useState(false);
@@ -198,6 +199,7 @@ export default function DesktopAgentProviderSelectionPanel({
         setLoadingInventory(true);
         setNotice(null);
         setProviderInventory(null);
+        setInventoryDiscoveredAt(null);
         setSelectedInstallationId("");
         onSelectionChange(null);
         try {
@@ -209,6 +211,7 @@ export default function DesktopAgentProviderSelectionPanel({
                 });
                 return;
             }
+            setInventoryDiscoveredAt(result.inventory.discovered_at);
             const discovered = result.inventory.providers.find((item) => item.provider_key === providerKey) ?? null;
             setProviderInventory(discovered);
             if (!discovered || discovered.installations.length === 0) {
@@ -282,7 +285,7 @@ export default function DesktopAgentProviderSelectionPanel({
                     <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 4 · Provider readiness</p>
                     <h2 className="mt-1 text-base font-semibold text-slate-950">Inspect the approved computer and {provider} installation</h2>
                     <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">
-                        Select an approved computer and inspect its detected installation and provider-specific readiness. This is a discovery preview only; it is not yet bound to the Provider Connection. The Agent does not read broker credentials or authenticate accounts.
+                        Select an approved computer and inspect its latest reported installation and provider-specific readiness. This is a discovery preview only; it is not yet bound to the Provider Connection. Reloading reads the most recent Agent snapshot and does not command the computer to rescan.
                     </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -292,7 +295,7 @@ export default function DesktopAgentProviderSelectionPanel({
                         disabled={loadingAgents || loadingInventory}
                         className="min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     >
-                        {loadingAgents ? "Loading computers…" : "Refresh computers"}
+                        {loadingAgents ? "Loading computers…" : "Reload approved computers"}
                     </button>
                     <button
                         type="button"
@@ -300,7 +303,7 @@ export default function DesktopAgentProviderSelectionPanel({
                         disabled={!selectedAgentId || loadingAgents || loadingInventory}
                         className="min-h-9 rounded-lg border border-blue-300 bg-blue-50 px-3 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
                     >
-                        {loadingInventory ? "Refreshing inventory…" : "Refresh provider status"}
+                        {loadingInventory ? "Loading Agent snapshot…" : "Reload latest Agent snapshot"}
                     </button>
                 </div>
             </div>
@@ -339,6 +342,11 @@ export default function DesktopAgentProviderSelectionPanel({
                     </div>
                     {providerInventory ? (
                         <>
+                            {inventoryDiscoveredAt ? (
+                                <p className="mt-2 text-[9px] leading-4 text-slate-500">
+                                    Agent scan snapshot: {new Date(inventoryDiscoveredAt).toLocaleString()}
+                                </p>
+                            ) : null}
                             <p className="mt-2 text-[10px] leading-4 text-slate-500">
                                 {providerInventory.installation_count} installation{providerInventory.installation_count === 1 ? "" : "s"} · {providerInventory.running_instance_count} running instance{providerInventory.running_instance_count === 1 ? "" : "s"}
                             </p>
@@ -372,7 +380,7 @@ export default function DesktopAgentProviderSelectionPanel({
             {providerInventory?.installations.length ? (
                 <div className="mt-4">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-slate-800">Select one installation</p>
+                        <p className="text-xs font-semibold text-slate-800">Preview a detected installation</p>
                         <span className="text-[9px] text-slate-500">Installation ID is opaque and workspace-scoped</span>
                     </div>
                     <div className="grid gap-2 md:grid-cols-2">
