@@ -68,6 +68,11 @@ export const ninjaTraderFormDefinition: ProviderFormDefinition = {
                 + "you want this connection scoped to a specific account.",
         },
     ],
+    agentWorkflow: {
+        discovery: "The Agent detects NinjaTrader and checks the existing local TTL AddOn health endpoint.",
+        readiness: "The AddOn health response is distinct from account authentication and account selection.",
+        authentication: "The existing NinjaTrader AddOn/bridge authentication and adapter remain authoritative; no API key is collected by the Agent.",
+    },
 };
 
 export default ninjaTraderFormDefinition;
