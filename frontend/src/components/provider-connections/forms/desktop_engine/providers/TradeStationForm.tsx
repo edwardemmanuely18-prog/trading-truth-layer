@@ -26,7 +26,7 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
         required: true,
         placeholder: "env://TTL_TRADESTATION_CREDENTIALS",
         description:
-            "The backend bundle contains the provider OAuth secret and token material required by the adapter. No client secret, access token or refresh token is entered in TTL.",
+            "Backend env JSON bundle must provide client_secret and refresh_token. The public client_id and selected account_id are supplied above as non-secret connection settings. No access token or refresh token is entered in TTL.",
     },
     agentWorkflow: {
         discovery: "The Agent detects the local TradeStation application and process.",

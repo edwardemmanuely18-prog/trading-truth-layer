@@ -6401,7 +6401,7 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(provider or "").strip().lower().split())
         adapter_credentials = dict(credentials or {})
 
-        if provider_key in {"tradestation", "trade station", "trade_station"}:
+        if require_runtime and provider_key in {"tradestation", "trade station", "trade_station"}:
             selected_account_id = str(adapter_credentials.get("account_id") or "").strip()
             if not selected_account_id:
                 raise ValueError(

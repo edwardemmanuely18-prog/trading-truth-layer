@@ -43,6 +43,22 @@ def test_desktop_providers_without_native_client_factory_fail_explicitly(provide
     assert detail["message"]
 
 
+def test_tradestation_passive_hydration_allows_legacy_connection_without_account_id():
+    adapter = _service()._resolve_desktop_adapter(
+        provider="TradeStation",
+        environment="live",
+        credentials={
+            "client_id": "public-client-id",
+            "client_secret": "runtime-only-client-secret",
+            "refresh_token": "runtime-only-refresh-token",
+        },
+        require_runtime=False,
+    )
+
+    assert adapter.client.selected_account_id is None
+    assert adapter.is_connected() is False
+
+
 def test_tradestation_desktop_factory_uses_shared_server_managed_oauth_client():
     with pytest.raises(ValueError, match="explicit account_id"):
         _service()._resolve_desktop_adapter(
@@ -53,7 +69,6 @@ def test_tradestation_desktop_factory_uses_shared_server_managed_oauth_client():
                 "client_secret": "runtime-only-client-secret",
                 "refresh_token": "runtime-only-refresh-token",
             },
-            require_runtime=False,
         )
 
     from app.services.evidence_acquisition.desktop_trading_engine.adapters.tradestation_adapter import (
