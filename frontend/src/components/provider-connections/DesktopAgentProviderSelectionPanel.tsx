@@ -176,7 +176,7 @@ export default function DesktopAgentProviderSelectionPanel({
         () => providerInventory?.installations.find((installation) => installation.installation_id === selectedInstallationId) ?? null,
         [providerInventory, selectedInstallationId],
     );
-    const providerAccounts = providerInventory?.accounts ?? [];
+    const providerAccounts = (providerInventory?.accounts ?? []).filter((account) => !account.installation_ref || account.installation_ref === selectedInstallationId);
     const selectedAccount = providerAccounts.find((account) => account.account_ref === selectedAccountRef) ?? null;
 
     const refreshAgents = useCallback(async () => {
