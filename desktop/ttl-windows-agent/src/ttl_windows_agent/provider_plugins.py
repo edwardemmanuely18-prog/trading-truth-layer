@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import logging
 import socket
 import urllib.error
 import urllib.parse
@@ -18,7 +17,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Iterable
 from uuid import uuid4
 
 from .catalogue import DESKTOP_PROVIDER_SPECS
@@ -37,6 +36,18 @@ class ProviderAccountSnapshot:
     currency: str | None = None
     connection_state: str = "unknown"
     source: str = "provider_native"
+
+    def to_safe_dict(self) -> dict[str, str | None]:
+        """Return only masked, bounded metadata for Agent/cloud inventory."""
+        return {
+            "account_label": self.account_label[:32],
+            "broker_name": self.broker_name,
+            "server_name": self.server_name,
+            "environment": self.environment,
+            "currency": self.currency,
+            "connection_state": self.connection_state,
+            "source": self.source[:64],
+        }
 
     def __post_init__(self) -> None:
         if not self.account_id or not self.account_id.strip():
@@ -67,6 +78,16 @@ def _masked_account(account_id: Any) -> str:
     value = str(account_id or "").strip()
     suffix = "".join(ch for ch in value if ch.isalnum())[-4:]
     return "Account ••••" + suffix
+
+
+def _normal_mt5_environment(trade_mode: Any) -> str:
+    # MetaTrader5 ACCOUNT_TRADE_MODE_* values:
+    # DEMO=0, CONTEST=1, REAL=2. Do not use another platform's enum.
+    try:
+        mode = int(trade_mode)
+    except (TypeError, ValueError):
+        return "unknown"
+    return {0: "demo", 1: "contest", 2: "live"}.get(mode, "unknown")
 
 
 def _normal_environment(value: Any = None, *, is_live: Any = None, trade_mode: Any = None) -> str:
@@ -238,11 +259,19 @@ def _envelope_data(
 def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
     """Attach read-only to each already-running MT5 terminal using the official API."""
     candidates: list[str] = []
+    import psutil
+
     for process in running:
         executable = str(process.executable_path or "").strip()
         if not executable:
             continue
         if Path(executable).name.casefold() not in {"terminal64.exe", "terminal.exe"}:
+            continue
+        try:
+            observed_executable = psutil.Process(process.process_id).exe()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+            continue
+        if str(observed_executable).casefold() != executable.casefold():
             continue
         if executable.casefold() not in {value.casefold() for value in candidates}:
             candidates.append(executable)
@@ -264,7 +293,7 @@ def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
             continue
         initialized = False
         try:
-            initialized = bool(mt5.initialize(path=executable, timeout=5_000))
+            initialized = bool(mt5.initialize(executable, timeout=5_000))
             if not initialized:
                 continue
             terminal = mt5.terminal_info()
@@ -286,7 +315,7 @@ def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
                     account_label=_masked_account(account_id),
                     broker_name=_safe_text(getattr(account, "company", None)),
                     server_name=_safe_text(getattr(account, "server", None)),
-                    environment=_normal_environment(trade_mode=trade_mode),
+                    environment=_normal_mt5_environment(trade_mode),
                     currency=_safe_text(getattr(account, "currency", None), 8),
                     connection_state="connected",
                     source="MetaTrader5.account_info",
