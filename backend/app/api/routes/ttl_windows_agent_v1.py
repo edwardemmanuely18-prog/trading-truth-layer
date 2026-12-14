@@ -105,6 +105,26 @@ class AgentInventoryInstallation(BaseModel):
     display_version: StrictStr | None = Field(default=None, max_length=16)
 
 
+class AgentProviderReadiness(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    status: Literal[
+        "application_not_detected",
+        "application_not_running",
+        "native_session_attachment_required",
+        "ttl_bridge_pairing_required",
+        "oauth_authorization_required",
+        "sdk_authorization_required",
+        "local_bridge_healthy",
+        "local_bridge_auth_required",
+        "local_bridge_unavailable",
+        "local_bridge_listener_available",
+        "dtc_listener_available",
+        "dtc_listener_unavailable",
+    ]
+    reason_code: StrictStr = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    checked_at: datetime
+
+
 class AgentInventoryProvider(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     provider_key: StrictStr
@@ -115,6 +135,7 @@ class AgentInventoryProvider(BaseModel):
     installation_count: StrictInt = Field(ge=0, le=25)
     running_instance_count: StrictInt = Field(ge=0, le=100)
     installations: list[AgentInventoryInstallation] = Field(max_length=5)
+    readiness: AgentProviderReadiness | None = None
 
 
 class AgentInventoryProjection(BaseModel):
