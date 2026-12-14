@@ -124,6 +124,7 @@ class AgentProviderReadiness(BaseModel):
         "application_not_detected",
         "application_not_running",
         "native_session_attachment_required",
+        "native_session_consent_required",
         "native_runtime_unavailable",
         "native_terminal_disconnected",
         "native_account_not_authorized",
