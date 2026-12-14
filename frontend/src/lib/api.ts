@@ -5566,6 +5566,47 @@ export interface ProviderConnectionStatistics {
     last_synchronization: string | null;
 }
 
+export interface DesktopAgentBindingInfo {
+    schema_version: 1;
+    binding_status: "discovery_bound";
+    provider_verification_status: "not_verified";
+    provider_key: string;
+    agent: {
+        agent_id: string;
+        agent_label: string | null;
+        last_seen_at: string;
+    };
+    installation: {
+        installation_id: string;
+        display_name: string | null;
+        publisher: string | null;
+        display_version: string | null;
+    };
+    account: null | {
+        account_ref: string;
+        account_label: string;
+        broker_name: string | null;
+        server_name: string | null;
+        environment: "demo" | "live" | "contest" | "unknown";
+        currency: string | null;
+        connection_state: "connected" | "disconnected" | "unknown";
+        source: string | null;
+    };
+    provider_readiness: null | {
+        status: string;
+        reason_code: string;
+        checked_at: string | null;
+    };
+    inventory: {
+        sha256: string;
+        discovered_at: string;
+        collected_at: string;
+        received_at: string;
+    };
+    bound_at: string;
+    bound_by_user_id: number;
+}
+
 export interface ProviderConnectionDetail {
     id: string;
     workspace_id: number;
@@ -5580,6 +5621,7 @@ export interface ProviderConnectionDetail {
     created_at: string;
     updated_at: string;
     statistics: ProviderConnectionStatistics;
+    desktop_agent_binding?: DesktopAgentBindingInfo | null;
 }
 
 export interface DesktopConnectionVerificationCheck {
