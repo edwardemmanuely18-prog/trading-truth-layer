@@ -105,12 +105,28 @@ class AgentInventoryInstallation(BaseModel):
     display_version: StrictStr | None = Field(default=None, max_length=16)
 
 
+class AgentInventoryAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    account_ref: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    account_label: StrictStr = Field(pattern=r"^Account ••••[A-Za-z0-9]{0,4}$", max_length=32)
+    broker_name: StrictStr | None = Field(default=None, max_length=64)
+    server_name: StrictStr | None = Field(default=None, max_length=64)
+    environment: Literal["demo", "live", "contest", "unknown"]
+    currency: StrictStr | None = Field(default=None, max_length=8)
+    connection_state: Literal["connected", "disconnected", "unknown"]
+    source: StrictStr = Field(min_length=1, max_length=64)
+
+
 class AgentProviderReadiness(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     status: Literal[
         "application_not_detected",
         "application_not_running",
         "native_session_attachment_required",
+        "native_runtime_unavailable",
+        "native_terminal_disconnected",
+        "native_account_not_authorized",
+        "native_session_attached",
         "ttl_bridge_pairing_required",
         "oauth_authorization_required",
         "sdk_authorization_required",
@@ -136,6 +152,7 @@ class AgentInventoryProvider(BaseModel):
     running_instance_count: StrictInt = Field(ge=0, le=100)
     installations: list[AgentInventoryInstallation] = Field(max_length=5)
     readiness: AgentProviderReadiness | None = None
+    accounts: list[AgentInventoryAccount] = Field(default_factory=list, max_length=20)
 
 
 class AgentInventoryProjection(BaseModel):
@@ -211,6 +228,9 @@ def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str,
         if item.status == "running" and item.running_instance_count < 1:
             raise ValueError("Running provider must report at least one running instance.")
 
+        account_refs = [account.account_ref for account in item.accounts]
+        if len(account_refs) != len(set(account_refs)):
+            raise ValueError("Inventory contains duplicate provider account references.")
         normalized = item.model_dump(mode="json")
         if item.readiness is not None:
             checked_at = item.readiness.checked_at
