@@ -40,22 +40,6 @@ from app.schemas.data_governance_v2 import (
     RetentionPolicyDecisionCreate,
     RetentionPolicyActivationCreate,
 )
-from app.services.data_governance_v2 import (
-    DataGovernanceConflict,
-    DataGovernanceNotFound,
-    get_data_governance_overview,
-    update_record_classification,
-    create_retention_policy,
-    create_retention_policy_version,
-    submit_retention_policy_version,
-    decide_retention_policy_submission,
-    activate_retention_policy_version,
-    DataGovernanceSourceContextError,
-    get_workspace_source_record_page,
-)
-from app.services.data_governance_v2.support_acquisition import (
-    get_workspace_source_support_record_page,
-)
 
 from app.services.workspace_settings_v2 import (
     WorkspaceSettingsConflict,
@@ -296,6 +280,8 @@ def read_workspace_data_governance_overview(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import get_data_governance_overview
+
     return get_data_governance_overview(
         db,
         workspace_id=workspace_id,
@@ -319,6 +305,12 @@ def put_workspace_data_governance_classification(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import (
+        DataGovernanceConflict,
+        DataGovernanceNotFound,
+        update_record_classification,
+    )
+
     try:
         return update_record_classification(
             db,
@@ -352,6 +344,12 @@ def post_workspace_data_governance_retention_policy(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import (
+        DataGovernanceConflict,
+        DataGovernanceNotFound,
+        create_retention_policy,
+    )
+
     try:
         return create_retention_policy(
             db,
@@ -380,6 +378,12 @@ def post_workspace_data_governance_retention_policy_version(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import (
+        DataGovernanceConflict,
+        DataGovernanceNotFound,
+        create_retention_policy_version,
+    )
+
     try:
         return create_retention_policy_version(
             db,
@@ -413,6 +417,11 @@ def read_workspace_data_governance_source_records(
     ),
 ):
     """Read a bounded, allowlisted root metadata page after canonical V2 authorization."""
+    from app.services.data_governance_v2.source_acquisition import (
+        DataGovernanceSourceContextError,
+        get_workspace_source_record_page,
+    )
+
     try:
         return get_workspace_source_record_page(
             db,
@@ -457,6 +466,11 @@ def read_workspace_data_governance_support_records(
     ),
 ):
     """Read a bounded support-relation page using its static workspace/parent scope."""
+    from app.services.data_governance_v2.source_acquisition import DataGovernanceSourceContextError
+    from app.services.data_governance_v2.support_acquisition import (
+        get_workspace_source_support_record_page,
+    )
+
     try:
         return get_workspace_source_support_record_page(
             db,
@@ -502,6 +516,12 @@ def post_workspace_data_governance_retention_submission(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import (
+        DataGovernanceConflict,
+        DataGovernanceNotFound,
+        submit_retention_policy_version,
+    )
+
     try:
         return submit_retention_policy_version(
             db,
@@ -533,6 +553,12 @@ def post_workspace_data_governance_retention_decision(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import (
+        DataGovernanceConflict,
+        DataGovernanceNotFound,
+        decide_retention_policy_submission,
+    )
+
     try:
         return decide_retention_policy_submission(
             db,
@@ -563,6 +589,12 @@ def post_workspace_data_governance_retention_activation(
         )
     ),
 ):
+    from app.services.data_governance_v2.service import (
+        DataGovernanceConflict,
+        DataGovernanceNotFound,
+        activate_retention_policy_version,
+    )
+
     try:
         return activate_retention_policy_version(
             db,
