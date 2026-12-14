@@ -28,6 +28,7 @@ from .runtime import AgentRuntime
 from .startup import StartupRegistrationError, install_startup, remove_startup
 from .state import AgentStateStore
 from .support import create_support_bundle
+from .provider_plugins import configure_mt5_local_session_discovery
 from .tray import SystemTrayController, TrayUnavailableError
 
 
@@ -41,11 +42,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     scan = subparsers.add_parser("scan", help="Run one read-only Desktop provider discovery scan.")
     scan.add_argument("--include-local-paths", action="store_true")
+    scan.add_argument("--allow-mt5-session-discovery", action="store_true", help="Explicitly allow read-only attachment to the currently running MT5 terminal for this scan.")
 
     run = subparsers.add_parser("run", help="Run the per-user Agent lifecycle.")
     run.add_argument("--tray", action="store_true", help="Show the Windows system-tray control.")
     run.add_argument("--no-tray", action="store_true", help="Run without a tray UI (diagnostics/development).")
     run.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+
+    subparsers.add_parser(
+        "allow-mt5-session-discovery",
+        help="Opt in to local read-only MT5 session/account discovery for this Windows user.",
+    )
+    subparsers.add_parser(
+        "disable-mt5-session-discovery",
+        help="Disable local MT5 session/account discovery for this Windows user.",
+    )
 
     pair = subparsers.add_parser("pair", help="Pair this Agent to a TTL workspace using a one-time code.")
     pair.add_argument("--api-base-url", required=True)
@@ -103,6 +114,7 @@ def health_projection(
         "last_error_code": state.get("last_error_code"),
         "cloud_connection_state": state.get("cloud_connection_state", "not_paired"),
         "cloud_last_error_code": state.get("cloud_last_error_code"),
+        "mt5_read_only_session_discovery_enabled": state.get("mt5_read_only_session_discovery_enabled") is True,
     }
 
 
@@ -261,6 +273,11 @@ def main(argv: list[str] | None = None) -> int:
     state_store = AgentStateStore(paths.state_file)
 
     if args.command == "scan":
+        current_state = state_store.read() or {}
+        configure_mt5_local_session_discovery(
+            args.allow_mt5_session_discovery
+            or current_state.get("mt5_read_only_session_discovery_enabled") is True
+        )
         inventory = collect_host_inventory()
         report = discover_local_providers(inventory)
         print(json.dumps(report.to_dict(include_local_paths=args.include_local_paths), indent=2))
@@ -283,6 +300,22 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"TTL Windows Agent paired successfully. Agent ID: {identity.agent_id}")
         print("The device token and private key are protected using Windows DPAPI for this user.")
+        return 0
+
+    if args.command == "allow-mt5-session-discovery":
+        if sys.platform != "win32":
+            print("MT5 native session discovery is supported only on Windows.", file=sys.stderr)
+            return 2
+        state_store.update(mt5_read_only_session_discovery_enabled=True)
+        print("MT5 read-only session discovery is enabled for this Windows user.")
+        print("The Agent may attach to an already-running MT5 terminal and read its current account metadata.")
+        print("MetaQuotes initialize() may start the specified terminal if it exits during attachment. No login, password or server is supplied, and the Agent does not switch accounts or trade.")
+        return 0
+
+    if args.command == "disable-mt5-session-discovery":
+        state_store.update(mt5_read_only_session_discovery_enabled=False)
+        configure_mt5_local_session_discovery(False)
+        print("MT5 read-only session discovery is disabled for this Windows user.")
         return 0
 
     if args.command == "run":
