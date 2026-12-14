@@ -25,6 +25,16 @@ from uuid import uuid4
 from .catalogue import DESKTOP_PROVIDER_SPECS
 from .models import RunningProcess
 
+_MT5_LOCAL_SESSION_DISCOVERY_ENABLED = False
+
+
+def configure_mt5_local_session_discovery(enabled: bool) -> None:
+    """Apply explicit per-user consent before attaching to an MT5 terminal."""
+    global _MT5_LOCAL_SESSION_DISCOVERY_ENABLED
+    _MT5_LOCAL_SESSION_DISCOVERY_ENABLED = enabled is True
+
+
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderAccountSnapshot:
@@ -613,6 +623,8 @@ class MetaTrader5Plugin(DesktopProviderPlugin):
     provider_key = "mt5"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        if not _MT5_LOCAL_SESSION_DISCOVERY_ENABLED:
+            return ProviderProbeResult("native_session_consent_required", "mt5_local_session_discovery_not_enabled")
         return _probe_mt5(running)
 
 
