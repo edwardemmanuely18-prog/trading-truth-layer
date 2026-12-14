@@ -153,8 +153,8 @@ def valid_inventory_payload(*, include_readiness: bool) -> dict:
         }
         if include_readiness:
             provider["readiness"] = {
-                "status": "local_bridge_healthy" if key == "multicharts" else "native_session_attachment_required",
-                "reason_code": "health_ok" if key == "multicharts" else "native_session_attachment_required",
+                "status": "local_bridge_healthy" if key == "multicharts" else "native_session_consent_required",
+                "reason_code": "health_ok" if key == "multicharts" else "mt5_local_session_discovery_not_enabled",
                 "checked_at": datetime.now(timezone.utc).isoformat(),
             }
         providers.append(provider)
@@ -171,7 +171,7 @@ def test_stage4_inventory_accepts_additive_provider_readiness():
     payload = AgentInventoryProjection.model_validate_json(json.dumps(valid_inventory_payload(include_readiness=True)))
     providers = {item.provider_key: item for item in payload.providers}
     assert providers["multicharts"].readiness.status == "local_bridge_healthy"
-    assert providers["mt5"].readiness.status == "native_session_attachment_required"
+    assert providers["mt5"].readiness.status == "native_session_consent_required"
 
 
 def test_stage3_inventory_without_readiness_remains_compatible():
