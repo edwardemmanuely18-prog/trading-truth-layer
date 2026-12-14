@@ -193,6 +193,7 @@ export default function DesktopAgentProviderSelectionPanel({
             if (!activeAgents.length) {
                 setProviderInventory(null);
                 setSelectedInstallationId("");
+                setSelectedAccountRef("");
                 onSelectionChange(null);
                 setNotice({
                     tone: "warning",
@@ -248,6 +249,7 @@ export default function DesktopAgentProviderSelectionPanel({
     useEffect(() => {
         setProviderInventory(null);
         setSelectedInstallationId("");
+        setSelectedAccountRef("");
         onSelectionChange(null);
         void refreshAgents();
     }, [workspaceId, providerKey, refreshAgents, onSelectionChange]);
@@ -257,6 +259,7 @@ export default function DesktopAgentProviderSelectionPanel({
         else {
             setProviderInventory(null);
             setSelectedInstallationId("");
+            setSelectedAccountRef("");
             onSelectionChange(null);
         }
     }, [selectedAgentId, refreshInventory, onSelectionChange]);
