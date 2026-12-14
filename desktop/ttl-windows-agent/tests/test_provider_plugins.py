@@ -60,9 +60,9 @@ def test_all_plugins_fail_closed_when_provider_is_not_installed(provider_key: st
     ("provider_key", "expected"),
     [
         ("mt4", "ttl_bridge_pairing_required"),
-        ("ctrader", "oauth_authorization_required"),
-        ("tradestation", "oauth_authorization_required"),
-        ("trading-technologies", "sdk_authorization_required"),
+        ("ctrader", "oauth_authorization_managed_by_ttl"),
+        ("tradestation", "oauth_authorization_managed_by_ttl"),
+        ("trading-technologies", "sdk_authorization_managed_by_ttl"),
     ],
 )
 def test_existing_credential_lifecycle_boundaries_are_preserved(provider_key: str, expected: str):
@@ -157,21 +157,31 @@ def test_motivewave_requires_correlated_handshake_and_heartbeat(monkeypatch):
     def fake_http(url: str, **_kwargs):
         calls.append(url)
         operation = urlsplit(url).path.rsplit("/", 1)[-1]
-        data = {"session_id": "mw-session"} if operation == "handshake" else {"state": "active"}
+        data = (
+            {"session_id": "mw-session"} if operation == "handshake"
+            else {"state": "active"} if operation == "heartbeat"
+            else {"account_id": "MW123456", "account_name": "MotiveWave Demo", "environment": "demo"}
+        )
         return _envelope(url, operation=operation, data=data)
 
     monkeypatch.setattr(plugins, "_http_json", fake_http)
     result = plugins._probe_motivewave()
     assert result.status == "local_bridge_healthy"
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert calls[0].startswith("http://127.0.0.1:17841/v1/handshake")
     assert calls[1].startswith("http://127.0.0.1:17841/v1/heartbeat")
+    assert calls[2].startswith("http://127.0.0.1:17841/v1/account")
+    assert result.accounts[0].account_label == "Account ••••3456"
 
 
 def test_multicharts_requires_correlated_handshake_and_heartbeat(monkeypatch):
     def fake_http(url: str, **_kwargs):
         operation = urlsplit(url).path.rsplit("/", 1)[-1]
-        data = {"session_id": "mc-session", "account_id": "123456"} if operation == "handshake" else {"state": "active"}
+        data = (
+            {"session_id": "mc-session"} if operation == "handshake"
+            else {"state": "active"} if operation == "heartbeat"
+            else {"account_id": "MC123456", "account_name": "MultiCharts Demo", "environment": "demo"}
+        )
         return _envelope(url, operation=operation, data=data)
 
     monkeypatch.setattr(plugins, "_http_json", fake_http)
@@ -240,7 +250,12 @@ def test_sierra_dtc_logon_and_account_discovery_are_read_only(monkeypatch):
             return None
 
         def sendall(self, payload):
-            self.sent.append(json.loads(payload.rstrip(b"\x00").decode()))
+            message = json.loads(payload.rstrip(b"\x00").decode())
+            self.sent.append(message)
+            if message.get("Type") == 1:
+                self.reads = [json.dumps(logon_response).encode() + b"\x00"]
+            elif message.get("Type") == 400:
+                self.reads = [json.dumps(account).encode() + b"\x00"]
 
         def recv(self, _size):
             if self.reads:
