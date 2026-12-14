@@ -190,6 +190,14 @@ def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str,
     if len(set(keys)) != 10 or frozenset(keys) != _DESKTOP_AGENT_PROVIDER_KEYS:
         raise ValueError("Inventory must contain the ten registered Desktop providers exactly once.")
     normalized_providers = []
+    discovered_at = value.discovered_at
+    if discovered_at.tzinfo is None or discovered_at.utcoffset() is None:
+        raise ValueError("Inventory discovery timestamp must include a timezone.")
+    now = datetime.now(timezone.utc)
+    discovered_at = discovered_at.astimezone(timezone.utc)
+    if not now - timedelta(minutes=10) <= discovered_at <= now + timedelta(minutes=2):
+        raise ValueError("Inventory discovery timestamp is outside permitted clock skew.")
+
     for item in providers:
         if len(item.installations) > item.installation_count:
             raise ValueError("Inventory contains more installation records than the reported installation count.")
@@ -202,14 +210,17 @@ def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str,
             raise ValueError("Installed provider status is inconsistent with its counts.")
         if item.status == "running" and item.running_instance_count < 1:
             raise ValueError("Running provider must report at least one running instance.")
-        normalized_providers.append(item.model_dump(mode="json"))
-    discovered_at = value.discovered_at
-    if discovered_at.tzinfo is None or discovered_at.utcoffset() is None:
-        raise ValueError("Inventory discovery timestamp must include a timezone.")
-    now = datetime.now(timezone.utc)
-    discovered_at = discovered_at.astimezone(timezone.utc)
-    if not now - timedelta(minutes=10) <= discovered_at <= now + timedelta(minutes=2):
-        raise ValueError("Inventory discovery timestamp is outside permitted clock skew.")
+
+        normalized = item.model_dump(mode="json")
+        if item.readiness is not None:
+            checked_at = item.readiness.checked_at
+            if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+                raise ValueError("Provider readiness timestamp must include a timezone.")
+            checked_at = checked_at.astimezone(timezone.utc)
+            if not now - timedelta(minutes=10) <= checked_at <= now + timedelta(minutes=2):
+                raise ValueError("Provider readiness timestamp is outside permitted clock skew.")
+            normalized["readiness"]["checked_at"] = checked_at.isoformat().replace("+00:00", "Z")
+        normalized_providers.append(normalized)
     return {
         "schema_version": 1,
         "platform": "windows",
