@@ -21,6 +21,7 @@ export type DesktopAgentProviderSelection = {
     display_version: string | null;
     readiness: TTLWindowsAgentInventoryProvider["readiness"];
     account_ref: string | null;
+    account_installation_ref: string | null;
     account_label: string | null;
     account_environment: string | null;
 };
@@ -176,7 +177,7 @@ export default function DesktopAgentProviderSelectionPanel({
         () => providerInventory?.installations.find((installation) => installation.installation_id === selectedInstallationId) ?? null,
         [providerInventory, selectedInstallationId],
     );
-    const providerAccounts = (providerInventory?.accounts ?? []).filter((account) => !account.installation_ref || account.installation_ref === selectedInstallationId);
+    const providerAccounts = (providerInventory?.accounts ?? []).filter((account) => Boolean(selectedInstallationId) && account.installation_ref === selectedInstallationId);
     const selectedAccount = providerAccounts.find((account) => account.account_ref === selectedAccountRef) ?? null;
 
     const refreshAgents = useCallback(async () => {
@@ -282,6 +283,7 @@ export default function DesktopAgentProviderSelectionPanel({
             publisher: selectedInstallation.publisher,
             display_version: selectedInstallation.display_version,
             account_ref: selectedAccount?.account_ref ?? null,
+            account_installation_ref: selectedAccount?.installation_ref ?? null,
             account_label: selectedAccount?.account_label ?? null,
             account_environment: selectedAccount?.environment ?? null,
         });
@@ -410,7 +412,7 @@ export default function DesktopAgentProviderSelectionPanel({
                                     key={installation.installation_id}
                                     type="button"
                                     aria-pressed={selected}
-                                    onClick={() => setSelectedInstallationId(installation.installation_id)}
+                                    onClick={() => { setSelectedInstallationId(installation.installation_id); setSelectedAccountRef(""); }}
                                     className={"min-w-0 rounded-lg border p-3 text-left transition " + (
                                         selected
                                             ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
