@@ -545,13 +545,26 @@ def get_connection(
 
     try:
         if entitlements_v2_enabled():
-            return _ensure_connection_read_access(
+            detail = _ensure_connection_read_access(
                 db, workspace_id, service, connection_id
             )
-        return service.get_connection(
-            workspace_id=workspace_id,
-            connection_id=connection_id,
+        else:
+            detail = service.get_connection(
+                workspace_id=workspace_id,
+                connection_id=connection_id,
+            )
+
+        # Read only the public-safe discovery projection from the canonical PSC
+        # binding. Provider credentials and credential references are excluded.
+        from app.services.provider_source_context.service import provider_source_context_service
+        psc_binding = provider_source_context_service.get_connection_binding(
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(connection_id),
         )
+        authorization = psc_binding.get("authorization") if isinstance(psc_binding, dict) else None
+        agent_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
+        detail["desktop_agent_binding"] = agent_binding if isinstance(agent_binding, dict) else None
+        return detail
 
     except KeyError as exc:
         raise HTTPException(
