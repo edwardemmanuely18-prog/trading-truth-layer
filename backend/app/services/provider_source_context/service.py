@@ -5,6 +5,8 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.services.provider_connections.service import ProviderConnectionsService, provider_connections_service
 
 from .capability import validate_capability
@@ -260,6 +262,7 @@ class ProviderSourceContextService:
         reason: str,
         notes: str,
         replace_existing: bool = False,
+        db_session: Session | None = None,
     ) -> tuple[ProviderSourceContext, ProviderSourceConnectionBinding]:
         """Atomically version PSC provenance and bind one discovered Agent target."""
         if context.state == PSCState.ARCHIVED:
@@ -299,6 +302,7 @@ class ProviderSourceContextService:
             event_id=self._new_id("psc-event"),
             effective_at=now,
             replace_existing=replace_existing,
+            db_session=db_session,
         )
         binding = replace(
             binding,
