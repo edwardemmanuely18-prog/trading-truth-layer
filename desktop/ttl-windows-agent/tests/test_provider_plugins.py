@@ -267,7 +267,7 @@ def test_sierra_dtc_logon_and_account_discovery_are_read_only(monkeypatch):
     result = plugins._probe_sierra_chart()
     assert result.status == "local_bridge_healthy"
     assert result.accounts[0].account_label == "Account ••••5566"
-    assert [item["Type"] for item in fake.sent] == [1, 400]
+    assert [item["Type"] for item in fake.sent] == [1, 400, 5]
     assert not any("Order" in json.dumps(item) for item in fake.sent)
 
 
