@@ -45,19 +45,23 @@ def build_inventory_projection(
             raise ValueError(f"Discovery result is missing Desktop provider {spec.key}.")
         installations: list[dict[str, Any]] = []
         installation_identities: list[tuple[str, str]] = []
-        for index, application in enumerate(provider.installed_applications):
+        seen_installations: set[str] = set()
+        for application in provider.installed_applications:
+            normalized_path = (application.install_location or "").strip().casefold().replace("/", "\\").rstrip("\\")
             identity_material = "\0".join(
                 (
                     spec.key,
                     application.display_name.strip().casefold(),
                     (application.publisher or "").strip().casefold(),
-                    (application.install_location or "").strip().casefold(),
-                    str(index),
+                    normalized_path,
                 )
             ).encode("utf-8")
             installation_id = hmac.new(salt, identity_material, hashlib.sha256).hexdigest()
-            if application.install_location:
-                installation_identities.append((application.install_location.casefold().replace("/", "\\").rstrip("\\"), installation_id))
+            if normalized_path and installation_id not in seen_installations:
+                installation_identities.append((normalized_path, installation_id))
+            if installation_id in seen_installations:
+                continue
+            seen_installations.add(installation_id)
             if len(installations) < 5:
                 installations.append(
                     {
