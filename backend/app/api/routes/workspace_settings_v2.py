@@ -61,12 +61,6 @@ from app.services.workspace_settings_v2 import (
 
 router = APIRouter(tags=["Institutional Workspace Settings V2"])
 
-from app.services.data_governance_v2.errors import (
-    DataGovernanceConflict,
-    DataGovernanceNotFound,
-    DataGovernanceSourceContextError,
-)
-
 
 def _lazy_data_governance_call(module_name: str, function_name: str):
     """Preserve route-level callables while loading DG services only on demand."""
