@@ -13,11 +13,23 @@ from .models import AgentDiscoveryReport, DiscoveryStatus
 from .state import AgentStateStore
 
 
+def _account_installation_ref(account: Any, installation_identities: list[tuple[str, str]]) -> str:
+    source_path = str(getattr(account, "installation_identity", None) or "").casefold().replace("/", "\\").rstrip("\\")
+    if not source_path:
+        return ""
+    matches = [
+        (len(path), installation_id)
+        for path, installation_id in installation_identities
+        if source_path == path or source_path.startswith(path + "\\")
+    ]
+    return max(matches, default=(0, ""))[1]
+
+
 def build_inventory_projection(
     report: AgentDiscoveryReport,
     state_store: AgentStateStore,
 ) -> dict[str, Any]:
-    """Project the ten Desktop providers without paths, PIDs or account data."""
+    """Project ten Desktop providers with masked account metadata; omit paths and PIDs."""
     current = state_store.read() or {}
     salt_hex = current.get("inventory_id_salt")
     if not isinstance(salt_hex, str) or len(salt_hex) != 64:
@@ -32,6 +44,7 @@ def build_inventory_projection(
         if provider is None:
             raise ValueError(f"Discovery result is missing Desktop provider {spec.key}.")
         installations: list[dict[str, Any]] = []
+        installation_identities: list[tuple[str, str]] = []
         for application in provider.installed_applications[:5]:
             identity_material = "\0".join(
                 (
@@ -42,6 +55,8 @@ def build_inventory_projection(
                 )
             ).encode("utf-8")
             installation_id = hmac.new(salt, identity_material, hashlib.sha256).hexdigest()
+            if application.install_location:
+                installation_identities.append((application.install_location.casefold().replace("/", "\\").rstrip("\\"), installation_id))
             installations.append(
                 {
                     "installation_id": installation_id,
@@ -73,9 +88,16 @@ def build_inventory_projection(
                     {
                         "account_ref": hmac.new(
                             salt,
-                            (spec.key + "\0" + str(account.account_id)).encode("utf-8"),
+                            (
+                                spec.key
+                                + "\0"
+                                + _account_installation_ref(account, installation_identities)
+                                + "\0"
+                                + str(account.account_id)
+                            ).encode("utf-8"),
                             hashlib.sha256,
                         ).hexdigest(),
+                        "installation_ref": _account_installation_ref(account, installation_identities) or None,
                         **account.to_safe_dict(),
                     }
                     for account in provider.provider_accounts[:20]
