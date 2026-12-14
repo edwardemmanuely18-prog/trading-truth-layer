@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from app.api.routes.ttl_windows_agent_v1 import (
     AgentHeartbeatPayload,
     AgentInventoryProjection,
+    _validate_inventory_projection,
     AgentRevokePayload,
     _require_agent_bearer,
 )
@@ -193,3 +194,65 @@ def test_stage4_readiness_contract_rejects_secrets_commands_and_unrecognized_sta
     mutation(value)
     with pytest.raises(ValidationError):
         AgentInventoryProjection.model_validate_json(json.dumps(value))
+
+
+def _valid_masked_account(*, installation_ref: str | None = "a" * 64, account_ref: str = "b" * 64) -> dict:
+    return {
+        "account_ref": account_ref,
+        "installation_ref": installation_ref,
+        "account_label": "Account ••••7890",
+        "broker_name": "Example Broker",
+        "server_name": "Example-Demo",
+        "environment": "demo",
+        "currency": "USD",
+        "connection_state": "connected",
+        "source": "MetaTrader5.account_info",
+    }
+
+
+def test_stage4_inventory_accepts_masked_installation_scoped_account_metadata():
+    value = valid_inventory_payload(include_readiness=False)
+    value["providers"][1]["accounts"] = [_valid_masked_account()]
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(value))
+    normalized = _validate_inventory_projection(payload)
+    mt5 = next(item for item in normalized["providers"] if item["provider_key"] == "mt5")
+    assert mt5["accounts"][0]["installation_ref"] == "a" * 64
+    assert mt5["accounts"][0]["account_label"] == "Account ••••7890"
+    assert "account_id" not in mt5["accounts"][0]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda account: account.update(account_id="1234567890"),
+        lambda account: account.update(password="not-allowed"),
+        lambda account: account.update(account_label="1234567890"),
+        lambda account: account.update(credential="secret"),
+    ],
+)
+def test_stage4_account_contract_rejects_raw_identifiers_and_secrets(mutation):
+    value = valid_inventory_payload(include_readiness=False)
+    account = _valid_masked_account()
+    mutation(account)
+    value["providers"][1]["accounts"] = [account]
+    with pytest.raises(ValidationError):
+        AgentInventoryProjection.model_validate_json(json.dumps(value))
+
+
+def test_stage4_account_contract_rejects_unknown_installation_reference():
+    value = valid_inventory_payload(include_readiness=False)
+    value["providers"][1]["accounts"] = [_valid_masked_account(installation_ref="c" * 64)]
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(value))
+    with pytest.raises(ValueError, match="unknown installation"):
+        _validate_inventory_projection(payload)
+
+
+def test_stage4_account_contract_rejects_duplicate_account_references():
+    value = valid_inventory_payload(include_readiness=False)
+    value["providers"][1]["accounts"] = [
+        _valid_masked_account(account_ref="b" * 64),
+        _valid_masked_account(account_ref="b" * 64),
+    ]
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(value))
+    with pytest.raises(ValueError, match="duplicate provider account"):
+        _validate_inventory_projection(payload)
