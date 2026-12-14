@@ -54,6 +54,18 @@
 
 ### Implemented in the Stage 4 onboarding/readiness increment
 
+### Implemented in the Stage 4 provider-plugin increment
+
+- [x] Ten provider-specific plugin classes registered separately from TTL's provider engine registry; IBKR remains excluded.
+- [x] MT5 read-only terminal/account probe using the Windows MetaTrader5 package; explicit per-user opt-in and disable commands are required before native attachment.
+- [x] Masked account labels and HMAC-derived opaque account references, scoped to visible installation references; raw account IDs and executable paths remain local.
+- [x] MotiveWave and MultiCharts correlated handshake/heartbeat/account operations against their existing local TTL bridge contracts.
+- [x] NinjaTrader AddOn health/account endpoints and Quantower bridge health/snapshot endpoints are probed without sending credentials; unauthorized responses remain explicit.
+- [x] Sierra Chart DTC read-only logon/account-list/logoff probe; no order-related message types are emitted.
+- [x] MT4, cTrader, TradeStation and Trading Technologies retain their existing TTL-managed pairing/OAuth/SDK credential boundaries; no second secret store is introduced.
+- [x] Strict backend/frontend inventory contract includes readiness and masked account previews while remaining compatible with older Stage 3 snapshots.
+- [ ] Live Windows validation with installed vendor terminals, bridge configurations and authorized provider sessions.
+
 - [x] Shared Desktop setup form uses the approved Windows Agent inventory for provider installation discovery across all ten Desktop providers.
 - [x] Inventory carries an optional strict provider-readiness result while remaining backward compatible with Stage 3 snapshots.
 - [x] Read-only, bounded, fixed-loopback health/listener checks for the existing MotiveWave, MultiCharts, NinjaTrader, Quantower and Sierra Chart local interfaces.
