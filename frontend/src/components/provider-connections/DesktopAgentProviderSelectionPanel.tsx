@@ -19,6 +19,7 @@ export type DesktopAgentProviderSelection = {
     installation_name: string;
     publisher: string | null;
     display_version: string | null;
+    readiness: TTLWindowsAgentInventoryProvider["readiness"];
 };
 
 type Props = {
@@ -96,6 +97,36 @@ function formatLastSeen(value: string | null): string {
     const minutes = Math.floor(seconds / 60);
     if (minutes < 60) return "Seen " + minutes + "m ago";
     return "Seen " + Math.floor(minutes / 60) + "h ago";
+}
+
+const READINESS_LABELS: Record<string, string> = {
+    application_not_detected: "Application not detected",
+    application_not_running: "Installed · not running",
+    native_session_attachment_required: "Native session attachment pending",
+    ttl_bridge_pairing_required: "Existing TTL bridge pairing required",
+    oauth_authorization_required: "OAuth authorization required",
+    sdk_authorization_required: "SDK authorization required",
+    local_bridge_healthy: "Local TTL bridge health check passed",
+    local_bridge_auth_required: "Local bridge authentication required",
+    local_bridge_unavailable: "Local bridge unavailable",
+    local_bridge_listener_available: "Local bridge listener reachable · handshake pending",
+    dtc_listener_available: "DTC listener reachable · protocol handshake pending",
+    dtc_listener_unavailable: "DTC listener not reachable",
+};
+
+function Readiness({ status }: { status: string }) {
+    const positive = status === "local_bridge_healthy";
+    const warning = status === "application_not_detected" || status === "application_not_running" || status.endsWith("_unavailable");
+    const style = positive
+        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+        : warning
+            ? "border-amber-200 bg-amber-50 text-amber-900"
+            : "border-blue-200 bg-blue-50 text-blue-900";
+    return (
+        <span className={"inline-flex max-w-full rounded-md border px-2 py-1 text-[9px] font-semibold leading-4 " + style}>
+            {READINESS_LABELS[status] ?? status.replaceAll("_", " ")}
+        </span>
+    );
 }
 
 function Status({ value }: { value: string }) {
@@ -226,6 +257,7 @@ export default function DesktopAgentProviderSelectionPanel({
             provider_key: providerInventory.provider_key,
             integration_kind: providerInventory.integration_kind,
             provider_status: providerInventory.status,
+            readiness: providerInventory.readiness ?? null,
             installation_id: selectedInstallation.installation_id,
             installation_name: selectedInstallation.display_name,
             publisher: selectedInstallation.publisher,
@@ -253,14 +285,24 @@ export default function DesktopAgentProviderSelectionPanel({
                         Select an approved computer, then choose the exact detected provider installation. The Agent reports installation metadata only; it does not read account credentials or authenticate the broker.
                     </p>
                 </div>
-                <button
-                    type="button"
-                    onClick={() => void refreshAgents()}
-                    disabled={loadingAgents || loadingInventory}
-                    className="min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                >
-                    {loadingAgents ? "Loading computers…" : "Refresh computers"}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        onClick={() => void refreshAgents()}
+                        disabled={loadingAgents || loadingInventory}
+                        className="min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                        {loadingAgents ? "Loading computers…" : "Refresh computers"}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void refreshInventory(selectedAgentId)}
+                        disabled={!selectedAgentId || loadingAgents || loadingInventory}
+                        className="min-h-9 rounded-lg border border-blue-300 bg-blue-50 px-3 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-50"
+                    >
+                        {loadingInventory ? "Refreshing inventory…" : "Refresh provider status"}
+                    </button>
+                </div>
             </div>
 
             <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -296,9 +338,19 @@ export default function DesktopAgentProviderSelectionPanel({
                         {providerInventory ? <Status value={providerInventory.status} /> : null}
                     </div>
                     {providerInventory ? (
-                        <p className="mt-2 text-[10px] leading-4 text-slate-500">
-                            {providerInventory.installation_count} installation{providerInventory.installation_count === 1 ? "" : "s"} · {providerInventory.running_instance_count} running instance{providerInventory.running_instance_count === 1 ? "" : "s"}
-                        </p>
+                        <>
+                            <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                                {providerInventory.installation_count} installation{providerInventory.installation_count === 1 ? "" : "s"} · {providerInventory.running_instance_count} running instance{providerInventory.running_instance_count === 1 ? "" : "s"}
+                            </p>
+                            {providerInventory.readiness?.status ? (
+                                <div className="mt-2">
+                                    <Readiness status={providerInventory.readiness.status} />
+                                    <p className="mt-1 text-[9px] leading-4 text-slate-500">
+                                        Checked {new Date(providerInventory.readiness.checked_at).toLocaleString()} · {providerInventory.readiness.reason_code.replaceAll("_", " ")}
+                                    </p>
+                                </div>
+                            ) : null}
+                        </>
                     ) : (
                         <p className="mt-2 text-[10px] leading-4 text-slate-500">Inventory is scoped to the selected approved computer.</p>
                     )}
@@ -361,7 +413,7 @@ export default function DesktopAgentProviderSelectionPanel({
             ) : null}
 
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-[10px] leading-5 text-amber-900">
-                <strong>Important:</strong> an installation or running process is not proof of an authenticated broker session, healthy bridge, authorized account, or verified Provider Connection. The selected target is explicit setup context; provider-native authentication and the canonical TTL test/create lifecycle remain separate gates.
+                <strong>Readiness boundary:</strong> application detection and a local listener/HTTP health response are not proof of an authenticated broker session, authorized account, verified provider identity, or completed Provider Connection. Bridge-specific status names indicate exactly which check was performed; they do not imply a DTC protocol handshake or provider account authentication.
             </div>
         </section>
     );
