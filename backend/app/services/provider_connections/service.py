@@ -6401,6 +6401,15 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(provider or "").strip().lower().split())
         adapter_credentials = dict(credentials or {})
 
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            selected_account_id = str(adapter_credentials.get("account_id") or "").strip()
+            if not selected_account_id:
+                raise ValueError(
+                    "TradeStation requires an explicit account_id. Enter the exact account "
+                    "ID issued by TradeStation; TTL will verify it against the accounts "
+                    "permitted to the server-managed OAuth identity before connecting."
+                )
+
         # cTrader application credentials belong to TTL, not the customer.
         if provider_key == "ctrader":
             client_id, client_secret = self._ctrader_application_credentials()

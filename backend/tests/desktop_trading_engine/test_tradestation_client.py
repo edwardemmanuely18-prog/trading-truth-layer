@@ -6,7 +6,7 @@ from app.services.evidence_acquisition.gateway_engine.adapters.tradestation_adap
     TRADESTATION_SIM_API,
     TRADESTATION_TOKEN_URL,
 )
-from desktop_clients.tradestation import (
+from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import (
     TradeStationAccountSelectionRequired,
     TradeStationAccountUnavailable,
     TradeStationDesktopClient,

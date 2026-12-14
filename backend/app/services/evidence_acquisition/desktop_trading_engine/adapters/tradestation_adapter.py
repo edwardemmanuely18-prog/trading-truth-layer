@@ -44,7 +44,7 @@ class TradeStationAdapter(BaseDesktopAdapter):
         environment: str,
     ) -> "TradeStationAdapter":
         """Reuse TTL's Gateway OAuth/API client through the Desktop contract."""
-        from desktop_clients.tradestation import TradeStationDesktopClient
+        from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import TradeStationDesktopClient
 
         client = TradeStationDesktopClient.from_connection_config(
             credentials=credentials,

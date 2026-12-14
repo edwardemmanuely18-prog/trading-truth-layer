@@ -44,10 +44,22 @@ def test_desktop_providers_without_native_client_factory_fail_explicitly(provide
 
 
 def test_tradestation_desktop_factory_uses_shared_server_managed_oauth_client():
+    with pytest.raises(ValueError, match="explicit account_id"):
+        _service()._resolve_desktop_adapter(
+            provider="TradeStation",
+            environment="live",
+            credentials={
+                "client_id": "public-client-id",
+                "client_secret": "runtime-only-client-secret",
+                "refresh_token": "runtime-only-refresh-token",
+            },
+            require_runtime=False,
+        )
+
     from app.services.evidence_acquisition.desktop_trading_engine.adapters.tradestation_adapter import (
         TradeStationAdapter as DesktopTradeStationAdapter,
     )
-    from desktop_clients.tradestation import TradeStationDesktopClient
+    from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import TradeStationDesktopClient
 
     adapter = _service()._resolve_desktop_adapter(
         provider="TradeStation",

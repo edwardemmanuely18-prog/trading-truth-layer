@@ -5,7 +5,7 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
     engine: "desktop_engine",
     title: "TradeStation Desktop Connection",
     description:
-        "Use the supported TradeStation desktop authentication integration. OAuth client secrets and access tokens are provisioned by the backend; the selected account remains connection-scoped metadata.",
+        "Connect using TTL-managed TradeStation OAuth. Enter the exact account ID to bind to this connection; TTL checks it against the accounts permitted to the authenticated OAuth identity before accepting the connection. OAuth secrets and refresh tokens remain server-managed.",
     fields: [
         {
             name: "client_id",
@@ -15,8 +15,10 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
         },
         {
             name: "account_id",
-            label: "Account ID (optional)",
-            placeholder: "Leave blank for provider discovery",
+            label: "TradeStation Account ID",
+            placeholder: "Exact provider-issued account ID",
+            description: "TTL verifies this exact ID against the accounts returned by the OAuth identity. It will not choose the first account automatically.",
+            required: true,
         },
     ],
     credentialReference: {

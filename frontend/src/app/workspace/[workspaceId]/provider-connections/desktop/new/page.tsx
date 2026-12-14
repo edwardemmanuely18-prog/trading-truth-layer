@@ -249,6 +249,7 @@ export default function DesktopProviderConnectionPage() {
         | "idle"
         | "testing"
         | "test_success"
+        | "ready_to_create"
         | "test_failed"
         | "creating"
         | "created"
@@ -355,6 +356,7 @@ export default function DesktopProviderConnectionPage() {
         providerKeyForFlow === "mt4";
     const isMotiveWave = providerKeyForFlow === "motivewave";
     const isCTrader = providerKeyForFlow === "ctrader" || providerKeyForFlow === "c trader";
+    const isTradeStation = ["tradestation", "trade station", "trade_station"].includes(providerKeyForFlow);
 
     async function handleDownloadBridge() {
         if (!createdConnectionId) {
@@ -729,6 +731,9 @@ export default function DesktopProviderConnectionPage() {
             case "test_success":
                 return "Test Successful";
 
+            case "ready_to_create":
+                return "Ready to Create";
+
             case "test_failed":
                 return "Test Failed";
 
@@ -762,6 +767,28 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback(
                     "error",
                     "Complete cTrader OAuth authorization and explicitly select an account before running verification from the connection details page.",
+                );
+                return;
+            }
+
+            if (isTradeStation) {
+                if (!configuration.connectionName.trim()) {
+                    showActionFeedback("error", "Connection name is required before validating the TradeStation setup.");
+                    return;
+                }
+                if (!validateCredentialReference()) return;
+
+                const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
+                if (providerValidationError) {
+                    showActionFeedback("error", providerValidationError);
+                    return;
+                }
+
+                setTestResponse(null);
+                setWorkflowState("ready_to_create");
+                showActionFeedback(
+                    "success",
+                    "Setup checks passed. Creating this connection will perform the TradeStation OAuth exchange and verify that the exact account ID is permitted to that OAuth identity. No broker session has been created yet.",
                 );
                 return;
             }
@@ -844,7 +871,11 @@ export default function DesktopProviderConnectionPage() {
     async function handleCreateConnection() {
         try {
             if (!validateSelectedProvider()) return;
-            if (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success") {
+            if (isTradeStation && workflowState !== "ready_to_create") {
+                showActionFeedback("error", "Validate the TradeStation setup before creating the provider connection.");
+                return;
+            }
+            if (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") {
                 showActionFeedback("error", "Run Test Connection successfully before creating this provider connection.");
                 return;
             }
@@ -1492,7 +1523,7 @@ export default function DesktopProviderConnectionPage() {
                                 className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
                                 disabled={submitting || (isMT4 && !createdConnectionId)}
                             >
-                                {isMT4 ? "Test Paired Connection" : "Test Connection"}
+                                {isMT4 ? "Test Paired Connection" : isTradeStation ? "Validate Setup" : "Test Connection"}
                             </button>
                         ) : null}
 
@@ -1502,11 +1533,11 @@ export default function DesktopProviderConnectionPage() {
 
                             className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
 
-                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
+                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") || (isTradeStation && workflowState !== "ready_to_create")}
 
                         >
 
-                            {isMT4 ? "Create MT4 Connection" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
+                            {isMT4 ? "Create MT4 Connection" : isCTrader ? "Create cTrader Connection" : isTradeStation ? "Create TradeStation Connection" : "Create Provider Connection"}
 
                         </button>
 
