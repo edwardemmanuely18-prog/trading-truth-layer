@@ -39,6 +39,12 @@ export type ProviderCredentialReferenceDefinition = {
     required?: boolean;
 };
 
+export type ProviderAgentWorkflow = {
+    discovery: string;
+    readiness: string;
+    authentication: string;
+};
+
 export type ProviderFormDefinition = {
     provider: string;
     engine: ProviderEngine;
@@ -47,6 +53,7 @@ export type ProviderFormDefinition = {
     fields: ProviderFieldDefinition[];
     credentialReference?: ProviderCredentialReferenceDefinition;
     emptyState?: ReactNode;
+    agentWorkflow?: ProviderAgentWorkflow;
 };
 
 export type ProviderFormProps = {
