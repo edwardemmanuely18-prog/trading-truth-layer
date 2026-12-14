@@ -7,6 +7,7 @@ from typing import Protocol
 
 from . import __version__
 from .catalogue import DESKTOP_PROVIDER_SPECS, ProviderSpec
+from .provider_readiness import assess_provider_readiness
 from .models import (
     AgentDiscoveryReport,
     DiscoveryStatus,
@@ -63,6 +64,11 @@ class ManifestDiscoveryPlugin:
             installed_applications=installations,
             running_instances=running,
             notes=self.spec.notes,
+            readiness=assess_provider_readiness(
+                self.spec.key,
+                installed=bool(installations),
+                running=bool(running),
+            ).to_dict(),
         )
 
 
