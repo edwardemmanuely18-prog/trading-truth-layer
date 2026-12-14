@@ -5,6 +5,7 @@ on:
     branches:
       - feat/ttl-windows-agent-foundation-20261213
       - feat/ttl-windows-agent-stage3-self-service-enrollment-20261213
+      - ttl-windows-agent-stage4-provider-onboarding-20261214
     paths:
       - "desktop/ttl-windows-agent/**"
       - ".github/workflows/ttl-windows-agent-ci.yml"
@@ -18,6 +19,8 @@ on:
       - "frontend/src/app/workspace/[workspaceId]/provider-connections/desktop/new/**"
       - "frontend/src/app/workspace/[workspaceId]/provider-connections/windows-agent/**"
       - "frontend/src/components/provider-connections/DesktopAgentEnrollmentPanel.tsx"
+      - "frontend/src/components/provider-connections/DesktopAgentProviderSelectionPanel.tsx"
+      - "frontend/src/components/provider-connections/forms/**"
       - "frontend/src/components/provider-connections/WindowsAgentControlPlaneClient.tsx"
       - "frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx"
       - "frontend/src/components/Navbar.tsx"
