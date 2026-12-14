@@ -364,7 +364,23 @@ def _probe_motivewave() -> ProviderProbeResult:
         if heartbeat.status_code in {401, 403}:
             return ProviderProbeResult("ttl_bridge_pairing_required", "motivewave_pairing_token_required")
         return ProviderProbeResult("local_bridge_unavailable", "motivewave_heartbeat_not_confirmed")
-    return ProviderProbeResult("local_bridge_healthy", "motivewave_handshake_and_heartbeat_confirmed")
+
+    account_id = str(uuid4())
+    account_query = urllib.parse.urlencode({"request_id": account_id, "session_id": session_id})
+    account_response = _http_json(f"{endpoint}/v1/account?{account_query}")
+    account_data = _envelope_data(
+        account_response.payload,
+        operation="account",
+        request_id=account_id,
+        protocol_version="1.0",
+    )
+    accounts: tuple[ProviderAccountSnapshot, ...] = ()
+    if account_data is not None:
+        record = account_data.get("account") if isinstance(account_data.get("account"), dict) else account_data
+        snapshot = _account_snapshot(record, source="MotiveWave.bridge.account")
+        if snapshot is not None:
+            accounts = (snapshot,)
+    return ProviderProbeResult("local_bridge_healthy", "motivewave_handshake_and_heartbeat_confirmed", accounts)
 
 
 def _probe_multicharts() -> ProviderProbeResult:
@@ -384,14 +400,32 @@ def _probe_multicharts() -> ProviderProbeResult:
     heartbeat_data = _envelope_data(heartbeat.payload, operation="heartbeat", request_id=heartbeat_id, protocol_version="1.0")
     if heartbeat_data is None or heartbeat_data.get("state") != "active":
         return _http_auth_or_unavailable(heartbeat)
-    account_id = _first(data, "account_id", "account", "login")
+
+    account_id = str(uuid4())
+    account_query = urllib.parse.urlencode({"request_id": account_id, "session_id": session_id})
+    account_response = _http_json(f"{endpoint}/v1/account?{account_query}")
+    account_data = _envelope_data(
+        account_response.payload,
+        operation="account",
+        request_id=account_id,
+        protocol_version="1.0",
+    )
     accounts: tuple[ProviderAccountSnapshot, ...] = ()
-    account = _account_snapshot(
-        {"account_id": account_id, **data},
-        source="MultiCharts.handshake",
-    ) if account_id else None
-    if account:
-        accounts = (account,)
+    if account_data is not None:
+        raw_accounts = account_data.get("accounts")
+        if isinstance(raw_accounts, list):
+            normalized = tuple(
+                item for item in (
+                    _account_snapshot(record, source="MultiCharts.bridge.account")
+                    for record in raw_accounts[:20]
+                ) if item is not None
+            )
+            accounts = normalized
+        else:
+            record = account_data.get("account") if isinstance(account_data.get("account"), dict) else account_data
+            snapshot = _account_snapshot(record, source="MultiCharts.bridge.account")
+            if snapshot is not None:
+                accounts = (snapshot,)
     return ProviderProbeResult("local_bridge_healthy", "multicharts_handshake_and_heartbeat_confirmed", accounts)
 
 
