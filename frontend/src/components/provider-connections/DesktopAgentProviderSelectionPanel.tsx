@@ -24,6 +24,8 @@ export type DesktopAgentProviderSelection = {
     account_installation_ref: string | null;
     account_label: string | null;
     account_environment: string | null;
+    account_selection_required: boolean;
+    inventory_sha256: string;
 };
 
 type Props = {
@@ -164,6 +166,7 @@ export default function DesktopAgentProviderSelectionPanel({
     const [selectedAgentId, setSelectedAgentId] = useState("");
     const [providerInventory, setProviderInventory] = useState<TTLWindowsAgentInventoryProvider | null>(null);
     const [inventoryDiscoveredAt, setInventoryDiscoveredAt] = useState<string | null>(null);
+    const [inventorySha256, setInventorySha256] = useState<string | null>(null);
     const [selectedInstallationId, setSelectedInstallationId] = useState("");
     const [selectedAccountRef, setSelectedAccountRef] = useState("");
     const [loadingAgents, setLoadingAgents] = useState(true);
@@ -194,6 +197,7 @@ export default function DesktopAgentProviderSelectionPanel({
             });
             if (!activeAgents.length) {
                 setProviderInventory(null);
+                setInventorySha256(null);
                 setSelectedInstallationId("");
                 setSelectedAccountRef("");
                 onSelectionChange(null);
@@ -215,6 +219,7 @@ export default function DesktopAgentProviderSelectionPanel({
         setNotice(null);
         setProviderInventory(null);
         setInventoryDiscoveredAt(null);
+        setInventorySha256(null);
         setSelectedInstallationId("");
         setSelectedAccountRef("");
         onSelectionChange(null);
@@ -227,6 +232,11 @@ export default function DesktopAgentProviderSelectionPanel({
                 });
                 return;
             }
+            if (!result.inventory_sha256 || !/^[0-9a-f]{64}$/.test(result.inventory_sha256)) {
+                setNotice({ tone: "error", message: "The Agent snapshot has no valid integrity hash. Refresh the Agent inventory before creating the connection." });
+                return;
+            }
+            setInventorySha256(result.inventory_sha256);
             setInventoryDiscoveredAt(result.inventory.discovered_at);
             const discovered = result.inventory.providers.find((item) => item.provider_key === providerKey) ?? null;
             setProviderInventory(discovered);
@@ -267,7 +277,7 @@ export default function DesktopAgentProviderSelectionPanel({
     }, [selectedAgentId, refreshInventory, onSelectionChange]);
 
     useEffect(() => {
-        if (!selectedAgent || !providerInventory || !selectedInstallation) {
+        if (!selectedAgent || !providerInventory || !selectedInstallation || !inventorySha256) {
             onSelectionChange(null);
             return;
         }
@@ -287,8 +297,10 @@ export default function DesktopAgentProviderSelectionPanel({
             account_installation_ref: selectedAccount?.installation_ref ?? null,
             account_label: selectedAccount?.account_label ?? null,
             account_environment: selectedAccount?.environment ?? null,
+            account_selection_required: providerAccounts.length > 0,
+            inventory_sha256: inventorySha256,
         });
-    }, [selectedAgent, providerInventory, selectedInstallation, selectedAccount, onSelectionChange]);
+    }, [selectedAgent, providerInventory, selectedInstallation, selectedAccount, providerAccounts.length, inventorySha256, onSelectionChange]);
 
     const integration = providerInventory
         ? INTEGRATION_COPY[providerInventory.integration_kind]
