@@ -221,7 +221,15 @@ def build_desktop_agent_binding(
             )
         account_environment = str(selected_account.get("environment") or "unknown").lower()
         expected_environment = str(connection_environment or "").strip().lower()
-        if account_environment in {"demo", "live", "contest"} and account_environment != expected_environment:
+        compatible_connection_environments = {
+            "demo": {"demo", "sandbox", "paper"},
+            "live": {"live"},
+            "contest": {"contest"},
+        }
+        if (
+            account_environment in compatible_connection_environments
+            and expected_environment not in compatible_connection_environments[account_environment]
+        ):
             raise DesktopAgentBindingValidationError(
                 "desktop_agent_environment_mismatch",
                 "The selected trading account environment does not match this Provider Connection. Choose the matching Demo or Live connection environment.",
