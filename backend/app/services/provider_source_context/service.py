@@ -344,6 +344,7 @@ class ProviderSourceContextService:
         provider_version: str | None = None,
         schema_identity: str | None = None,
         external_source_reference: str | None = None,
+        provenance: SourceProvenance | None = None,
     ) -> ProviderSourceContext:
         context = self.get(workspace_id=workspace_id, psc_id=psc_id)
         if context.state == PSCState.ARCHIVED:
@@ -359,7 +360,7 @@ class ProviderSourceContextService:
                 reason=reason or "Source discovery initiated.",
                 metadata={"operation": "discover"},
             )
-        if any(value is not None for value in (scope, representation, authority, provider_version, schema_identity, external_source_reference)):
+        if any(value is not None for value in (scope, representation, authority, provider_version, schema_identity, external_source_reference, provenance)):
             now = self._utcnow()
             identity = replace(
                 context.source_identity,
@@ -373,6 +374,7 @@ class ProviderSourceContextService:
                 scope=scope or context.scope,
                 representation=representation or context.representation,
                 authority=authority or context.authority,
+                provenance=provenance or context.provenance,
                 current_version=context.current_version + 1,
                 updated_at=now,
             )
