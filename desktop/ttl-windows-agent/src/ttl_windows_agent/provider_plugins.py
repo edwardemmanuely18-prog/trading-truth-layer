@@ -1,0 +1,599 @@
+"""Provider-native, read-only integrations owned by the TTL Windows Agent.
+
+The plugin catalogue is deliberately separate from TTL's engine registry.
+Plugins may inspect already-running customer applications and the existing
+TTL-owned local bridge contracts, but may not submit orders, execute commands,
+collect provider secrets, or create TTL Provider Connections.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import logging
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from uuid import uuid4
+
+from .catalogue import DESKTOP_PROVIDER_SPECS
+from .models import RunningProcess
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderAccountSnapshot:
+    """Minimal provider-native account identity; raw ID stays local/in-memory."""
+
+    account_id: str = field(repr=False)
+    account_label: str
+    broker_name: str | None = None
+    server_name: str | None = None
+    environment: str = "unknown"
+    currency: str | None = None
+    connection_state: str = "unknown"
+    source: str = "provider_native"
+
+    def __post_init__(self) -> None:
+        if not self.account_id or not self.account_id.strip():
+            raise ValueError("Provider account identity cannot be empty.")
+        if not self.account_label.startswith("Account ••••"):
+            raise ValueError("Provider account labels must mask the native account ID.")
+        if self.environment not in {"demo", "live", "contest", "unknown"}:
+            raise ValueError("Provider account environment is invalid.")
+        if self.connection_state not in {"connected", "disconnected", "unknown"}:
+            raise ValueError("Provider account connection state is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderProbeResult:
+    status: str
+    reason_code: str
+    accounts: tuple[ProviderAccountSnapshot, ...] = ()
+
+    def to_readiness(self) -> dict[str, str]:
+        return {
+            "status": self.status,
+            "reason_code": self.reason_code,
+            "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+
+
+def _masked_account(account_id: Any) -> str:
+    value = str(account_id or "").strip()
+    suffix = "".join(ch for ch in value if ch.isalnum())[-4:]
+    return "Account ••••" + suffix
+
+
+def _normal_environment(value: Any = None, *, is_live: Any = None, trade_mode: Any = None) -> str:
+    text = str(value or "").strip().casefold()
+    if text in {"live", "real", "production", "prod"} or is_live is True:
+        return "live"
+    if text in {"demo", "paper", "sandbox", "development", "practice"} or is_live is False:
+        return "demo"
+    try:
+        mode = int(trade_mode)
+    except (TypeError, ValueError):
+        mode = -1
+    if mode == 0:
+        return "live"
+    if mode == 1:
+        return "demo"
+    if mode == 2:
+        return "contest"
+    return "unknown"
+
+
+def _normal_connection_state(value: Any = None, *, connected: Any = None) -> str:
+    if connected is True:
+        return "connected"
+    if connected is False:
+        return "disconnected"
+    state = str(value or "").strip().casefold()
+    if state in {"connected", "active", "online", "ready", "running"}:
+        return "connected"
+    if state in {"disconnected", "offline", "closed", "stopped"}:
+        return "disconnected"
+    return "unknown"
+
+
+def _first(record: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = record.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _account_snapshot(
+    record: Any,
+    *,
+    source: str,
+    defaults: dict[str, Any] | None = None,
+) -> ProviderAccountSnapshot | None:
+    if not isinstance(record, dict):
+        return None
+    values = dict(defaults or {})
+    values.update(record)
+    account_id = _first(
+        values,
+        "account_id", "accountId", "account_number", "accountNumber",
+        "login", "Login", "TradeAccount", "id", "Id",
+    )
+    if account_id in (None, ""):
+        return None
+    return ProviderAccountSnapshot(
+        account_id=str(account_id),
+        account_label=_masked_account(account_id),
+        broker_name=_safe_text(_first(values, "broker", "broker_name", "company", "provider", "Provider")),
+        server_name=_safe_text(_first(values, "server", "server_name", "trade_server")),
+        environment=_normal_environment(
+            _first(values, "environment", "account_environment", "mode"),
+            is_live=values.get("is_live"),
+            trade_mode=values.get("trade_mode"),
+        ),
+        currency=_safe_text(_first(values, "currency", "Currency", "account_currency")),
+        connection_state=_normal_connection_state(
+            _first(values, "connection_status", "status", "state"),
+            connected=values.get("connected"),
+        ),
+        source=source,
+    )
+
+
+def _safe_text(value: Any, limit: int = 64) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    # Do not forward multi-line values, serialized JSON, or exceptionally long
+    # provider fields into the workspace inventory.
+    if "\n" in text or "\r" in text or len(text) > limit:
+        return None
+    return text
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _HttpResult:
+    status_code: int
+    payload: dict[str, Any] | list[Any] | None
+    error: str | None = None
+
+
+def _http_json(
+    url: str,
+    *,
+    timeout: float = 0.65,
+    headers: dict[str, str] | None = None,
+    max_bytes: int = 65_536,
+) -> _HttpResult:
+    """Bounded GET for fixed loopback URLs; redirects and remote hosts are rejected."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return _HttpResult(0, None, "non_loopback_endpoint_rejected")
+    request = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "TTL-Windows-Agent/Provider-Plugin",
+            **(headers or {}),
+        },
+    )
+    opener = urllib.request.build_opener(_NoRedirectHandler)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                return _HttpResult(response.status, None, "response_too_large")
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, (dict, list)):
+                return _HttpResult(response.status, None, "response_shape_invalid")
+            return _HttpResult(response.status, payload)
+    except urllib.error.HTTPError as exc:
+        if exc.code in {301, 302, 303, 307, 308}:
+            return _HttpResult(exc.code, None, "redirect_rejected")
+        return _HttpResult(exc.code, None, f"http_{exc.code}")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return _HttpResult(0, None, "endpoint_unreachable")
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return _HttpResult(0, None, "response_json_invalid")
+
+
+def _http_auth_or_unavailable(result: _HttpResult) -> ProviderProbeResult:
+    if result.status_code in {401, 403}:
+        return ProviderProbeResult("local_bridge_auth_required", "bridge_authentication_required")
+    return ProviderProbeResult("local_bridge_unavailable", result.error or "bridge_unavailable")
+
+
+def _envelope_data(
+    payload: Any,
+    *,
+    operation: str,
+    request_id: str,
+    protocol_version: str | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("request_id") != request_id or payload.get("operation") != operation:
+        return None
+    if protocol_version is not None and str(payload.get("protocol_version")) != protocol_version:
+        return None
+    if payload.get("ok") is not True:
+        return None
+    data = payload.get("data")
+    return data if isinstance(data, dict) else {}
+
+
+def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+    """Attach read-only to each already-running MT5 terminal using the official API."""
+    candidates: list[str] = []
+    for process in running:
+        executable = str(process.executable_path or "").strip()
+        if not executable:
+            continue
+        if Path(executable).name.casefold() not in {"terminal64.exe", "terminal.exe"}:
+            continue
+        if executable.casefold() not in {value.casefold() for value in candidates}:
+            candidates.append(executable)
+    if not candidates:
+        return ProviderProbeResult("native_session_attachment_required", "mt5_running_process_path_unavailable")
+
+    try:
+        mt5 = importlib.import_module("MetaTrader5")
+    except (ImportError, OSError):
+        return ProviderProbeResult("native_runtime_unavailable", "metatrader5_python_api_unavailable")
+
+    accounts: list[ProviderAccountSnapshot] = []
+    attached = False
+    terminal_disconnected = False
+    for executable in candidates[:5]:
+        # The Agent never launches MT5 without observing an already-running
+        # matching terminal process, and never supplies login/password/server.
+        if not Path(executable).is_file():
+            continue
+        initialized = False
+        try:
+            initialized = bool(mt5.initialize(path=executable, timeout=5_000))
+            if not initialized:
+                continue
+            terminal = mt5.terminal_info()
+            account = mt5.account_info()
+            terminal_connected = bool(getattr(terminal, "connected", False)) if terminal is not None else False
+            if not terminal_connected:
+                terminal_disconnected = True
+                continue
+            if account is None:
+                continue
+            attached = True
+            account_id = getattr(account, "login", None)
+            if account_id in (None, ""):
+                continue
+            trade_mode = getattr(account, "trade_mode", None)
+            accounts.append(
+                ProviderAccountSnapshot(
+                    account_id=str(account_id),
+                    account_label=_masked_account(account_id),
+                    broker_name=_safe_text(getattr(account, "company", None)),
+                    server_name=_safe_text(getattr(account, "server", None)),
+                    environment=_normal_environment(trade_mode=trade_mode),
+                    currency=_safe_text(getattr(account, "currency", None), 8),
+                    connection_state="connected",
+                    source="MetaTrader5.account_info",
+                )
+            )
+        except Exception:
+            # Vendor exceptions can include local paths or terminal details.
+            # Keep only the fail-closed reason code in the Agent projection.
+            continue
+        finally:
+            if initialized:
+                try:
+                    mt5.shutdown()
+                except Exception:
+                    pass
+
+    deduplicated = {item.account_id: item for item in accounts}
+    if deduplicated:
+        return ProviderProbeResult("native_session_attached", "mt5_terminal_attached_read_only", tuple(deduplicated.values()))
+    if terminal_disconnected:
+        return ProviderProbeResult("native_terminal_disconnected", "mt5_terminal_not_connected")
+    if attached:
+        return ProviderProbeResult("native_account_not_authorized", "mt5_account_metadata_unavailable")
+    return ProviderProbeResult("native_session_attachment_required", "mt5_native_attachment_not_confirmed")
+
+
+def _probe_motivewave() -> ProviderProbeResult:
+    endpoint = "http://127.0.0.1:17841"
+    request_id = str(uuid4())
+    query = urllib.parse.urlencode({"request_id": request_id})
+    result = _http_json(f"{endpoint}/v1/handshake?{query}")
+    if result.status_code in {401, 403}:
+        return ProviderProbeResult("ttl_bridge_pairing_required", "motivewave_pairing_token_required")
+    if not isinstance(result.payload, dict):
+        return _http_auth_or_unavailable(result)
+    data = _envelope_data(result.payload, operation="handshake", request_id=request_id, protocol_version="1.0")
+    if data is None or not data.get("session_id"):
+        return ProviderProbeResult("local_bridge_unavailable", "motivewave_handshake_not_confirmed")
+    session_id = str(data["session_id"])
+    heartbeat_id = str(uuid4())
+    heartbeat_query = urllib.parse.urlencode({"request_id": heartbeat_id, "session_id": session_id})
+    heartbeat = _http_json(f"{endpoint}/v1/heartbeat?{heartbeat_query}")
+    heartbeat_data = _envelope_data(heartbeat.payload, operation="heartbeat", request_id=heartbeat_id, protocol_version="1.0")
+    if heartbeat_data is None or heartbeat_data.get("state") != "active":
+        if heartbeat.status_code in {401, 403}:
+            return ProviderProbeResult("ttl_bridge_pairing_required", "motivewave_pairing_token_required")
+        return ProviderProbeResult("local_bridge_unavailable", "motivewave_heartbeat_not_confirmed")
+    return ProviderProbeResult("local_bridge_healthy", "motivewave_handshake_and_heartbeat_confirmed")
+
+
+def _probe_multicharts() -> ProviderProbeResult:
+    endpoint = "http://127.0.0.1:17842"
+    request_id = str(uuid4())
+    query = urllib.parse.urlencode({"request_id": request_id})
+    handshake = _http_json(f"{endpoint}/v1/handshake?{query}")
+    if not isinstance(handshake.payload, dict):
+        return _http_auth_or_unavailable(handshake)
+    data = _envelope_data(handshake.payload, operation="handshake", request_id=request_id, protocol_version="1.0")
+    if data is None or not data.get("session_id"):
+        return ProviderProbeResult("local_bridge_unavailable", "multicharts_handshake_not_confirmed")
+    session_id = str(data["session_id"])
+    heartbeat_id = str(uuid4())
+    heartbeat_query = urllib.parse.urlencode({"request_id": heartbeat_id, "session_id": session_id})
+    heartbeat = _http_json(f"{endpoint}/v1/heartbeat?{heartbeat_query}")
+    heartbeat_data = _envelope_data(heartbeat.payload, operation="heartbeat", request_id=heartbeat_id, protocol_version="1.0")
+    if heartbeat_data is None or heartbeat_data.get("state") != "active":
+        return _http_auth_or_unavailable(heartbeat)
+    account_id = _first(data, "account_id", "account", "login")
+    accounts: tuple[ProviderAccountSnapshot, ...] = ()
+    account = _account_snapshot(
+        {"account_id": account_id, **data},
+        source="MultiCharts.handshake",
+    ) if account_id else None
+    if account:
+        accounts = (account,)
+    return ProviderProbeResult("local_bridge_healthy", "multicharts_handshake_and_heartbeat_confirmed", accounts)
+
+
+def _probe_ninjatrader() -> ProviderProbeResult:
+    base = "http://127.0.0.1:17843"
+    health = _http_json(f"{base}/health")
+    if health.status_code in {401, 403}:
+        return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_addon_authentication_required")
+    if not isinstance(health.payload, dict) or health.payload.get("ok") is not True:
+        return _http_auth_or_unavailable(health)
+    accounts_response = _http_json(f"{base}/accounts")
+    if accounts_response.status_code in {401, 403}:
+        return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_account_endpoint_authentication_required")
+    if not isinstance(accounts_response.payload, list):
+        return ProviderProbeResult("local_bridge_healthy", "ninjatrader_health_confirmed_account_scope_unavailable")
+    accounts = tuple(
+        item for item in (
+            _account_snapshot(record, source="NinjaTrader.AddOn.accounts")
+            for record in accounts_response.payload
+        ) if item is not None
+    )
+    return ProviderProbeResult("local_bridge_healthy", "ninjatrader_health_and_account_endpoint_confirmed", accounts)
+
+
+def _probe_quantower() -> ProviderProbeResult:
+    base = "http://127.0.0.1:17855/ttl/v1"
+    health = _http_json(f"{base}/health")
+    if health.status_code in {401, 403}:
+        return ProviderProbeResult("local_bridge_auth_required", "quantower_bridge_token_required")
+    if not isinstance(health.payload, dict) or not (
+        health.payload.get("ok") is True or health.payload.get("runtime_ready") is True
+    ):
+        return _http_auth_or_unavailable(health)
+    snapshot = _http_json(f"{base}/snapshot", timeout=0.85, max_bytes=131_072)
+    if snapshot.status_code in {401, 403}:
+        return ProviderProbeResult("local_bridge_auth_required", "quantower_snapshot_authentication_required")
+    if not isinstance(snapshot.payload, dict):
+        return ProviderProbeResult("local_bridge_healthy", "quantower_health_confirmed_account_scope_unavailable")
+    payload = snapshot.payload.get("data") if isinstance(snapshot.payload.get("data"), dict) else snapshot.payload
+    raw_accounts = payload.get("accounts")
+    if not isinstance(raw_accounts, list) and isinstance(payload.get("account"), dict):
+        raw_accounts = [payload["account"]]
+    accounts = tuple(
+        item for item in (
+            _account_snapshot(record, source="Quantower.native_snapshot")
+            for record in (raw_accounts if isinstance(raw_accounts, list) else [])
+        ) if item is not None
+    )
+    return ProviderProbeResult("local_bridge_healthy", "quantower_health_confirmed", accounts)
+
+
+def _read_dtc_messages(sock: socket.socket, *, limit: int = 65_536) -> list[dict[str, Any]]:
+    buffer = b""
+    messages: list[dict[str, Any]] = []
+    while len(buffer) < limit:
+        try:
+            chunk = sock.recv(8192)
+        except socket.timeout:
+            break
+        if not chunk:
+            break
+        buffer += chunk
+        while b"\x00" in buffer:
+            raw, buffer = buffer.split(b"\x00", 1)
+            if not raw.strip():
+                continue
+            try:
+                value = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if isinstance(value, dict):
+                messages.append(value)
+        if len(messages) >= 32:
+            break
+    return messages
+
+
+def _probe_sierra_chart() -> ProviderProbeResult:
+    """Perform a read-only DTC LOGON_REQUEST and TRADE_ACCOUNTS_REQUEST."""
+    try:
+        with socket.create_connection(("127.0.0.1", 11099), timeout=0.65) as sock:
+            sock.settimeout(0.65)
+            logon = {
+                "Type": 1,
+                "ProtocolVersion": 8,
+                "HeartbeatIntervalInSeconds": 20,
+                "ClientName": "TTL-Windows-Agent-Readiness",
+                "Username": "",
+                "Password": "",
+                "Integer_1": 0x4 | 0x80 | 0x800 | 0x80000 | 0x100000,
+            }
+            sock.sendall(json.dumps(logon, separators=(",", ":")).encode("utf-8") + b"\x00")
+            responses = _read_dtc_messages(sock)
+            response = next((item for item in responses if int(item.get("Type", -1)) == 2), None)
+            if response is None:
+                return ProviderProbeResult("dtc_listener_available", "sierra_dtc_listener_no_logon_response")
+            if int(response.get("Result", 0)) != 1:
+                result_text = str(response.get("ResultText", "")).casefold()
+                if any(word in result_text for word in ("auth", "password", "username", "login", "credential")):
+                    return ProviderProbeResult("local_bridge_auth_required", "sierra_dtc_logon_credentials_required")
+                return ProviderProbeResult("dtc_listener_unavailable", "sierra_dtc_logon_rejected")
+            sock.sendall(json.dumps({"Type": 400}, separators=(",", ":")).encode("utf-8") + b"\x00")
+            account_messages = _read_dtc_messages(sock)
+            accounts: list[ProviderAccountSnapshot] = []
+            for item in account_messages:
+                if int(item.get("Type", -1)) != 401:
+                    continue
+                account = _account_snapshot(
+                    {
+                        "account_id": item.get("TradeAccount"),
+                        "account_name": item.get("TradeAccount"),
+                        "connection_status": "connected",
+                        "provider": "Sierra Chart",
+                    },
+                    source="SierraChart.DTC.TRADE_ACCOUNT_RESPONSE",
+                )
+                if account:
+                    accounts.append(account)
+            return ProviderProbeResult("local_bridge_healthy", "sierra_dtc_logon_confirmed", tuple(accounts))
+    except OSError:
+        return ProviderProbeResult("dtc_listener_unavailable", "sierra_dtc_listener_unreachable")
+
+
+class DesktopProviderPlugin:
+    """One provider plugin. Each subclass owns only its approved local probe."""
+
+    provider_key: str
+
+    def probe(
+        self,
+        *,
+        installed: bool,
+        running: tuple[RunningProcess, ...],
+    ) -> ProviderProbeResult:
+        if not installed and not running:
+            return ProviderProbeResult("application_not_detected", "provider_application_not_detected")
+        if not running:
+            return ProviderProbeResult("application_not_running", "provider_application_not_running")
+        return self.probe_running(running)
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        raise NotImplementedError
+
+
+class MetaTrader4Plugin(DesktopProviderPlugin):
+    provider_key = "mt4"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return ProviderProbeResult("ttl_bridge_pairing_required", "mt4_connection_scoped_pairing_required")
+
+
+class MetaTrader5Plugin(DesktopProviderPlugin):
+    provider_key = "mt5"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return _probe_mt5(running)
+
+
+class CTraderPlugin(DesktopProviderPlugin):
+    provider_key = "ctrader"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return ProviderProbeResult("oauth_authorization_required", "ctrader_spotware_oauth_managed_by_ttl")
+
+
+class MotiveWavePlugin(DesktopProviderPlugin):
+    provider_key = "motivewave"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return _probe_motivewave()
+
+
+class MultiChartsPlugin(DesktopProviderPlugin):
+    provider_key = "multicharts"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return _probe_multicharts()
+
+
+class NinjaTraderPlugin(DesktopProviderPlugin):
+    provider_key = "ninjatrader"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return _probe_ninjatrader()
+
+
+class QuantowerPlugin(DesktopProviderPlugin):
+    provider_key = "quantower"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return _probe_quantower()
+
+
+class SierraChartPlugin(DesktopProviderPlugin):
+    provider_key = "sierra-chart"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return _probe_sierra_chart()
+
+
+class TradeStationPlugin(DesktopProviderPlugin):
+    provider_key = "tradestation"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return ProviderProbeResult("oauth_authorization_required", "tradestation_oauth_managed_by_ttl")
+
+
+class TradingTechnologiesPlugin(DesktopProviderPlugin):
+    provider_key = "trading-technologies"
+
+    def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
+        return ProviderProbeResult("sdk_authorization_required", "trading_technologies_sdk_managed_by_ttl")
+
+
+def build_desktop_provider_plugins() -> dict[str, DesktopProviderPlugin]:
+    plugins: tuple[DesktopProviderPlugin, ...] = (
+        MetaTrader4Plugin(),
+        MetaTrader5Plugin(),
+        CTraderPlugin(),
+        MotiveWavePlugin(),
+        MultiChartsPlugin(),
+        NinjaTraderPlugin(),
+        QuantowerPlugin(),
+        SierraChartPlugin(),
+        TradeStationPlugin(),
+        TradingTechnologiesPlugin(),
+    )
+    result = {plugin.provider_key: plugin for plugin in plugins}
+    expected = {spec.key for spec in DESKTOP_PROVIDER_SPECS}
+    if set(result) != expected or len(result) != len(plugins):
+        raise RuntimeError("Desktop provider plugin catalogue does not match the ten-provider contract.")
+    return result
+
+
+DESKTOP_PROVIDER_PLUGINS = build_desktop_provider_plugins()
