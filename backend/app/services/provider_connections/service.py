@@ -161,6 +161,7 @@ from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_pro
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
+    ensure_provider_credential_override_encryption_ready,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
     prepare_provider_connection_credentials,
@@ -7956,6 +7957,12 @@ class ProviderConnectionsService:
         )
         if existing is not None:
             return self._existing_desktop_create_response(existing, workspace_id=workspace_id)
+
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            # OAuth may rotate a refresh token while connecting. Fail before
+            # network activity or staging a durable connection if encrypted
+            # credential write-back cannot be guaranteed.
+            ensure_provider_credential_override_encryption_ready()
 
         ctrader_oauth_pending = False
         if provider_key == "ctrader":

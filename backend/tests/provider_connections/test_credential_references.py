@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from app.services.provider_connections.credential_references import (
     CredentialReferenceError,
+    ensure_provider_credential_override_encryption_ready,
     prepare_desktop_connection_credentials,
     prepare_provider_connection_credentials,
     resolve_connection_credentials,
@@ -24,6 +25,21 @@ class CredentialReferenceTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(CredentialReferenceError):
                     validate_credential_reference(value)
+
+    def test_refresh_token_encryption_readiness_fails_when_key_missing(self):
+        with patch.dict("os.environ", {"TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY": ""}):
+            with self.assertRaisesRegex(
+                CredentialReferenceError,
+                "TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY is configured",
+            ):
+                ensure_provider_credential_override_encryption_ready()
+
+    def test_refresh_token_encryption_readiness_accepts_valid_fernet_key(self):
+        from cryptography.fernet import Fernet
+
+        key = Fernet.generate_key().decode("ascii")
+        with patch.dict("os.environ", {"TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY": key}):
+            ensure_provider_credential_override_encryption_ready()
 
     def test_resolver_returns_scalar_credential_mapping(self):
         payload = {"login": 123456, "password": "test-secret", "server": "Demo-Server", "terminal_path": "C:/MT5/terminal64.exe"}
