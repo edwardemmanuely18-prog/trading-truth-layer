@@ -111,6 +111,7 @@ def test_provider_aliases_normalize_to_agent_catalogue_keys() -> None:
     assert desktop_agent_provider_key("MetaTrader_4") == "mt4"
     assert desktop_agent_provider_key("Sierra Chart") == "sierra-chart"
     assert desktop_agent_provider_key("Trading Technologies") == "trading-technologies"
+    assert desktop_agent_provider_key("TT") == "trading-technologies"
 
 
 def test_valid_binding_contains_only_opaque_account_and_installation_references() -> None:
