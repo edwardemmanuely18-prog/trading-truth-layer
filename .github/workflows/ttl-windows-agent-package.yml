@@ -38,7 +38,7 @@ jobs:
       - name: Build windowed tray executable
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --distpath dist --workpath build\tray --specpath build\spec-tray --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets --hidden-import MetaTrader5 agent_entry.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --distpath dist --workpath build\tray --specpath build\spec-tray --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets --collect-all MetaTrader5 --hidden-import MetaTrader5 agent_entry.py
       - name: Build console companion
         shell: pwsh
         run: |
