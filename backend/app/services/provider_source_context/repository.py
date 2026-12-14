@@ -559,10 +559,14 @@ class ProviderSourceContextRepository:
                     "notes": binding.notes,
                 }
 
-            db.commit()
+            if owns_session:
+                db.commit()
+            else:
+                db.flush()
             return persisted
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
             if owns_session:
