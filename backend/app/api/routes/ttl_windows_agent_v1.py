@@ -234,6 +234,9 @@ def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str,
         account_refs = [account.account_ref for account in item.accounts]
         if len(account_refs) != len(set(account_refs)):
             raise ValueError("Inventory contains duplicate provider account references.")
+        for account in item.accounts:
+            if account.installation_ref is not None and account.installation_ref not in installation_ids:
+                raise ValueError("Provider account references an unknown installation.")
         normalized = item.model_dump(mode="json")
         if item.readiness is not None:
             checked_at = item.readiness.checked_at
