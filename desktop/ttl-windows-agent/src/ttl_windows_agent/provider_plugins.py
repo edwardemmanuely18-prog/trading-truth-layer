@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 import psutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -298,9 +298,21 @@ def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
             initialized = bool(mt5.initialize(executable, timeout=5_000))
             if not initialized:
                 continue
+            # Recheck the original OS process after SDK initialization to
+            # reject a terminal that exited during attachment or was replaced.
+            try:
+                observed_after_initialize = psutil.Process(process.process_id).exe()
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                continue
+            if str(observed_after_initialize).casefold() != executable.casefold():
+                continue
+
             terminal = mt5.terminal_info()
             account = mt5.account_info()
             terminal_connected = bool(getattr(terminal, "connected", False)) if terminal is not None else False
+            terminal_path = str(getattr(terminal, "path", "") or "").strip() if terminal is not None else ""
+            if terminal_path and Path(terminal_path).resolve() != Path(executable).parent.resolve():
+                continue
             if not terminal_connected:
                 terminal_disconnected = True
                 continue
@@ -546,9 +558,27 @@ def _probe_sierra_chart() -> ProviderProbeResult:
                 )
                 if account:
                     accounts.append(account)
+            sock.sendall(json.dumps({"Type": 5}, separators=(",", ":")).encode("utf-8") + b"\x00")
             return ProviderProbeResult("local_bridge_healthy", "sierra_dtc_logon_confirmed", tuple(accounts))
     except OSError:
         return ProviderProbeResult("dtc_listener_unavailable", "sierra_dtc_listener_unreachable")
+
+
+def _scope_accounts_to_single_running_installation(
+    result: ProviderProbeResult,
+    running: tuple[RunningProcess, ...],
+) -> ProviderProbeResult:
+    """Associate previews only when one running process identifies the bridge source."""
+    if len(running) != 1:
+        return result
+    executable = str(running[0].executable_path or "").strip()
+    if not executable:
+        return result
+    accounts = tuple(
+        replace(account, installation_identity=executable)
+        for account in result.accounts
+    )
+    return ProviderProbeResult(result.status, result.reason_code, accounts)
 
 
 class DesktopProviderPlugin:
@@ -597,35 +627,35 @@ class MotiveWavePlugin(DesktopProviderPlugin):
     provider_key = "motivewave"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return _probe_motivewave()
+        return _scope_accounts_to_single_running_installation(_probe_motivewave(), running)
 
 
 class MultiChartsPlugin(DesktopProviderPlugin):
     provider_key = "multicharts"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return _probe_multicharts()
+        return _scope_accounts_to_single_running_installation(_probe_multicharts(), running)
 
 
 class NinjaTraderPlugin(DesktopProviderPlugin):
     provider_key = "ninjatrader"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return _probe_ninjatrader()
+        return _scope_accounts_to_single_running_installation(_probe_ninjatrader(), running)
 
 
 class QuantowerPlugin(DesktopProviderPlugin):
     provider_key = "quantower"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return _probe_quantower()
+        return _scope_accounts_to_single_running_installation(_probe_quantower(), running)
 
 
 class SierraChartPlugin(DesktopProviderPlugin):
     provider_key = "sierra-chart"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return _probe_sierra_chart()
+        return _scope_accounts_to_single_running_installation(_probe_sierra_chart(), running)
 
 
 class TradeStationPlugin(DesktopProviderPlugin):
