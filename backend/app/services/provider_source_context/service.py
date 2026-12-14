@@ -392,6 +392,19 @@ class ProviderSourceContextService:
             notes=notes,
         )
         self.repository.bind_connection(binding)
+        persisted = self.repository.get_active_connection_binding(
+            workspace_id=context.workspace_id,
+            provider_connection_id=provider_connection_id,
+        )
+        if persisted and persisted.get("binding_id"):
+            binding = replace(
+                binding,
+                binding_id=str(persisted["binding_id"]),
+                credential_reference=persisted.get("credential_reference"),
+                effective_from=persisted.get("effective_from") or binding.effective_from,
+                authorization=dict(persisted.get("authorization") or binding.authorization),
+                notes=persisted.get("notes") or binding.notes,
+            )
         return binding
 
     def discover_from_connection(
