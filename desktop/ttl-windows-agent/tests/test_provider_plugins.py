@@ -147,7 +147,7 @@ def test_mt5_native_attachment_uses_existing_process_and_discovers_masked_accoun
 
     mt5 = Mock()
     mt5.initialize.return_value = True
-    mt5.terminal_info.return_value = Mock(connected=True)
+    mt5.terminal_info.return_value = Mock(connected=True, path=str(tmp_path))
     mt5.account_info.return_value = Mock(
         login=1234567890,
         company="MetaQuotes",
@@ -164,6 +164,32 @@ def test_mt5_native_attachment_uses_existing_process_and_discovers_masked_accoun
     assert result.accounts[0].account_label == "Account ••••7890"
     assert result.accounts[0].environment == "demo"
     mt5.initialize.assert_called_once_with(str(executable), timeout=5_000)
+    mt5.shutdown.assert_called_once()
+
+
+def test_mt5_rejects_terminal_info_from_a_different_installation(tmp_path, monkeypatch):
+    executable = tmp_path / "terminal64.exe"
+    executable.write_bytes(b"test")
+    process = RunningProcess(1234, "terminal64.exe", str(executable))
+
+    class FakeProcess:
+        def exe(self):
+            return str(executable)
+
+    monkeypatch.setattr(plugins.psutil, "Process", lambda _pid: FakeProcess())
+    mt5 = Mock()
+    mt5.initialize.return_value = True
+    mt5.terminal_info.return_value = Mock(
+        connected=True,
+        path=str(tmp_path / "different-terminal"),
+    )
+    mt5.account_info.return_value = Mock(login=1234567890)
+    monkeypatch.setattr(plugins.importlib, "import_module", lambda _name: mt5)
+
+    result = plugins._probe_mt5((process,))
+
+    assert result.status == "native_session_attachment_required"
+    assert result.accounts == ()
     mt5.shutdown.assert_called_once()
 
 
