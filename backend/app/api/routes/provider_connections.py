@@ -680,12 +680,7 @@ def bind_desktop_agent_connection(
     current_user: User = Depends(get_current_user),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
 ):
-    """Attach privacy-minimized Agent discovery context to an existing connection.
-
-    Provider Connection creation, credentials, adapter authentication and
-    verification remain owned by the existing Provider Connections service.
-    This endpoint only records an opaque device/installation/account selection.
-    """
+    """Atomically bind a privacy-minimized Agent selection through canonical PSC."""
     try:
         from app.services.provider_source_context.service import provider_source_context_service
         from app.services.provider_source_context.models.enums import ProvenanceStatus
@@ -760,41 +755,6 @@ def bind_desktop_agent_connection(
                 created_by=str(current_user.id),
             )
 
-        existing_binding = provider_source_context_service.get_connection_binding(
-            workspace_id=int(workspace_id),
-            provider_connection_id=str(connection_id),
-        )
-        existing_authorization = (
-            existing_binding.get("authorization", {})
-            if isinstance(existing_binding, dict)
-            else {}
-        )
-        existing_agent_binding = (
-            existing_authorization.get("desktop_agent_binding")
-            if isinstance(existing_authorization, dict)
-            else None
-        )
-        if isinstance(existing_agent_binding, dict) and not payload.replace_existing:
-            existing_agent = existing_agent_binding.get("agent", {})
-            existing_installation = existing_agent_binding.get("installation", {})
-            existing_account = existing_agent_binding.get("account") or {}
-            new_account = binding.get("account") or {}
-            same_target = (
-                isinstance(existing_agent, dict)
-                and isinstance(existing_installation, dict)
-                and str(existing_agent.get("agent_id") or "") == binding["agent"]["agent_id"]
-                and str(existing_installation.get("installation_id") or "") == binding["installation"]["installation_id"]
-                and str(existing_account.get("account_ref") or "") == str(new_account.get("account_ref") or "")
-            )
-            if not same_target:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "code": "desktop_agent_binding_already_exists",
-                        "message": "This Provider Connection is already bound to another Windows installation or account. Explicitly confirm a replacement before changing its binding.",
-                    },
-                )
-
         now = datetime.now(timezone.utc)
         provenance = replace(
             context.provenance,
@@ -808,21 +768,19 @@ def bind_desktop_agent_connection(
                 "It is discovery provenance only; provider authentication, verification and acquisition remain with the canonical Provider Connections service and engine adapter."
             ),
         )
-        context = provider_source_context_service.update_binding_provenance(
-            workspace_id=int(workspace_id),
-            psc_id=context.psc_id,
-            actor_id=str(current_user.id),
-            reason="Windows Agent installation/account selection bound to the canonical Provider Connection.",
-            provenance=provenance,
-        )
-        psc_binding = provider_source_context_service.bind_connection(
+        reason = "Windows Agent installation/account selection bound to the canonical Provider Connection."
+        context, psc_binding = provider_source_context_service.bind_desktop_agent_with_provenance(
             context=context,
             provider_connection_id=str(connection_id),
-            authorization={
-                "desktop_agent_binding": binding,
-            },
+            provenance=provenance,
+            authorization={"desktop_agent_binding": binding},
+            actor_id=str(current_user.id),
+            reason=reason,
             notes="Privacy-minimized Windows Agent discovery reference; no provider credentials are stored here.",
+            replace_existing=payload.replace_existing,
         )
+        # Release the inventory row lock only after the PSC version/event/binding
+        # transaction has committed successfully.
         db.commit()
         return {
             "connection_id": str(connection_id),
@@ -843,7 +801,34 @@ def bind_desktop_agent_connection(
     except KeyError as exc:
         db.rollback()
         raise HTTPException(status_code=404, detail="Provider connection not found.") from exc
-    except (SQLAlchemyError, RuntimeError, ValueError) as exc:
+    except RuntimeError as exc:
+        db.rollback()
+        code = str(exc)
+        if code in {"desktop_agent_binding_already_exists", "psc_version_conflict"}:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": code,
+                    "message": (
+                        "This Provider Connection already has another Agent binding. Confirm replacement and retry."
+                        if code == "desktop_agent_binding_already_exists"
+                        else "The Provider Source Context changed while this binding was being saved. Reload the connection and retry."
+                    ),
+                },
+            ) from exc
+        _LOGGER.exception(
+            "Desktop Agent binding transaction failed: workspace_id=%s connection_id=%s",
+            int(workspace_id),
+            str(connection_id),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "desktop_agent_binding_storage_unavailable",
+                "message": "TTL could not save the Windows Agent selection. No provider credentials or verification state were changed.",
+            },
+        ) from exc
+    except (SQLAlchemyError, ValueError) as exc:
         db.rollback()
         _LOGGER.exception(
             "Desktop Agent connection binding failed: workspace_id=%s connection_id=%s",
@@ -854,7 +839,7 @@ def bind_desktop_agent_connection(
             status_code=503,
             detail={
                 "code": "desktop_agent_binding_storage_unavailable",
-                "message": "TTL could not save the Windows Agent selection. No provider credentials or provider verification state were changed.",
+                "message": "TTL could not save the Windows Agent selection. No provider credentials or verification state were changed.",
             },
         ) from exc
 
