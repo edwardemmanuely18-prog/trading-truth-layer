@@ -46,7 +46,6 @@ from app.api.deps import (
 )
 from app.core.db import get_db
 from app.models.user import User
-from app.models.provider_connection import ProviderConnectionModel
 
 from app.services.provider_connections.service import (
     ProviderConnectionsService,
@@ -673,18 +672,14 @@ def bind_desktop_agent_connection(
     This endpoint only records an opaque device/installation/account selection.
     """
     try:
-        connection = (
-            db.query(ProviderConnectionModel)
-            .filter(
-                ProviderConnectionModel.id == str(connection_id),
-                ProviderConnectionModel.workspace_id == int(workspace_id),
-            )
-            .with_for_update()
-            .first()
+        from app.services.provider_source_context.service import provider_source_context_service
+        from app.services.provider_source_context.models.enums import ProvenanceStatus
+
+        connection = service.get_connection(
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
         )
-        if connection is None:
-            raise HTTPException(status_code=404, detail="Provider connection not found.")
-        if str(connection.engine or "").strip().lower() != "desktop_trading_engine":
+        if str(connection.get("engine") or "").strip().lower() != "desktop_trading_engine":
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -711,6 +706,7 @@ def bind_desktop_agent_connection(
                  AND i.agent_id = a.agent_id
                 WHERE a.workspace_id = :workspace_id
                   AND a.agent_id = :agent_id
+                FOR SHARE OF a, i
                 """
             ),
             {
@@ -728,8 +724,8 @@ def bind_desktop_agent_connection(
             )
 
         binding = build_desktop_agent_binding(
-            connection_provider=str(connection.provider or ""),
-            connection_environment=str(connection.environment or ""),
+            connection_provider=str(connection.get("provider") or ""),
+            connection_environment=str(connection.get("environment") or ""),
             agent_row=agent_inventory,
             inventory_row=agent_inventory,
             installation_id=payload.installation_id,
@@ -738,17 +734,42 @@ def bind_desktop_agent_connection(
             bound_by_user_id=int(current_user.id),
         )
 
-        configuration = dict(connection.configuration or {})
-        existing = configuration.get("desktop_agent_binding")
-        if isinstance(existing, dict) and not payload.replace_existing:
-            existing_agent = existing.get("agent") if isinstance(existing.get("agent"), dict) else {}
-            existing_installation = existing.get("installation") if isinstance(existing.get("installation"), dict) else {}
-            existing_account = existing.get("account") if isinstance(existing.get("account"), dict) else {}
-            new_account = binding.get("account") if isinstance(binding.get("account"), dict) else {}
+        context = provider_source_context_service.get_for_provider_connection(
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(connection_id),
+        )
+        if context is None:
+            context = provider_source_context_service.create_from_provider_connection(
+                workspace_id=int(workspace_id),
+                provider_connection_id=str(connection_id),
+                created_by=str(current_user.id),
+            )
+
+        existing_binding = provider_source_context_service.get_connection_binding(
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(connection_id),
+        )
+        existing_authorization = (
+            existing_binding.get("authorization", {})
+            if isinstance(existing_binding, dict)
+            else {}
+        )
+        existing_agent_binding = (
+            existing_authorization.get("desktop_agent_binding")
+            if isinstance(existing_authorization, dict)
+            else None
+        )
+        if isinstance(existing_agent_binding, dict) and not payload.replace_existing:
+            existing_agent = existing_agent_binding.get("agent", {})
+            existing_installation = existing_agent_binding.get("installation", {})
+            existing_account = existing_agent_binding.get("account") or {}
+            new_account = binding.get("account") or {}
             same_target = (
-                existing_agent.get("agent_id") == binding["agent"]["agent_id"]
-                and existing_installation.get("installation_id") == binding["installation"]["installation_id"]
-                and existing_account.get("account_ref") == new_account.get("account_ref")
+                isinstance(existing_agent, dict)
+                and isinstance(existing_installation, dict)
+                and str(existing_agent.get("agent_id") or "") == binding["agent"]["agent_id"]
+                and str(existing_installation.get("installation_id") or "") == binding["installation"]["installation_id"]
+                and str(existing_account.get("account_ref") or "") == str(new_account.get("account_ref") or "")
             )
             if not same_target:
                 raise HTTPException(
@@ -759,12 +780,40 @@ def bind_desktop_agent_connection(
                     },
                 )
 
-        configuration["desktop_agent_binding"] = binding
-        connection.configuration = configuration
-        connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(timezone.utc)
+        provenance = replace(
+            context.provenance,
+            status=ProvenanceStatus.PARTIAL,
+            acquisition_methods=tuple(
+                sorted(set(context.provenance.acquisition_methods) | {"TTL_WINDOWS_AGENT_DISCOVERY"})
+            ),
+            observed_at=now,
+            notes=(
+                "Windows Agent discovery identifies the approved computer, terminal installation and opaque account reference. "
+                "It is discovery provenance only; provider authentication, verification and acquisition remain with the canonical Provider Connections service and engine adapter."
+            ),
+        )
+        context = provider_source_context_service.discover_from_connection(
+            workspace_id=int(workspace_id),
+            psc_id=context.psc_id,
+            actor_id=str(current_user.id),
+            reason="Windows Agent installation/account selection bound to the canonical Provider Connection.",
+            provenance=provenance,
+        )
+        psc_binding = provider_source_context_service.bind_connection(
+            context=context,
+            provider_connection_id=str(connection_id),
+            authorization={
+                "desktop_agent_binding": binding,
+                "provider_authorization_status": "NOT_ESTABLISHED_BY_AGENT_DISCOVERY",
+            },
+            notes="Privacy-minimized Windows Agent discovery reference; no provider credentials are stored here.",
+        )
         db.commit()
         return {
             "connection_id": str(connection_id),
+            "psc_id": context.psc_id,
+            "psc_binding_id": psc_binding.binding_id,
             "bound": True,
             "binding": binding,
         }
@@ -777,7 +826,10 @@ def bind_desktop_agent_connection(
     except HTTPException:
         db.rollback()
         raise
-    except SQLAlchemyError as exc:
+    except KeyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="Provider connection not found.") from exc
+    except (SQLAlchemyError, RuntimeError, ValueError) as exc:
         db.rollback()
         _LOGGER.exception(
             "Desktop Agent connection binding failed: workspace_id=%s connection_id=%s",
@@ -788,7 +840,7 @@ def bind_desktop_agent_connection(
             status_code=503,
             detail={
                 "code": "desktop_agent_binding_storage_unavailable",
-                "message": "TTL could not save the Windows Agent selection. No provider credentials or verification state were changed.",
+                "message": "TTL could not save the Windows Agent selection. No provider credentials or provider verification state were changed.",
             },
         ) from exc
 
