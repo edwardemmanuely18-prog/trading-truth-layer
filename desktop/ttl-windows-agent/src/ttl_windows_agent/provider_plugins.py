@@ -588,7 +588,7 @@ class CTraderPlugin(DesktopProviderPlugin):
     provider_key = "ctrader"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return ProviderProbeResult("oauth_authorization_required", "ctrader_spotware_oauth_managed_by_ttl")
+        return ProviderProbeResult("oauth_authorization_managed_by_ttl", "ctrader_spotware_oauth_managed_by_ttl")
 
 
 class MotiveWavePlugin(DesktopProviderPlugin):
@@ -630,14 +630,14 @@ class TradeStationPlugin(DesktopProviderPlugin):
     provider_key = "tradestation"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return ProviderProbeResult("oauth_authorization_required", "tradestation_oauth_managed_by_ttl")
+        return ProviderProbeResult("oauth_authorization_managed_by_ttl", "tradestation_oauth_managed_by_ttl")
 
 
 class TradingTechnologiesPlugin(DesktopProviderPlugin):
     provider_key = "trading-technologies"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return ProviderProbeResult("sdk_authorization_required", "trading_technologies_sdk_managed_by_ttl")
+        return ProviderProbeResult("sdk_authorization_managed_by_ttl", "trading_technologies_sdk_managed_by_ttl")
 
 
 def build_desktop_provider_plugins() -> dict[str, DesktopProviderPlugin]:
