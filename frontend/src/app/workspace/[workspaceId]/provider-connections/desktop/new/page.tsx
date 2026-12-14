@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
+import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 import ProviderSetupUnavailable from "../../../../../../components/provider-connections/ProviderSetupUnavailable";
 
@@ -79,6 +80,10 @@ const OPERATIONAL_DESKTOP_PROVIDERS = new Set([
     "NinjaTrader",
     "MotiveWave",
     "Sierra Chart",
+    "MultiCharts",
+    "Quantower",
+    "TradeStation",
+    "Trading Technologies",
     "MT4",
     "MT5",
 ].map(normalizeDesktopProviderKey));
@@ -221,6 +226,10 @@ export default function DesktopProviderConnectionPage() {
         );
 
     const [credentialReference, setCredentialReference] = useState("");
+    const [agentProviderSelection, setAgentProviderSelection] = useState<DesktopAgentProviderSelection | null>(null);
+    const handleAgentProviderSelectionChange = useCallback((selection: DesktopAgentProviderSelection | null) => {
+        setAgentProviderSelection(selection);
+    }, []);
 
     useEffect(() => {
         setCredentials(
@@ -229,6 +238,7 @@ export default function DesktopProviderConnectionPage() {
         // Environment-backed credential references are intentionally never
         // restored from or written into browser drafts.
         setCredentialReference("");
+        setAgentProviderSelection(null);
     }, [provider]);
 
     // ============================================================
@@ -1047,6 +1057,26 @@ export default function DesktopProviderConnectionPage() {
                 </section>
 
                 <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                <DesktopAgentProviderSelectionPanel
+                    workspaceId={workspaceId}
+                    provider={provider}
+                    onSelectionChange={handleAgentProviderSelectionChange}
+                />
+                {agentProviderSelection ? (
+                    <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Selected Agent target</p>
+                                <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
+                                <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
+                            </div>
+                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Discovery selected</span>
+                        </div>
+                        <p className="mt-2 text-[10px] leading-5 text-emerald-900">
+                            This confirms the selected computer and installation only. Provider-native authentication, account authorization, testing and connection creation still run through their existing provider-specific TTL integrations; discovery selection is not represented as a verified connection.
+                        </p>
+                    </section>
+                ) : null}
 
                 {/* ====================================================== */}
                 {/* Provider Credentials */}
