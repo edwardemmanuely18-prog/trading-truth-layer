@@ -45,26 +45,28 @@ def build_inventory_projection(
             raise ValueError(f"Discovery result is missing Desktop provider {spec.key}.")
         installations: list[dict[str, Any]] = []
         installation_identities: list[tuple[str, str]] = []
-        for application in provider.installed_applications[:5]:
+        for index, application in enumerate(provider.installed_applications):
             identity_material = "\0".join(
                 (
                     spec.key,
                     application.display_name.strip().casefold(),
                     (application.publisher or "").strip().casefold(),
                     (application.install_location or "").strip().casefold(),
+                    str(index),
                 )
             ).encode("utf-8")
             installation_id = hmac.new(salt, identity_material, hashlib.sha256).hexdigest()
             if application.install_location:
                 installation_identities.append((application.install_location.casefold().replace("/", "\\").rstrip("\\"), installation_id))
-            installations.append(
-                {
-                    "installation_id": installation_id,
-                    "display_name": application.display_name[:64],
-                    "publisher": application.publisher[:32] if application.publisher else None,
-                    "display_version": application.display_version[:16] if application.display_version else None,
-                }
-            )
+            if len(installations) < 5:
+                installations.append(
+                    {
+                        "installation_id": installation_id,
+                        "display_name": application.display_name[:64],
+                        "publisher": application.publisher[:32] if application.publisher else None,
+                        "display_version": application.display_version[:16] if application.display_version else None,
+                    }
+                )
         running_count = min(100, len(provider.running_instances))
         installation_count = min(25, len(provider.installed_applications))
         if provider.status is DiscoveryStatus.NOT_DETECTED:
