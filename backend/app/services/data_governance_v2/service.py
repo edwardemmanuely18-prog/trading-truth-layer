@@ -21,14 +21,10 @@ from app.services.data_governance_v2.adapter_registry import (
     REGISTRY_VERSION as ADAPTER_REGISTRY_VERSION,
     get_adapter_contract_metadata,
 )
-
-
-class DataGovernanceNotFound(LookupError):
-    """A requested catalogue, policy or workspace-scoped record was not found."""
-
-
-class DataGovernanceConflict(RuntimeError):
-    """The caller's expected version is stale or a unique key is already used."""
+from app.services.data_governance_v2.errors import (
+    DataGovernanceConflict,
+    DataGovernanceNotFound,
+)
 
 
 def _mapping(row) -> dict[str, Any] | None:
