@@ -62,8 +62,8 @@ def test_duplicate_native_logins_are_scoped_to_their_distinct_terminal_installat
         accounts = ()
         if spec.key == "mt5":
             applications = (
-                InstalledApplication("MetaTrader 5 Broker A", "MetaQuotes", "5.0", r"C:\\BrokerA\\MetaTrader 5"),
-                InstalledApplication("MetaTrader 5 Broker B", "MetaQuotes", "5.0", r"D:\\BrokerB\\MetaTrader 5"),
+                InstalledApplication("MetaTrader 5 Broker A", "MetaQuotes", "5.0", r"C:\BrokerA\MetaTrader 5"),
+                InstalledApplication("MetaTrader 5 Broker B", "MetaQuotes", "5.0", r"D:\BrokerB\MetaTrader 5"),
             )
             accounts = (
                 ProviderAccountSnapshot(
@@ -73,7 +73,7 @@ def test_duplicate_native_logins_are_scoped_to_their_distinct_terminal_installat
                     environment="demo",
                     connection_state="connected",
                     source="MetaTrader5.account_info",
-                    installation_identity=r"C:\\BrokerA\\MetaTrader 5\\terminal64.exe",
+                    installation_identity=r"C:\BrokerA\MetaTrader 5\terminal64.exe",
                 ),
                 ProviderAccountSnapshot(
                     account_id="12345678",
@@ -82,7 +82,7 @@ def test_duplicate_native_logins_are_scoped_to_their_distinct_terminal_installat
                     environment="live",
                     connection_state="connected",
                     source="MetaTrader5.account_info",
-                    installation_identity=r"D:\\BrokerB\\MetaTrader 5\\terminal64.exe",
+                    installation_identity=r"D:\BrokerB\MetaTrader 5\terminal64.exe",
                 ),
             )
         providers.append(
