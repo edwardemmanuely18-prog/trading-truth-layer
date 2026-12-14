@@ -41,9 +41,9 @@ def _registered_operations() -> list[tuple[str, str]]:
             operations.append((decorator.func.attr.upper(), str(decorator.args[0].value)))
     return operations
 
-def test_final_iis_router_contains_exactly_145_registered_operations() -> None:
+def test_final_iis_router_contains_exactly_155_registered_operations() -> None:
     assert ROUTER.is_file()
-    assert len(_registered_operations()) == 145
+    assert len(_registered_operations()) == 155
 
 def test_all_14_iis07_recommendation_and_action_operations_are_in_the_single_router() -> None:
     source = ROUTER.read_text(encoding="utf-8")

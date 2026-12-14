@@ -38,7 +38,7 @@ def test_worker_uses_dedicated_url_and_transaction_local_rls_context(monkeypatch
     monkeypatch.setattr(worker, "sessionmaker", lambda **kwargs: (lambda: db))
     monkeypatch.setattr(worker.CurrencySynchronizationService, "synchronize", lambda db: 31)
 
-    count = worker.run_once("postgresql://ttl_test_user:ttl_test_password@db/neondb")
+    count = worker.run_once("postgresql://db/neondb")
 
     assert count == 31
     assert "ttl.currency_sync_access" in db.executed[0]

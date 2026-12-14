@@ -38,6 +38,7 @@ from app.api.authorization_v2_deps import (
 from app.services.claim_operations_v2 import ClaimOperationsService, ClaimType
 from app.services.claim_operations_v2.analytical_change_observations import build_analytical_change_observations
 from app.services.temporal_trust_v2 import TemporalTrustService
+from app.services.dashboard_v2.diagnostics import timed_stage
 from app.services.trust_intelligence_v2.graph_projection import TIEliteGraphProjector
 from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotCurrent
 
@@ -793,53 +794,18 @@ def _load_materialized_ti_subdomain_domain(
     # existing domain resolver does, but without hydrating the full TI domain.
 
     if claim_id is None:
-
-        ti_claims = tuple(
-
-            ucs.list_claims_for_types(
-
-                workspace_id=workspace_id,
-
-                claim_types=(ClaimType.TRUST_INTELLIGENCE,),
-
-            )
-
+        selected_identity = ucs.load_latest_claim_identity_for_type(
+            workspace_id=workspace_id,
+            claim_type=ClaimType.TRUST_INTELLIGENCE,
         )
-
-        if not ti_claims:
-
+        if selected_identity is None:
             raise HTTPException(
-
                 status_code=404,
-
                 detail="Canonical Trust Intelligence claim/version not found.",
-
             )
-
-        selected_claim = max(
-
-            ti_claims,
-
-            key=lambda claim: (
-
-                int(claim.specification.identity.version_number or 0),
-
-                int(claim.specification.identity.claim_id or 0),
-
-            ),
-
-        )
-
-        resolved_claim_id = int(selected_claim.specification.identity.claim_id)
-
-        resolved_version = int(
-
-            version_number or selected_claim.specification.identity.version_number
-
-        )
-
+        resolved_claim_id = int(selected_identity[0])
+        resolved_version = int(version_number or selected_identity[1])
     else:
-
         result = ucs.load_claim_state(
 
             workspace_id=workspace_id,
@@ -1548,6 +1514,95 @@ def _get_institutional_profile_ti_projection(
     return response
 
 
+def _build_revalidation_workspace_dashboard_summary(
+    *,
+    workspace_id: int,
+    db: Session,
+) -> dict[str, Any]:
+    """Build the bounded Dashboard TI-07 summary without loading specialist registers.
+
+    This path reads only workspace aggregates from the Temporal Trust owner.
+    It deliberately does not hydrate event/request pages, state-record rows,
+    relationship graphs, case groupings, evidence obligations or lineage.
+    Detailed records remain available through the owning Temporal Trust routes.
+    """
+    temporal = TemporalTrustService(db)
+
+    with timed_stage("trust_intelligence.assessment.temporal.event_aggregates"):
+        event_diagnostics = dict(
+            temporal.get_workspace_event_diagnostics(workspace_id=workspace_id)
+        )
+    with timed_stage("trust_intelligence.assessment.temporal.request_aggregates"):
+        request_diagnostics = dict(
+            temporal.get_workspace_revalidation_request_diagnostics(
+                workspace_id=workspace_id
+            )
+        )
+    with timed_stage("trust_intelligence.assessment.temporal.state_aggregates"):
+        state_summary = temporal.get_workspace_dashboard_state_summary(
+            workspace_id=workspace_id
+        )
+
+    temporal_state = dict(state_summary.get("determination") or {})
+    temporal_distribution = dict(
+        state_summary.get("temporal_state_distribution") or {}
+    )
+    status_counts = {
+        str(key).upper(): int(value or 0)
+        for key, value in (request_diagnostics.get("status_counts") or {}).items()
+    }
+    open_request_count = int(status_counts.get("OPEN", 0))
+
+    # Preserve the established Temporal Trust rule: a persisted OPEN request
+    # is sufficient to establish a required revalidation determination.
+    if open_request_count > 0:
+        temporal_state.update({
+            "state": "REQUIRED",
+            "required": True,
+            "determination_established": True,
+            "basis": "OPEN_CANONICAL_REVALIDATION_REQUESTS",
+        })
+
+    total_event_count = int(event_diagnostics.get("total_event_count") or 0)
+    total_request_count = int(request_diagnostics.get("total_count") or 0)
+    temporal_state_count = int(temporal_distribution.get("population_count") or 0)
+    has_source_records = bool(
+        total_event_count or total_request_count or temporal_state_count
+    )
+
+    return {
+        "workspace_id": int(workspace_id),
+        "source": "TTL_TEMPORAL_TRUST_CANONICAL_LEDGER",
+        "owner": "TEMPORAL_TRUST",
+        "status": "AVAILABLE" if has_source_records else "NOT_ESTABLISHED",
+        "read_mode": "DASHBOARD_WORKSPACE_AGGREGATE_SUMMARY",
+        "determination": temporal_state,
+        "temporal_state_distribution": temporal_distribution,
+        "required": temporal_state.get("required"),
+        "determination_state": temporal_state.get("state", "NOT_ESTABLISHED"),
+        "trigger_event_count": int(event_diagnostics.get("formal_event_count") or 0),
+        "material_event_count": int(event_diagnostics.get("material_event_count") or 0),
+        "request_count": total_request_count,
+        "open_request_count": open_request_count,
+        "request_status_counts": status_counts,
+        "latest_state_updated_at": temporal_distribution.get("latest_state_updated_at"),
+        "analytical_observations_excluded": int(
+            event_diagnostics.get("analytical_observation_count") or 0
+        ),
+        "state_observations_excluded": int(
+            event_diagnostics.get("state_observation_count") or 0
+        ),
+        "observation_records_excluded": (
+            int(event_diagnostics.get("analytical_observation_count") or 0)
+            + int(event_diagnostics.get("state_observation_count") or 0)
+        ),
+        "limitations": [
+            "Dashboard uses aggregate-only Temporal Trust reads. Individual events, requests, relationship graphs, case groupings, evidence obligations and lineage remain in the owning Temporal Trust domain.",
+            "Affected claim and pillar relationship counts are not materialized by this aggregate summary and are therefore not reported as workspace totals.",
+        ],
+    }
+
+
 def _resolve_domain(
     *,
     workspace_id: int,
@@ -1558,6 +1613,7 @@ def _resolve_domain(
     ucs: ClaimOperationsService,
     include_workspace_claim_monitoring: bool = True,
     include_workspace_temporal_monitoring: bool = True,
+    workspace_temporal_summary_only: bool = False,
 ) -> dict[str, Any]:
 
     def materialized_loader(
@@ -1584,23 +1640,36 @@ def _resolve_domain(
 
     try:
 
-        resolved = resolve_trust_intelligence_domain(
-            workspace_id=workspace_id,
-            ucs=ucs,
-            claim_id=claim_id,
-            version_number=version_number,
-            materialized_loader=materialized_loader,
-            include_workspace_claim_monitoring=include_workspace_claim_monitoring,
-        )
+        with timed_stage("trust_intelligence.assessment.canonical_resolver"):
+            resolved = resolve_trust_intelligence_domain(
+                workspace_id=workspace_id,
+                ucs=ucs,
+                claim_id=claim_id,
+                version_number=version_number,
+                materialized_loader=materialized_loader,
+                include_workspace_claim_monitoring=include_workspace_claim_monitoring,
+            )
         # Workspace Temporal Trust is useful on the full Overview/Revalidation
         # surfaces, but it is not required for an exact institutional P12 claim
         # presentation. Avoid loading that workspace-wide register in that mode.
         if include_workspace_temporal_monitoring:
             try:
-                resolved["workspace_temporal_monitoring"] = _build_revalidation_workspace_operations(
-                    workspace_id=workspace_id,
-                    db=db,
-                )
+                if workspace_temporal_summary_only:
+                    with timed_stage("trust_intelligence.assessment.temporal_dashboard_summary"):
+                        resolved["workspace_temporal_monitoring"] = (
+                            _build_revalidation_workspace_dashboard_summary(
+                                workspace_id=workspace_id,
+                                db=db,
+                            )
+                        )
+                else:
+                    with timed_stage("trust_intelligence.assessment.temporal_full_register"):
+                        resolved["workspace_temporal_monitoring"] = (
+                            _build_revalidation_workspace_operations(
+                                workspace_id=workspace_id,
+                                db=db,
+                            )
+                        )
             except Exception as temporal_error:
                 resolved["workspace_temporal_monitoring"] = {
                     "workspace_id": int(workspace_id),
@@ -1692,10 +1761,28 @@ def get_trust_intelligence_dashboard_overview(
         db=db,
         ucs=ucs,
         include_workspace_claim_monitoring=False,
+        workspace_temporal_summary_only=True,
     )
-    if not _has_advanced_ti_entitlement(workspace_id=workspace_id, db=db):
-        return build_core_ti_overview_projection(resolved)
-    return resolved
+    advanced_subdomain_models_included = _has_advanced_ti_entitlement(
+        workspace_id=workspace_id,
+        db=db,
+    )
+    if advanced_subdomain_models_included:
+        # This Dashboard-specific resolver returns a fresh workspace projection.
+        # Attach tier metadata without changing its established object-identity
+        # contract for advanced-tier consumers.
+        resolved["dashboard_projection"] = {
+            "mode": "ADVANCED",
+            "subdomain_read_models_included": True,
+        }
+        return resolved
+
+    projection = build_core_ti_overview_projection(resolved)
+    projection["dashboard_projection"] = {
+        "mode": "CORE",
+        "subdomain_read_models_included": False,
+    }
+    return projection
 
 
 @router.get("")

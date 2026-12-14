@@ -159,8 +159,8 @@ def test_case_event_reference_read_uses_case_read_boundary_not_analysis_review()
         if isinstance(node, ast.FunctionDef)
     }
     route = ast.get_source_segment(source, functions["list_iis_case_events"]) or ""
-    assert "Depends(_IIS_FINDING_APPROVAL_ACCESS)" in route
-    assert "Depends(_IIS_ANALYSIS_READ)" not in route
+    assert "Depends(_IIS_ANALYSIS_READ)" in route
+    assert "Depends(_IIS_FINDING_APPROVAL_ACCESS)" not in route
     assert "Depends(_IIS_ANALYSIS_REVIEW)" not in route
 
     root = _repo_root()

@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
 from fastapi import HTTPException
 
 from app.services.dashboard_v2 import domain_adapters as adapter
@@ -139,7 +138,7 @@ def test_market_environment_adapter_exposes_workspace_runs_not_global_projection
         },
     }
     db = MagicMock()
-    monkeypatch.setattr(adapter, "build_market_environment_overview", lambda **kwargs: raw)
+    monkeypatch.setattr(adapter, "build_market_environment_acquisition_summary", lambda **kwargs: raw)
 
     result = adapter.read_market_environment_summary(42, db=db, workspace_access=_access())
 
@@ -155,7 +154,7 @@ def test_market_environment_adapter_exposes_workspace_runs_not_global_projection
 
 def test_market_environment_scope_mismatch_is_not_reported_as_zero(monkeypatch):
     builder = MagicMock()
-    monkeypatch.setattr(adapter, "build_market_environment_overview", builder)
+    monkeypatch.setattr(adapter, "build_market_environment_acquisition_summary", builder)
     result = adapter.read_market_environment_summary(42, db=MagicMock(), workspace_access=_access(7))
     assert result.source.status == "not_authorized"
     assert result.data is None
@@ -313,6 +312,7 @@ def test_dashboard_ti_route_skips_workspace_history_and_keeps_canonical_tier(mon
         db=db,
         ucs=ucs,
         include_workspace_claim_monitoring=False,
+        workspace_temporal_summary_only=True,
     )
 
 
@@ -341,3 +341,103 @@ def test_administration_settings_normalizes_iso_audit_timestamp(monkeypatch):
 
     assert result.source.status == "available"
     assert result.data.last_settings_change_at == datetime.fromisoformat(raw_timestamp)
+
+
+
+def test_trust_intelligence_assessment_preserves_canonical_read_model_and_tier_projection(monkeypatch):
+    guard_calls = []
+    monkeypatch.setattr(adapter, "_TRUST_INTELLIGENCE_READ", lambda access: guard_calls.append(("capability", access)))
+    monkeypatch.setattr(adapter, "_TRUST_INTELLIGENCE_CORE", lambda access, db: guard_calls.append(("entitlement", access, db)))
+    raw = {
+        "domain": "trust-intelligence",
+        "contract_version": "2.0.0",
+        "workspace_id": 42,
+        "claim_id": None,
+        "version_number": None,
+        "availability": {"status": "available", "materialized": True, "reason": "READY", "message": "Canonical read model available."},
+        "state": {"current": "SUPPORTED", "historical": "DEVELOPING", "confidence": "MODERATE", "readiness": "CONDITIONAL", "stability": "STABLE", "trend": "IMPROVING", "state_id": "ti-state-42"},
+        "canonical_state": {"state_determination": {"rule_code": "TI_STATE_PRIORITY_V2", "selection_basis": ["canonical-pillar-state"]}},
+        "pillar_intelligence": {"IDENTITY": {"pillar": "IDENTITY", "state": {"posture": "SUPPORTED"}, "verification": {"state": "VERIFIED"}}},
+        "pillar_relationships": [{"source": "IDENTITY", "target": "GOVERNANCE", "relationship": "SUPPORTS"}],
+        # Core-tier omission is canonical commercial projection, not missing TI.
+        "subdomains": {},
+        "graphs": {"trust_state_determination_trace_graph": {"nodes": [{"id": "selected-state"}]}},
+        "temporal_context": {"owner": "Temporal Trust", "status": "AVAILABLE"},
+        "workspace_temporal_monitoring": {"status": "AVAILABLE", "determination_state": "NOT_REQUIRED", "owner": "Temporal Trust"},
+        "limitations": ["Advanced subdomain read models are outside this tier projection."],
+        "provenance": {"source_system": "Trust Intelligence V2", "owner": "Trust Intelligence", "temporal_owner": "Temporal Trust", "basis": "Canonical TI synthesis"},
+        "metadata": {"methodology_version": "2.0.0", "generated_at": "2026-12-11T10:00:00+00:00"},
+        "analytical_intelligence": {"coverage": {"scope": "canonical"}},
+        "workspace_claim_monitoring": {},
+        "overview_contract": {"rule_code": "TI_STATE_PRIORITY_V2"},
+    }
+    db = MagicMock()
+    ucs = MagicMock()
+    loader_calls = []
+    monkeypatch.setattr(adapter, "_load_canonical_trust_intelligence_domain", lambda **kwargs: (loader_calls.append(kwargs) or raw))
+
+    result = adapter.read_trust_intelligence_assessment(42, db=db, workspace_access=_access(), ucs=ucs)
+
+    assert result.source.status == "available"
+    assert result.source.source_reference == "TRUST_INTELLIGENCE_V2.DASHBOARD_ASSESSMENT_READ_MODEL"
+    assert result.data.workspace_id == 42
+    assert result.data.state == raw["state"]
+    assert result.data.canonical_state == raw["canonical_state"]
+    assert result.data.pillar_intelligence == raw["pillar_intelligence"]
+    assert result.data.graphs == raw["graphs"]
+    assert result.data.provenance == raw["provenance"]
+    assert result.data.overview_contract == raw["overview_contract"]
+    assert result.data.subdomains == {}
+    assert "score" not in result.data.state
+    assert len(guard_calls) == 2
+    assert loader_calls[0]["workspace_id"] == 42
+    assert loader_calls[0]["ucs"] is ucs
+
+
+def test_trust_intelligence_assessment_scope_mismatch_does_not_query_canonical_source(monkeypatch):
+    loader = MagicMock()
+    monkeypatch.setattr(adapter, "_load_canonical_trust_intelligence_domain", loader)
+
+    result = adapter.read_trust_intelligence_assessment(
+        42, db=MagicMock(), workspace_access=_access(43), ucs=MagicMock()
+    )
+
+    assert result.source.status == "not_authorized"
+    assert result.data is None
+    assert result.source.limitation_code == "TRUST_INTELLIGENCE_WORKSPACE_SCOPE_MISMATCH"
+    loader.assert_not_called()
+def test_market_environment_acquisition_summary_uses_one_workspace_aggregate_query():
+    from app.services.market_environment.api.overview_projection import (
+        build_market_environment_acquisition_summary,
+    )
+
+    last_success = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    db = MagicMock()
+    db.execute.return_value.one.return_value = SimpleNamespace(
+        total=7,
+        succeeded=4,
+        failed=1,
+        pending=1,
+        running=1,
+        cancelled=0,
+        last_success_at=last_success,
+    )
+
+    result = build_market_environment_acquisition_summary(42, db)
+
+    db.execute.assert_called_once()
+    statement = db.execute.call_args.args[0]
+    assert "requested_workspace_id" in str(statement)
+    assert result == {
+        "workspace_id": 42,
+        "acquisition_summary": {
+            "scope": "WORKSPACE",
+            "total": 7,
+            "succeeded": 4,
+            "failed": 1,
+            "pending": 1,
+            "running": 1,
+            "cancelled": 0,
+            "last_success_at": last_success,
+        },
+    }

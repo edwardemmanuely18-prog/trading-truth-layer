@@ -116,7 +116,11 @@ def test_materialization_is_idempotent_for_same_scope_and_utc_date():
         dimension_code="MONETARY_POLICY",
         state_payload=scope_payload,
     )
-    db = _FakeDB([_Result(scalar=existing), _Result(rows=[existing, second])])
+    db = _FakeDB([
+        _Result(rows=["MONETARY_POLICY"]),
+        _Result(scalar=existing),
+        _Result(rows=[existing, second]),
+    ])
     materializer = ContemporaneousDimensionStateMaterializer(db)
     materializer.snapshot_service.create_snapshot = Mock()
     profile = SimpleNamespace(
@@ -142,7 +146,7 @@ def test_materialization_is_idempotent_for_same_scope_and_utc_date():
 
 def test_materializer_requests_only_current_utc_date_and_marks_old_claim_ineligible():
     now = datetime.now(timezone.utc)
-    db = _FakeDB([_Result(scalar=None)])
+    db = _FakeDB([_Result(rows=["MONETARY_POLICY"]), _Result(scalar=None)])
     materializer = ContemporaneousDimensionStateMaterializer(db)
     materializer.snapshot_service.create_snapshot = Mock(return_value={
         "snapshot_id": "snapshot-current",
@@ -354,7 +358,7 @@ def test_materializer_refreshes_pre_schedule_preview_after_daily_cutoff():
         snapshot_id="snapshot-preview",
         generated_at=datetime(2026, 11, 5, 18, 0, tzinfo=timezone.utc),
     )
-    db = _FakeDB([_Result(scalar=existing)])
+    db = _FakeDB([_Result(rows=["MONETARY_POLICY"]), _Result(scalar=existing)])
     materializer = ContemporaneousDimensionStateMaterializer(db)
     materializer.snapshot_service.create_snapshot = Mock(return_value={
         "snapshot_id": "snapshot-after-cutoff",
@@ -508,13 +512,24 @@ def test_same_day_snapshot_is_refreshed_when_scope_profile_expands_dimensions():
             "scope_mapping": {"applicable_series_count": 1},
         },
     )
-    db = _FakeDB([_Result(scalar=existing), _Result(rows=[existing_row])])
+    enabled_global_dimensions = [
+        "MONETARY_POLICY", "SOVEREIGN_RATES", "REAL_RATES_INFLATION_EXPECTATIONS",
+        "INFLATION_PRICE_PRESSURE", "GROWTH_ACTIVITY", "LABOR_MARKET",
+        "CREDIT_FINANCIAL_CONDITIONS", "FUNDING_MARKET_LIQUIDITY",
+        "VOLATILITY_RISK_APPETITE", "FX_CONDITIONS", "COMMODITIES_SUPPLY",
+        "SYSTEMIC_CROSS_MARKET_STRESS",
+    ]
+    db = _FakeDB([
+        _Result(rows=enabled_global_dimensions),
+        _Result(scalar=existing),
+        _Result(rows=[existing_row]),
+    ])
     materializer = ContemporaneousDimensionStateMaterializer(db)
     materializer.snapshot_service.create_snapshot = Mock(return_value={
         "snapshot_id": "snapshot-after-expansion",
         "generated_at": now.isoformat(),
-        "dimension_count": 2,
-        "state_record_count": 2,
+        "dimension_count": 12,
+        "state_record_count": 12,
         "temporal_eligibility": {"eligible": 3, "unknown": 0, "future": 0},
         "scope_mapping_summary": {
             "dimensions_total": 2,
@@ -541,9 +556,8 @@ def test_same_day_snapshot_is_refreshed_when_scope_profile_expands_dimensions():
 
     assert result["status"] == "MATERIALIZED"
     assert result["snapshot_id"] == "snapshot-after-expansion"
-    assert materializer.snapshot_service.create_snapshot.call_args.kwargs["dimension_codes"] == [
-        "MONETARY_POLICY", "SOVEREIGN_RATES"
-    ]
+    assert materializer.snapshot_service.create_snapshot.call_args.kwargs["dimension_codes"] == enabled_global_dimensions
+    assert profile.dimension_codes == enabled_global_dimensions
 
 
 def test_legacy_same_day_snapshot_without_scope_lineage_is_refreshed():
@@ -551,7 +565,11 @@ def test_legacy_same_day_snapshot_without_scope_lineage_is_refreshed():
     now = datetime(2026, 11, 5, 19, 0, tzinfo=timezone.utc)
     legacy = SimpleNamespace(snapshot_id="legacy-snapshot", generated_at=generated)
     legacy_row = SimpleNamespace(dimension_code="MONETARY_POLICY", state_payload={})
-    db = _FakeDB([_Result(scalar=legacy), _Result(rows=[legacy_row])])
+    db = _FakeDB([
+        _Result(rows=["MONETARY_POLICY"]),
+        _Result(scalar=legacy),
+        _Result(rows=[legacy_row]),
+    ])
     materializer = ContemporaneousDimensionStateMaterializer(db)
     materializer.snapshot_service.create_snapshot = Mock(return_value={
         "snapshot_id": "scope-aware-snapshot",
@@ -585,3 +603,22 @@ def test_legacy_same_day_snapshot_without_scope_lineage_is_refreshed():
     assert result["status"] == "MATERIALIZED"
     assert result["snapshot_id"] == "scope-aware-snapshot"
     materializer.snapshot_service.create_snapshot.assert_called_once()
+
+
+def test_dimension_engine_does_not_treat_observation_presence_as_freshness():
+    from app.services.market_environment.analytics.dimension_engine import DimensionEngine
+
+    dimension = SimpleNamespace(dimension_code="MONETARY_POLICY")
+    series = SimpleNamespace(id="series-1", dimension_code="MONETARY_POLICY")
+    observation = SimpleNamespace(id="observation-1")
+
+    result = DimensionEngine().build_dimension_payload(
+        [dimension],
+        [series],
+        {"series-1": [observation]},
+    )
+
+    assert result[0]["state_label"] == "OBSERVED"
+    assert result[0]["series_observed"] == 1
+    assert result[0]["series_expected"] == 1
+    assert result[0]["freshness_status"] == "NOT_ASSESSED"

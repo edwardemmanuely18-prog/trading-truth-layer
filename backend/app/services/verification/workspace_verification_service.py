@@ -7,7 +7,7 @@ from app.models.trade import Trade
 from app.models.claim_schema import ClaimSchema
 from app.models.evidence_record import EvidenceRecord
 from app.models.broker_connection import BrokerConnection
-from app.models.integrity_alert import IntegrityAlert
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState
 
 from app.services.trade_metrics_service import (
     compute_trade_metrics,
@@ -100,9 +100,9 @@ def compute_workspace_certificate(
     )
 
     integrity_alerts = (
-        db.query(IntegrityAlert)
+        db.query(IntegrityAlertEffectiveState)
         .filter(
-            IntegrityAlert.workspace_id == workspace_id
+            IntegrityAlertEffectiveState.workspace_id == workspace_id
         )
         .all()
     )

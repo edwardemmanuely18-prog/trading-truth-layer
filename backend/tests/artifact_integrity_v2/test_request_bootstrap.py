@@ -270,7 +270,7 @@ def test_enforce_mode_rejects_missing_private_key_provider(monkeypatch):
 
 def test_invalid_producer_is_rejected(monkeypatch):
     monkeypatch.setenv("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED")
-    with pytest.raises(ArtifactIntegrityBootstrapError, match="producer must be PTL or IIS"):
+    with pytest.raises(ArtifactIntegrityBootstrapError, match="producer must be PTL, IIS or PROVIDER_REPORTING"):
         bootstrap_artifact_integrity_runtime(
             _request(), FakeSession(), _authorization(), producer="REPORTING",
         )
@@ -374,3 +374,11 @@ def test_enforce_mode_rejects_reusing_the_production_session_as_integrity_sessio
             integrity_session=production_session,
         )
     assert RUNTIME_SESSION_INFO_KEY not in production_session.info
+
+
+def test_provider_reporting_producer_is_accepted_by_request_bootstrap(monkeypatch):
+    monkeypatch.setenv("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED")
+    runtime = bootstrap_artifact_integrity_runtime(
+        _request(), FakeSession(), _authorization(), producer="PROVIDER_REPORTING",
+    )
+    assert runtime is None

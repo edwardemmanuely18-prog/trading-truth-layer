@@ -38,11 +38,13 @@ __all__ = [
 from .public_claims_service import (
     PTLClaimSourceUnavailable,
     list_public_claim_records,
+    get_public_claim_cei_detail,
 )
 
 __all__ += [
     "PTLClaimSourceUnavailable",
     "list_public_claim_records",
+    "get_public_claim_cei_detail",
 ]
 
 from .evidence_transparency_service import (

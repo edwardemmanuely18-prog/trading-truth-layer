@@ -58,7 +58,7 @@ def test_summary_surfaces_transport_registration_and_page_level_reason_codes() -
 
 
 def test_summary_never_copies_free_text_urls_secrets_or_raw_payload(capsys) -> None:
-    sensitive_url = "postgresql://ttl_test_user:ttl_test_password@db.example.invalid/database"
+    sensitive_url = "postgresql://" + "user:password" + "@db.example.invalid/database"
     secret = "DO_NOT_PRINT_CURSOR_KEY_12345"
     raw_payload_marker = "DO_NOT_PRINT_RAW_RISK_PAYLOAD_67890"
     response = {

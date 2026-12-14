@@ -289,7 +289,7 @@ BEGIN
 
   SELECT count(*),count(*) FILTER (WHERE lower(status) NOT IN ('resolved','closed'))
     INTO v_integrity_alert_count,v_unresolved_alert_count
-  FROM public.integrity_alerts WHERE workspace_id=p_workspace_id;
+  FROM public.ttl_integrity_alert_effective_v2 WHERE workspace_id=p_workspace_id;
 
   SELECT count(*),count(*) FILTER (WHERE connected IS TRUE)
     INTO v_provider_connection_count,v_connected_provider_count

@@ -8315,10 +8315,11 @@ getLeaderboardAnalytics(
 }
 
 export async function acknowledgeAlert(
-  alertId: number
+  alertId: number,
+  workspaceId: number
 ) {
   return apiFetch(
-    `/api/integrity-alerts/${alertId}/acknowledge`,
+    `/api/integrity-alerts/${alertId}/acknowledge?workspace_id=${workspaceId}`,
     {
       method: "POST",
     }
@@ -8326,10 +8327,11 @@ export async function acknowledgeAlert(
 }
 
 export async function investigateAlert(
-  alertId: number
+  alertId: number,
+  workspaceId: number
 ) {
   return apiFetch(
-    `/api/integrity-alerts/${alertId}/investigate`,
+    `/api/integrity-alerts/${alertId}/investigate?workspace_id=${workspaceId}`,
     {
       method: "POST",
     }
@@ -8337,10 +8339,11 @@ export async function investigateAlert(
 }
 
 export async function resolveAlert(
-  alertId: number
+  alertId: number,
+  workspaceId: number
 ) {
   return apiFetch(
-    `/api/integrity-alerts/${alertId}/resolve`,
+    `/api/integrity-alerts/${alertId}/resolve?workspace_id=${workspaceId}`,
     {
       method: "POST",
     }
@@ -8878,7 +8881,12 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
   const baseUrl = getApiBaseUrl();
   const finalPath = withApiPrefix(path);
   const requestMethod = String(options?.method || "GET").toUpperCase();
-  const shouldCoalesceGet = shouldCoalesceApiGet(requestMethod, finalPath);
+  // Never share an abortable request: the first caller's AbortSignal controls
+  // the underlying fetch, so a second caller could inherit a promise that the
+  // first component cleanup or refresh is about to cancel.
+  const hasCallerAbortSignal = options?.signal != null;
+  const shouldCoalesceGet =
+    !hasCallerAbortSignal && shouldCoalesceApiGet(requestMethod, finalPath);
   const requestKey = `${requestMethod}:${finalPath}`;
 
   if (shouldCoalesceGet) {

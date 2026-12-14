@@ -63,6 +63,107 @@ export type DashboardMarketEnvironmentSummary = {
   last_success_at: string | null;
 };
 
+export type DashboardMarketEnvironmentDimensionState = {
+  dimension_code: string;
+  display_name: string;
+  methodology_status: string;
+  has_current_global_state: boolean;
+  state_label: string | null;
+  directional_state: string | null;
+  confidence_band: string | null;
+  freshness_status: string | null;
+  coherence_status: string | null;
+  series_observed: number | null;
+  series_expected: number | null;
+  as_of_date: string | null;
+  generated_at: string | null;
+  methodology_version: string | null;
+};
+
+export type DashboardMarketEnvironmentContextData = {
+  workspace_id: number;
+  generated_at: string;
+  catalogue: {
+    scope: "PLATFORM_GLOBAL";
+    enabled_dimensions: number;
+    sources_total: number;
+    sources_enabled: number;
+    datasets_total: number;
+    datasets_enabled: number;
+    series_total: number;
+    series_enabled: number;
+  };
+  provider_readiness: {
+    scope: "PLATFORM_GLOBAL";
+    total_sources: number;
+    connectors_configured: number;
+    last_recorded_success: number;
+    recent_failure: number;
+    disabled: number;
+    not_tested: number;
+    not_configured: number;
+    credential_readiness_not_assessed: number;
+    interpretation: string;
+  };
+  observation_currency: {
+    scope: "PLATFORM_GLOBAL";
+    current_observations: number;
+    series_with_current_observations: number;
+    latest_observation_period_start: string | null;
+    latest_observed_at: string | null;
+    latest_released_at: string | null;
+    latest_vintage_date: string | null;
+    latest_ingested_at: string | null;
+  };
+  release_currency: {
+    scope: "PLATFORM_GLOBAL";
+    total_releases: number;
+    latest_published_at: string | null;
+    latest_reference_period_end: string | null;
+    latest_vintage_date: string | null;
+    latest_recorded_at: string | null;
+  };
+  global_dimension_states: {
+    scope: "GLOBAL";
+    enabled_dimensions: number;
+    dimensions_with_state: number;
+    latest_snapshot_id: string | null;
+    latest_snapshot_as_of_date: string | null;
+    latest_snapshot_generated_at: string | null;
+    snapshot_dimension_count: number;
+    snapshot_coherence_status: string | null;
+    snapshot_is_complete: boolean;
+    states: DashboardMarketEnvironmentDimensionState[];
+  };
+  workspace_acquisition: {
+    scope: "WORKSPACE";
+    workspace_id: number;
+    total_runs: number;
+    succeeded_runs: number;
+    failed_runs: number;
+    pending_runs: number;
+    running_runs: number;
+    cancelled_runs: number;
+    status_counts: Record<string, number>;
+    last_success_at: string | null;
+    latest_run_created_at: string | null;
+  };
+  governance_boundaries: {
+    universal_market_score: "NOT_PROVIDED";
+    causal_attribution: "NOT_ESTABLISHED";
+    regime_classification: "RESEARCH_GATED";
+    claim_scope_authority: "CLAIM_OPERATIONS";
+    provider_connectivity_basis: "RECORDED_ACQUISITION_ONLY";
+  };
+  limitations: string[];
+};
+
+export type DashboardMarketEnvironmentContextResponse = {
+  source: DashboardOverviewSource;
+  data: DashboardMarketEnvironmentContextData | null;
+};
+
+
 export type DashboardDataGovernanceSummary = {
   eligible_record_families: number;
   classified_record_families: number;
@@ -106,6 +207,64 @@ export type DashboardTrustIntelligenceSummary = {
   temporal_limitation: string | null;
   canonical_generated_at: string | null;
 };
+
+export type DashboardTrustIntelligenceSubdomainHighlight = {
+  label: string;
+  value: string;
+};
+
+export type DashboardTrustIntelligenceSubdomainSummary = {
+  subdomain_id: string;
+  key: string;
+  name: string;
+  owner: "TRUST_INTELLIGENCE" | "TEMPORAL_TRUST";
+  status:
+    | "available"
+    | "partial"
+    | "not_established"
+    | "not_materialized"
+    | "commercially_restricted"
+    | "unavailable"
+    | "not_reported";
+  materialized: boolean | null;
+  availability_reason: string | null;
+  availability_message: string | null;
+  summary: string | null;
+  highlights: DashboardTrustIntelligenceSubdomainHighlight[];
+  limitations: string[];
+  generated_at: string | null;
+};
+
+export type DashboardTrustIntelligenceAssessmentData = {
+  domain: string;
+  contract_version: string;
+  workspace_id: number;
+  claim_id: number | null;
+  version_number: number | null;
+  availability: Record<string, unknown>;
+  state: Record<string, unknown>;
+  canonical_state: Record<string, unknown>;
+  pillar_intelligence: Record<string, unknown>;
+  pillar_relationships: Record<string, unknown>[];
+  subdomains: Record<string, unknown>;
+  subdomain_summaries: DashboardTrustIntelligenceSubdomainSummary[];
+  subdomain_projection_status: "included" | "commercially_restricted" | "not_reported";
+  graphs: Record<string, unknown>;
+  temporal_context: Record<string, unknown>;
+  workspace_temporal_monitoring: Record<string, unknown>;
+  limitations: string[];
+  provenance: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+  analytical_intelligence: Record<string, unknown>;
+  workspace_claim_monitoring: Record<string, unknown>;
+  overview_contract: Record<string, unknown>;
+};
+
+export type DashboardTrustIntelligenceAssessmentResponse = {
+  source: DashboardOverviewSource;
+  data: DashboardTrustIntelligenceAssessmentData | null;
+};
+
 
 export type DashboardAdministrationSettingsSummary = {
   workspace_identity_configuration: string | null;
@@ -240,6 +399,24 @@ export type DashboardClaimsVerificationOversightResponse = {
   data: DashboardClaimsVerificationOversightData | null;
 };
 
+export type DashboardOperationalHealthControlPostureData = {
+  workspace_id: number;
+  generated_at: string;
+  evidence_acquisition: DashboardEvidenceAcquisitionSummary | null;
+  evidence_registry: DashboardEvidenceRegistrySummary | null;
+  claims_verification: DashboardClaimsVerificationOversightData | null;
+  market_environment: DashboardMarketEnvironmentSummary | null;
+  trust_intelligence: DashboardTrustIntelligenceSummary | null;
+  administration: DashboardAdministrationSummary | null;
+  limitations: string[];
+};
+
+export type DashboardOperationalHealthControlPostureResponse = {
+  sources: DashboardOverviewSource[];
+  data: DashboardOperationalHealthControlPostureData;
+};
+
+
 export function getDashboardV2ClaimsVerificationOversight(
   workspaceId: number,
 ): Promise<DashboardClaimsVerificationOversightResponse> {
@@ -254,6 +431,7 @@ export function getDashboardV2ClaimsVerificationOversight(
 
 export function getDashboardV2InstitutionalOverview(
   workspaceId: number,
+  signal?: AbortSignal,
 ): Promise<DashboardOverviewProjection> {
   if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
     throw new Error("A valid workspace ID is required.");
@@ -261,6 +439,46 @@ export function getDashboardV2InstitutionalOverview(
 
   return apiFetch<DashboardOverviewProjection>(
     `/workspaces/${workspaceId}/dashboard/v2/overview`,
+    { method: "GET", cache: "no-store", signal },
+  );
+}
+
+
+export function getDashboardV2TrustIntelligenceAssessment(
+  workspaceId: number,
+  signal?: AbortSignal,
+): Promise<DashboardTrustIntelligenceAssessmentResponse> {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+    throw new Error("A valid workspace ID is required.");
+  }
+  return apiFetch<DashboardTrustIntelligenceAssessmentResponse>(
+    `/workspaces/${workspaceId}/dashboard/v2/trust-intelligence-assessment`,
+    { method: "GET", cache: "no-store", signal },
+  );
+}
+
+
+export function getDashboardV2MarketEnvironmentContext(
+  workspaceId: number,
+): Promise<DashboardMarketEnvironmentContextResponse> {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+    throw new Error("A valid workspace ID is required.");
+  }
+  return apiFetch<DashboardMarketEnvironmentContextResponse>(
+    `/workspaces/${workspaceId}/dashboard/v2/market-environment-context`,
     { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getDashboardV2OperationalHealthControlPosture(
+  workspaceId: number,
+  signal?: AbortSignal,
+): Promise<DashboardOperationalHealthControlPostureResponse> {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+    throw new Error("A valid workspace ID is required.");
+  }
+  return apiFetch<DashboardOperationalHealthControlPostureResponse>(
+    `/workspaces/${workspaceId}/dashboard/v2/operational-health-control-posture`,
+    { method: "GET", cache: "no-store", signal },
   );
 }

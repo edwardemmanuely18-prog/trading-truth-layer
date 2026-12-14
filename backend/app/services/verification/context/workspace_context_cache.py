@@ -11,7 +11,7 @@ from app.models.claim_schema import ClaimSchema
 from app.models.workspace import Workspace
 from app.models.evidence_record import EvidenceRecord
 from app.models.integrity_scan import IntegrityScan
-from app.models.integrity_alert import IntegrityAlert
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState
 from app.models.audit_event import AuditEvent
 from app.models.broker_connection import BrokerConnection
 from app.models.review_statement import ReviewStatement
@@ -130,9 +130,9 @@ def get_workspace_context_cache(
     integrity_alerts_start = time.perf_counter()
 
     integrity_alerts = (
-        db.query(IntegrityAlert)
+        db.query(IntegrityAlertEffectiveState)
         .filter(
-            IntegrityAlert.workspace_id == workspace_id
+            IntegrityAlertEffectiveState.workspace_id == workspace_id
         )
         .all()
     )

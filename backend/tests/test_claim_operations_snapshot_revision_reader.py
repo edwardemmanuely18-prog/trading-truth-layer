@@ -172,3 +172,230 @@ def test_revision_lookup_is_scoped_to_exact_workspace_claim_and_version():
         assert bundle_8 is not None and bundle_8.composite_snapshot_id == "workspace-8-legacy"
     finally:
         session.close()
+
+
+
+def _read_ti_overview(session: Session, workspace_id: int, claim_id: int, version: int):
+    return SQLAlchemyUCSApplicationPersistence(session).get_trust_intelligence_overview_projection(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version,
+    )
+
+
+def test_ti_overview_reader_returns_latest_hash_current_revision_without_availability_union():
+    session = _make_session()
+    try:
+        current_hash = "a" * 64
+        _insert_claim(session, 7, 101, 3, current_hash)
+        _insert_legacy(session, 7, 101, 3, "legacy-101-v3")
+        _insert_revision(session, 7, 101, 3, 1, current_hash, "revision-101-v3-r1")
+        _insert_revision(session, 7, 101, 3, 2, current_hash.upper(), "revision-101-v3-r2")
+
+        result = _read_ti_overview(session, 7, 101, 3)
+
+        assert result is not None
+        assert result["composite_snapshot_id"] == "revision-101-v3-r2"
+        assert result["trust_intelligence"]["canonical_state"] == {}
+    finally:
+        session.close()
+
+
+def test_ti_overview_reader_blocks_stale_latest_revision_and_legacy_fallback():
+    session = _make_session()
+    try:
+        current_hash = "a" * 64
+        _insert_claim(session, 7, 101, 3, current_hash)
+        _insert_legacy(session, 7, 101, 3, "legacy-101-v3")
+        _insert_revision(session, 7, 101, 3, 1, current_hash, "revision-101-v3-r1")
+        _insert_revision(session, 7, 101, 3, 2, "b" * 64, "revision-101-v3-r2-stale")
+
+        result = _read_ti_overview(session, 7, 101, 3)
+
+        assert result is None
+    finally:
+        session.close()
+
+
+def test_ti_overview_reader_uses_legacy_only_when_exact_identity_has_no_revision():
+    session = _make_session()
+    try:
+        _insert_claim(session, 7, 101, 3, "a" * 64)
+        _insert_legacy(session, 7, 101, 3, "legacy-101-v3")
+
+        result = _read_ti_overview(session, 7, 101, 3)
+
+        assert result is not None
+        assert result["composite_snapshot_id"] == "legacy-101-v3"
+    finally:
+        session.close()
+
+
+def test_ti_overview_reader_never_crosses_workspace_scope():
+    session = _make_session()
+    try:
+        _insert_claim(session, 7, 101, 3, "a" * 64)
+        _insert_claim(session, 8, 101, 3, "b" * 64)
+        _insert_revision(session, 7, 101, 3, 1, "a" * 64, "workspace-7-revision")
+        _insert_legacy(session, 8, 101, 3, "workspace-8-legacy")
+
+        result_7 = _read_ti_overview(session, 7, 101, 3)
+        result_8 = _read_ti_overview(session, 8, 101, 3)
+
+        assert result_7 is not None
+        assert result_7["composite_snapshot_id"] == "workspace-7-revision"
+        assert result_8 is not None
+        assert result_8["composite_snapshot_id"] == "workspace-8-legacy"
+    finally:
+        session.close()
+
+
+
+_PILLAR_FIXTURE_NAMES = (
+    "IDENTITY", "INFRASTRUCTURE", "FINANCIAL", "TRADING", "RISK",
+    "GOVERNANCE", "DUE_DILIGENCE", "TRANSPARENCY", "INTEGRITY",
+    "COMPLIANCE", "REPUTATION",
+)
+
+
+def _compact_ti01_fixture_rows():
+    return [
+        {
+            "pillar": pillar,
+            "lifecycle": "LOCKED" if index == 0 else "DRAFT",
+            "snapshot_state": "CURRENT",
+            "verification_state": "VERIFIED" if index == 0 else "NOT_ESTABLISHED",
+            "verification_band": "HIGH" if index == 0 else "LIMITED",
+            "dependency_health": "CURRENT_ESTABLISHED" if index == 0 else "CURRENT_LIMITED",
+            "pillar_posture": "SUPPORTED" if index == 0 else "LIMITED",
+            "freshness_state": "CURRENT",
+            "dependency_state": "CURRENT_ESTABLISHED" if index == 0 else "CURRENT_LIMITED",
+            "coverage_state": "COVERED",
+            "analytics_materialized": True,
+            "intelligence": {"signals": [{"private": "must not be hydrated"}]},
+        }
+        for index, pillar in enumerate(_PILLAR_FIXTURE_NAMES)
+    ]
+
+
+def test_ti_overview_reader_rebuilds_all_eleven_pillars_from_compact_ti01_rows(monkeypatch) -> None:
+    from datetime import datetime, timezone
+
+    from app.services.claim_operations_v2.claim_service import (
+        SQLAlchemyUCSApplicationPersistence,
+    )
+
+    source_subdomains = {"TI-01": {"pillars": _compact_ti01_fixture_rows()}}
+
+    class QueryRecorder:
+        def __init__(self, columns):
+            self.columns = columns
+
+        def select_from(self, *args, **kwargs): return self
+        def join(self, *args, **kwargs): return self
+        def filter(self, *args, **kwargs): return self
+        def order_by(self, *args, **kwargs): return self
+
+        def first(self):
+            row = [None] * len(self.columns)
+            for index, column in enumerate(self.columns):
+                name = getattr(column, "name", None)
+                if name == "composite_snapshot_id": row[index] = "snapshot-current"
+                elif name == "generated_at": row[index] = datetime(2026, 12, 12, tzinfo=timezone.utc)
+                elif name == "projection_version": row[index] = 13
+                elif name == "source_claim_hash": row[index] = "a" * 64
+                elif name == "claim_hash": row[index] = "a" * 64
+            # The first selected subdomain candidate is the canonical projection.
+            row[4] = source_subdomains
+            return tuple(row)
+
+    class SessionRecorder:
+        def query(self, *columns):
+            self.last_columns = columns
+            return QueryRecorder(columns)
+
+    session = SessionRecorder()
+    monkeypatch.setattr(
+        "app.services.dashboard_v2.diagnostics.emit_database_identity",
+        lambda *args, **kwargs: None,
+    )
+
+    result = SQLAlchemyUCSApplicationPersistence(session).get_trust_intelligence_overview_projection(
+        workspace_id=7,
+        claim_id=101,
+        version_number=3,
+    )
+
+    assert result is not None
+    profiles = result["trust_intelligence"]["pillar_intelligence"]
+    assert tuple(profiles) == _PILLAR_FIXTURE_NAMES
+    assert len(profiles) == 11
+    assert profiles["IDENTITY"]["state"] == {
+        "posture": "SUPPORTED",
+        "snapshot_state": "CURRENT",
+        "lifecycle": "LOCKED",
+        "dependency_health": "CURRENT_ESTABLISHED",
+        "coverage_state": "COVERED",
+    }
+    assert profiles["IDENTITY"]["verification"] == {"state": "VERIFIED", "band": "HIGH"}
+    assert "analytics" not in profiles["IDENTITY"]
+    assert "intelligence" not in profiles["IDENTITY"]
+    selected_names = {getattr(column, "name", None) for column in session.last_columns}
+    assert not any(name and "pillar_intelligence" in name for name in selected_names)
+
+
+def test_ti_overview_reader_uses_existing_compact_rows_without_full_analytical_payload(monkeypatch) -> None:
+    from datetime import datetime, timezone
+
+    from app.services.claim_operations_v2.claim_service import (
+        SQLAlchemyUCSApplicationPersistence,
+    )
+
+    rows = _compact_ti01_fixture_rows()
+    rows[0]["canonical_ti"] = {
+        "state": {"posture": "ESTABLISHED"},
+        "verification": {"state": "VERIFIED", "band": "HIGH"},
+        "analytics": {"signals": [{"private": "must not leak"}]},
+    }
+    rows[0].pop("pillar_posture")
+    rows[0].pop("verification_state")
+    rows[0].pop("verification_band")
+    source_subdomains = {"TI-01": {"pillars": rows}}
+
+    class QueryRecorder:
+        def __init__(self, columns): self.columns = columns
+        def select_from(self, *args, **kwargs): return self
+        def join(self, *args, **kwargs): return self
+        def filter(self, *args, **kwargs): return self
+        def order_by(self, *args, **kwargs): return self
+        def first(self):
+            row = [None] * len(self.columns)
+            for index, column in enumerate(self.columns):
+                name = getattr(column, "name", None)
+                if name == "composite_snapshot_id": row[index] = "snapshot-current"
+                elif name == "generated_at": row[index] = datetime(2026, 12, 12, tzinfo=timezone.utc)
+                elif name == "projection_version": row[index] = 13
+                elif name == "source_claim_hash": row[index] = "a" * 64
+                elif name == "claim_hash": row[index] = "a" * 64
+            row[4] = source_subdomains
+            return tuple(row)
+
+    class SessionRecorder:
+        def query(self, *columns): return QueryRecorder(columns)
+
+    monkeypatch.setattr(
+        "app.services.dashboard_v2.diagnostics.emit_database_identity",
+        lambda *args, **kwargs: None,
+    )
+    result = SQLAlchemyUCSApplicationPersistence(SessionRecorder()).get_trust_intelligence_overview_projection(
+        workspace_id=7,
+        claim_id=101,
+        version_number=3,
+    )
+
+    assert result is not None
+    identity = result["trust_intelligence"]["pillar_intelligence"]["IDENTITY"]
+    assert identity["state"]["posture"] == "ESTABLISHED"
+    assert identity["verification"] == {"state": "VERIFIED", "band": "HIGH"}
+    assert "analytics" not in identity
+    assert "canonical_ti" not in identity

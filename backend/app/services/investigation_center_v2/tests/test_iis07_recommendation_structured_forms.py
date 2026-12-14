@@ -39,7 +39,7 @@ def test_recommendation_payload_uses_exact_references_and_ttl_context():
     assert 'finding_reference: findingReference' in source
     assert 'workplan_reference: workplanReference' in source
     assert 'objective_text: objectiveText' in source
-    assert 'investigation_id: caseContext.investigationId' in source
+    assert 'investigation_id: normalizeCasePathId(caseContext.investigationId)' in source
     assert 'scope_version_id: scopeVersionId' in source
     assert 'scope_version_number: scopeVersionNumber' in source
     assert 'recommendation_version: revision ? Number(selectedRecommendation.current_version || 0) + 1 : 1' in source
@@ -96,7 +96,7 @@ def test_management_response_uses_only_submitted_recommendations_and_documented_
 def test_system_context_and_idempotency_are_not_manual_form_fields():
     source = _page_source()
     assert 'idempotency_key: context.idempotencyKey' in source
-    assert 'investigation_id: caseContext.investigationId' in source
+    assert 'investigation_id: normalizeCasePathId(caseContext.investigationId)' in source
     assert 'scope_version_id: scopeVersionId' in source
     assert 'recommendation_id: recommendationId' in source
     assert 'recommendation_version' not in [line.strip() for line in source.splitlines() if 'label:' in line]

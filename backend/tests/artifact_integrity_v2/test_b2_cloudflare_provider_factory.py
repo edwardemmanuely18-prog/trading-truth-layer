@@ -110,9 +110,13 @@ def test_factory_binds_only_valid_authorized_request_context():
     factory = module.B2CloudflareArtifactIntegrityProviderFactory(immutable_store=store, private_key_provider=DummySigner())
     with temporary_request_bootstrap_contract():
         bundle = factory(session=DummySession(), workspace_id=9, actor_user_id=4, producer="PTL")
+        provider_reporting_bundle = factory(
+            session=DummySession(), workspace_id=9, actor_user_id=4, producer="PROVIDER_REPORTING"
+        )
     assert isinstance(bundle, ArtifactIntegrityProviderBundle)
     assert bundle.immutable_store is store
     assert bundle.private_key_provider is not None
+    assert isinstance(provider_reporting_bundle, ArtifactIntegrityProviderBundle)
     with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError):
         factory(session=DummySession(), workspace_id=0, actor_user_id=4, producer="PTL")
     with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError):

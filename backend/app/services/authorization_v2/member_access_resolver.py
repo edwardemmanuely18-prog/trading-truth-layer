@@ -18,7 +18,7 @@ from typing import Mapping
 from weakref import WeakKeyDictionary
 
 from sqlalchemy import inspect as sa_inspect, text as sa_text
-from sqlalchemy.orm import Session, undefer
+from sqlalchemy.orm import Session, load_only
 
 from app.models.workspace_access_scope_assignment import WorkspaceAccessScopeAssignment
 from app.models.workspace_domain_access_grant import WorkspaceDomainAccessGrant
@@ -700,9 +700,21 @@ def resolve_member_access(
     with timed_stage("member_access.domain_grants_query"):
         domain_grants = (
             db.query(WorkspaceDomainAccessGrant)
+            .options(
+                load_only(
+                    WorkspaceDomainAccessGrant.workspace_id,
+                    WorkspaceDomainAccessGrant.assignment_id,
+                    WorkspaceDomainAccessGrant.domain_key,
+                    WorkspaceDomainAccessGrant.access_level,
+                    WorkspaceDomainAccessGrant.scope_assignment_id,
+                    WorkspaceDomainAccessGrant.status,
+                    WorkspaceDomainAccessGrant.expires_at,
+                )
+            )
             .filter(
                 WorkspaceDomainAccessGrant.assignment_id == assignment.id,
                 WorkspaceDomainAccessGrant.workspace_id == workspace_id,
+                WorkspaceDomainAccessGrant.status == "active",
             )
             .all()
         )
@@ -711,17 +723,54 @@ def resolve_member_access(
     founder_bootstrap_schema_is_ready = bool(
         founder_bootstrap_column_available and founder_bootstrap_table_available
     )
+    # Only active grants can contribute to the effective-access decision; the
+    # canonical resolver below independently validates effective/expiry dates,
+    # approval provenance and scope. Loading inactive historical rows here adds
+    # database I/O without changing the decision. Select only fields consumed by
+    # that resolver, and include the optional founder-bootstrap provenance column
+    # only when the schema probe has confirmed it exists.
+    elevated_projection_columns = [
+        WorkspaceElevatedPermissionGrant.workspace_id,
+        WorkspaceElevatedPermissionGrant.assignment_id,
+        WorkspaceElevatedPermissionGrant.domain_key,
+        WorkspaceElevatedPermissionGrant.action_key,
+        WorkspaceElevatedPermissionGrant.scope_assignment_id,
+        WorkspaceElevatedPermissionGrant.status,
+        WorkspaceElevatedPermissionGrant.effective_at,
+        WorkspaceElevatedPermissionGrant.expires_at,
+        WorkspaceElevatedPermissionGrant.requested_by_user_id,
+        WorkspaceElevatedPermissionGrant.granted_by_user_id,
+        WorkspaceElevatedPermissionGrant.approved_by_user_id,
+        WorkspaceElevatedPermissionGrant.decided_by_user_id,
+        WorkspaceElevatedPermissionGrant.decided_at,
+        WorkspaceElevatedPermissionGrant.decision_reason,
+    ]
+    if founder_bootstrap_column_available:
+        elevated_projection_columns.append(
+            WorkspaceElevatedPermissionGrant.founder_bootstrap_id
+        )
+
     elevated_query = (
         db.query(WorkspaceElevatedPermissionGrant)
+        .options(load_only(*elevated_projection_columns))
         .filter(
             WorkspaceElevatedPermissionGrant.assignment_id == assignment.id,
             WorkspaceElevatedPermissionGrant.workspace_id == workspace_id,
+            WorkspaceElevatedPermissionGrant.status == "active",
         )
     )
-    if founder_bootstrap_column_available:
-        elevated_query = elevated_query.options(undefer(WorkspaceElevatedPermissionGrant.founder_bootstrap_id))
     with timed_stage("member_access.elevated_grants_query"):
         elevated_grants = elevated_query.all()
+    print(
+        "[AUTH V2 DEBUG][MEMBER_ACCESS_GRANTS]",
+        {
+            "domain_grant_rows": len(domain_grants),
+            "elevated_grant_rows": len(elevated_grants),
+            "elevated_status_filter": "active",
+            "elevated_selected_column_count": len(elevated_projection_columns),
+        },
+        flush=True,
+    )
     founder_bootstrap_references = (
         any(getattr(grant, "founder_bootstrap_id", None) is not None for grant in elevated_grants)
         if founder_bootstrap_column_available

@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 
 from sqlalchemy.orm import Session, defer
 
-from sqlalchemy import and_, cast, func, or_, tuple_, Text, select, union_all, literal
+from sqlalchemy import and_, case, cast, func, or_, tuple_, Text, select, literal
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -42,12 +42,12 @@ logger = logging.getLogger(__name__)
 perf_logger = get_performance_logger(__name__)
 
 
-from .base import (
+from .base import (  # noqa: E402
     BaseEvidenceRegistryPersistence,
     EvidenceRegistryPersistenceItem,
 )
-from .search_expressions import registry_discovery_normalized_search_predicate
-from app.services.data_governance_v2.registration_context import (
+from .search_expressions import registry_discovery_normalized_search_predicate  # noqa: E402
+from app.services.data_governance_v2.registration_context import (  # noqa: E402
     attach_registered_evidence_context,
     resolve_registered_evidence_context,
 )
@@ -2371,45 +2371,65 @@ class DatabaseEvidenceRegistryPersistence(
         self,
         workspace_id: int,
     ) -> dict[str, Any]:
-        """
-        Return aggregate V2 registry statistics directly from PostgreSQL.
+        """Return canonical Registry aggregates using one GROUPING SETS scan.
 
-        This avoids materializing the complete workspace registry into
-        Python just to calculate summary counts.
+        The four logical outputs (total, lifecycle, provider and evidence type)
+        are produced from one workspace-filtered input relation. PostgreSQL's
+        GROUPING SETS keeps these aggregates in one statement snapshot without
+        repeating four independent scans of the workspace rows.
         """
-
+        summary_started = time.perf_counter()
+        session_started = time.perf_counter()
         db = self._session()
+        session_create_ms = (time.perf_counter() - session_started) * 1000.0
+        statement_fetch_ms = 0.0
+        result_mapping_ms = 0.0
+        outcome = "SUCCESS"
 
         try:
-            workspace_filter = EvidenceRegistryModel.workspace_id == workspace_id
-            count_column = func.count(EvidenceRegistryModel.canonical_evidence_id)
+            lifecycle = EvidenceRegistryModel.lifecycle
+            provider = EvidenceRegistryModel.provider_name
+            evidence_type = EvidenceRegistryModel.evidence_type
+            grouping_mask = func.grouping(lifecycle, provider, evidence_type)
 
-            # One SQL statement gives all distributions the same PostgreSQL
-            # statement snapshot and avoids four separate round trips.
-            statement = union_all(
+            metric = case(
+                (grouping_mask == 7, literal("total")),
+                (grouping_mask == 3, literal("lifecycle")),
+                (grouping_mask == 5, literal("provider")),
+                (grouping_mask == 6, literal("evidence_type")),
+                else_=literal("unknown"),
+            ).label("metric")
+            category = case(
+                (grouping_mask == 3, cast(lifecycle, Text)),
+                (grouping_mask == 5, cast(provider, Text)),
+                (grouping_mask == 6, cast(evidence_type, Text)),
+                else_=literal(""),
+            ).label("category")
+
+            statement = (
                 select(
-                    literal("total").label("metric"),
-                    literal("").label("category"),
-                    count_column.label("record_count"),
-                ).where(workspace_filter),
-                select(
-                    literal("lifecycle").label("metric"),
-                    EvidenceRegistryModel.lifecycle.label("category"),
-                    count_column.label("record_count"),
-                ).where(workspace_filter).group_by(EvidenceRegistryModel.lifecycle),
-                select(
-                    literal("provider").label("metric"),
-                    EvidenceRegistryModel.provider_name.label("category"),
-                    count_column.label("record_count"),
-                ).where(workspace_filter).group_by(EvidenceRegistryModel.provider_name),
-                select(
-                    literal("evidence_type").label("metric"),
-                    EvidenceRegistryModel.evidence_type.label("category"),
-                    count_column.label("record_count"),
-                ).where(workspace_filter).group_by(EvidenceRegistryModel.evidence_type),
+                    metric,
+                    category,
+                    func.count(EvidenceRegistryModel.canonical_evidence_id).label("record_count"),
+                )
+                .where(EvidenceRegistryModel.workspace_id == workspace_id)
+                .group_by(
+                    func.grouping_sets(
+                        tuple_(),
+                        tuple_(lifecycle),
+                        tuple_(provider),
+                        tuple_(evidence_type),
+                    )
+                )
             )
-            rows = db.execute(statement).all()
 
+            # This duration intentionally includes connection checkout/RLS
+            # transaction setup, PostgreSQL execution and result fetching.
+            fetch_started = time.perf_counter()
+            rows = db.execute(statement).all()
+            statement_fetch_ms = (time.perf_counter() - fetch_started) * 1000.0
+
+            mapping_started = time.perf_counter()
             result: dict[str, Any] = {
                 "total_records": 0,
                 "lifecycle_counts": {},
@@ -2421,14 +2441,33 @@ class DatabaseEvidenceRegistryPersistence(
                 "provider": "provider_counts",
                 "evidence_type": "evidence_type_counts",
             }
-            for metric, category, record_count in rows:
-                if metric == "total":
+            for metric_name, category_name, record_count in rows:
+                if metric_name == "total":
                     result["total_records"] = int(record_count or 0)
                 else:
-                    result[destinations[metric]][str(category)] = int(record_count or 0)
+                    result[destinations[metric_name]][str(category_name)] = int(record_count or 0)
+            result_mapping_ms = (time.perf_counter() - mapping_started) * 1000.0
             return result
+        except Exception:
+            outcome = "FAILED"
+            raise
         finally:
-            db.close()
+            close_started = time.perf_counter()
+            try:
+                db.close()
+            finally:
+                close_ms = (time.perf_counter() - close_started) * 1000.0
+                perf_logger.info(
+                    "TTL_PERF event=registry_workspace_summary_complete "
+                    "elapsed_ms=%.3f session_create_ms=%.3f statement_fetch_ms=%.3f "
+                    "result_mapping_ms=%.3f session_close_ms=%.3f status=%s",
+                    (time.perf_counter() - summary_started) * 1000.0,
+                    session_create_ms,
+                    statement_fetch_ms,
+                    result_mapping_ms,
+                    close_ms,
+                    outcome,
+                )
 
     def search(
         self,

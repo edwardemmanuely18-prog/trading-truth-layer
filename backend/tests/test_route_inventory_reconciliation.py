@@ -14,8 +14,8 @@ def test_active_inventory_matches_reconciled_snapshot_and_retains_retirement_his
     routes = payload["routes"]
     retired = payload["retired_routes"]
     assert payload["schema_version"] == 2
-    assert payload["route_registration_count"] == len(routes) == 680
-    assert payload["unique_method_path_count"] == len({(r["method"], r["path"]) for r in routes}) == 676
+    assert payload["route_registration_count"] == len(routes) == 683
+    assert payload["unique_method_path_count"] == len({(r["method"], r["path"]) for r in routes}) == 679
     assert payload["retired_route_count"] == len(retired) == 15
     active_ids = {r["route_id"] for r in routes}
     retired_ids = {r["route_id"] for r in retired}
@@ -289,8 +289,8 @@ def test_phase1ab_five_missing_routes_are_inventoried_with_existing_authority_bo
     assert correlate["coverage_status"] == "v2_dependency_alias_resolved_review_required"
     assert correlate["policy_id"] is None
 
-    assert payload["route_registration_count"] == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == 683
+    assert payload["unique_method_path_count"] == 679
     assert len([row for row in payload["routes"] if row["module"] == "app.api.routes.investigation_center_v2"]) == 155
 
 
@@ -438,8 +438,8 @@ def test_public_recipient_route_is_a_separate_header_only_bearer_contract():
     assert "get_v2_workspace_authorization" not in row["dependencies"]
     assert "get_db" in row["dependencies"]
 
-    assert payload["route_registration_count"] == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == 683
+    assert payload["unique_method_path_count"] == 679
     binding_event = next(
         event for event in reversed(payload["reconciliation_history"])
         if event.get("change") == "ptl09_internal_route_policy_contract_binding"
@@ -492,8 +492,8 @@ def test_dg03_iis_report_and_ctrader_oauth_routes_are_reconciled_without_route_c
     assert all(row["minimum_level"] == "operating" for row in oauth_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in oauth_rows)
 
-    assert payload["route_registration_count"] == len(payload["routes"]) == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == len(payload["routes"]) == 683
+    assert payload["unique_method_path_count"] == 679
 
 
 def test_ptl01_iec_link_route_is_dual_gated_and_workspace_scoped():
@@ -587,8 +587,8 @@ def test_b3_1_public_verification_routes_are_additive_and_policy_bound():
         row = by_id[route_id]
         assert row["policy_id"] == "ptl.artifacts.public_verification.manage"
         assert row["coverage_status"] == "v2_route_policy_registry"
-    assert payload["route_registration_count"] == len(payload["routes"]) == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == len(payload["routes"]) == 683
+    assert payload["unique_method_path_count"] == 679
 
 
 def test_ptl_entity_discovery_b2_routes_are_workspace_scoped_and_policy_bound():
@@ -614,8 +614,8 @@ def test_ptl_entity_discovery_b2_routes_are_workspace_scoped_and_policy_bound():
     assert create["minimum_level"] == "operating"
     assert create["policy_id"] == "ptl.entity_discovery.runs.create"
     assert payload["router_registration_count"] == 65
-    assert payload["route_registration_count"] == len(payload["routes"]) == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == len(payload["routes"]) == 683
+    assert payload["unique_method_path_count"] == 679
 
 def test_b2_07_operation_grant_routes_are_reconciled_as_pending_acceptance():
     payload = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
@@ -662,8 +662,8 @@ def test_b2_07_operation_grant_routes_are_reconciled_as_pending_acceptance():
     assert event["prior_unique_method_path_count"] == 644
     assert event["unique_method_path_count"] == 647
     assert payload["router_registration_count"] == 65
-    assert payload["route_registration_count"] == len(payload["routes"]) == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == len(payload["routes"]) == 683
+    assert payload["unique_method_path_count"] == 679
 
 
 
@@ -676,9 +676,9 @@ def test_dsh01h_dashboard_v2_and_iis_commencement_routes_are_reconciled_additive
     preserved_iec_id = "POST|/api/workspaces/{workspace_id}/institutional-evidence-connectivity/dispatch-attempts/{dispatch_attempt_id}/reconcile|app.api.routes.iec_general_acquisition.reconcile_uncertain_provider_dispatch"
 
     assert payload["router_registration_count"] == 65
-    assert payload["route_registration_count"] == len(payload["routes"]) == 680
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]}) == 676
-    assert len({row["route_id"] for row in payload["routes"]}) == 680
+    assert payload["route_registration_count"] == len(payload["routes"]) == 683
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]}) == 679
+    assert len({row["route_id"] for row in payload["routes"]}) == 683
     assert payload["retired_route_count"] == len(payload["retired_routes"]) == 15
 
     dashboard = by_id[dashboard_id]
@@ -787,8 +787,8 @@ def test_public_report_verification_route_is_reconciled_as_pending_public_contra
     assert row["coverage_status"] == "public_contract_review_required"
 
     assert payload["router_registration_count"] == 65
-    assert payload["route_registration_count"] == len(payload["routes"]) == 680
-    assert payload["unique_method_path_count"] == 676
+    assert payload["route_registration_count"] == len(payload["routes"]) == 683
+    assert payload["unique_method_path_count"] == 679
 
     event = next(
         item for item in reversed(payload["reconciliation_history"])
@@ -825,11 +825,11 @@ def test_dg05_live_route_graph_gap_is_reconciled_additively_without_new_router_r
     assert event["prior_router_registration_count"] == event["router_registration_count"] == 65
     assert event["prior_route_registration_count"] == 670
     assert event["route_registration_count"] == 677
-    assert len(payload["routes"]) == 680
+    assert len(payload["routes"]) == 683
     assert event["prior_unique_method_path_count"] == 666
     assert event["unique_method_path_count"] == 673
     assert payload["router_registration_count"] == 65
-    assert payload["unique_method_path_count"] == 676
+    assert payload["unique_method_path_count"] == 679
 
     ptl_policy_ids = {
         "create_ptl_report_publication_review": "ptl.governance.publications.submit_review",
@@ -873,3 +873,29 @@ def test_dg05_live_route_graph_gap_is_reconciled_additively_without_new_router_r
     source = (BACKEND_ROOT / "app/api/routes/ptl_governance_v2.py").read_text(encoding="utf-8")
     assert "from app.api.routes.ptl_report_publication_v2 import router as ptl_report_publication_v2_router" in source
     assert "router.include_router(ptl_report_publication_v2_router)" in source
+
+
+
+def test_domain04_dashboard_ti_assessment_route_is_added_under_existing_read_policy():
+    payload = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
+    route_id = "GET|/api/workspaces/{workspace_id}/dashboard/v2/trust-intelligence-assessment|app.api.routes.dashboard_v2.get_trust_intelligence_assessment_v2"
+    row = next(item for item in payload["routes"] if item["route_id"] == route_id)
+
+    assert row["method"] == "GET"
+    assert row["policy_id"] == "workspace.dashboard.read"
+    assert row["required_domain"] == "dashboard"
+    assert row["minimum_level"] == "read_only"
+    assert row["security_class"] == "workspace_user"
+    assert row["coverage_status"] == "v2_route_policy_registry"
+    assert row["lifecycle_class"] == "canonical_v2"
+
+    event = next(
+        item for item in reversed(payload["reconciliation_history"])
+        if item.get("change") == "domain04_trust_intelligence_dashboard_assessment_route_reconciliation"
+    )
+    assert event["added_active_routes"] == [route_id]
+    assert event["prior_route_registration_count"] == 680
+    assert event["route_registration_count"] == 681
+    assert event["prior_unique_method_path_count"] == 676
+    assert event["unique_method_path_count"] == 677
+    assert event["policy_bindings"]["trust_intelligence_assessment"]["formal_route_policy_added"] is False

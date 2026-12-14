@@ -10,9 +10,9 @@ def operations():
     if isinstance(d,ast.Call) and isinstance(d.func,ast.Attribute) and isinstance(d.func.value,ast.Name) and d.func.value.id=="router" and d.args and isinstance(d.args[0],ast.Constant): out.append((d.func.attr.lower(),str(d.args[0].value),n.name))
  return out
 
-def test_six_distribution_operations_extend_existing_router_to_154():
+def test_six_distribution_operations_are_registered_on_the_current_155_operation_router():
  r=operations(); names={x[2] for x in r}
- assert len(r)==154
+ assert len(r)==155
  assert {"request_iis_investigation_report_distribution","list_iis_investigation_report_distributions","get_iis_investigation_report_distribution","decide_iis_investigation_report_distribution","record_iis_investigation_report_distribution_handoff","revoke_iis_investigation_report_distribution"} <= names
 
 def test_distribution_routes_use_existing_report_capabilities_and_purpose_header():

@@ -14,7 +14,7 @@ PREFLIGHT = BACKEND / "app/services/notifications_v2/dispatcher/deployment_prefl
 def _config_env_file_for(service: str) -> str:
     env = os.environ.copy()
     env["TTL_DATABASE_SERVICE"] = service
-    env["DATABASE_URL"] = "postgresql://ttl_test_user:ttl_test_password@localhost:5432/ttl_test"
+    env["DATABASE_URL"] = "postgresql://localhost:5432/ttl_test"
     code = "from app.core.config import Settings; print('NONE' if Settings.model_config.get('env_file') is None else 'CONFIGURED')"
     result = subprocess.run(
         [sys.executable, "-c", code],

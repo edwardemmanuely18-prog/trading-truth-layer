@@ -25,4 +25,4 @@ def test_iis06_uses_two_layer_authorization():
 def test_iis06_has_expected_route_count():
     tree=ast.parse(ROUTER.read_text(encoding="utf-8"))
     count=sum(1 for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and any(isinstance(d,ast.Call) and isinstance(d.func,ast.Attribute) and isinstance(d.func.value,ast.Name) and d.func.value.id=="router" for d in n.decorator_list))
-    assert count==145
+    assert count==155

@@ -270,3 +270,58 @@ def build_market_environment_overview(
             "last_success_at": last_success_at,
         },
     }
+
+def build_market_environment_acquisition_summary(
+    workspace_id: int,
+    db: Session,
+) -> dict[str, Any]:
+    """Return only the workspace acquisition-run summary required by Dashboard V2.
+
+    This intentionally avoids loading provider readiness, dimensions, datasets,
+    series, global observations and GLOBAL state snapshots. The existing caller
+    must first pass the canonical Market Environment page/capability gate, and
+    this query remains constrained to requested_workspace_id plus database RLS.
+    """
+    if not isinstance(workspace_id, int) or isinstance(workspace_id, bool) or workspace_id < 1:
+        raise ValueError("A positive integer workspace_id is required.")
+
+    from sqlalchemy import case, func, select
+
+    run = MarketEnvironmentAcquisitionRun
+    normalized_status = func.upper(run.status)
+
+    def count_status(status_code: str):
+        return func.coalesce(
+            func.sum(case((normalized_status == status_code, 1), else_=0)),
+            0,
+        )
+
+    statement = select(
+        func.count(run.id).label("total"),
+        count_status("SUCCEEDED").label("succeeded"),
+        count_status("FAILED").label("failed"),
+        count_status("PENDING").label("pending"),
+        count_status("RUNNING").label("running"),
+        count_status("CANCELLED").label("cancelled"),
+        func.max(
+            case(
+                (normalized_status == "SUCCEEDED", run.completed_at),
+                else_=None,
+            )
+        ).label("last_success_at"),
+    ).where(run.requested_workspace_id == workspace_id)
+
+    row = db.execute(statement).one()
+    return {
+        "workspace_id": workspace_id,
+        "acquisition_summary": {
+            "scope": "WORKSPACE",
+            "total": int(row.total or 0),
+            "succeeded": int(row.succeeded or 0),
+            "failed": int(row.failed or 0),
+            "pending": int(row.pending or 0),
+            "running": int(row.running or 0),
+            "cancelled": int(row.cancelled or 0),
+            "last_success_at": row.last_success_at,
+        },
+    }

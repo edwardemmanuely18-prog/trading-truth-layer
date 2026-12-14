@@ -32,9 +32,9 @@ def _operations():
     return out
 
 
-def test_eight_closure_reopening_and_snapshot_operations_preserve_the_single_router_at_145():
+def test_eight_closure_reopening_and_snapshot_operations_preserve_the_single_router_at_155():
     operations = _operations()
-    assert len(operations) == 145
+    assert len(operations) == 155
     assert EXPECTED <= {(method, path) for method, path, _ in operations}
     source = ROUTER.read_text(encoding="utf-8")
     assert "institutional_investigation_v2" not in source

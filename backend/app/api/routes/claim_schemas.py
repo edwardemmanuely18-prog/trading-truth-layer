@@ -67,6 +67,7 @@ from app.models.integrity_scan import (
 from app.models.integrity_alert import (
     IntegrityAlert,
 )
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState
 
 from app.services.integrity_monitor_service import (
     scan_locked_claims,
@@ -4718,14 +4719,14 @@ def get_integrity_alerts(
 
     alerts = (
         db.query(
-            IntegrityAlert
+            IntegrityAlertEffectiveState
         )
         .filter(
-            IntegrityAlert.workspace_id
+            IntegrityAlertEffectiveState.workspace_id
             == workspace_id
         )
         .order_by(
-            IntegrityAlert.id.desc()
+            IntegrityAlertEffectiveState.id.desc()
         )
         .all()
     )
@@ -4819,13 +4820,13 @@ def run_integrity_scan(
 
     open_alerts = (
         db.query(
-            IntegrityAlert
+            IntegrityAlertEffectiveState
         )
         .filter(
-            IntegrityAlert.workspace_id
+            IntegrityAlertEffectiveState.workspace_id
             == workspace_id,
 
-            IntegrityAlert.status
+            IntegrityAlertEffectiveState.status
             == "open",
         )
         .all()

@@ -18,8 +18,10 @@ EXPECTED_REPORT_ROUTES = {
     ("post", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/render"),
     ("get", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/artifacts"),
     ("get", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/artifacts/{artifact_id}"),
+    ("get", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/artifacts/{artifact_id}/verification"),
     ("post", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/generate"),
     ("post", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/generate"),
+    ("post", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/recover-generation"),
     ("get", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/generation-runs"),
     ("get", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{from_version}/compare/{to_version}"),
     ("post", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/disclosures"),
@@ -46,9 +48,9 @@ def registered_operations():
                     operations.append((decorator.func.attr.lower(), str(decorator.args[0].value)))
     return operations
 
-def test_iis08_uses_twenty_five_report_routes_in_the_existing_single_router():
+def test_iis08_uses_twenty_seven_report_routes_in_the_existing_single_router():
     operations = registered_operations()
-    assert len(operations) == 145
+    assert len(operations) == 155
     assert {route for route in operations if "/reports" in route[1] or "/report-distributions" in route[1]} == EXPECTED_REPORT_ROUTES
     assert "institutional_investigation_v2" not in ROUTER.read_text(encoding="utf-8")
 
@@ -61,7 +63,7 @@ def test_all_report_routes_use_purpose_header_and_authorization_dependencies():
     source = ROUTER.read_text(encoding="utf-8")
     for dependency in ("_IIS_REPORT_READ", "_IIS_REPORT_MANAGE", "_IIS_REPORT_REVIEW", "_IIS_REPORT_APPROVE"):
         assert f"Depends({dependency})" in source
-    assert source.count('alias="X-IIS-Access-Purpose"') >= 25
+    assert source.count('alias="X-IIS-Access-Purpose"') >= 27
 
 def test_internal_approval_explicitly_does_not_authorize_publication():
     service = (SERVICE_ROOT / "services" / "report_contracts.py").read_text(encoding="utf-8")

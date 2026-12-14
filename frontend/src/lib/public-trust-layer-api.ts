@@ -146,6 +146,13 @@ export type PTLInstitutionalEvidenceProjection = {
       vendor_name: string;
       source_role: string;
       state: string;
+      environment: string;
+      transport_type: string;
+      auth_mode: string;
+      source_node_state: string;
+      last_http_status: number | null;
+      last_test_at: string | null;
+      last_discovery_at: string | null;
     }>;
   };
   availability: "AVAILABLE" | "NO_MATCHING_RECORDS" | "NOT_CONNECTED";
@@ -166,6 +173,109 @@ export type PTLInstitutionalEvidenceProjection = {
   generated_at: string;
 };
 
+export type PTLClaimCEISummaryAvailability =
+  | "CURRENT_HASH_MATCH"
+  | "NO_CURRENT_HASH_MATCH"
+  | "CEI_NOT_MATERIALIZED"
+  | "IDENTITY_MISMATCH"
+  | "UNSUPPORTED_CEI_SCHEMA";
+
+export type PTLClaimCEISummary = {
+  availability: PTLClaimCEISummaryAvailability;
+  authority: "CLAIM_OPERATIONS_CEI";
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  schema_version: string | null;
+  decision_state: string | null;
+  decision_title: string | null;
+  decision_summary: string | null;
+  question_alignment_state: string | null;
+  effective_question_state: string | null;
+  applicable_requirement_count: number | null;
+  evaluated_applicable_requirement_count: number | null;
+  requirements_with_evidence_gaps: number | null;
+  profile_requirement_count: number | null;
+  evaluated_requirement_count: number | null;
+  observed_registry_object_count: number | null;
+  revalidation_temporal_state: string | null;
+  revalidation_required: boolean | null;
+  sections: Record<string, { state: string | null; item_count: number | null }>;
+  snapshot: {
+    snapshot_revision_id: string | null;
+    composite_snapshot_id: string | null;
+    generated_at: string | null;
+    provenance_status: string | null;
+  } | null;
+  materialized_at: string | null;
+  notice: string;
+};
+
+export type PTLCEISectionProjection = {
+  state?: string;
+  item_count?: number | null;
+  items?: Array<Record<string, unknown>>;
+  items_truncated?: boolean;
+  empty_state_explanation?: string | null;
+  [key: string]: unknown;
+};
+
+export type PTLClaimCEIDetail = {
+  availability: string;
+  authority?: "CLAIM_OPERATIONS_CEI";
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  claim?: {
+    claim_id: number;
+    claim_number: number | null;
+    name: string | null;
+    claim_type: string | null;
+    pillar_number: number | null;
+    version_number: number;
+    lifecycle: string | null;
+    visibility: string | null;
+  };
+  snapshot?: {
+    snapshot_revision_id: string | null;
+    composite_snapshot_id: string | null;
+    source_claim_hash: string | null;
+    provenance_status: string;
+    generated_at: string | null;
+    materialized_at: string | null;
+    schema_version: string | null;
+    engine_version: string | null;
+  };
+  groups: {
+    assessment?: Record<string, unknown>;
+    decision_intelligence?: Record<string, PTLCEISectionProjection>;
+    evidence_quality?: Record<string, PTLCEISectionProjection>;
+    continuous_assurance?: Record<string, unknown>;
+  };
+  notice?: string;
+  notices?: string[];
+};
+
+export type PTLClaimPortfolioPillar = {
+  pillar_number: number;
+  title: string;
+  role: "DOMAIN_PILLAR" | "CROSS_PILLAR_SYNTHESIS";
+  eligible_claim_version_count: number;
+  current_hash_matched_snapshot_count: number;
+  current_cei_projection_count: number;
+};
+
+export type PTLClaimPortfolioSummary = {
+  scope: "WORKSPACE_LOCKED_PUBLIC_CLAIM_VERSIONS";
+  eligible_claim_version_count: number;
+  current_hash_matched_snapshot_count: number;
+  current_cei_projection_count: number;
+  represented_pillar_count: number;
+  pillars: PTLClaimPortfolioPillar[];
+  authority: string;
+  notice: string;
+};
+
 export type PTLInstitutionalClaim = {
   claim_id: number | null;
   claim_number: number | null;
@@ -179,6 +289,7 @@ export type PTLInstitutionalClaim = {
   verified_at: string | null;
   published_at: string | null;
   mapped_connection_count: number;
+  claim_evidence_intelligence?: PTLClaimCEISummary | null;
 };
 
 export type PTLInstitutionalClaimPillar = {
@@ -720,11 +831,13 @@ export type PTLPublicClaimRecord = {
     claim_number: number | null;
     name: string | null;
     claim_type: string | null;
+    pillar_number: number | null;
     version: number;
     purpose: string | null;
     institutional_question: string | null;
     claim_hash: string | null;
   };
+  claim_evidence_intelligence: PTLClaimCEISummary;
   claim_lifecycle: {
     status: string;
     visibility: string;
@@ -795,8 +908,10 @@ export type PTLPublicClaimList = {
     lifecycle: "LOCKED";
     visibility: "PUBLIC";
     claim_type: string | null;
+    pillar_number?: number | null;
     search: string | null;
   };
+  portfolio_summary?: PTLClaimPortfolioSummary | null;
   source_authority: Record<string, string>;
   ptl_publication_created: false;
   external_access_enabled: false;
@@ -810,6 +925,8 @@ export function listPTLPublicClaims(
     sort?: "NEWEST" | "OLDEST";
     pageSize?: number;
     cursor?: string | null;
+    pillarNumber?: number;
+    includeSummary?: boolean;
   } = {},
 ): Promise<PTLPublicClaimList> {
   const query = new URLSearchParams();
@@ -818,8 +935,30 @@ export function listPTLPublicClaims(
   if (options.search?.trim()) query.set("search", options.search.trim());
   if (options.claimType) query.set("claim_type", options.claimType);
   if (options.cursor) query.set("cursor", options.cursor);
+  if (options.pillarNumber !== undefined) query.set("pillar_number", String(options.pillarNumber));
+  if (options.includeSummary) query.set("include_summary", "true");
 
   return apiFetch<PTLPublicClaimList>(`${workspaceRoot(workspaceId)}/public-claims?${query.toString()}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function getPTLPublicClaimCEIDetail(
+  workspaceId: number,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLClaimCEIDetail> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new RangeError("A positive exact claim ID and version number are required for CEI detail.");
+  }
+  const query = new URLSearchParams({
+    include_cei_detail: "true",
+    claim_id: String(claimId),
+    version_number: String(versionNumber),
+    page_size: "1",
+  });
+  return apiFetch<PTLClaimCEIDetail>(`${workspaceRoot(workspaceId)}/public-claims?${query.toString()}`, {
     method: "GET",
     cache: "no-store",
   });

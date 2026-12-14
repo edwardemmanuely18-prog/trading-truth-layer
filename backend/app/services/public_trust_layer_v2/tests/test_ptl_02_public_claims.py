@@ -8,6 +8,7 @@ from app.services.public_trust_layer_v2.services.public_claims_service import (
     PTLClaimSourceUnavailable,
     list_public_claim_records,
 )
+from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import SUMMARY_VALUE_LABELS
 
 
 class FakeQuery:
@@ -25,8 +26,16 @@ class FakeQuery:
         self.joins.extend(criteria)
         return self
 
+    def join(self, *criteria):
+        self.joins.extend(criteria)
+        return self
+
     def order_by(self, *criteria):
         self.ordering.extend(criteria)
+        return self
+
+    def group_by(self, *criteria):
+        self.grouping = list(criteria)
         return self
 
     def all(self):
@@ -79,6 +88,7 @@ def claim(claim_id=101, version=3, **overrides):
         "claim_number": claim_id - 96,
         "name": f"Claim {claim_id}",
         "claim_type": "TRADING",
+        "pillar_number": 4,
         "version_number": version,
         "purpose": "Performance representation",
         "institutional_question": "Is the stated performance supported?",
@@ -87,6 +97,8 @@ def claim(claim_id=101, version=3, **overrides):
         "claim_hash": f"hash-{claim_id}",
     }
     value.update(overrides)
+    if value.get("claim_type") == "GOVERNANCE" and "pillar_number" not in overrides:
+        value["pillar_number"] = 6
     return value
 
 
@@ -183,6 +195,13 @@ def snapshot_row(
         snapshot_identity,
         generated_at,
         directory_projection,
+        f"revision-{claim_id}-v{version}",
+        "REVISION",
+        "CURRENT_HASH_MATCH",
+        True,
+        f"hash-{claim_id}",
+        None, None, None, None, None,
+        *([None] * len(SUMMARY_VALUE_LABELS)),
     )
 
 
@@ -278,11 +297,13 @@ def test_directory_uses_two_batched_reads_and_preserves_canonical_projection(mon
     assert ucs.kwargs["workspace_id"] == 7
     assert ucs.kwargs["claim_type"] == "TRADING"
     assert len(db.queries) == 2, "List work must stay bounded as claim count increases."
-    assert all("bundle_json" not in str(column) for column in db.queries[0][0])
-    assert all("bundle_json" not in str(column) for column in db.queries[1][0])
+    # The directory query selects bounded JSON scalar paths from the exact
+    # current snapshot; it never selects the entire bundle_json column.
+    assert all(str(column).strip() != "ucs_claim_snapshot_current.bundle_json" for column in db.queries[0][0])
+    assert all("claim_evidence_intelligence" not in str(column) for column in db.queries[1][0])
     assert any("public_claim_directory_projection_json" in str(column) for column in db.queries[0][0])
     assert any("public_claim_directory_projection_json" in str(column) for column in db.queries[1][0])
-    assert len(db.queries[0][1].joins) == 2  # joined entity and exact composite-key ON predicate
+    assert len(db.queries[0][1].joins) == 4  # directory and current hash-matched snapshot, each with exact composite-key ON predicates
     assert len(db.queries[0][1].filters) == 4
     assert len(db.queries[1][1].filters) == 1
 
@@ -296,6 +317,8 @@ def test_directory_uses_two_batched_reads_and_preserves_canonical_projection(mon
     assert first["claim_lifecycle"]["verified_at"] == AS_OF.isoformat()
     assert first["claim_lifecycle"]["published_at"] == AS_OF.isoformat()
     assert first["claim_lifecycle"]["locked_at"] == AS_OF.isoformat()
+    assert first["claim"]["pillar_number"] == 4
+    assert first["claim_evidence_intelligence"]["availability"] == "NO_CURRENT_HASH_MATCH"
     assert first["observed_scope"]["scope_kind"] == "OBSERVED_EVIDENCE_SCOPE"
     assert first["observed_scope"]["symbols"] == ["XAUUSD"]
     assert first["evidence_basis"]["evidence_count"] == 12
@@ -313,6 +336,8 @@ def test_directory_uses_two_batched_reads_and_preserves_canonical_projection(mon
     assert second["verification"]["available"] is False
     assert second["verification"]["state"] == "UNAVAILABLE"
     assert second["verification_path"] is None
+    assert second["claim"]["pillar_number"] == 6
+    assert second["claim_evidence_intelligence"]["availability"] == "NO_CURRENT_HASH_MATCH"
     assert result["ptl_publication_created"] is False
     assert result["external_access_enabled"] is False
 
@@ -723,6 +748,11 @@ def test_artifact_service_snapshot_projection_compatibility_is_preserved():
             "ucs-snapshot-101-v3",
             AS_OF,
             verification,
+            "revision-artifact-101-v3",
+            "REVISION",
+            "CURRENT_HASH_MATCH",
+            True,
+            "hash-101",
         )
     ]])
 
@@ -737,6 +767,11 @@ def test_artifact_service_snapshot_projection_compatibility_is_preserved():
             "verification": verification,
             "composite_snapshot_id": "ucs-snapshot-101-v3",
             "snapshot_generated_at": AS_OF.isoformat(),
+            "snapshot_revision_id": "revision-artifact-101-v3",
+            "source_relation": "REVISION",
+            "provenance_status": "CURRENT_HASH_MATCH",
+            "is_current": True,
+            "source_claim_hash": "hash-101",
         }
     }
     assert len(db.queries) == 1
@@ -751,3 +786,344 @@ def test_artifact_service_snapshot_projection_returns_empty_for_no_versions():
     )
     assert result == {}
     assert db.queries == []
+
+
+def test_claim_cei_summary_is_bound_to_exact_current_hash_matched_claim_version():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        summary_from_values,
+    )
+
+    values = {
+        "cei_schema_version": "1.8.0",
+        "cei_claim_id": "101",
+        "cei_claim_version": "3",
+        "cei_composite_snapshot_id": "snapshot-101-v3",
+        "decision_state": "PROVISIONAL_PROFILE_ALIGNMENT_REQUIRED",
+        "decision_title": "Provisional - profile alignment required",
+        "applicable_requirement_count": "3",
+        "evaluated_applicable_requirement_count": "3",
+        "requirements_with_evidence_gaps": "3",
+        "key_findings_item_count": "4",
+        "weaknesses_limitations_item_count": "7",
+    }
+    summary = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="snapshot-101-v3",
+        source_claim_hash="a" * 64,
+        canonical_claim_hash="a" * 64,
+        provenance_status="CURRENT_HASH_MATCH",
+        values=values,
+    )
+    assert summary["availability"] == "CURRENT_HASH_MATCH"
+    assert summary["decision_state"] == "PROVISIONAL_PROFILE_ALIGNMENT_REQUIRED"
+    assert summary["applicable_requirement_count"] == 3
+    assert summary["requirements_with_evidence_gaps"] == 3
+    assert summary["sections"]["key_findings"]["item_count"] == 4
+    assert summary["sections"]["weaknesses_limitations"]["item_count"] == 7
+
+    stale = summary_from_values(workspace_id=7, claim_id=101, version_number=3)
+    assert stale["availability"] == "NO_CURRENT_HASH_MATCH"
+    assert stale["sections"] == {}
+
+    mismatched = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9", composite_snapshot_id="snapshot-101-v3",
+        source_claim_hash="a" * 64, canonical_claim_hash="a" * 64, provenance_status="CURRENT_HASH_MATCH",
+        values={**values, "cei_claim_id": "102"},
+    )
+    assert mismatched["availability"] == "IDENTITY_MISMATCH"
+    assert mismatched["decision_state"] is None
+
+
+def test_profile_cei_summary_loader_accepts_revision_and_upstream_ids_with_canonical_hash():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        SUMMARY_VALUE_LABELS,
+        load_claim_cei_summaries,
+    )
+
+    upstream_id = "ucs-v2:50:1:registry-workspace-1:claim-50:type-IDENTITY"
+    revision_id = "ucs-v2r:50:1:df22ddce-483a-5683-88d0-1276f26730fc"
+    source_hash = "4a514ef768d7feb5ade2a7140e3f9c93d5c1e7cb8e9cdaecddfac1ea27a3e4cf"
+    scalar_values = {
+        "cei_schema_version": "1.8.0",
+        "cei_claim_id": "50",
+        "cei_claim_version": "1",
+        "cei_claim_type": "IDENTITY",
+        "cei_composite_snapshot_id": upstream_id,
+        "decision_state": "PROVISIONAL_PROFILE_ALIGNMENT_REQUIRED",
+        "applicable_requirement_count": "3",
+        "evaluated_applicable_requirement_count": "3",
+        "requirements_with_evidence_gaps": "3",
+    }
+    row = (
+        50, 1, "df22ddce-483a-5683-88d0-1276f26730fc", revision_id,
+        source_hash, "CURRENT_HASH_MATCH", AS_OF, "IDENTITY", source_hash,
+        *(scalar_values.get(label) for label in SUMMARY_VALUE_LABELS),
+    )
+    db = FakeDB([[row]])
+
+    summaries = load_claim_cei_summaries(
+        db, workspace_id=1, claim_versions=((50, 1),),
+    )
+
+    summary = summaries[(50, 1)]
+    assert summary["availability"] == "CURRENT_HASH_MATCH"
+    assert summary["decision_state"] == "PROVISIONAL_PROFILE_ALIGNMENT_REQUIRED"
+    assert summary["applicable_requirement_count"] == 3
+    assert summary["snapshot"]["composite_snapshot_id"] == revision_id
+    assert summary["snapshot"]["upstream_composite_snapshot_id"] == upstream_id
+    assert len(db.queries) == 1
+    assert len(db.queries[0][1].joins) == 2  # one join(target, onclause) call in FakeQuery
+
+
+
+def test_claim_cei_summary_accepts_only_exact_opaque_snapshot_identity():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        summary_from_values,
+    )
+
+    base = {
+        "cei_schema_version": "1.8.0",
+        "cei_claim_id": "101",
+        "cei_claim_version": "3",
+    }
+    exact = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-opaque-9",
+        composite_snapshot_id="snapshot-101-v3",
+        source_claim_hash="a" * 64, canonical_claim_hash="a" * 64,
+        provenance_status="CURRENT_HASH_MATCH",
+        values={**base, "cei_composite_snapshot_id": "snapshot-101-v3"},
+    )
+    assert exact["availability"] == "CURRENT_HASH_MATCH"
+
+    revision_namespace = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="a" * 64, canonical_claim_hash="a" * 64,
+        provenance_status="CURRENT_HASH_MATCH",
+        values={**base, "cei_composite_snapshot_id": "ucs-v2r:101:3:revision-9"},
+    )
+    assert revision_namespace["availability"] == "IDENTITY_MISMATCH"
+
+
+def test_claim_cei_summary_accepts_upstream_id_bound_to_claim_version_and_preserves_both_ids():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        summary_from_values,
+    )
+
+    upstream_id = "ucs-v2:101:3:registry-workspace-7:claim-101:type-TRADING"
+    revision_id = "ucs-v2r:101:3:revision-9"
+    values = {
+        "cei_schema_version": "1.8.0",
+        "cei_claim_id": "101",
+        "cei_claim_version": "3",
+        "cei_composite_snapshot_id": upstream_id,
+        "decision_state": "PROVISIONAL_PROFILE_ALIGNMENT_REQUIRED",
+    }
+    result = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id=revision_id,
+        source_claim_hash="c" * 64, canonical_claim_hash="c" * 64,
+        provenance_status="CURRENT_HASH_MATCH", values=values,
+    )
+
+    assert result["availability"] == "CURRENT_HASH_MATCH"
+    assert result["snapshot"]["composite_snapshot_id"] == revision_id
+    assert result["snapshot"]["upstream_composite_snapshot_id"] == upstream_id
+
+
+@pytest.mark.parametrize(
+    "upstream_id",
+    [
+        "ucs-v2:102:3:registry-workspace-7:claim-101",
+        "ucs-v2:101:2:registry-workspace-7:claim-101",
+        "ucs-v2:101:3",
+        "ucs-v2r:101:3:revision-9",
+        "snapshot-101-v4",
+        "",
+    ],
+)
+def test_claim_cei_summary_rejects_invalid_upstream_claim_version_identity(upstream_id):
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        summary_from_values,
+    )
+
+    values = {
+        "cei_schema_version": "1.8.0",
+        "cei_claim_id": "101",
+        "cei_claim_version": "3",
+        "cei_composite_snapshot_id": upstream_id,
+    }
+    result = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="d" * 64, canonical_claim_hash="d" * 64,
+        provenance_status="CURRENT_HASH_MATCH", values=values,
+    )
+    assert result["availability"] == "IDENTITY_MISMATCH"
+    assert result["sections"] == {}
+
+
+def test_claim_cei_summary_rejects_canonical_claim_type_mismatch():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        summary_from_values,
+    )
+
+    result = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="a" * 64, canonical_claim_hash="a" * 64,
+        canonical_claim_type="GOVERNANCE", provenance_status="CURRENT_HASH_MATCH",
+        values={
+            "cei_schema_version": "1.8.0",
+            "cei_claim_id": "101",
+            "cei_claim_version": "3",
+            "cei_claim_type": "TRADING",
+            "cei_composite_snapshot_id": "ucs-v2:101:3:registry-workspace-7:claim-101",
+        },
+    )
+    assert result["availability"] == "IDENTITY_MISMATCH"
+    assert result["decision_state"] is None
+
+
+def test_claim_cei_summary_rejects_source_hash_that_differs_from_canonical_claim():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        summary_from_values,
+    )
+
+    result = summary_from_values(
+        workspace_id=7, claim_id=101, version_number=3,
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="e" * 64, canonical_claim_hash="f" * 64,
+        provenance_status="CURRENT_HASH_MATCH",
+        values={
+            "cei_schema_version": "1.8.0",
+            "cei_claim_id": "101",
+            "cei_claim_version": "3",
+            "cei_composite_snapshot_id": "ucs-v2:101:3:registry-workspace-7:claim-101",
+        },
+    )
+    assert result["availability"] == "NO_CURRENT_HASH_MATCH"
+    assert result["decision_state"] is None
+
+
+def test_portfolio_summary_uses_upstream_identity_and_current_hash_guards():
+    from sqlalchemy.dialects import postgresql
+
+    db = FakeDB([[(1, 1, 1, 1)]])
+    summary = public_claims_service._portfolio_summary(db, workspace_id=7)
+    valid_cei_expression = db.queries[0][0][3]
+    compiled = str(valid_cei_expression.compile(
+        dialect=postgresql.dialect(),
+        compile_kwargs={"literal_binds": True},
+    ))
+
+    assert "split_part" in compiled
+    assert "ucs-v2" in compiled
+    assert "ucs-v2r" in compiled
+    assert " OR " in compiled
+    assert "NOT IN" in compiled
+    assert "source_claim_hash" in compiled
+    assert "claim_hash" in compiled
+    assert "CURRENT_HASH_MATCH" in compiled
+    assert summary["current_cei_projection_count"] == 1
+
+
+def test_claim_cei_detail_projection_is_bounded_and_preserves_four_display_groups():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        project_claim_cei_detail,
+    )
+
+    cei = {
+        "schema_version": "1.8.0",
+        "engine_version": "1.8.0",
+        "composite_snapshot_id": "ucs-v2:101:3:registry-workspace-7:claim-101:type-TRADING",
+        "materialized_at": AS_OF.isoformat(),
+        "claim": {"claim_id": 101, "version_number": 3, "claim_type": "TRADING"},
+        "questions": {"canonical_question": "Canonical question", "effective_decision_question": "Effective question", "alignment_state": "ALIGNED"},
+        "decision_summary": {"state": "MIXED_PROFILE_OUTCOMES", "title": "Mixed profile outcomes", "summary": "A bounded assessment.", "applicable_requirement_count": 3, "evaluated_applicable_requirement_count": 3, "requirements_with_missing_expected_classes": 3, "observed_registry_object_count": 68},
+        "requirement_summary": {"profile_requirement_count": 3, "evaluated_requirement_count": 3, "not_evaluated_requirement_count": 0},
+        "scope": {"declared_period": {"start": "2026-10-01", "end": "2026-10-31"}, "observed_evidence_period": {"start": "2026-10-21", "end": "2026-10-21"}},
+        "requirement_assessments": [{"requirement_id": "REQ-1", "requirement_title": "Identity / access controls", "assessment_state": "NOT_SUPPORTED", "evidence_coverage": {"expected_class_count": 4, "observed_class_count": 0, "eligible_class_count": 0, "missing_expected_classes": ["USER", "ACCOUNT"]}}],
+        "sections": {
+            "key_findings": {"state": "MATERIALIZED", "item_count": 1, "items": [{"item_id": "F-1", "title": "Finding one", "text": "A claim-specific finding.", "registry_object_id": "DO_NOT_EXPOSE"}]},
+            "strengths": {"state": "NO_QUALIFYING_ITEMS", "item_count": 0, "items": [], "empty_state_explanation": "No support gate met."},
+            "weaknesses_limitations": {"state": "MATERIALIZED", "item_count": 1, "items": [{"title": "Source gap", "limitation": "Expected class not represented."}]},
+            "observed_controls": {"state": "NO_QUALIFYING_ITEMS", "item_count": 0, "items": []},
+            "observed_risks": {"state": "MATERIALIZED", "item_count": 1, "items": [{"title": "Risk candidate", "status": "REVIEW_REQUIRED"}]},
+            "revalidation_impact": {"state": "NO_QUALIFYING_ITEMS", "item_count": 0, "items": []},
+            "trust_drivers": {"state": "NO_QUALIFYING_ITEMS", "item_count": 0, "items": []},
+            "revalidation_triggers": {"state": "MATERIALIZED", "item_count": 1, "items": [{"title": "Scheduled review", "status": "CONFIGURED_NOT_OBSERVED"}]},
+            "evidence_timeline": {"state": "MATERIALIZED", "item_count": 1, "items": [{"title": "Filing receipt", "event_type": "SOURCE_OBSERVATION"}]},
+            "relationship_dependencies": {"state": "MATERIALIZED", "item_count": 1, "items": [{"title": "Lineage dependency"}]},
+        },
+        "follow_up_actions": [{"action_id": "A-1", "title": "Acquire missing Registry evidence", "status": "OPEN"}],
+        "revalidation": {"temporal_state": "REVIEW_REQUIRED", "revalidation_required": True},
+        "evidence_timeline": {"items": [{"title": "Filing receipt", "event_type": "SOURCE_OBSERVATION"}], "display_timezone": "UTC"},
+        "relationship_dependencies": {"evidence_backed_edges": [{"title": "Lineage edge", "registry_object_id": "DO_NOT_EXPOSE"}], "graph_summary": {"node_count": 3, "edge_count": 2, "unresolved_candidate_edge_count": 1}, "boundary": "Candidates do not establish a relationship."},
+    }
+    result = project_claim_cei_detail(
+        cei, workspace_id=7, claim_id=101, version_number=3, claim={"claim_id": 101, "claim_type": "TRADING"},
+        snapshot_revision_id="revision-9", composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="b" * 64, generated_at=AS_OF,
+    )
+    assert result["availability"] == "AVAILABLE"
+    assert result["snapshot"]["composite_snapshot_id"] == "ucs-v2r:101:3:revision-9"
+    assert result["snapshot"]["upstream_composite_snapshot_id"] == "ucs-v2:101:3:registry-workspace-7:claim-101:type-TRADING"
+    assert set(result["groups"]) == {"assessment", "decision_intelligence", "evidence_quality", "continuous_assurance"}
+    assert result["groups"]["decision_intelligence"]["key_findings"]["item_count"] == 1
+    assert result["groups"]["continuous_assurance"]["follow_up_actions"]["item_count"] == 1
+    assert "registry_object_id" not in result["groups"]["decision_intelligence"]["key_findings"]["items"][0]
+    relationship_projection = result["groups"]["continuous_assurance"]["relationship_dependencies"]
+    assert "graph" not in relationship_projection
+    assert "graph_summary" in relationship_projection
+    assert relationship_projection["graph_summary"]["node_count"] == 3
+
+
+def test_claim_cei_detail_rejects_upstream_snapshot_id_for_another_claim_version():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        project_claim_cei_detail,
+    )
+
+    result = project_claim_cei_detail(
+        {
+            "schema_version": "1.8.0",
+            "composite_snapshot_id": "ucs-v2:102:3:registry-workspace-7:claim-101",
+            "claim": {"claim_id": 101, "version_number": 3},
+        },
+        workspace_id=7, claim_id=101, version_number=3,
+        claim={"claim_id": 101},
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="a" * 64, generated_at=AS_OF,
+    )
+    assert result["availability"] == "IDENTITY_MISMATCH"
+    assert result["groups"] == {}
+
+
+def test_claim_cei_detail_rejects_claim_type_mismatch_when_canonical_type_is_known():
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        project_claim_cei_detail,
+    )
+
+    result = project_claim_cei_detail(
+        {
+            "schema_version": "1.8.0",
+            "composite_snapshot_id": "ucs-v2:101:3:registry-workspace-7:claim-101",
+            "claim": {"claim_id": 101, "version_number": 3, "claim_type": "TRADING"},
+        },
+        workspace_id=7, claim_id=101, version_number=3,
+        claim={"claim_id": 101, "claim_type": "GOVERNANCE"},
+        snapshot_revision_id="revision-9",
+        composite_snapshot_id="ucs-v2r:101:3:revision-9",
+        source_claim_hash="a" * 64, generated_at=AS_OF,
+    )
+    assert result["availability"] == "IDENTITY_MISMATCH"
+    assert result["groups"] == {}

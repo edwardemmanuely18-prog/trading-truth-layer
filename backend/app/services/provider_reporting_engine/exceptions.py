@@ -33,6 +33,10 @@ class ReportingArtifactError(ProviderReportingError):
     """Report artifact identity/storage failure."""
 
 
+class ProviderReportingArtifactIntegrityError(ProviderReportingError):
+    """Shared Artifact Integrity V2 ownership could not be established safely."""
+
+
 class ReportingParseError(ProviderReportingError):
     """Report artifact parsing failed."""
 

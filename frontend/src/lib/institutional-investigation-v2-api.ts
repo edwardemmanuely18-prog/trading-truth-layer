@@ -215,7 +215,7 @@ function workspacePath(workspaceId: number): string {
   return `/workspaces/${workspaceId}/investigations/v2`;
 }
 
-function normalizeCasePathId(value: string): string {
+export function normalizeCasePathId(value: string): string {
   const raw = String(value || "").trim();
   if (!raw) throw new Error("investigationId is required.");
 

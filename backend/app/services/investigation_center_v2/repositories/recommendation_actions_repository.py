@@ -365,15 +365,34 @@ class RecommendationActionRepository:
         return [dict(item) for item in projection] if isinstance(projection, list) else None
 
     def list_recommendations(self, *, workspace_id: int, investigation_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Return current recommendations with linked-finding materiality and case classification.
+
+        Materiality is projected from the latest assessment for the exact finding
+        version referenced by this recommendation. Classification is inherited
+        from the parent investigation case. Both are read-only display projections;
+        neither value is copied into or written to the recommendation record.
+        """
         rows = self.db.execute(text("""
             SELECT r.recommendation_id, r.current_version, r.current_status, r.created_by_user_id,
                    r.created_at, v.title, v.priority, v.recommendation_type, v.finding_id,
                    v.finding_version, v.workplan_id, v.workplan_version, v.objective_text,
-                   v.scope_version_id, v.scope_version_number
+                   v.scope_version_id, v.scope_version_number,
+                   ma.assessment AS materiality,
+                   c.case_classification AS classification
             FROM ttl_iis_recommendations_v2 r
             JOIN ttl_iis_recommendation_versions_v2 v
               ON v.workspace_id=r.workspace_id AND v.investigation_id=r.investigation_id
              AND v.recommendation_id=r.recommendation_id AND v.version_number=r.current_version
+            LEFT JOIN ttl_investigation_cases_v2 c
+              ON c.workspace_id=r.workspace_id AND c.investigation_id=r.investigation_id
+            LEFT JOIN LATERAL (
+                SELECT m.assessment
+                FROM ttl_iis_finding_materiality_assessments_v2 m
+                WHERE m.workspace_id=v.workspace_id AND m.investigation_id=v.investigation_id
+                  AND m.finding_id=v.finding_id AND m.finding_version=v.finding_version
+                ORDER BY m.assessed_at DESC, m.assessment_version DESC, m.assessment_id DESC
+                LIMIT 1
+            ) ma ON TRUE
             WHERE r.workspace_id=:w AND r.investigation_id=:i
             ORDER BY r.created_at DESC, r.recommendation_id DESC LIMIT :limit
         """), {"w": workspace_id, "i": investigation_id, "limit": max(1, min(int(limit), 250))}).mappings().all()
@@ -384,7 +403,8 @@ class RecommendationActionRepository:
             SELECT a.action_id, a.recommendation_id, a.recommendation_version,
                    a.current_version, a.current_status, a.completion_validation_status,
                    a.issue_resolution_status, a.created_by_user_id, a.created_at,
-                   v.action_plan_json, r.title AS recommendation_title
+                   v.action_plan_json, r.title AS recommendation_title,
+                   ma.assessment AS materiality, c.case_classification AS classification
             FROM ttl_iis_actions_v2 a
             JOIN ttl_iis_action_versions_v2 v
               ON v.workspace_id=a.workspace_id AND v.investigation_id=a.investigation_id
@@ -392,7 +412,16 @@ class RecommendationActionRepository:
             JOIN ttl_iis_recommendation_versions_v2 r
               ON r.workspace_id=a.workspace_id AND r.investigation_id=a.investigation_id
              AND r.recommendation_id=a.recommendation_id AND r.version_number=a.recommendation_version
-            WHERE a.workspace_id=:w AND a.investigation_id=:i
+            LEFT JOIN ttl_investigation_cases_v2 c
+              ON c.workspace_id=a.workspace_id AND c.investigation_id=a.investigation_id
+            LEFT JOIN LATERAL (
+                SELECT m.assessment
+                FROM ttl_iis_finding_materiality_assessments_v2 m
+                WHERE m.workspace_id=r.workspace_id AND m.investigation_id=r.investigation_id
+                  AND m.finding_id=r.finding_id AND m.finding_version=r.finding_version
+                ORDER BY m.assessed_at DESC, m.assessment_version DESC, m.assessment_id DESC
+                LIMIT 1
+             ) ma ON TRUE            WHERE a.workspace_id=:w AND a.investigation_id=:i
             ORDER BY a.created_at DESC, a.action_id DESC LIMIT :limit
         """), {"w": workspace_id, "i": investigation_id, "limit": max(1, min(int(limit), 250))}).mappings().all()
         result = []

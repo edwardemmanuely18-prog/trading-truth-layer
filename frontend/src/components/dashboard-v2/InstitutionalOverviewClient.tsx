@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Navbar from "@/components/Navbar";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "@/lib/workspace-time";
 import {
   getDashboardV2InstitutionalOverview,
   type DashboardOverviewProjection,
@@ -50,15 +52,31 @@ function countLabel(value: number | null | undefined): string {
     : "Not reported";
 }
 
-function dateLabel(value: string | null | undefined): string {
+function dateLabel(
+  value: string | null | undefined,
+  timezone: string,
+  locale: string,
+  dateFormat: string,
+): string {
   if (!value) return "Not reported";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? "Not reported"
-    : new Intl.DateTimeFormat(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(parsed);
+  if (Number.isNaN(parsed.getTime())) return "Not reported";
+  return formatWorkspaceDateTime(
+    parsed,
+    timezone,
+    {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      timeZoneName: "short",
+    },
+    locale,
+    dateFormat,
+  );
 }
 
 function humanize(value: string | null | undefined): string {
@@ -171,7 +189,17 @@ function MetricCard({
   );
 }
 
-function SourceCard({ source }: { source: DashboardOverviewSource }) {
+function SourceCard({
+  source,
+  timezone,
+  locale,
+  dateFormat,
+}: {
+  source: DashboardOverviewSource;
+  timezone: string;
+  locale: string;
+  dateFormat: string;
+}) {
   return (
     <article className="min-w-0 h-full self-stretch flex flex-col rounded-xl border border-slate-200 bg-white p-3.5 transition-colors hover:border-slate-300">
       <div className="flex items-start justify-between gap-2">
@@ -191,15 +219,15 @@ function SourceCard({ source }: { source: DashboardOverviewSource }) {
       <div className="mt-2.5 grid grid-cols-3 gap-1.5 border-t border-slate-100 pt-2.5">
         <div className="min-w-0">
           <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">Observed</p>
-          <p className="mt-0.5 break-words text-[9px] leading-4 text-slate-600">{dateLabel(source.observed_at)}</p>
+          <p className="mt-0.5 break-words text-[9px] leading-4 text-slate-600">{dateLabel(source.observed_at, timezone, locale, dateFormat)}</p>
         </div>
         <div className="min-w-0">
           <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">Source updated</p>
-          <p className="mt-0.5 break-words text-[9px] leading-4 text-slate-600">{dateLabel(source.source_updated_at)}</p>
+          <p className="mt-0.5 break-words text-[9px] leading-4 text-slate-600">{dateLabel(source.source_updated_at, timezone, locale, dateFormat)}</p>
         </div>
         <div className="min-w-0">
           <p className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">Retrieved</p>
-          <p className="mt-0.5 break-words text-[9px] leading-4 text-slate-600">{dateLabel(source.retrieved_at)}</p>
+          <p className="mt-0.5 break-words text-[9px] leading-4 text-slate-600">{dateLabel(source.retrieved_at, timezone, locale, dateFormat)}</p>
         </div>
       </div>
       {source.source_reference ? (
@@ -256,27 +284,64 @@ function DomainAtGlanceCard({
   );
 }
 
-function OversightCard({
+type SourceSignalMetric = { label: string; value: string };
+
+function SourceSignalCard({
   title,
+  source,
   description,
-  values,
+  metrics,
+  emptyMessage,
+  href,
+  linkLabel,
 }: {
   title: string;
+  source?: DashboardOverviewSource;
   description: string;
-  values: Record<string, unknown>[] | null;
+  metrics: SourceSignalMetric[] | null;
+  emptyMessage: string;
+  href?: string;
+  linkLabel?: string;
 }) {
+  const status = source?.status ?? "not_reported";
   return (
     <article className="min-w-0 h-full self-stretch flex flex-col rounded-xl border border-slate-200 bg-white p-4">
-      <p className="text-[8px] font-bold uppercase tracking-[0.15em] text-slate-400">Cross-domain oversight</p>
-      <div className="mt-1.5 flex items-baseline justify-between gap-3">
-        <h3 className="text-[13px] font-semibold text-slate-900">{title}</h3>
-        <p className="shrink-0 text-lg font-semibold tabular-nums text-slate-900">{values === null ? "Not reported" : countLabel(values.length)}</p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[8px] font-bold uppercase tracking-[0.15em] text-slate-400">Source-reported signal</p>
+          <h3 className="mt-1 text-[13px] font-semibold text-slate-900">{title}</h3>
+        </div>
+        <StatusPill status={status} />
       </div>
-      <p className="mt-1 text-[10px] leading-4 text-slate-500">{values === null ? "No canonical source output is connected in this projection." : description}</p>
+      <p className="mt-1.5 text-[10px] leading-4 text-slate-500">{description}</p>
+      {metrics ? (
+        <dl className="mt-3 grid grid-cols-2 gap-2">
+          {metrics.map((metric) => (
+            <div key={metric.label} className="min-w-0 rounded-lg bg-slate-50 p-2.5">
+              <dt className="text-[8px] font-bold uppercase tracking-[0.1em] text-slate-400">{metric.label}</dt>
+              <dd className="mt-1 break-words text-[17px] font-semibold tabular-nums text-slate-950">{metric.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-[10px] leading-4 text-slate-600">
+          {source?.limitation_message || emptyMessage || sourceStatusDescription(status)}
+        </p>
+      )}
+      {source?.limitation_message && metrics ? (
+        <details className="mt-2 text-[9px] text-slate-500">
+          <summary className="cursor-pointer font-semibold text-slate-600">Source limitation details</summary>
+          <p className="mt-1 rounded-lg bg-slate-50 p-2 leading-4 text-slate-600">{source.limitation_message}</p>
+        </details>
+      ) : null}
+      {href ? (
+        <Link href={href} className="mt-auto inline-flex items-center gap-1 pt-3 text-[10px] font-semibold text-blue-700 hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">
+          {linkLabel || "Open owning domain"} <span aria-hidden="true">→</span>
+        </Link>
+      ) : null}
     </article>
   );
 }
-
 
 function SnapshotIntegritySummary({
   claims,
@@ -369,33 +434,42 @@ function LoadingPanel({ slow }: { slow: boolean }) {
 }
 
 export default function InstitutionalOverviewClient({ workspaceId }: Props) {
+  const { timezone, locale, dateFormat } = useWorkspaceTime();
   const [projection, setProjection] = useState<DashboardOverviewProjection | null>(null);
   const [loading, setLoading] = useState(true);
   const [slowRequest, setSlowRequest] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestSequence = useRef(0);
+  const activeRequest = useRef<AbortController | null>(null);
 
   const loadOverview = useCallback(async () => {
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     const requestId = ++requestSequence.current;
     setLoading(true);
     setSlowRequest(false);
     setError(null);
 
     const slowTimer = window.setTimeout(() => {
-      if (requestId === requestSequence.current) setSlowRequest(true);
+      if (requestId === requestSequence.current && !controller.signal.aborted) {
+        setSlowRequest(true);
+      }
     }, 12000);
 
     try {
-      const result = await getDashboardV2InstitutionalOverview(workspaceId);
+      const result = await getDashboardV2InstitutionalOverview(workspaceId, controller.signal);
       if (
         result.workspace_id !== workspaceId ||
         result.reporting_scope.workspace_id !== workspaceId
       ) {
         throw new Error("The returned workspace scope did not match the requested workspace.");
       }
-      if (requestId === requestSequence.current) setProjection(result);
+      if (requestId === requestSequence.current && !controller.signal.aborted) {
+        setProjection(result);
+      }
     } catch {
-      if (requestId === requestSequence.current) {
+      if (requestId === requestSequence.current && !controller.signal.aborted) {
         setError("The authorized overview request could not be completed. Check workspace access and the API service, then retry.");
       }
     } finally {
@@ -404,13 +478,23 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
         setLoading(false);
         setSlowRequest(false);
       }
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+      }
     }
   }, [workspaceId]);
 
   useEffect(() => {
-    void loadOverview();
+    let active = true;
+    const frame = window.requestAnimationFrame(() => {
+      if (active) void loadOverview();
+    });
     return () => {
+      active = false;
+      window.cancelAnimationFrame(frame);
       requestSequence.current += 1;
+      activeRequest.current?.abort();
+      activeRequest.current = null;
     };
   }, [loadOverview]);
 
@@ -434,6 +518,30 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
   const availableSourceCount = projection?.sources.filter((source) => source.status === "available").length ?? null;
   const partialSourceCount = projection?.sources.filter((source) => source.status === "partial").length ?? null;
   const sourcesNotReported = projection?.sources.filter((source) => source.status === "not_reported").length ?? null;
+  const otherSourceCount = projection
+    ? projection.sources.filter((source) =>
+        source.status === "stale"
+        || source.status === "unavailable"
+        || source.status === "not_authorized"
+        || source.status === "not_applicable"
+      ).length
+    : null;
+  const otherSourceBreakdown = projection
+    ? [
+        `Stale ${countLabel(projection.sources.filter((source) => source.status === "stale").length)}`,
+        `Unavailable ${countLabel(projection.sources.filter((source) => source.status === "unavailable").length)}`,
+        `Not authorized ${countLabel(projection.sources.filter((source) => source.status === "not_authorized").length)}`,
+        `Not applicable ${countLabel(projection.sources.filter((source) => source.status === "not_applicable").length)}`,
+      ].join(" · ")
+    : "Stale, unavailable, restricted and not applicable states";
+
+  const marketActivity = projection?.data.market_environment ?? null;
+  const acquisition = projection?.data.evidence_acquisition ?? null;
+  const claimSample = claims?.claims ?? null;
+  const claimSampleMatched = claimSample?.filter((claim) => claim.snapshot_status === "available").length ?? null;
+  const claimSampleWithoutMatch = claimSample?.filter((claim) => claim.snapshot_status === "no_current_hash_match").length ?? null;
+  const claimSampleUnavailable = claimSample?.filter((claim) => claim.snapshot_status === "unavailable").length ?? null;
+  const governance = governanceSummary;
 
   return (
     <>
@@ -460,7 +568,8 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
                 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[9px] font-medium uppercase tracking-[0.13em] text-slate-400">
                   <span>Workspace / {workspaceId}</span>
                   <span>Read-only oversight</span>
-                  {projection ? <span>Generated / {dateLabel(projection.generated_at)}</span> : <span>Projection / Awaiting source response</span>}
+                  {projection ? <span>Source domains / {countLabel(projection.sources.length)}</span> : null}
+                  {projection ? <span>Generated / {dateLabel(projection.generated_at, timezone, locale, dateFormat)}</span> : <span>Projection / Awaiting source response</span>}
                 </div>
               </div>
 
@@ -505,8 +614,9 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
                 <p className="mt-1 text-lg font-semibold tabular-nums text-white">{sourcesNotReported === null ? "Not reported" : countLabel(sourcesNotReported)}</p>
               </div>
               <div className="px-5 py-3 sm:px-7">
-                <p className="text-[8px] font-bold uppercase tracking-[0.14em] text-slate-400">Source domains</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums text-white">{projection ? countLabel(projection.sources.length) : "Not reported"}</p>
+                <p className="text-[8px] font-bold uppercase tracking-[0.14em] text-slate-400">Other source states</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums text-white">{otherSourceCount === null ? "Not reported" : countLabel(otherSourceCount)}</p>
+                <p className="mt-1 text-[8px] leading-3 text-slate-400">{otherSourceBreakdown}</p>
               </div>
             </div>
           </header>
@@ -654,7 +764,7 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
                   <DomainAtGlanceCard
                     title="Trust Intelligence"
                     source={sourceForDomain("trust_intelligence")}
-                    href={`/workspace/${workspaceId}/trust-intelligence`}
+                    href={`/workspace/${workspaceId}/dashboard/trust-intelligence-assessment`}
                     metrics={[
                       { label: "Canonical current state", value: trustSummary?.state.current || "Not reported" },
                       { label: "Temporal determination", value: trustSummary?.temporal_determination_state || "Not reported" },
@@ -672,7 +782,7 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
                     href={`/workspace/${workspaceId}/market-environment`}
                     metrics={[
                       { label: "Workspace runs", value: countLabel(projection.data.market_environment?.total_runs) },
-                      { label: "Last successful run", value: dateLabel(projection.data.market_environment?.last_success_at) },
+                      { label: "Last successful run", value: dateLabel(projection.data.market_environment?.last_success_at, timezone, locale, dateFormat) },
                     ]}
                   />
                   <DomainAtGlanceCard
@@ -700,36 +810,99 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
                   detail="Source availability is independent of institutional outcome. An available response does not imply that the underlying domain result is positive or complete."
                 />
                 <div className="grid auto-rows-fr items-stretch gap-3 md:grid-cols-2 xl:grid-cols-4">
-                  {projection.sources.map((source) => <SourceCard key={source.domain} source={source} />)}
+                  {projection.sources.map((source) => <SourceCard key={source.domain} source={source} timezone={timezone} locale={locale} dateFormat={dateFormat} />)}
                 </div>
               </section>
 
-              <section id="overview-oversight" aria-label="Institutional attention and oversight" className="mt-6 scroll-mt-24">
+              <section id="overview-oversight" aria-label="Source-reported operating signals" className="mt-6 scroll-mt-24">
                 <SectionHeading
-                  eyebrow="Institutional attention and oversight"
-                  title="Posture, exceptions and accountable actions"
-                  detail="These counts are displayed only when canonical source records are present in the projection."
+                  eyebrow="Source-reported operating signals"
+                  title="Operational attention and institutional follow-up"
+                  detail="These are explicit measures returned by the owning domains. They are not a synthetic priority score, a cross-domain risk classification, or a claim that every item requires intervention."
                 />
-                <div className="grid auto-rows-fr items-stretch gap-3 lg:grid-cols-3">
-                  <OversightCard
-                    title="Institutional posture"
-                    description="Canonical posture records returned. Detailed interpretation remains with the owning domain."
-                    values={projection.data.institutional_posture}
+                <div className="grid auto-rows-fr items-stretch gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  <SourceSignalCard
+                    title="Provider connections"
+                    source={sourceForDomain("evidence_acquisition")}
+                    description="Application-runtime provider definitions and workspace connection counts. Connection-record timestamps are not provider synchronization or observation times."
+                    metrics={acquisition ? [
+                      { label: "Provider definitions", value: countLabel(acquisition.provider_definitions) },
+                      { label: "Configured", value: countLabel(acquisition.configured_connections) },
+                      { label: "Connected", value: countLabel(acquisition.connected_connections) },
+                      { label: "Healthy", value: countLabel(acquisition.healthy_connections) },
+                      { label: "Verified", value: countLabel(acquisition.verified_connections) },
+                    ] : null}
+                    emptyMessage="Evidence Acquisition has not returned a reportable connection summary."
+                    href={`/workspace/${workspaceId}/evidence-acquisition`}
+                    linkLabel="Open Evidence Acquisition"
                   />
-                  <OversightCard
-                    title="Material exceptions"
-                    description="Canonical material exception records returned. Detailed interpretation remains with the owning domain."
-                    values={projection.data.material_exceptions}
+                  <SourceSignalCard
+                    title="Workspace acquisition runs"
+                    source={sourceForDomain("market_environment")}
+                    description="Recorded Market Environment workspace collection activity. Failed and pending counts are source-reported run states, not a global market-data freshness assessment."
+                    metrics={marketActivity ? [
+                      { label: "Total runs", value: countLabel(marketActivity.total_runs) },
+                      { label: "Succeeded", value: countLabel(marketActivity.succeeded_runs) },
+                      { label: "Failed", value: countLabel(marketActivity.failed_runs) },
+                      { label: "Pending", value: countLabel(marketActivity.pending_runs) },
+                    ] : null}
+                    emptyMessage="Market Environment has not returned a reportable workspace acquisition summary."
+                    href={`/workspace/${workspaceId}/dashboard/market-environment-context`}
+                    linkLabel="Open Market Environment Context"
                   />
-                  <OversightCard
-                    title="Accountable actions"
-                    description="Canonical accountable action records returned. Detailed workflow remains with the owning domain."
-                    values={projection.data.accountable_actions}
+                  <SourceSignalCard
+                    title="Current-version snapshot sample"
+                    source={sourceForDomain("claim_operations_tvs")}
+                    description="Bounded current-claim sample only. A row without a current hash match does not establish that historical or legacy snapshots are absent."
+                    metrics={claims && claims.snapshot_projection_status !== "unavailable" ? [
+                      { label: "Current logical claims", value: countLabel(claims.total_logical_claims) },
+                      { label: "Sample returned", value: `${countLabel(claimSample?.length)} / ${countLabel(claims.page_limit)}` },
+                      { label: "Hash matched in sample", value: countLabel(claimSampleMatched) },
+                      { label: "No current hash match", value: countLabel(claimSampleWithoutMatch) },
+                      { label: "Snapshot unavailable rows", value: countLabel(claimSampleUnavailable) },
+                    ] : null}
+                    emptyMessage={claims?.snapshot_projection_status === "unavailable"
+                      ? "The canonical snapshot/TVS projection could not be read. Snapshot presence and verification were not assessed."
+                      : "Claim Operations has not returned a reportable current-version sample."}
+                    href={`/workspace/${workspaceId}/dashboard/claims-verification-oversight`}
+                    linkLabel="Open Claims and Verification Oversight"
                   />
+                  <SourceSignalCard
+                    title="Data Governance coverage"
+                    source={sourceForDomain("administration")}
+                    description="Workspace classification coverage and explicitly reported assignment exceptions from the authorized Data Governance summary."
+                    metrics={governance ? [
+                      { label: "Coverage", value: `${governance.coverage_percentage}%` },
+                      { label: "Eligible families", value: countLabel(governance.eligible_record_families) },
+                      { label: "Unclassified families", value: countLabel(governance.unclassified_record_families) },
+                      { label: "Outside effective window", value: countLabel(governance.assignments_outside_effective_window) },
+                      { label: "No active catalogue entry", value: countLabel(governance.assignments_without_active_catalogue_entry) },
+                    ] : null}
+                    emptyMessage="Administration has not returned an authorized Data Governance summary."
+                    href={`/workspace/${workspaceId}/administration`}
+                    linkLabel="Open Administration"
+                  />
+                  <article className="min-w-0 h-full self-stretch flex flex-col rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-[8px] font-bold uppercase tracking-[0.15em] text-slate-400">Purpose-bound source</p>
+                    <h3 className="mt-1 text-[13px] font-semibold text-slate-900">Investigation and accountable actions</h3>
+                    <p className="mt-2 text-[10px] leading-5 text-slate-600">
+                      Case and action counts are intentionally read in the dedicated Investigation and Action Oversight module, which enforces the current principal, an already-applied workspace access purpose and case-level read authorization. This landing page does not infer or duplicate that portfolio.
+                    </p>
+                    <Link href={`/workspace/${workspaceId}/dashboard/investigation-action-oversight`} className="mt-auto inline-flex items-center gap-1 pt-3 text-[10px] font-semibold text-blue-700 hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">
+                      Open Investigation and Action Oversight <span aria-hidden="true">→</span>
+                    </Link>
+                  </article>
+                  <article className="min-w-0 h-full self-stretch flex flex-col rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-[8px] font-bold uppercase tracking-[0.15em] text-slate-400">Institutional source boundary</p>
+                    <h3 className="mt-1 text-[13px] font-semibold text-slate-900">Public Trust Layer</h3>
+                    <p className="mt-2 text-[10px] leading-5 text-slate-600">
+                      A workspace-wide Public Trust Layer summary is not connected to this projection. Public disclosures and verification records remain in the owning Public Trust Layer domain; no publication or verification state is inferred here.
+                    </p>
+                    <Link href={`/workspace/${workspaceId}/public-trust-layer`} className="mt-auto inline-flex items-center gap-1 pt-3 text-[10px] font-semibold text-blue-700 hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">
+                      Open Public Trust Layer <span aria-hidden="true">→</span>
+                    </Link>
+                  </article>
                 </div>
-                <p className="mt-2 text-[9px] leading-4 text-slate-400">
-                  Recent institutional activity is not reported because this projection has no connected canonical workspace event feed. No activity or action state is inferred.
-                </p>
               </section>
 
               <section id="overview-record-attention" aria-label="Snapshot integrity overview" className="mt-6 scroll-mt-24">
@@ -758,7 +931,7 @@ export default function InstitutionalOverviewClient({ workspaceId }: Props) {
 
               <footer className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-[9px] text-slate-400">
                 <span>Projection / {projection.projection_id}</span>
-                <span>Generated / {dateLabel(projection.generated_at)}. Source timestamps retain their own meaning.</span>
+                <span>Generated / {dateLabel(projection.generated_at, timezone, locale, dateFormat)}. Source timestamps retain their own meaning.</span>
               </footer>
             </div>
           ) : null}

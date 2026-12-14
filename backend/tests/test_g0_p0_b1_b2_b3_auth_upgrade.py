@@ -95,7 +95,12 @@ def test_frontend_hides_manual_key_until_explicit_reveal_and_has_passkey_flows()
     assert "ttl_mfa_passkey_available" in (FRONTEND_ROOT / "src/app/login/page.tsx").read_text(encoding="utf-8")
     assert "Generate a new QR code" in page
     assert "await navigateToApplication()" in page
-    assert "`/workspace/${firstWorkspace.workspace_id}/dashboard`" in page
+    assert "resolvePostAuthenticationDestination" in page
+    assert "router.replace(destination.href)" in page
+    assert "setStoredActiveWorkspaceId(destination.workspaceId)" in page
+    post_auth_helper = (FRONTEND_ROOT / "src/lib/active-workspace-context.ts").read_text(encoding="utf-8")
+    assert "href: `/workspace/${workspaceId}/dashboard`" in post_auth_helper
+    assert 'reason: "single_workspace"' in post_auth_helper
 
 
 def test_migration_is_additive_and_has_read_only_gates():
@@ -111,7 +116,7 @@ def test_migration_is_additive_and_has_read_only_gates():
 
 
 def test_passkey_dependency_is_pinned_and_factor_flags_are_returned():
-    requirements = (BACKEND_ROOT / "requirements.txt").read_bytes().decode("utf-16")
+    requirements = (BACKEND_ROOT / "requirements.txt").read_text(encoding="utf-8")
     assert "webauthn==3.0.1" in requirements
     auth = (BACKEND_ROOT / "app/api/routes/auth.py").read_text(encoding="utf-8")
     assert '"passkey_available": passkey_enabled' in auth
