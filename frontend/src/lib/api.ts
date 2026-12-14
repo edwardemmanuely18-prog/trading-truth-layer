@@ -13139,6 +13139,56 @@ export async function revokeTTLWindowsAgent(workspaceId: number, agentId: string
 }
 
 
+export type DesktopAgentConnectionBindingRequest = {
+    agent_id: string;
+    installation_id: string;
+    account_ref: string | null;
+    inventory_sha256: string;
+    replace_existing?: boolean;
+};
+
+export type DesktopAgentConnectionBindingResponse = {
+    connection_id: string;
+    bound: true;
+    binding: {
+        schema_version: 1;
+        binding_status: "discovery_bound";
+        provider_verification_status: "not_verified";
+        provider_key: string;
+        agent: { agent_id: string; agent_label: string | null; last_seen_at: string };
+        installation: { installation_id: string; display_name: string | null; publisher: string | null; display_version: string | null };
+        account: null | {
+            account_ref: string;
+            account_label: string;
+            broker_name: string | null;
+            server_name: string | null;
+            environment: "demo" | "live" | "contest" | "unknown";
+            currency: string | null;
+            connection_state: "connected" | "disconnected" | "unknown";
+            source: string | null;
+        };
+        provider_readiness: null | { status: string; reason_code: string; checked_at: string | null };
+        inventory: { sha256: string; discovered_at: string; collected_at: string; received_at: string };
+        bound_at: string;
+        bound_by_user_id: number;
+    };
+};
+
+export async function bindDesktopAgentToProviderConnection(
+    workspaceId: number,
+    connectionId: string,
+    payload: DesktopAgentConnectionBindingRequest,
+): Promise<DesktopAgentConnectionBindingResponse> {
+    return apiFetch<DesktopAgentConnectionBindingResponse>(
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}/desktop-agent-binding`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+            cache: "no-store",
+        },
+    );
+}
+
 // TTL Windows Agent Stage 3 self-service device authorization and inventory.
 export type TTLWindowsAgentDeviceAuthorization = {
     authorization_id: string;
