@@ -52,6 +52,16 @@
 
 ## Stage 4 — Provider-native plugins
 
+### Implemented in the Stage 4 onboarding/readiness increment
+
+- [x] Shared Desktop setup form uses the approved Windows Agent inventory for provider installation discovery across all ten Desktop providers.
+- [x] Inventory carries an optional strict provider-readiness result while remaining backward compatible with Stage 3 snapshots.
+- [x] Read-only, bounded, fixed-loopback health/listener checks for the existing MotiveWave, MultiCharts, NinjaTrader, Quantower and Sierra Chart local interfaces.
+- [x] Explicit pending states for MT5 native attachment, MT4 bridge pairing, cTrader/TradeStation OAuth and Trading Technologies SDK authorization.
+- [x] Provider-specific discovery/readiness/authentication guidance rendered by all ten provider form definitions.
+- [x] Readiness contract and privacy tests reject secrets, account identifiers, commands and unknown statuses.
+- [ ] Run Windows Agent, backend contract and frontend TypeScript CI for this increment and complete Windows-machine verification.
+
 - [ ] MT5 session attachment and account discovery.
 - [ ] MT4 existing bridge discovery/pairing health.
 - [ ] cTrader existing OAuth lifecycle integration.
