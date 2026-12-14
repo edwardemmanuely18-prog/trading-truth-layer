@@ -5,6 +5,7 @@ remain independent implementation boundaries.
 """
 from __future__ import annotations
 
+from importlib import import_module
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,6 +17,11 @@ from app.api.authorization_v2_deps import (
     require_v2_workspace_access,
 )
 from app.core.db import get_db
+from app.services.data_governance_v2.errors import (
+    DataGovernanceConflict,
+    DataGovernanceNotFound,
+    DataGovernanceSourceContextError,
+)
 from app.schemas.workspace_settings_v2 import (
     WorkspaceIdentityUpdate,
     WorkspaceRegionalSettingsUpdate,
