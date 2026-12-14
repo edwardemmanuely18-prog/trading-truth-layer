@@ -7,7 +7,7 @@ from typing import Protocol
 
 from . import __version__
 from .catalogue import DESKTOP_PROVIDER_SPECS, ProviderSpec
-from .provider_plugins import build_desktop_provider_plugins
+from .provider_plugins import DESKTOP_PROVIDER_PLUGINS
 from .models import (
     AgentDiscoveryReport,
     DiscoveryStatus,
@@ -55,7 +55,7 @@ class ManifestDiscoveryPlugin:
         else:
             status = DiscoveryStatus.NOT_DETECTED
 
-        native_plugin = build_desktop_provider_plugins()[self.spec.key]
+        native_plugin = DESKTOP_PROVIDER_PLUGINS[self.spec.key]
         probe = native_plugin.probe(
             installed=bool(installations),
             running=running,
