@@ -808,7 +808,7 @@ def bind_desktop_agent_connection(
                 "It is discovery provenance only; provider authentication, verification and acquisition remain with the canonical Provider Connections service and engine adapter."
             ),
         )
-        context = provider_source_context_service.discover_from_connection(
+        context = provider_source_context_service.update_binding_provenance(
             workspace_id=int(workspace_id),
             psc_id=context.psc_id,
             actor_id=str(current_user.id),
@@ -820,7 +820,6 @@ def bind_desktop_agent_connection(
             provider_connection_id=str(connection_id),
             authorization={
                 "desktop_agent_binding": binding,
-                "provider_authorization_status": "NOT_ESTABLISHED_BY_AGENT_DISCOVERY",
             },
             notes="Privacy-minimized Windows Agent discovery reference; no provider credentials are stored here.",
         )
