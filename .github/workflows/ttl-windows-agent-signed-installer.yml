@@ -10,15 +10,15 @@ on:
       - "ttl-agent-v*"
     paths:
       - "desktop/ttl-windows-agent/**"
-      - ".github/workflows/ttl-windows-agent-package.yml
-      - ".github/workflows/ttl-windows-agent-signed-installer.yml""
+      - ".github/workflows/ttl-windows-agent-package.yml"
+      - ".github/workflows/ttl-windows-agent-signed-installer.yml"
   pull_request:
     branches:
       - main
     paths:
       - "desktop/ttl-windows-agent/**"
-      - ".github/workflows/ttl-windows-agent-package.yml
-      - ".github/workflows/ttl-windows-agent-signed-installer.yml""
+      - ".github/workflows/ttl-windows-agent-package.yml"
+      - ".github/workflows/ttl-windows-agent-signed-installer.yml"
 
 permissions:
   contents: read
