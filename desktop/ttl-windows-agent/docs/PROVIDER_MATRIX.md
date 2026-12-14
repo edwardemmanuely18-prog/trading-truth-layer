@@ -2,18 +2,20 @@
 
 The initial Desktop Agent catalogue is intentionally limited to ten Desktop Engine providers.
 
-| Provider | Discovery in v0.1 | Future provider-specific operation boundary |
+| Provider | Stage 4 discovery/readiness implemented in this increment | Remaining provider-native integration |
 |---|---|---|
-| MetaTrader 4 | Uninstall metadata and MT4-marked terminal.exe process paths | Existing TTLBridge.mq4 and its current pairing/bridge contract |
-| MetaTrader 5 | Uninstall metadata and terminal64.exe/terminal.exe process paths marked as MT5 | Native MetaTrader5 API running on the customer's Windows host |
-| cTrader | cTrader/Spotware install metadata and cTrader.exe process | Existing Spotware OAuth authorization and existing cTrader adapter |
-| MotiveWave | Install metadata and MotiveWave.exe process | Existing TTL MotiveWave pairing/bridge contract |
-| MultiCharts | Install metadata and MultiCharts process names | Existing TTL MultiCharts bridge |
-| NinjaTrader | Install metadata and NinjaTrader.exe process | Existing TTL NinjaTrader AddOn/bridge |
-| Quantower | Install metadata and Quantower.exe process | Existing TTL Quantower bridge/native API boundary |
-| Sierra Chart | Install metadata and SierraChart process names | Existing Sierra Chart DTC integration |
-| TradeStation | Install metadata and TradeStation.exe process | Existing TradeStation provider OAuth/API integration |
-| Trading Technologies | Trading Technologies/TT Desktop install metadata and TT process names | Existing Trading Technologies SDK integration |
+| MetaTrader 4 | Install/process detection; running terminal is reported as requiring the existing connection-scoped TTL bridge pairing | Confirm existing bridge pairing health against the selected terminal and verify through the current MT4 bridge flow |
+| MetaTrader 5 | Multi-installation/process detection; running terminal is reported as requiring native session attachment | Native MetaTrader5 session attachment and account discovery on the customer Windows host |
+| cTrader | cTrader/Spotware install/process detection; OAuth authorization requirement shown | Complete and validate existing Spotware OAuth lifecycle and permitted account selection |
+| MotiveWave | Install/process detection; fixed loopback listener check on `127.0.0.1:17841` | Complete provider bridge handshake and connection-scoped pairing validation; TCP reachability alone is not bridge health |
+| MultiCharts | Install/process detection; existing local TTL bridge `/v1/health` endpoint checked | Validate the authenticated bridge handshake and provider-native account scope |
+| NinjaTrader | Install/process detection; existing local TTL AddOn `/health` endpoint checked | Validate authenticated AddOn session and provider-native account scope |
+| Quantower | Install/process detection; existing local TTL bridge `/ttl/v1/health` endpoint checked | Validate authenticated native session and provider-native account scope |
+| Sierra Chart | Install/process detection; TCP listener check on `127.0.0.1:11099` | Discover configured DTC endpoint and complete the DTC protocol logon/handshake |
+| TradeStation | Install/process detection; OAuth authorization requirement shown | Complete and validate existing backend-managed TradeStation OAuth/API lifecycle |
+| Trading Technologies | Install/process detection; SDK authorization requirement shown | Complete and validate existing backend-managed SDK session and account scope |
+
+Readiness checks use bounded local probes and return only an allowlisted status, reason code and timestamp. They do not extract account identities, passwords, API keys, access tokens, local filesystem paths or process IDs. A local listener response is not an authenticated provider session.
 
 ## IBKR / Gateway boundary
 
