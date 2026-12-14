@@ -423,6 +423,7 @@ class ProviderSourceContextRepository:
         actor_id: str | None,
         event_id: str,
         effective_at: datetime,
+        replace_existing: bool = False,
     ) -> dict[str, Any]:
         """Persist one provenance version/event and its connection binding atomically."""
         db = self._session()
@@ -488,6 +489,30 @@ class ProviderSourceContextRepository:
                 .first()
             )
             if existing:
+                existing_authorization = dict(existing.authorization_json or {})
+                existing_agent_binding = existing_authorization.get("desktop_agent_binding")
+                incoming_authorization = dict(binding.authorization or {})
+                incoming_agent_binding = incoming_authorization.get("desktop_agent_binding")
+                if isinstance(existing_agent_binding, dict) and isinstance(incoming_agent_binding, dict):
+                    existing_agent = existing_agent_binding.get("agent") or {}
+                    existing_installation = existing_agent_binding.get("installation") or {}
+                    existing_account = existing_agent_binding.get("account") or {}
+                    incoming_agent = incoming_agent_binding.get("agent") or {}
+                    incoming_installation = incoming_agent_binding.get("installation") or {}
+                    incoming_account = incoming_agent_binding.get("account") or {}
+                    same_target = (
+                        isinstance(existing_agent, dict)
+                        and isinstance(existing_installation, dict)
+                        and isinstance(incoming_agent, dict)
+                        and isinstance(incoming_installation, dict)
+                        and str(existing_agent.get("agent_id") or "") == str(incoming_agent.get("agent_id") or "")
+                        and str(existing_installation.get("installation_id") or "") == str(incoming_installation.get("installation_id") or "")
+                        and str((existing_account if isinstance(existing_account, dict) else {}).get("account_ref") or "")
+                            == str((incoming_account if isinstance(incoming_account, dict) else {}).get("account_ref") or "")
+                    )
+                    if not same_target and not replace_existing:
+                        raise RuntimeError("desktop_agent_binding_already_exists")
+
                 previous_state = existing.state
                 existing.binding_role = binding.role.value
                 existing.state = binding.state.value
