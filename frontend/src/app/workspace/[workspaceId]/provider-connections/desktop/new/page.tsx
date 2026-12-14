@@ -1073,6 +1073,11 @@ export default function DesktopProviderConnectionPage() {
                                 <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
                                 <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
                                 <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
+                                {agentProviderSelection.account_ref ? (
+                                    <p className="mt-1 text-[10px] text-emerald-800">
+                                        Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
+                                    </p>
+                                ) : null}
                             </div>
                             <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Discovery preview · not connection-bound</span>
                         </div>
