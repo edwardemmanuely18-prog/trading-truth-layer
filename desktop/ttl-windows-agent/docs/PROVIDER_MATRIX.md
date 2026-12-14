@@ -5,7 +5,7 @@ The initial Desktop Agent catalogue is intentionally limited to ten Desktop Engi
 | Provider | Stage 4 discovery/readiness implemented in this increment | Remaining provider-native integration |
 |---|---|---|
 | MetaTrader 4 | Install/process detection; running terminal is reported as requiring the existing connection-scoped TTL bridge pairing | Confirm existing bridge pairing health against the selected terminal and verify through the current MT4 bridge flow |
-| MetaTrader 5 | Multi-installation/process detection; running terminal is reported as requiring native session attachment | Native MetaTrader5 session attachment and account discovery on the customer Windows host |
+| MetaTrader 5 | Multi-installation/process detection; native read-only attachment uses the pinned MetaTrader5 Python API only after per-user consent, rechecks process identity, and projects masked account metadata with installation-scoped opaque references | Live Windows validation with multiple installed terminals and verification that MetaTrader5 initialize/shutdown attaches only to the intended existing terminal |
 | cTrader | cTrader/Spotware install/process detection; OAuth authorization requirement shown | Complete and validate existing Spotware OAuth lifecycle and permitted account selection |
 | MotiveWave | Install/process detection; fixed loopback listener check on `127.0.0.1:17841` | Complete provider bridge handshake and connection-scoped pairing validation; TCP reachability alone is not bridge health |
 | MultiCharts | Install/process detection; existing local TTL bridge `/v1/health` endpoint checked | Validate the authenticated bridge handshake and provider-native account scope |
@@ -15,7 +15,7 @@ The initial Desktop Agent catalogue is intentionally limited to ten Desktop Engi
 | TradeStation | Install/process detection; OAuth authorization requirement shown | Complete and validate existing backend-managed TradeStation OAuth/API lifecycle |
 | Trading Technologies | Install/process detection; SDK authorization requirement shown | Complete and validate existing backend-managed SDK session and account scope |
 
-Readiness checks use bounded local probes and return only an allowlisted status, reason code and timestamp. They do not extract account identities, passwords, API keys, access tokens, local filesystem paths or process IDs. A local listener response is not an authenticated provider session.
+MT5 native session/account discovery is disabled by default and requires the Windows user to run `TTLWindowsAgentCLI.exe allow-mt5-session-discovery`; it can be disabled with `TTLWindowsAgentCLI.exe disable-mt5-session-discovery`. The Agent does not pass login/password/server values to MetaTrader5. Readiness checks use bounded local probes and return only an allowlisted status, reason code and timestamp. They do not extract account identities, passwords, API keys, access tokens, local filesystem paths or process IDs. A local listener response is not an authenticated provider session.
 
 ## IBKR / Gateway boundary
 
