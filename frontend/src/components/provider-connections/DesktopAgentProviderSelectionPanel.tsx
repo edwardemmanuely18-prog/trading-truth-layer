@@ -73,7 +73,7 @@ const INTEGRATION_COPY: Record<TTLWindowsAgentInventoryProvider["integration_kin
 };
 
 function normalizeProvider(value: string): string {
-    return value.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\\s+/g, " ");
+    return value.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
 }
 
 function errorMessage(error: unknown): string {
