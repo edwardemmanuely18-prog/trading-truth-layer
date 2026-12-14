@@ -56,7 +56,7 @@ const INTEGRATION_COPY: Record<TTLWindowsAgentInventoryProvider["integration_kin
 }> = {
     native: {
         label: "Native Windows integration",
-        description: "The provider plugin attaches to the selected customer-side terminal. Broker credentials are not requested by the Agent.",
+        description: "The native provider plugin is the intended session boundary. Current inventory detects the terminal only; it does not attach or authenticate a broker session.",
     },
     ttl_bridge: {
         label: "Existing TTL bridge / AddOn",
@@ -279,10 +279,10 @@ export default function DesktopAgentProviderSelectionPanel({
         <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 4 · Provider target selection</p>
-                    <h2 className="mt-1 text-base font-semibold text-slate-950">Choose the Windows computer and {provider} installation</h2>
+                    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 4 · Provider readiness</p>
+                    <h2 className="mt-1 text-base font-semibold text-slate-950">Inspect the approved computer and {provider} installation</h2>
                     <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">
-                        Select an approved computer, then choose the exact detected provider installation. The Agent reports installation metadata only; it does not read account credentials or authenticate the broker.
+                        Select an approved computer and inspect its detected installation and provider-specific readiness. This is a discovery preview only; it is not yet bound to the Provider Connection. The Agent does not read broker credentials or authenticate accounts.
                     </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
