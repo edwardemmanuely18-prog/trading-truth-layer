@@ -38,6 +38,7 @@ class ProviderAccountSnapshot:
     currency: str | None = None
     connection_state: str = "unknown"
     source: str = "provider_native"
+    installation_identity: str | None = field(default=None, repr=False)
 
     def to_safe_dict(self) -> dict[str, str | None]:
         """Return only masked, bounded metadata for Agent/cloud inventory."""
@@ -320,6 +321,7 @@ def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
                     currency=_safe_text(getattr(account, "currency", None), 8),
                     connection_state="connected",
                     source="MetaTrader5.account_info",
+                    installation_identity=executable,
                 )
             )
         except Exception:
