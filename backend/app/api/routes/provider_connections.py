@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import hmac
+from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -661,6 +662,7 @@ def bind_desktop_agent_connection(
     workspace_id: int,
     connection_id: str,
     payload: DesktopAgentBindingRequest,
+    service: ProviderConnectionsService = Depends(get_provider_connections_service),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.desktop_create.manage")),
