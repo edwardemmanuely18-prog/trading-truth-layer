@@ -108,6 +108,7 @@ class AgentInventoryInstallation(BaseModel):
 class AgentInventoryAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     account_ref: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    installation_ref: StrictStr | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     account_label: StrictStr = Field(pattern=r"^Account ••••[A-Za-z0-9]{0,4}$", max_length=32)
     broker_name: StrictStr | None = Field(default=None, max_length=64)
     server_name: StrictStr | None = Field(default=None, max_length=64)
