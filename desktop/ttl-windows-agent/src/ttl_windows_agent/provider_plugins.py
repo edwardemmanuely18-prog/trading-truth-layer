@@ -14,13 +14,13 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-
-import psutil
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 from uuid import uuid4
+
+import psutil
 
 from .catalogue import DESKTOP_PROVIDER_SPECS
 from .models import RunningProcess
@@ -270,23 +270,28 @@ def _envelope_data(
 
 
 def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-    """Attach read-only to each already-running MT5 terminal using the official API."""
-    candidates: list[str] = []
+    """Attach read-only to explicitly consented, already-running MT5 processes."""
+    candidates: list[tuple[str, int]] = []
+    seen: set[str] = set()
 
     for process in running:
         executable = str(process.executable_path or "").strip()
-        if not executable:
+        if not executable or Path(executable).name.casefold() not in {"terminal64.exe", "terminal.exe"}:
             continue
-        if Path(executable).name.casefold() not in {"terminal64.exe", "terminal.exe"}:
+        normalized_executable = executable.casefold()
+        if normalized_executable in seen:
             continue
         try:
             observed_executable = psutil.Process(process.process_id).exe()
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
-        if str(observed_executable).casefold() != executable.casefold():
+        if str(observed_executable).casefold() != normalized_executable:
             continue
-        if executable.casefold() not in {value.casefold() for value in candidates}:
-            candidates.append(executable)
+        if not Path(executable).is_file():
+            continue
+        seen.add(normalized_executable)
+        candidates.append((executable, process.process_id))
+
     if not candidates:
         return ProviderProbeResult("native_session_attachment_required", "mt5_running_process_path_unavailable")
 
@@ -298,20 +303,17 @@ def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
     accounts: list[ProviderAccountSnapshot] = []
     attached = False
     terminal_disconnected = False
-    for executable in candidates[:5]:
-        # The Agent never launches MT5 without observing an already-running
-        # matching terminal process, and never supplies login/password/server.
-        if not Path(executable).is_file():
-            continue
+    for executable, process_id in candidates[:5]:
+        # MetaQuotes initialize() can launch the specified terminal if it
+        # exits between our process check and SDK initialization. This call
+        # is therefore made only after explicit per-user opt-in.
         initialized = False
         try:
             initialized = bool(mt5.initialize(executable, timeout=5_000))
             if not initialized:
                 continue
-            # Recheck the original OS process after SDK initialization to
-            # reject a terminal that exited during attachment or was replaced.
             try:
-                observed_after_initialize = psutil.Process(process.process_id).exe()
+                observed_after_initialize = psutil.Process(process_id).exe()
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 continue
             if str(observed_after_initialize).casefold() != executable.casefold():
@@ -357,7 +359,7 @@ def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
                 except Exception:
                     pass
 
-    deduplicated = {item.account_id: item for item in accounts}
+    deduplicated = {(item.installation_identity, item.account_id): item for item in accounts}
     if deduplicated:
         return ProviderProbeResult("native_session_attached", "mt5_terminal_attached_read_only", tuple(deduplicated.values()))
     if terminal_disconnected:
