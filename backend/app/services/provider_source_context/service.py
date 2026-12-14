@@ -237,6 +237,18 @@ class ProviderSourceContextService:
             provider_connection_id,
         )
 
+    def get_connection_binding(
+        self,
+        *,
+        workspace_id: int,
+        provider_connection_id: str,
+    ) -> dict[str, Any] | None:
+        """Return the active PSC binding for one workspace connection."""
+        return self.repository.get_active_connection_binding(
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(provider_connection_id),
+        )
+
     def deactivate_connection_bindings(
         self,
         *,
