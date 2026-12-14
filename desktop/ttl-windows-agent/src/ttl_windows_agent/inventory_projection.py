@@ -68,6 +68,7 @@ def build_inventory_projection(
                 "installation_count": installation_count,
                 "running_instance_count": running_count,
                 "installations": installations,
+                "readiness": dict(provider.readiness) if provider.readiness else None,
             }
         )
 
