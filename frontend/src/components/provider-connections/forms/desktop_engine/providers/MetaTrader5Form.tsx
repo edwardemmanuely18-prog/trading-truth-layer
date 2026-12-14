@@ -24,7 +24,7 @@ export const metaTrader5FormDefinition: ProviderFormDefinition = {
     },
     agentWorkflow: {
         discovery: "The Agent discovers MT5 installations and running terminals on the approved Windows computer; multiple installations are kept distinct.",
-        readiness: "Current readiness reports native attachment pending. It does not claim an authenticated terminal or select an account.",
+        readiness: "MT5 native session and account discovery is disabled by default. The Windows user must explicitly enable read-only discovery on this computer before the Agent may attach to an already-running terminal.",
         authentication: "The existing server-side credential reference remains the secure compatibility path; native session attachment must never move broker credentials into the Agent or browser.",
     },
 };
