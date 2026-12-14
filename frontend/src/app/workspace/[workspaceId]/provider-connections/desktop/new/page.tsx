@@ -873,6 +873,7 @@ export default function DesktopProviderConnectionPage() {
     }
 
     async function handleCreateConnection() {
+        let agentBindingFailedMessage: string | null = null;
         try {
             if (!validateSelectedProvider()) return;
             if (isTradeStation && workflowState !== "ready_to_create") {
@@ -983,6 +984,7 @@ export default function DesktopProviderConnectionPage() {
                     const message = bindingError instanceof Error
                         ? bindingError.message
                         : "The Agent selection could not be saved.";
+                    agentBindingFailedMessage = message;
                     setAgentBindingOutcome({
                         ok: false,
                         message: `Provider Connection created, but Agent binding was not saved: ${message} Open the connection details page to retry.`,
@@ -1014,11 +1016,11 @@ export default function DesktopProviderConnectionPage() {
 
             setWorkflowState("created");
             showActionFeedback(
-                agentProviderSelection && agentBindingOutcome?.ok === false
+                agentProviderSelection && agentBindingFailedMessage !== null
                     ? "error"
                     : "success",
-                agentProviderSelection && agentBindingOutcome?.ok === false
-                    ? agentBindingOutcome.message
+                agentProviderSelection && agentBindingFailedMessage !== null
+                    ? `Provider Connection created, but Agent binding was not saved: ${agentBindingFailedMessage} Open the connection details page to retry.`
                     : `Provider connection "${response.connection_name}" created successfully.`,
             );
             router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
