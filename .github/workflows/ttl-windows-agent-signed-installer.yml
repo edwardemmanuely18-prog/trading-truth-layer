@@ -163,7 +163,7 @@ jobs:
         run: |
           & $env:TTL_ISCC "TTLWindowsAgent.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
-          $installer = Get-ChildItem "dist\installer\TTLWindowsAgent-Setup-x64-*.exe" | Select-Object -First 1
+          $installer = Get-Item "dist\installer\TTLWindowsAgent-Setup-x64.exe" | Select-Object -First 1
           if (-not $installer) { throw "Customer installer was not produced." }
 
       - name: Sign installer and generate SHA-256 release manifest
@@ -172,7 +172,7 @@ jobs:
           TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
           TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
         run: |
-          $installer = Get-ChildItem "dist\installer\TTLWindowsAgent-Setup-x64-*.exe" | Select-Object -First 1
+          $installer = Get-Item "dist\installer\TTLWindowsAgent-Setup-x64.exe" | Select-Object -First 1
           if ($env:GITHUB_REF -like "refs/tags/ttl-agent-v*") {
             $certificatePath = Join-Path $env:RUNNER_TEMP "ttl-agent-signing.pfx"
             [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64))
