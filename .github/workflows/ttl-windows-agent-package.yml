@@ -42,7 +42,7 @@ jobs:
       - name: Build console companion
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --console --name TTLWindowsAgentCLI --paths src --distpath dist --workpath build\cli --specpath build\spec-cli --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets agent_entry.py
+          pyinstaller --noconfirm --clean --onefile --console --name TTLWindowsAgentCLI --paths src --distpath dist --workpath build\cli --specpath build\spec-cli --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets --collect-all MetaTrader5 --hidden-import MetaTrader5 agent_entry.py
       - name: Smoke-test both packaged executables
         shell: pwsh
         run: |
