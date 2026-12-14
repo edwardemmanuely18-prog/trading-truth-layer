@@ -980,25 +980,27 @@ export default function DesktopProviderConnectionPage() {
                     title="Create desktop provider connection"
                     description={
                         isCTrader
-                            ? "Create a workspace connection, authorize the cTrader identity through Spotware, then select the permitted demo or live account."
+                            ? "Discover the installed cTrader application on an approved Windows computer, then use TTL’s existing Spotware OAuth and account authorization workflow."
                             : isMT4
-                                ? "Create the connection first, install its personalized MT4 bridge, then verify the paired terminal."
+                                ? "Discover the target MT4 installation on an approved Windows computer, then provision and verify its existing connection-scoped TTL bridge."
                                 : isMotiveWave
-                                    ? "Create the connection, pair the existing TTL MotiveWave Bridge with its connection-scoped credential, then verify the session."
-                                    : "Configure the selected desktop platform, test the provider connection and create the authenticated workspace connection."
+                                    ? "Discover the target MotiveWave installation, then pair and verify the existing connection-scoped TTL bridge."
+                                    : "Select an approved Windows Agent and inspect provider installation readiness, then authenticate and test through the existing provider-specific TTL integration before creating the connection."
                     }
                     backHref={`/workspace/${workspaceId}/provider-connections/desktop`}
                     steps={
                         isCTrader
                             ? [
                                 { title: "Connection details", instruction: "Name the connection and choose the demo or live environment." },
-                                { title: "Create connection", instruction: "Create the workspace record before starting Spotware authorization." },
+                                { title: "Agent discovery", instruction: "Select an approved computer and inspect the cTrader installation. Detection does not authorize an account." },
+                                { title: "Create connection", instruction: "Create the workspace record required by the existing Spotware OAuth flow." },
                                 { title: "Authorize identity", instruction: "Complete the read-only OAuth authorization with Spotware." },
                                 { title: "Select account", instruction: "Choose the exact permitted account from the OAuth callback, then verify the connection." },
                             ]
                             : isMT4
                                 ? [
                                     { title: "Connection details", instruction: "Name the connection and select the environment." },
+                                    { title: "Agent discovery", instruction: "Select an approved computer and inspect the target MT4 installation." },
                                     { title: "Create connection", instruction: "Provision a connection-scoped MT4 bridge credential." },
                                     { title: "Install bridge", instruction: "Download the personalized bridge, install it in MQL4/Experts and attach it to the target terminal." },
                                     { title: "Verify pairing", instruction: "Run Test Paired Connection after the terminal bridge is online." },
@@ -1006,15 +1008,17 @@ export default function DesktopProviderConnectionPage() {
                                 : isMotiveWave
                                     ? [
                                         { title: "Connection details", instruction: "Name the connection, select the environment and connection mode." },
+                                        { title: "Agent discovery", instruction: "Select an approved computer and inspect the MotiveWave installation and local bridge listener status." },
                                         { title: "Create connection", instruction: "Generate the connection-scoped MotiveWave pairing credential." },
                                         { title: "Pair bridge", instruction: "Configure the existing TTL MotiveWave Bridge with the displayed credential." },
                                         { title: "Verify session", instruction: "Run Test Connection after the bridge session is established." },
                                     ]
                                     : [
                                         { title: "Connection details", instruction: "Name the connection and select the demo or live environment." },
-                                        { title: "Provider configuration", instruction: "Complete the fields and server-side credential reference required by this provider." },
-                                        { title: "Test connection", instruction: "Run Test Connection and inspect the provider authentication and discovery result." },
-                                        { title: "Create connection", instruction: "Create the workspace connection after a successful test." },
+                                        { title: "Agent discovery", instruction: "Select an approved Windows computer, choose the detected installation and inspect provider-specific readiness." },
+                                        { title: "Provider authentication", instruction: "Complete this provider’s existing TTL-managed OAuth, bridge, SDK or secure runtime credential flow." },
+                                        { title: "Test connection", instruction: "Run the canonical provider test and inspect the actual authentication and discovery result." },
+                                        { title: "Create connection", instruction: "Create the workspace connection only after its provider-specific requirements and test gate succeed." },
                                     ]
                     }
                 />
@@ -1090,7 +1094,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-base font-semibold tracking-tight">
 
-                                {isCTrader ? "cTrader OAuth Authorization" : "Provider Credentials"}
+                                {isCTrader ? "cTrader OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
 
                             </h2>
 
@@ -1101,7 +1105,7 @@ export default function DesktopProviderConnectionPage() {
                                     : provider.trim().toLowerCase() === "metatrader 4" ||
                                       provider.trim().toLowerCase() === "mt4"
                                         ? "MT4 broker credentials are not entered into TTL. Create the connection first, then download the personalized TTLBridge.mq4 artifact. The pairing credential is already embedded in the downloaded bridge; no token copy or manual token entry is required. The authenticated MT4 terminal supplies the broker, server, account and terminal context."
-                                        : "Enter only the credentials required to authenticate with the selected trading platform. After successful authentication the Desktop Trading Engine automatically discovers the installed trading terminal, broker identity, server, account information, platform capabilities and runtime metadata. No manual platform configuration is required."}
+                                        : "Use the approved Windows Agent discovery result above to inspect the installed provider application and readiness. Then complete only the existing provider-specific TTL authentication path shown below. Browser and Agent must never receive broker passwords, private API keys, OAuth secrets or access tokens; those remain in the customer terminal or the authorized backend credential/OAuth/SDK boundary. Installation detection and local health are not provider authentication."}
 
                             </p>
 
