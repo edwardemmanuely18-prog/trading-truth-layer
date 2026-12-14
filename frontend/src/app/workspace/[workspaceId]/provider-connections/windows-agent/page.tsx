@@ -85,7 +85,7 @@ async function getPublishedWindowsAgentRelease(): Promise<PublishedWindowsAgentR
         if (buildTypeText.trim() !== "signed-release") return null;
 
         const checksumMatch = checksumText.trim().match(
-            /^([a-f0-9]{64})\\s+TTLWindowsAgent-Setup-x64\\.exe$/,
+            /^([a-f0-9]{64})\s+TTLWindowsAgent-Setup-x64\.exe$/,
         );
         if (!checksumMatch || !installer.size || installer.size <= 0) return null;
 
