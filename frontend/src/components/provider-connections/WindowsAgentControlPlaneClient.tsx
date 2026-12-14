@@ -4,6 +4,17 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
+export type PublishedWindowsAgentRelease = {
+    version: string;
+    tag_name: string;
+    published_at: string;
+    release_url: string;
+    installer_url: string;
+    checksum_url: string;
+    sha256: string;
+    installer_size: number;
+};
+
 import Navbar from "@/components/Navbar";
 import {
     getTTLWindowsAgents,
@@ -12,6 +23,12 @@ import {
 } from "@/lib/api";
 
 type Notice = { tone: "success" | "error" | "warning"; message: string };
+
+function formatBytes(value: number): string {
+    if (!Number.isFinite(value) || value <= 0) return "Size not reported";
+    if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(value / 1024).toFixed(0)} KB`;
+}
 
 function formatDate(value: string | null | undefined): string {
     if (!value) return "Not reported";
@@ -73,7 +90,7 @@ function NoticeBanner({ notice }: { notice: Notice }) {
     );
 }
 
-export default function WindowsAgentControlPlaneClient() {
+export default function WindowsAgentControlPlaneClient({ release }: { release: PublishedWindowsAgentRelease | null }) {
     const params = useParams<{ workspaceId: string }>();
     const workspaceId = Number(params.workspaceId);
 
@@ -167,6 +184,56 @@ export default function WindowsAgentControlPlaneClient() {
                         </Link>
                     </div>
                 </header>
+
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="max-w-3xl">
+                            <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Official customer installer</p>
+                            <h2 className="mt-1 text-lg font-semibold text-slate-950">TTL Windows Agent for Windows 10/11</h2>
+                            {release ? (
+                                <>
+                                    <p className="mt-1 text-xs leading-5 text-slate-600">
+                                        Signed customer release {release.version} · Published {formatDate(release.published_at)} · {formatBytes(release.installer_size)}
+                                    </p>
+                                    <p className="mt-2 break-all font-mono text-[9px] text-slate-500">SHA-256: {release.sha256}</p>
+                                </>
+                            ) : (
+                                <p className="mt-1 text-xs leading-5 text-slate-600">
+                                    No signed customer release is currently published. Internal test builds are not offered for customer installation.
+                                </p>
+                            )}
+                        </div>
+                        {release ? (
+                            <a
+                                href={release.installer_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-950 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                            >
+                                Download Windows installer
+                            </a>
+                        ) : (
+                            <span className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold text-slate-500">
+                                Download not available
+                            </span>
+                        )}
+                    </div>
+                    {release ? (
+                        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-[10px]">
+                            <a href={release.checksum_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 underline underline-offset-2">
+                                Download SHA-256 checksum
+                            </a>
+                            <a href={release.release_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-600 underline underline-offset-2">
+                                Release notes
+                            </a>
+                            <span className="text-slate-500">Authenticode signed · Windows x64</span>
+                        </div>
+                    ) : (
+                        <p className="mt-3 border-t border-slate-100 pt-3 text-[10px] leading-5 text-slate-500">
+                            Downloads become available here after TTL publishes a signed versioned release and verifies its checksum.
+                        </p>
+                    )}
+                </section>
 
                 <section className="mt-5 grid gap-3 sm:grid-cols-3">
                     <article className="rounded-xl border border-slate-200 bg-white p-4">
@@ -310,12 +377,14 @@ export default function WindowsAgentControlPlaneClient() {
                     </div>
                 ) : null}
 
-                <section className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                    <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-amber-900">Release boundary</p>
-                    <p className="mt-1 text-xs leading-5 text-amber-900">
-                        The available Windows package is an internal test artifact, not a signed customer installer. Self-service enrollment requires the additive Stage 3 completion migration. Customer rollout also requires a signed Windows release package and installer.
-                    </p>
-                </section>
+                {!release ? (
+                    <section className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-amber-900">Customer release status</p>
+                        <p className="mt-1 text-xs leading-5 text-amber-900">
+                            The signed installer is not yet published. Do not distribute internal test artifacts. Device enrollment remains available for authorized internal validation.
+                        </p>
+                    </section>
+                ) : null}
             </main>
         </div>
     );
