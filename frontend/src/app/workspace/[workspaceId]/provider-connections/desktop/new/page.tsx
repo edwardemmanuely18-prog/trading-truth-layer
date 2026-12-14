@@ -894,9 +894,14 @@ export default function DesktopProviderConnectionPage() {
             }
             if (agentProviderSelection?.account_environment) {
                 const accountEnvironment = agentProviderSelection.account_environment.toLowerCase();
+                const connectionEnvironment = String(configuration.environment || "").toLowerCase();
+                const compatibleEnvironments: Record<string, string[]> = {
+                    demo: ["demo", "sandbox", "paper"],
+                    live: ["live"],
+                    contest: ["contest"],
+                };
                 const compatible = accountEnvironment === "unknown"
-                    || accountEnvironment === configuration.environment
-                    || (accountEnvironment === "demo" && configuration.environment === "demo");
+                    || (compatibleEnvironments[accountEnvironment] ?? [accountEnvironment]).includes(connectionEnvironment);
                 if (!compatible) {
                     showActionFeedback("error", "The selected Agent account environment does not match the connection environment. Choose a matching account or change the connection environment.");
                     return;
