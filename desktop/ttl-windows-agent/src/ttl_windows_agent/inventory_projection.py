@@ -69,6 +69,17 @@ def build_inventory_projection(
                 "running_instance_count": running_count,
                 "installations": installations,
                 "readiness": dict(provider.readiness) if provider.readiness else None,
+                "accounts": [
+                    {
+                        "account_ref": hmac.new(
+                            salt,
+                            (spec.key + "\0" + str(account.account_id)).encode("utf-8"),
+                            hashlib.sha256,
+                        ).hexdigest(),
+                        **account.to_safe_dict(),
+                    }
+                    for account in provider.provider_accounts[:20]
+                ],
             }
         )
 
