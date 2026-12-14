@@ -7,6 +7,11 @@ export const metaTrader4FormDefinition: ProviderFormDefinition = {
     description:
         "MT4 uses a connection-scoped TTL bridge. Broker login credentials stay in the customer's MT4 terminal and are never entered into this form.",
     fields: [],
+    agentWorkflow: {
+        discovery: "MT4 uses discovery to locate the terminal; the existing connection-scoped TTLBridge.mq4 remains the authenticated data boundary.",
+        readiness: "A running MT4 process is not a healthy pairing. The existing Test Paired Connection action must confirm the bridge session.",
+        authentication: "Broker credentials remain inside the customer’s MT4 terminal; TTL provisions only a connection-scoped bridge credential.",
+    },
     emptyState: (
         <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5">
             <p className="text-xs font-semibold text-blue-950">No broker credentials required</p>
