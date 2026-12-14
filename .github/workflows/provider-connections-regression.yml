@@ -18,6 +18,7 @@ on:
       - "backend/tests/gateway_engine/**"
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "backend/tests/provider_connections/**"
+      - "backend/tests/desktop_trading_engine/**"
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/api.ts"
@@ -66,6 +67,7 @@ jobs:
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
+            tests/desktop_trading_engine/test_tradestation_client.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             -q
 
