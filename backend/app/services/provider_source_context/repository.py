@@ -424,9 +424,11 @@ class ProviderSourceContextRepository:
         event_id: str,
         effective_at: datetime,
         replace_existing: bool = False,
+        db_session: Session | None = None,
     ) -> dict[str, Any]:
         """Persist one provenance version/event and its connection binding atomically."""
-        db = self._session()
+        owns_session = db_session is None
+        db = db_session or self._session()
         try:
             psc_row = (
                 db.query(ProviderSourceContextModel)
@@ -563,7 +565,8 @@ class ProviderSourceContextRepository:
             db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def bind_connection(self, binding: ProviderSourceConnectionBinding) -> None:
         db = self._session()
