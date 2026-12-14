@@ -168,7 +168,6 @@ function assignmentOptions(datasets: Record<string, unknown>): IISSelectOption[]
   return operationalAssignments(datasets).map((assignment) => {
     const assignmentId = asText(assignment.assignment_id);
     const role = asText(assignment.role).toUpperCase();
-    const assignmentId = asText(assignment.assignment_id);
     const principalId = asText(assignment.principal_id);
     const name = asText(assignment.display_name ?? assignment.principal_name ?? assignment.full_name);
     const label = name ? `${name} · ${role}` : `${formatActionDisplayLabel(role)} · User ${principalId}`;
