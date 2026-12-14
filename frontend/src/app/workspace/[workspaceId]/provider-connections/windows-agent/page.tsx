@@ -1,5 +1,85 @@
-import WindowsAgentControlPlaneClient from "@/components/provider-connections/WindowsAgentControlPlaneClient";
+import WindowsAgentControlPlaneClient, {
+    type PublishedWindowsAgentRelease,
+} from "@/components/provider-connections/WindowsAgentControlPlaneClient";
 
-export default function WindowsAgentControlPlanePage() {
-    return <WindowsAgentControlPlaneClient />;
+export const dynamic = "force-dynamic";
+
+const RELEASES_API =
+    "https://api.github.com/repos/edwardemmanuely18-prog/trading-truth-layer/releases?per_page=20";
+
+async function getPublishedWindowsAgentRelease(): Promise<PublishedWindowsAgentRelease | null> {
+    try {
+        const response = await fetch(RELEASES_API, {
+            headers: {
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            cache: "no-store",
+        });
+        if (!response.ok) return null;
+
+        const releases: Array<{
+            tag_name?: string;
+            draft?: boolean;
+            prerelease?: boolean;
+            published_at?: string | null;
+            html_url?: string;
+            assets?: Array<{
+                name?: string;
+                size?: number;
+                browser_download_url?: string;
+            }>;
+        }> = await response.json();
+
+        const release = releases.find((candidate) => {
+            if (
+                candidate.draft ||
+                candidate.prerelease ||
+                !candidate.published_at ||
+                !/^ttl-agent-v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.-]+)?$/.test(candidate.tag_name || "")
+            ) return false;
+
+            const assets = new Set((candidate.assets || []).map((asset) => asset.name));
+            return (
+                assets.has("TTLWindowsAgent-Setup-x64.exe") &&
+                assets.has("TTLWindowsAgent-Setup-x64.exe.sha256") &&
+                assets.has("BUILD-TYPE.txt")
+            );
+        });
+
+        if (!release) return null;
+        const assets = release.assets || [];
+        const installer = assets.find((asset) => asset.name === "TTLWindowsAgent-Setup-x64.exe");
+        const checksum = assets.find((asset) => asset.name === "TTLWindowsAgent-Setup-x64.exe.sha256");
+        if (!installer?.browser_download_url || !checksum?.browser_download_url) return null;
+
+        const safeGitHubDownload = (value: string) => {
+            try {
+                const url = new URL(value);
+                return url.protocol === "https:" && url.hostname === "github.com";
+            } catch {
+                return false;
+            }
+        };
+        if (!safeGitHubDownload(installer.browser_download_url) || !safeGitHubDownload(checksum.browser_download_url)) {
+            return null;
+        }
+
+        return {
+            version: (release.tag_name || "").replace(/^ttl-agent-v/, ""),
+            tag_name: release.tag_name || "",
+            published_at: release.published_at || "",
+            release_url: release.html_url || "",
+            installer_url: installer.browser_download_url,
+            checksum_url: checksum.browser_download_url,
+            installer_size: installer.size || 0,
+        };
+    } catch {
+        return null;
+    }
+}
+
+export default async function WindowsAgentControlPlanePage() {
+    const release = await getPublishedWindowsAgentRelease();
+    return <WindowsAgentControlPlaneClient release={release} />;
 }
