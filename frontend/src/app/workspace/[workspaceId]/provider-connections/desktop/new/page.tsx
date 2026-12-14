@@ -997,6 +997,16 @@ export default function DesktopProviderConnectionPage() {
                 }
             }
 
+            if (agentProviderSelection && agentBindingFailedMessage !== null) {
+                setWorkflowState("created");
+                showActionFeedback(
+                    "error",
+                    `Provider Connection "${response.connection_name}" was created, but Agent binding was not saved: ${agentBindingFailedMessage} You can retry the binding from this connection's details page.`,
+                );
+                router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
+                return;
+            }
+
             if (isCTrader) {
                 setWorkflowState("created");
                 showActionFeedback(
