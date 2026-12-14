@@ -61,7 +61,8 @@
 - [x] MotiveWave and MultiCharts local bridge handshakes, heartbeat correlation, and account operations against the existing TTL bridge contracts.
 - [x] NinjaTrader AddOn health/account endpoint probing and Quantower bridge health/snapshot probing; HTTP authentication failures are surfaced as pending rather than bypassed.
 - [x] Sierra Chart read-only DTC logon, account-list request and logoff; the Agent sends no trading/order messages and reports authentication requirements when the DTC server requires credentials.
-- [x] MT4, cTrader, TradeStation and Trading Technologies retain their existing TTL-managed bridge pairing, OAuth and SDK credential boundaries; no parallel credential store is added.
+- [x] MT4, cTrader and Trading Technologies retain their existing TTL-managed bridge pairing, OAuth and SDK credential boundaries; no parallel credential store is added.
+- [x] TradeStation Desktop Engine client/factory reuses the existing Gateway OAuth2/API adapter, resolves secrets through the server-side credential reference, discovers only accounts permitted to that OAuth identity, and requires explicit account selection before evidence acquisition; no parallel OAuth implementation or credential store is added.
 - [x] Backend validation rejects raw account identifiers, secrets, duplicate account references and references to unknown installations.
 - [x] Windows/Ubuntu Agent tests, backend contract tests, frontend typecheck and Windows package build have passed on earlier Stage 4 revisions.
 
@@ -75,7 +76,7 @@
 - [ ] NinjaTrader: validate AddOn authentication, health and account access with the existing bridge API key provisioned through the supported TTL path.
 - [ ] Quantower: validate bridge authentication and account snapshot with its existing TTL session token.
 - [ ] Sierra Chart: validate DTC configuration, logon requirements, account response and graceful logoff with a live Sierra Chart instance.
-- [ ] TradeStation: validate the existing TTL-managed OAuth/API flow and permitted account discovery.
+- [ ] TradeStation: complete live acceptance of OAuth refresh/rotation, permitted account discovery, explicit account selection and account isolation.
 - [ ] Trading Technologies: validate the existing backend-managed SDK session and account scope.
 - [ ] Bind the selected Agent, installation and account to the canonical Provider Connections test/create lifecycle in Stage 5.
 - [ ] Complete per-provider Windows live acceptance, multi-terminal isolation, reconnect/revocation and evidence-scope tests before customer enablement.
