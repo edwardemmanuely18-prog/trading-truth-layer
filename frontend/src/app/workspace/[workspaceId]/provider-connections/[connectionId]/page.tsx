@@ -162,7 +162,15 @@ export default function ProviderConnectionDetailPage() {
         }
         const accountEnvironment = String(agentSelection.account_environment || "").toLowerCase();
         const connectionEnvironment = String(connection.environment || "").toLowerCase();
-        if (["demo", "live"].includes(accountEnvironment) && accountEnvironment !== connectionEnvironment) {
+        const compatibleEnvironments: Record<string, string[]> = {
+            demo: ["demo", "sandbox", "paper"],
+            live: ["live"],
+            contest: ["contest"],
+        };
+        if (
+            compatibleEnvironments[accountEnvironment]
+            && !compatibleEnvironments[accountEnvironment].includes(connectionEnvironment)
+        ) {
             setFeedback({ tone: "error", message: "The selected account environment does not match this Provider Connection. Choose the matching connection or account." });
             return;
         }
