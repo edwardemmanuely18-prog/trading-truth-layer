@@ -778,6 +778,7 @@ def bind_desktop_agent_connection(
             reason=reason,
             notes="Privacy-minimized Windows Agent discovery reference; no provider credentials are stored here.",
             replace_existing=payload.replace_existing,
+            db_session=db,
         )
         # Release the inventory row lock only after the PSC version/event/binding
         # transaction has committed successfully.
