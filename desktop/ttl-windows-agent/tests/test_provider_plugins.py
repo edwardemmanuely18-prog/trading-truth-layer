@@ -101,6 +101,30 @@ def test_account_snapshot_rejects_unmasked_labels():
         )
 
 
+def test_mt5_plugin_requires_explicit_local_consent_before_native_attachment(monkeypatch):
+    monkeypatch.setattr(plugins, "_MT5_LOCAL_SESSION_DISCOVERY_ENABLED", False)
+    monkeypatch.setattr(
+        plugins,
+        "_probe_mt5",
+        lambda _running: (_ for _ in ()).throw(AssertionError("must not attach without consent")),
+    )
+    running = (RunningProcess(1234, "terminal64.exe", r"C:\MetaTrader 5\terminal64.exe"),)
+    plugin = plugins.DESKTOP_PROVIDER_PLUGINS["mt5"]
+
+    denied = plugin.probe(installed=True, running=running)
+    assert denied.status == "native_session_consent_required"
+    assert denied.reason_code == "mt5_local_session_discovery_not_enabled"
+
+    expected = plugins.ProviderProbeResult(
+        "native_session_attached",
+        "mt5_terminal_attached_read_only",
+    )
+    monkeypatch.setattr(plugins, "_MT5_LOCAL_SESSION_DISCOVERY_ENABLED", True)
+    monkeypatch.setattr(plugins, "_probe_mt5", lambda _running: expected)
+    allowed = plugin.probe(installed=True, running=running)
+    assert allowed is expected
+
+
 def test_mt5_does_not_import_vendor_api_without_a_matching_live_terminal(monkeypatch):
     imported: list[str] = []
     monkeypatch.setattr(plugins.importlib, "import_module", lambda name: imported.append(name))
