@@ -20,6 +20,9 @@ export type DesktopAgentProviderSelection = {
     publisher: string | null;
     display_version: string | null;
     readiness: TTLWindowsAgentInventoryProvider["readiness"];
+    account_ref: string | null;
+    account_label: string | null;
+    account_environment: string | null;
 };
 
 type Props = {
@@ -103,6 +106,10 @@ const READINESS_LABELS: Record<string, string> = {
     application_not_detected: "Application not detected",
     application_not_running: "Installed · not running",
     native_session_attachment_required: "Native session attachment pending",
+    native_runtime_unavailable: "Native runtime unavailable",
+    native_terminal_disconnected: "Terminal is not connected",
+    native_account_not_authorized: "Account metadata unavailable",
+    native_session_attached: "Native terminal session attached",
     ttl_bridge_pairing_required: "Existing TTL bridge pairing required",
     oauth_authorization_required: "OAuth authorization required",
     sdk_authorization_required: "SDK authorization required",
@@ -115,7 +122,7 @@ const READINESS_LABELS: Record<string, string> = {
 };
 
 function Readiness({ status }: { status: string }) {
-    const positive = status === "local_bridge_healthy";
+    const positive = status === "local_bridge_healthy" || status === "native_session_attached";
     const warning = status === "application_not_detected" || status === "application_not_running" || status.endsWith("_unavailable");
     const style = positive
         ? "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -154,6 +161,7 @@ export default function DesktopAgentProviderSelectionPanel({
     const [providerInventory, setProviderInventory] = useState<TTLWindowsAgentInventoryProvider | null>(null);
     const [inventoryDiscoveredAt, setInventoryDiscoveredAt] = useState<string | null>(null);
     const [selectedInstallationId, setSelectedInstallationId] = useState("");
+    const [selectedAccountRef, setSelectedAccountRef] = useState("");
     const [loadingAgents, setLoadingAgents] = useState(true);
     const [loadingInventory, setLoadingInventory] = useState(false);
     const [notice, setNotice] = useState<Notice | null>(null);
@@ -166,6 +174,8 @@ export default function DesktopAgentProviderSelectionPanel({
         () => providerInventory?.installations.find((installation) => installation.installation_id === selectedInstallationId) ?? null,
         [providerInventory, selectedInstallationId],
     );
+    const providerAccounts = providerInventory?.accounts ?? [];
+    const selectedAccount = providerAccounts.find((account) => account.account_ref === selectedAccountRef) ?? null;
 
     const refreshAgents = useCallback(async () => {
         setLoadingAgents(true);
@@ -201,6 +211,7 @@ export default function DesktopAgentProviderSelectionPanel({
         setProviderInventory(null);
         setInventoryDiscoveredAt(null);
         setSelectedInstallationId("");
+        setSelectedAccountRef("");
         onSelectionChange(null);
         try {
             const result = await getTTLWindowsAgentInventory(workspaceId, agentId);
@@ -265,8 +276,11 @@ export default function DesktopAgentProviderSelectionPanel({
             installation_name: selectedInstallation.display_name,
             publisher: selectedInstallation.publisher,
             display_version: selectedInstallation.display_version,
+            account_ref: selectedAccount?.account_ref ?? null,
+            account_label: selectedAccount?.account_label ?? null,
+            account_environment: selectedAccount?.environment ?? null,
         });
-    }, [selectedAgent, providerInventory, selectedInstallation, onSelectionChange]);
+    }, [selectedAgent, providerInventory, selectedInstallation, selectedAccount, onSelectionChange]);
 
     const integration = providerInventory
         ? INTEGRATION_COPY[providerInventory.integration_kind]
@@ -410,6 +424,51 @@ export default function DesktopAgentProviderSelectionPanel({
                             );
                         })}
                     </div>
+                </div>
+            ) : null}
+
+            {providerAccounts.length ? (
+                <div className="mt-4 rounded-lg border border-slate-200 p-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-800">Provider-native account preview</p>
+                        <span className="text-[9px] text-slate-500">{providerAccounts.length} reported account{providerAccounts.length === 1 ? "" : "s"}</span>
+                    </div>
+                    <div className="grid gap-2 md:grid-cols-2">
+                        {providerAccounts.map((account) => {
+                            const selected = account.account_ref === selectedAccountRef;
+                            return (
+                                <button
+                                    key={account.account_ref}
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => setSelectedAccountRef(selected ? "" : account.account_ref)}
+                                    className={"min-w-0 rounded-lg border p-3 text-left " + (
+                                        selected
+                                            ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                                            : "border-slate-200 bg-white hover:border-slate-400"
+                                    )}
+                                >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-xs font-semibold text-slate-900">{account.account_label}</span>
+                                        <span className="text-[9px] font-bold uppercase text-slate-500">{account.environment}</span>
+                                    </div>
+                                    <p className="mt-1 text-[10px] text-slate-600">
+                                        {[account.broker_name, account.server_name, account.currency].filter(Boolean).join(" · ") || "Provider metadata not reported"}
+                                    </p>
+                                    <p className="mt-1 text-[9px] text-slate-500">Session: {account.connection_state.replaceAll("_", " ")}</p>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    {selectedAccount ? (
+                        <p className="mt-2 text-[10px] leading-4 text-blue-800">
+                            Preview selected: {selectedAccount.account_label}. This selection is not yet bound to the Provider Connection or sent to its test/create API.
+                        </p>
+                    ) : (
+                        <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                            No account preview selected. Raw account identifiers remain on the Windows Agent and are not transmitted.
+                        </p>
+                    )}
                 </div>
             ) : null}
 
