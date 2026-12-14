@@ -79,6 +79,26 @@ export default function ProviderConnectionForm({
                 <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">{definition.description}</p>
             </div>
 
+            {definition.agentWorkflow ? (
+                <section className="rounded-lg border border-blue-200 bg-blue-50/60 p-3.5">
+                    <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-800">Windows Agent · provider integration</p>
+                    <div className="mt-2 grid gap-3 md:grid-cols-3">
+                        <div>
+                            <p className="text-[10px] font-semibold text-slate-800">Discovery</p>
+                            <p className="mt-1 text-[10px] leading-4 text-slate-600">{definition.agentWorkflow.discovery}</p>
+                        </div>
+                        <div>
+                            <p className="text-[10px] font-semibold text-slate-800">Readiness</p>
+                            <p className="mt-1 text-[10px] leading-4 text-slate-600">{definition.agentWorkflow.readiness}</p>
+                        </div>
+                        <div>
+                            <p className="text-[10px] font-semibold text-slate-800">Authentication</p>
+                            <p className="mt-1 text-[10px] leading-4 text-slate-600">{definition.agentWorkflow.authentication}</p>
+                        </div>
+                    </div>
+                </section>
+            ) : null}
+
             {definition.credentialReference && onCredentialReferenceChange ? (
                 <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-3.5">
                     <label htmlFor="provider-credential-reference" className="block text-xs font-semibold text-slate-800">
