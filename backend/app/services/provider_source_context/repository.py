@@ -266,6 +266,42 @@ class ProviderSourceContextRepository:
         finally:
             db.close()
 
+    def get_active_connection_binding(
+        self,
+        workspace_id: int,
+        provider_connection_id: str,
+    ) -> dict[str, Any] | None:
+        """Return the active PSC binding for one connection without exposing secrets elsewhere."""
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderSourceConnectionBindingModel)
+                .filter(
+                    ProviderSourceConnectionBindingModel.workspace_id == int(workspace_id),
+                    ProviderSourceConnectionBindingModel.provider_connection_id == str(provider_connection_id),
+                    ProviderSourceConnectionBindingModel.state == BindingState.ACTIVE.value,
+                )
+                .order_by(ProviderSourceConnectionBindingModel.effective_from.desc())
+                .first()
+            )
+            if row is None:
+                return None
+            return {
+                "binding_id": row.binding_id,
+                "workspace_id": row.workspace_id,
+                "psc_id": row.psc_id,
+                "provider_connection_id": row.provider_connection_id,
+                "role": row.binding_role,
+                "state": row.state,
+                "credential_reference": row.credential_reference,
+                "effective_from": row.effective_from,
+                "effective_to": row.effective_to,
+                "authorization": dict(row.authorization_json or {}),
+                "notes": row.notes,
+            }
+        finally:
+            db.close()
+
     def update(self, context: ProviderSourceContext) -> None:
         db = self._session()
         try:
@@ -373,6 +409,169 @@ class ProviderSourceContextRepository:
         finally:
             db.close()
 
+    def update_provenance_and_bind_connection(
+        self,
+        *,
+        context: ProviderSourceContext,
+        expected_current_version: int,
+        binding: ProviderSourceConnectionBinding,
+        before_hash: str,
+        snapshot_hash: str,
+        snapshot_json: dict[str, Any],
+        change_reason: str | None,
+        actor_type: SourceLifecycleActorType,
+        actor_id: str | None,
+        event_id: str,
+        effective_at: datetime,
+        replace_existing: bool = False,
+        db_session: Session | None = None,
+    ) -> dict[str, Any]:
+        """Persist one provenance version/event and its connection binding atomically."""
+        owns_session = db_session is None
+        db = db_session or self._session()
+        try:
+            psc_row = (
+                db.query(ProviderSourceContextModel)
+                .filter(
+                    ProviderSourceContextModel.workspace_id == int(context.workspace_id),
+                    ProviderSourceContextModel.psc_id == context.psc_id,
+                )
+                .with_for_update()
+                .first()
+            )
+            if psc_row is None:
+                raise KeyError(f"PSC not found: {context.psc_id}")
+            if int(psc_row.current_version) != int(expected_current_version):
+                raise RuntimeError("psc_version_conflict")
+
+            psc_row.provenance_json = context.provenance.as_dict()
+            psc_row.current_version = int(context.current_version)
+            psc_row.updated_at = context.updated_at
+
+            db.add(
+                ProviderSourceContextVersionModel(
+                    psc_id=context.psc_id,
+                    workspace_id=context.workspace_id,
+                    version_number=context.current_version,
+                    snapshot_hash=snapshot_hash,
+                    snapshot_json=snapshot_json,
+                    change_type="CONNECTION_BINDING_PROVENANCE_UPDATED",
+                    change_reason=change_reason,
+                    effective_at=effective_at,
+                    actor_type=actor_type.value,
+                    actor_id=actor_id,
+                )
+            )
+            db.add(
+                ProviderSourceContextEventModel(
+                    event_id=event_id,
+                    workspace_id=context.workspace_id,
+                    psc_id=context.psc_id,
+                    event_type="PSC_CONNECTION_BINDING_PROVENANCE_UPDATED",
+                    old_state=context.state.value,
+                    new_state=context.state.value,
+                    before_hash=before_hash,
+                    after_hash=snapshot_hash,
+                    actor_type=actor_type.value,
+                    actor_id=actor_id,
+                    reason=change_reason,
+                    metadata_json={"operation": "desktop_agent_binding_provenance_update"},
+                    occurred_at=effective_at,
+                )
+            )
+
+            existing = (
+                db.query(ProviderSourceConnectionBindingModel)
+                .filter(
+                    ProviderSourceConnectionBindingModel.workspace_id == int(binding.workspace_id),
+                    ProviderSourceConnectionBindingModel.psc_id == binding.psc_id,
+                    ProviderSourceConnectionBindingModel.provider_connection_id == binding.provider_connection_id,
+                )
+                .with_for_update()
+                .first()
+            )
+            if existing:
+                existing_authorization = dict(existing.authorization_json or {})
+                existing_agent_binding = existing_authorization.get("desktop_agent_binding")
+                incoming_authorization = dict(binding.authorization or {})
+                incoming_agent_binding = incoming_authorization.get("desktop_agent_binding")
+                if isinstance(existing_agent_binding, dict) and isinstance(incoming_agent_binding, dict):
+                    existing_agent = existing_agent_binding.get("agent") or {}
+                    existing_installation = existing_agent_binding.get("installation") or {}
+                    existing_account = existing_agent_binding.get("account") or {}
+                    incoming_agent = incoming_agent_binding.get("agent") or {}
+                    incoming_installation = incoming_agent_binding.get("installation") or {}
+                    incoming_account = incoming_agent_binding.get("account") or {}
+                    same_target = (
+                        isinstance(existing_agent, dict)
+                        and isinstance(existing_installation, dict)
+                        and isinstance(incoming_agent, dict)
+                        and isinstance(incoming_installation, dict)
+                        and str(existing_agent.get("agent_id") or "") == str(incoming_agent.get("agent_id") or "")
+                        and str(existing_installation.get("installation_id") or "") == str(incoming_installation.get("installation_id") or "")
+                        and str((existing_account if isinstance(existing_account, dict) else {}).get("account_ref") or "")
+                            == str((incoming_account if isinstance(incoming_account, dict) else {}).get("account_ref") or "")
+                    )
+                    if not same_target and not replace_existing:
+                        raise RuntimeError("desktop_agent_binding_already_exists")
+
+                previous_state = existing.state
+                existing.binding_role = binding.role.value
+                existing.state = binding.state.value
+                if binding.credential_reference is not None:
+                    existing.credential_reference = binding.credential_reference
+                if previous_state != BindingState.ACTIVE.value and binding.state == BindingState.ACTIVE:
+                    existing.effective_from = binding.effective_from
+                existing.effective_to = binding.effective_to
+                existing.authorization_json = {
+                    **(existing.authorization_json or {}),
+                    **binding.authorization,
+                }
+                existing.notes = binding.notes or existing.notes
+                persisted = {
+                    "binding_id": existing.binding_id,
+                    "credential_reference": existing.credential_reference,
+                    "effective_from": existing.effective_from,
+                    "authorization": dict(existing.authorization_json or {}),
+                    "notes": existing.notes,
+                }
+            else:
+                db.add(
+                    ProviderSourceConnectionBindingModel(
+                        binding_id=binding.binding_id,
+                        workspace_id=binding.workspace_id,
+                        psc_id=binding.psc_id,
+                        provider_connection_id=binding.provider_connection_id,
+                        binding_role=binding.role.value,
+                        state=binding.state.value,
+                        credential_reference=binding.credential_reference,
+                        effective_from=binding.effective_from,
+                        effective_to=binding.effective_to,
+                        authorization_json=dict(binding.authorization or {}),
+                        notes=binding.notes,
+                    )
+                )
+                persisted = {
+                    "binding_id": binding.binding_id,
+                    "credential_reference": binding.credential_reference,
+                    "effective_from": binding.effective_from,
+                    "authorization": dict(binding.authorization or {}),
+                    "notes": binding.notes,
+                }
+
+            if owns_session:
+                db.commit()
+            else:
+                db.flush()
+            return persisted
+        except Exception:
+            if owns_session:
+                db.rollback()
+            raise
+        finally:
+            if owns_session:
+                db.close()
+
     def bind_connection(self, binding: ProviderSourceConnectionBinding) -> None:
         db = self._session()
         try:
@@ -386,13 +585,21 @@ class ProviderSourceContextRepository:
                 .first()
             )
             if existing:
+                previous_state = existing.state
                 existing.binding_role = binding.role.value
                 existing.state = binding.state.value
-                existing.credential_reference = binding.credential_reference
-                existing.effective_from = binding.effective_from
+                # An authorization-only refresh must not erase an existing
+                # credential reference owned by the Provider Connections boundary.
+                if binding.credential_reference is not None:
+                    existing.credential_reference = binding.credential_reference
+                if previous_state != BindingState.ACTIVE.value and binding.state == BindingState.ACTIVE:
+                    existing.effective_from = binding.effective_from
                 existing.effective_to = binding.effective_to
-                existing.authorization_json = binding.authorization
-                existing.notes = binding.notes
+                existing.authorization_json = {
+                    **(existing.authorization_json or {}),
+                    **binding.authorization,
+                }
+                existing.notes = binding.notes or existing.notes
             else:
                 db.add(
                     ProviderSourceConnectionBindingModel(

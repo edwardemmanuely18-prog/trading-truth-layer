@@ -24,6 +24,8 @@ export type DesktopAgentProviderSelection = {
     account_installation_ref: string | null;
     account_label: string | null;
     account_environment: string | null;
+    account_selection_required: boolean;
+    inventory_sha256: string;
 };
 
 type Props = {
@@ -164,6 +166,7 @@ export default function DesktopAgentProviderSelectionPanel({
     const [selectedAgentId, setSelectedAgentId] = useState("");
     const [providerInventory, setProviderInventory] = useState<TTLWindowsAgentInventoryProvider | null>(null);
     const [inventoryDiscoveredAt, setInventoryDiscoveredAt] = useState<string | null>(null);
+    const [inventorySha256, setInventorySha256] = useState<string | null>(null);
     const [selectedInstallationId, setSelectedInstallationId] = useState("");
     const [selectedAccountRef, setSelectedAccountRef] = useState("");
     const [loadingAgents, setLoadingAgents] = useState(true);
@@ -194,6 +197,7 @@ export default function DesktopAgentProviderSelectionPanel({
             });
             if (!activeAgents.length) {
                 setProviderInventory(null);
+                setInventorySha256(null);
                 setSelectedInstallationId("");
                 setSelectedAccountRef("");
                 onSelectionChange(null);
@@ -215,6 +219,7 @@ export default function DesktopAgentProviderSelectionPanel({
         setNotice(null);
         setProviderInventory(null);
         setInventoryDiscoveredAt(null);
+        setInventorySha256(null);
         setSelectedInstallationId("");
         setSelectedAccountRef("");
         onSelectionChange(null);
@@ -227,6 +232,11 @@ export default function DesktopAgentProviderSelectionPanel({
                 });
                 return;
             }
+            if (!result.inventory_sha256 || !/^[0-9a-f]{64}$/.test(result.inventory_sha256)) {
+                setNotice({ tone: "error", message: "The Agent snapshot has no valid integrity hash. Refresh the Agent inventory before creating the connection." });
+                return;
+            }
+            setInventorySha256(result.inventory_sha256);
             setInventoryDiscoveredAt(result.inventory.discovered_at);
             const discovered = result.inventory.providers.find((item) => item.provider_key === providerKey) ?? null;
             setProviderInventory(discovered);
@@ -267,7 +277,7 @@ export default function DesktopAgentProviderSelectionPanel({
     }, [selectedAgentId, refreshInventory, onSelectionChange]);
 
     useEffect(() => {
-        if (!selectedAgent || !providerInventory || !selectedInstallation) {
+        if (!selectedAgent || !providerInventory || !selectedInstallation || !inventorySha256) {
             onSelectionChange(null);
             return;
         }
@@ -287,13 +297,33 @@ export default function DesktopAgentProviderSelectionPanel({
             account_installation_ref: selectedAccount?.installation_ref ?? null,
             account_label: selectedAccount?.account_label ?? null,
             account_environment: selectedAccount?.environment ?? null,
+            account_selection_required: providerAccounts.length > 0,
+            inventory_sha256: inventorySha256,
         });
-    }, [selectedAgent, providerInventory, selectedInstallation, selectedAccount, onSelectionChange]);
+    }, [selectedAgent, providerInventory, selectedInstallation, selectedAccount, providerAccounts.length, inventorySha256, onSelectionChange]);
 
     const integration = providerInventory
         ? INTEGRATION_COPY[providerInventory.integration_kind]
         : null;
     const selectedAgentOnline = selectedAgent ? isRecentlySeen(selectedAgent) : false;
+
+    if (!providerKey) {
+        const isInteractiveBrokers = normalizeProvider(provider) === "interactive brokers";
+        return (
+            <section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Windows Agent compatibility</p>
+                <h2 className="mt-1 text-sm font-semibold text-slate-950">{provider} is not selected through Windows Desktop Agent discovery</h2>
+                <p className="mt-2 text-xs leading-5 text-slate-600">
+                    {isInteractiveBrokers
+                        ? "Interactive Brokers is handled by TTL's Gateway Engine workflow. Its account authorization and connection binding must use the existing Gateway provider setup, not the Windows Desktop Agent catalogue."
+                        : "This provider is outside the current ten-provider Windows Desktop Agent catalogue. Continue with its existing provider-specific connection and authorization workflow."}
+                </p>
+                <p className="mt-2 text-[10px] leading-5 text-slate-500">
+                    No Agent installation or account selection will be attached from this panel. The canonical Provider Connection remains unchanged.
+                </p>
+            </section>
+        );
+    }
     const noticeStyle = {
         error: "border-rose-200 bg-rose-50 text-rose-900",
         warning: "border-amber-200 bg-amber-50 text-amber-900",
@@ -304,10 +334,10 @@ export default function DesktopAgentProviderSelectionPanel({
         <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 4 · Provider readiness</p>
+                    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 5 · Windows Agent binding</p>
                     <h2 className="mt-1 text-base font-semibold text-slate-950">Inspect the approved computer and {provider} installation</h2>
                     <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">
-                        Select an approved computer and inspect its latest reported installation and provider-specific readiness. This is a discovery preview only; it is not yet bound to the Provider Connection. Reloading reads the most recent Agent snapshot and does not command the computer to rescan.
+                        Select an approved computer, then choose the exact installation and account that this Provider Connection should refer to. TTL validates the latest Agent snapshot before storing the selection. This does not log in to the broker, issue terminal commands, or verify the provider connection.
                     </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -470,13 +500,18 @@ export default function DesktopAgentProviderSelectionPanel({
                     </div>
                     {selectedAccount ? (
                         <p className="mt-2 text-[10px] leading-4 text-blue-800">
-                            Preview selected: {selectedAccount.account_label}. This selection is not yet bound to the Provider Connection or sent to its test/create API.
+                            Selected account: {selectedAccount.account_label}. Its opaque reference will be stored with the Provider Connection; raw account identifiers remain on the Windows computer.
                         </p>
                     ) : (
                         <p className="mt-2 text-[10px] leading-4 text-slate-500">
-                            No account preview selected. Raw account identifiers remain on the Windows Agent and are not transmitted.
+                            No account selected. Choose one account before binding this installation to a Provider Connection.
                         </p>
                     )}
+                    {providerAccounts.length > 0 && !selectedAccount ? (
+                        <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-medium text-amber-900" role="status">
+                            Account selection is required. TTL will not bind an installation while its reported accounts remain ambiguous.
+                        </p>
+                    ) : null}
                 </div>
             ) : null}
 

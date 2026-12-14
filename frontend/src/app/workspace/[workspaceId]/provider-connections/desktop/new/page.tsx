@@ -21,6 +21,7 @@ import {
     testDesktopConnection,
     testPairedDesktopConnection,
     createDesktopConnection,
+    bindDesktopAgentToProviderConnection,
     downloadDesktopBridge,
 } from "../../../../../../lib/api";
 
@@ -273,6 +274,7 @@ export default function DesktopProviderConnectionPage() {
 
     const [createdConnectionId, setCreatedConnectionId] =
         useState<string | null>(null);
+    const [agentBindingOutcome, setAgentBindingOutcome] = useState<{ ok: boolean; message: string } | null>(null);
 
     const [bridgeDownloadUrl, setBridgeDownloadUrl] =
         useState<string | null>(null);
@@ -691,6 +693,8 @@ export default function DesktopProviderConnectionPage() {
         setTestResponse(null);
         setBridgePairingToken(null);
         setCreatedConnectionId(null);
+        setAgentBindingOutcome(null);
+        setAgentProviderSelection(null);
         setBridgeDownloadUrl(null);
 
         setActionFeedback({
@@ -869,6 +873,7 @@ export default function DesktopProviderConnectionPage() {
     }
 
     async function handleCreateConnection() {
+        let agentBindingFailedMessage: string | null = null;
         try {
             if (!validateSelectedProvider()) return;
             if (isTradeStation && workflowState !== "ready_to_create") {
@@ -883,7 +888,27 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback("error", "Connection name is required before creating the provider connection.");
                 return;
             }
+            if (agentProviderSelection?.account_selection_required && !agentProviderSelection.account_ref) {
+                showActionFeedback("error", "The selected computer reports trading accounts. Select the exact account that belongs to this new Provider Connection.");
+                return;
+            }
+            if (agentProviderSelection?.account_environment) {
+                const accountEnvironment = agentProviderSelection.account_environment.toLowerCase();
+                const connectionEnvironment = String(configuration.environment || "").toLowerCase();
+                const compatibleEnvironments: Record<string, string[]> = {
+                    demo: ["demo", "sandbox", "paper"],
+                    live: ["live"],
+                    contest: ["contest"],
+                };
+                const compatible = accountEnvironment === "unknown"
+                    || (compatibleEnvironments[accountEnvironment] ?? [accountEnvironment]).includes(connectionEnvironment);
+                if (!compatible) {
+                    showActionFeedback("error", "The selected Agent account environment does not match the connection environment. Choose a matching account or change the connection environment.");
+                    return;
+                }
+            }
 
+            setAgentBindingOutcome(null);
             setSubmitting(true);
 
             if (isCTrader) {
@@ -946,6 +971,42 @@ export default function DesktopProviderConnectionPage() {
             setBridgePairingToken(response.bridge_pairing_token ?? null);
             setBridgeDownloadUrl(response.bridge_download_url ?? null);
 
+            // Agent discovery is attached only after the canonical connection exists.
+            // It does not authenticate, test, or verify the provider connection.
+            if (agentProviderSelection) {
+                try {
+                    await bindDesktopAgentToProviderConnection(workspaceId, response.id, {
+                        agent_id: agentProviderSelection.agent_id,
+                        installation_id: agentProviderSelection.installation_id,
+                        account_ref: agentProviderSelection.account_ref,
+                        inventory_sha256: agentProviderSelection.inventory_sha256,
+                    });
+                    setAgentBindingOutcome({
+                        ok: true,
+                        message: "The selected Windows computer, installation and account reference were saved to PSC. Provider authentication and verification remain separate.",
+                    });
+                } catch (bindingError) {
+                    const message = bindingError instanceof Error
+                        ? bindingError.message
+                        : "The Agent selection could not be saved.";
+                    agentBindingFailedMessage = message;
+                    setAgentBindingOutcome({
+                        ok: false,
+                        message: `Provider Connection created, but Agent binding was not saved: ${message} Open the connection details page to retry.`,
+                    });
+                }
+            }
+
+            if (agentProviderSelection && agentBindingFailedMessage !== null) {
+                setWorkflowState("created");
+                showActionFeedback(
+                    "error",
+                    `Provider Connection "${response.connection_name}" was created, but Agent binding was not saved: ${agentBindingFailedMessage} You can retry the binding from this connection's details page.`,
+                );
+                router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
+                return;
+            }
+
             if (isCTrader) {
                 setWorkflowState("created");
                 showActionFeedback(
@@ -969,8 +1030,15 @@ export default function DesktopProviderConnectionPage() {
             }
 
             setWorkflowState("created");
-            showActionFeedback("success", `Provider connection "${response.connection_name}" created successfully.`);
-            router.push(`/workspace/${workspaceId}/provider-connections`);
+            showActionFeedback(
+                agentProviderSelection && agentBindingFailedMessage !== null
+                    ? "error"
+                    : "success",
+                agentProviderSelection && agentBindingFailedMessage !== null
+                    ? `Provider Connection created, but Agent binding was not saved: ${agentBindingFailedMessage} Open the connection details page to retry.`
+                    : `Provider connection "${response.connection_name}" created successfully.`,
+            );
+            router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
         } catch (error) {
             console.error("Provider connection creation failed:", error);
             setWorkflowState("create_failed");
@@ -1097,6 +1165,11 @@ export default function DesktopProviderConnectionPage() {
                     provider={provider}
                     onSelectionChange={handleAgentProviderSelectionChange}
                 />
+                {agentBindingOutcome ? (
+                    <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
+                        {agentBindingOutcome.message}
+                    </div>
+                ) : null}
                 {agentProviderSelection ? (
                     <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1110,10 +1183,10 @@ export default function DesktopProviderConnectionPage() {
                                     </p>
                                 ) : null}
                             </div>
-                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Discovery preview · not connection-bound</span>
+                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
                         </div>
                         <p className="mt-2 text-[10px] leading-5 text-emerald-900">
-                            This is a Stage 4 discovery preview only. The selected Agent and installation are not sent to the provider Test Connection or Create Provider Connection APIs yet. Stage 5 will bind the chosen terminal/account through TTL’s existing connection lifecycle; no connection is created or verified by this selection.
+                            The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider.
                         </p>
                     </section>
                 ) : null}

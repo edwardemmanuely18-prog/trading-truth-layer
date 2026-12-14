@@ -31,7 +31,7 @@ class DesktopConnectionCreateResponse(BaseModel):
 class ProviderConnectionStatisticsResponse(BaseModel):
     synchronization_count:int; successful_synchronizations:int; failed_synchronizations:int; evidence_packages:int; last_synchronization:datetime|None
 class ProviderConnectionDetailResponse(BaseModel):
-    id:str; workspace_id:int; connection_name:str; provider:str; engine:str; environment:str; status:str; health:str; verified:bool; connected:bool; created_at:datetime; updated_at:datetime; statistics:ProviderConnectionStatisticsResponse; provider_source_context_id:str|None=None; bridge_required:bool=False; bridge_mode:str|None=None; bridge_name:str|None=None; bridge_version:str|None=None; bridge_pairing_state:str="not_applicable"
+    id:str; workspace_id:int; connection_name:str; provider:str; engine:str; environment:str; status:str; health:str; verified:bool; connected:bool; created_at:datetime; updated_at:datetime; statistics:ProviderConnectionStatisticsResponse; provider_source_context_id:str|None=None; bridge_required:bool=False; bridge_mode:str|None=None; bridge_name:str|None=None; bridge_version:str|None=None; bridge_pairing_state:str="not_applicable"; desktop_agent_binding:dict[str,Any]|None=None
 class DesktopConnectionTestResponse(BaseModel):
     success:bool; message:str
 class DesktopConnectionVerificationResponse(BaseModel):

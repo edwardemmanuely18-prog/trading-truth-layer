@@ -5,6 +5,8 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.services.provider_connections.service import ProviderConnectionsService, provider_connections_service
 
 from .capability import validate_capability
@@ -237,6 +239,132 @@ class ProviderSourceContextService:
             provider_connection_id,
         )
 
+    def get_connection_binding(
+        self,
+        *,
+        workspace_id: int,
+        provider_connection_id: str,
+    ) -> dict[str, Any] | None:
+        """Return the active PSC binding for one workspace connection."""
+        return self.repository.get_active_connection_binding(
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(provider_connection_id),
+        )
+
+    def bind_desktop_agent_with_provenance(
+        self,
+        *,
+        context: ProviderSourceContext,
+        provider_connection_id: str,
+        provenance: SourceProvenance,
+        authorization: dict[str, Any],
+        actor_id: str,
+        reason: str,
+        notes: str,
+        replace_existing: bool = False,
+        db_session: Session | None = None,
+    ) -> tuple[ProviderSourceContext, ProviderSourceConnectionBinding]:
+        """Atomically version PSC provenance and bind one discovered Agent target."""
+        if context.state == PSCState.ARCHIVED:
+            raise ValueError("Archived PSC cannot receive binding provenance updates.")
+
+        now = self._utcnow()
+        updated = replace(
+            context,
+            provenance=provenance,
+            current_version=context.current_version + 1,
+            updated_at=now,
+        )
+        binding = ProviderSourceConnectionBinding(
+            binding_id=self._new_id("psc-binding"),
+            workspace_id=context.workspace_id,
+            psc_id=context.psc_id,
+            provider_connection_id=str(provider_connection_id),
+            role=BindingRole.PRIMARY,
+            state=BindingState.ACTIVE,
+            credential_reference=None,
+            effective_from=now,
+            authorization=dict(authorization or {}),
+            notes=notes,
+        )
+        before_hash = context_snapshot_hash(context)
+        after_hash = context_snapshot_hash(updated)
+        persisted = self.repository.update_provenance_and_bind_connection(
+            context=updated,
+            expected_current_version=context.current_version,
+            binding=binding,
+            before_hash=before_hash,
+            snapshot_hash=after_hash,
+            snapshot_json=context_snapshot(updated),
+            change_reason=reason,
+            actor_type=SourceLifecycleActorType.USER,
+            actor_id=actor_id,
+            event_id=self._new_id("psc-event"),
+            effective_at=now,
+            replace_existing=replace_existing,
+            db_session=db_session,
+        )
+        binding = replace(
+            binding,
+            binding_id=str(persisted["binding_id"]),
+            credential_reference=persisted.get("credential_reference"),
+            effective_from=persisted.get("effective_from") or binding.effective_from,
+            authorization=dict(persisted.get("authorization") or binding.authorization),
+            notes=persisted.get("notes") or binding.notes,
+        )
+        return updated, binding
+
+    def update_binding_provenance(
+        self,
+        *,
+        workspace_id: int,
+        psc_id: str,
+        provenance: SourceProvenance,
+        actor_id: str | None = None,
+        reason: str | None = None,
+    ) -> ProviderSourceContext:
+        """Record a provenance-only update without advancing PSC lifecycle state."""
+        context = self.get(workspace_id=workspace_id, psc_id=psc_id)
+        if context.state == PSCState.ARCHIVED:
+            raise ValueError("Archived PSC cannot receive binding provenance updates.")
+
+        now = self._utcnow()
+        updated = replace(
+            context,
+            provenance=provenance,
+            current_version=context.current_version + 1,
+            updated_at=now,
+        )
+        before_hash = context_snapshot_hash(context)
+        after_hash = context_snapshot_hash(updated)
+        self.repository.update(updated)
+        self.repository.record_version(
+            context=updated,
+            snapshot_hash=after_hash,
+            snapshot_json=context_snapshot(updated),
+            change_type="CONNECTION_BINDING_PROVENANCE_UPDATED",
+            change_reason=reason,
+            actor_type=SourceLifecycleActorType.USER,
+            actor_id=actor_id,
+            effective_at=now,
+        )
+        self.repository.record_event(
+            event_id=self._new_id("psc-event"),
+            workspace_id=updated.workspace_id,
+            psc_id=updated.psc_id,
+            event_type="PSC_CONNECTION_BINDING_PROVENANCE_UPDATED",
+            old_state=context.state.value,
+            new_state=updated.state.value,
+            before_hash=before_hash,
+            after_hash=after_hash,
+            actor_type=SourceLifecycleActorType.USER,
+            actor_id=actor_id,
+            reason=reason,
+            metadata={"operation": "desktop_agent_binding_provenance_update"},
+            occurred_at=now,
+        )
+        return updated
+
     def deactivate_connection_bindings(
         self,
         *,
@@ -329,6 +457,19 @@ class ProviderSourceContextService:
             notes=notes,
         )
         self.repository.bind_connection(binding)
+        persisted = self.repository.get_active_connection_binding(
+            workspace_id=context.workspace_id,
+            provider_connection_id=provider_connection_id,
+        )
+        if persisted and persisted.get("binding_id"):
+            binding = replace(
+                binding,
+                binding_id=str(persisted["binding_id"]),
+                credential_reference=persisted.get("credential_reference"),
+                effective_from=persisted.get("effective_from") or binding.effective_from,
+                authorization=dict(persisted.get("authorization") or binding.authorization),
+                notes=persisted.get("notes") or binding.notes,
+            )
         return binding
 
     def discover_from_connection(
@@ -344,6 +485,7 @@ class ProviderSourceContextService:
         provider_version: str | None = None,
         schema_identity: str | None = None,
         external_source_reference: str | None = None,
+        provenance: SourceProvenance | None = None,
     ) -> ProviderSourceContext:
         context = self.get(workspace_id=workspace_id, psc_id=psc_id)
         if context.state == PSCState.ARCHIVED:
@@ -359,7 +501,7 @@ class ProviderSourceContextService:
                 reason=reason or "Source discovery initiated.",
                 metadata={"operation": "discover"},
             )
-        if any(value is not None for value in (scope, representation, authority, provider_version, schema_identity, external_source_reference)):
+        if any(value is not None for value in (scope, representation, authority, provider_version, schema_identity, external_source_reference, provenance)):
             now = self._utcnow()
             identity = replace(
                 context.source_identity,
@@ -373,6 +515,7 @@ class ProviderSourceContextService:
                 scope=scope or context.scope,
                 representation=representation or context.representation,
                 authority=authority or context.authority,
+                provenance=provenance or context.provenance,
                 current_version=context.current_version + 1,
                 updated_at=now,
             )
