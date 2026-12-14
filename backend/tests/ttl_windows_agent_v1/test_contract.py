@@ -167,14 +167,14 @@ def valid_inventory_payload(*, include_readiness: bool) -> dict:
 
 
 def test_stage4_inventory_accepts_additive_provider_readiness():
-    payload = AgentInventoryProjection.model_validate(valid_inventory_payload(include_readiness=True))
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(valid_inventory_payload(include_readiness=True)))
     providers = {item.provider_key: item for item in payload.providers}
     assert providers["multicharts"].readiness.status == "local_bridge_healthy"
     assert providers["mt5"].readiness.status == "native_session_attachment_required"
 
 
 def test_stage3_inventory_without_readiness_remains_compatible():
-    payload = AgentInventoryProjection.model_validate(valid_inventory_payload(include_readiness=False))
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(valid_inventory_payload(include_readiness=False)))
     assert all(item.readiness is None for item in payload.providers)
 
 
@@ -192,4 +192,4 @@ def test_stage4_readiness_contract_rejects_secrets_commands_and_unrecognized_sta
     value = valid_inventory_payload(include_readiness=True)
     mutation(value)
     with pytest.raises(ValidationError):
-        AgentInventoryProjection.model_validate(value)
+        AgentInventoryProjection.model_validate_json(json.dumps(value))
