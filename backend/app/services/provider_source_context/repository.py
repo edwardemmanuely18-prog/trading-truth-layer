@@ -422,13 +422,14 @@ class ProviderSourceContextRepository:
                 .first()
             )
             if existing:
+                previous_state = existing.state
                 existing.binding_role = binding.role.value
                 existing.state = binding.state.value
                 # An authorization-only refresh must not erase an existing
                 # credential reference owned by the Provider Connections boundary.
                 if binding.credential_reference is not None:
                     existing.credential_reference = binding.credential_reference
-                if existing.state != BindingState.ACTIVE.value:
+                if previous_state != BindingState.ACTIVE.value and binding.state == BindingState.ACTIVE:
                     existing.effective_from = binding.effective_from
                 existing.effective_to = binding.effective_to
                 existing.authorization_json = {
