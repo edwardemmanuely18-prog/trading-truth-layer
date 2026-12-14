@@ -66,6 +66,7 @@ jobs:
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
+            tests/provider_connections/test_tradestation_desktop_client.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             -q
 

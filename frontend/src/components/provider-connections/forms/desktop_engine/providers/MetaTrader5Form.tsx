@@ -22,6 +22,11 @@ export const metaTrader5FormDefinition: ProviderFormDefinition = {
         description:
             "The backend environment variable contains a JSON bundle with login, password and server. Secrets are resolved only inside the backend; this reference is not saved in a browser draft.",
     },
+    agentWorkflow: {
+        discovery: "The Agent discovers MT5 installations and running terminals on the approved Windows computer; multiple installations are kept distinct.",
+        readiness: "MT5 native session and account discovery is disabled by default. The Windows user must explicitly enable read-only discovery on this computer before the Agent may attach to an already-running terminal.",
+        authentication: "The existing server-side credential reference remains the secure compatibility path; native session attachment must never move broker credentials into the Agent or browser.",
+    },
 };
 
 export default metaTrader5FormDefinition;

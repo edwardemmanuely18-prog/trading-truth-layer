@@ -36,6 +36,27 @@ class TradeStationAdapter(BaseDesktopAdapter):
 
         self.client = client
 
+    @classmethod
+    def from_connection_config(
+        cls,
+        *,
+        credentials: dict[str, Any],
+        environment: str,
+    ) -> "TradeStationAdapter":
+        """Reuse TTL's Gateway OAuth/API client through the Desktop contract."""
+        from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import TradeStationDesktopClient
+
+        client = TradeStationDesktopClient.from_connection_config(
+            credentials=credentials,
+            environment=environment,
+        )
+        return cls(client=client)
+
+    @property
+    def refresh_token(self) -> str | None:
+        """Expose the rotated token to TTL's encrypted persistence boundary."""
+        return getattr(self.client, "refresh_token", None)
+
     # ------------------------------------------------------------------
     # Provider Information
     # ------------------------------------------------------------------
@@ -218,7 +239,9 @@ class TradeStationAdapter(BaseDesktopAdapter):
         account_id = read_value(
             account,
             "account_id",
+            "broker_account_id",
             "account_number",
+            "AccountID",
             "login",
             "id",
             "number",

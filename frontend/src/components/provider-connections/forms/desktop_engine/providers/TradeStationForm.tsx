@@ -5,7 +5,7 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
     engine: "desktop_engine",
     title: "TradeStation Desktop Connection",
     description:
-        "Use the supported TradeStation desktop authentication integration. OAuth client secrets and access tokens are provisioned by the backend; the selected account remains connection-scoped metadata.",
+        "Connect using TTL-managed TradeStation OAuth. Enter the exact account ID to bind to this connection; TTL checks it against the accounts permitted to the authenticated OAuth identity before accepting the connection. OAuth secrets and refresh tokens remain server-managed.",
     fields: [
         {
             name: "client_id",
@@ -15,8 +15,10 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
         },
         {
             name: "account_id",
-            label: "Account ID (optional)",
-            placeholder: "Leave blank for provider discovery",
+            label: "TradeStation Account ID",
+            placeholder: "Exact provider-issued account ID",
+            description: "TTL verifies this exact ID against the accounts returned by the OAuth identity. It will not choose the first account automatically.",
+            required: true,
         },
     ],
     credentialReference: {
@@ -24,7 +26,12 @@ export const tradeStationFormDefinition: ProviderFormDefinition = {
         required: true,
         placeholder: "env://TTL_TRADESTATION_CREDENTIALS",
         description:
-            "The backend bundle contains the provider OAuth secret and token material required by the adapter. No client secret, access token or refresh token is entered in TTL.",
+            "Backend env JSON bundle must provide client_secret and refresh_token. The public client_id and selected account_id are supplied above as non-secret connection settings. No access token or refresh token is entered in TTL.",
+    },
+    agentWorkflow: {
+        discovery: "The Agent detects the local TradeStation application and process.",
+        readiness: "Application detection is not provider authorization; the existing TradeStation OAuth/API integration must authorize the identity.",
+        authentication: "OAuth client secrets and token lifecycle remain backend managed; the account remains scoped through the existing adapter.",
     },
 };
 

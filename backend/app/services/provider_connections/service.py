@@ -161,6 +161,7 @@ from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_pro
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
+    ensure_provider_credential_override_encryption_ready,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
     prepare_provider_connection_credentials,
@@ -6401,6 +6402,15 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(provider or "").strip().lower().split())
         adapter_credentials = dict(credentials or {})
 
+        if require_runtime and provider_key in {"tradestation", "trade station", "trade_station"}:
+            selected_account_id = str(adapter_credentials.get("account_id") or "").strip()
+            if not selected_account_id:
+                raise ValueError(
+                    "TradeStation requires an explicit account_id. Enter the exact account "
+                    "ID issued by TradeStation; TTL will verify it against the accounts "
+                    "permitted to the server-managed OAuth identity before connecting."
+                )
+
         # cTrader application credentials belong to TTL, not the customer.
         if provider_key == "ctrader":
             client_id, client_secret = self._ctrader_application_credentials()
@@ -6469,20 +6479,6 @@ class ProviderConnectionsService:
                     or MotiveWaveBridge.DEFAULT_PRODUCTION_ENDPOINT,
                 )
 
-        # These Desktop adapters exist as evidence interfaces, but the current
-        # runtime does not provide the native client object required by their
-        # constructors. Do not pass MT-style arguments or imply connectivity.
-        if provider_key in {"tradestation", "trade station", "trade_station"}:
-            raise ProviderRuntimeUnavailable(
-                provider="TradeStation Desktop",
-                runtime="TradeStation desktop client or authenticated local agent",
-                reason=(
-                    "TradeStation Desktop is catalogued, but TTL does not yet "
-                    "provide its required native client/agent factory. The "
-                    "Gateway TradeStation API adapter is separate and remains "
-                    "available through Gateway where configured."
-                ),
-            )
         if provider_key in {"trading technologies", "tradingtechnologies", "tt"}:
             raise ProviderRuntimeUnavailable(
                 provider="Trading Technologies",
@@ -6509,6 +6505,9 @@ class ProviderConnectionsService:
             "quantower": QuantowerAdapter,
             "multicharts": MultiChartsAdapter,
             "motivewave": MotiveWaveAdapter,
+            "tradestation": DesktopTradeStationAdapter,
+            "trade station": DesktopTradeStationAdapter,
+            "trade_station": DesktopTradeStationAdapter,
         }
 
         ibkr_aliases = {
@@ -6977,6 +6976,17 @@ class ProviderConnectionsService:
                 "install/start its provider bridge, complete pairing, and then "
                 "use Verify on the saved connection. This pre-create test cannot "
                 "authenticate an agent that has not yet received its pairing token."
+            )
+            verified = False
+        elif provider_key in {"tradestation", "trade station", "trade_station"}:
+            # A TradeStation OAuth exchange can rotate the refresh token. A
+            # pre-create test has no durable ProviderConnection on which TTL
+            # can safely persist that rotation, so authenticate after creation.
+            test_message = (
+                "TradeStation uses TTL-managed OAuth. Create the Provider "
+                "Connection first; TTL will authenticate and discover permitted "
+                "accounts. Then use Verify on the saved connection. Refresh-token "
+                "rotation is preserved against the durable connection."
             )
             verified = False
         else:
@@ -7948,6 +7958,12 @@ class ProviderConnectionsService:
         if existing is not None:
             return self._existing_desktop_create_response(existing, workspace_id=workspace_id)
 
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            # OAuth may rotate a refresh token while connecting. Fail before
+            # network activity or staging a durable connection if encrypted
+            # credential write-back cannot be guaranteed.
+            ensure_provider_credential_override_encryption_ready()
+
         ctrader_oauth_pending = False
         if provider_key == "ctrader":
             access_token = desktop_credentials.get("access_token") or desktop_credentials.get("accessToken")
@@ -8120,6 +8136,15 @@ class ProviderConnectionsService:
         if registered_connection is not runtime_connection:
             return self._existing_desktop_create_response(registered_connection, workspace_id=workspace_id)
 
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            # The client exposes the existing Gateway adapter's rotated token;
+            # persist it only after the ProviderConnection exists durably.
+            self._persist_gateway_runtime_credentials(
+                runtime_connection,
+                desktop_provider,
+                self.persistence,
+            )
+
         if provider_key in {"metatrader 4", "mt4"} and pairing_token is not None:
             register_mt4_pairing(
                 pairing_token=pairing_token,
@@ -8225,7 +8250,7 @@ class ProviderConnectionsService:
         if connection.engine == (
             "desktop_trading_engine"
         ):
-            return (
+            result = (
                 provider_synchronization_orchestrator
                 .synchronize_connection(
                     workspace_id=workspace_id,
@@ -8233,6 +8258,12 @@ class ProviderConnectionsService:
                     provider_source_context_id=psc_id,
                 )
             )
+            self._persist_gateway_runtime_credentials(
+                connection,
+                runtime.provider,
+                self.persistence,
+            )
+            return result
 
         if connection.engine == (
             "gateway_trading_engine"

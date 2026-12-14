@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
+import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
 import ProviderSetupUnavailable from "../../../../../../components/provider-connections/ProviderSetupUnavailable";
 
@@ -79,6 +80,10 @@ const OPERATIONAL_DESKTOP_PROVIDERS = new Set([
     "NinjaTrader",
     "MotiveWave",
     "Sierra Chart",
+    "MultiCharts",
+    "Quantower",
+    "TradeStation",
+    "Trading Technologies",
     "MT4",
     "MT5",
 ].map(normalizeDesktopProviderKey));
@@ -221,6 +226,10 @@ export default function DesktopProviderConnectionPage() {
         );
 
     const [credentialReference, setCredentialReference] = useState("");
+    const [agentProviderSelection, setAgentProviderSelection] = useState<DesktopAgentProviderSelection | null>(null);
+    const handleAgentProviderSelectionChange = useCallback((selection: DesktopAgentProviderSelection | null) => {
+        setAgentProviderSelection(selection);
+    }, []);
 
     useEffect(() => {
         setCredentials(
@@ -229,6 +238,7 @@ export default function DesktopProviderConnectionPage() {
         // Environment-backed credential references are intentionally never
         // restored from or written into browser drafts.
         setCredentialReference("");
+        setAgentProviderSelection(null);
     }, [provider]);
 
     // ============================================================
@@ -239,6 +249,7 @@ export default function DesktopProviderConnectionPage() {
         | "idle"
         | "testing"
         | "test_success"
+        | "ready_to_create"
         | "test_failed"
         | "creating"
         | "created"
@@ -345,6 +356,7 @@ export default function DesktopProviderConnectionPage() {
         providerKeyForFlow === "mt4";
     const isMotiveWave = providerKeyForFlow === "motivewave";
     const isCTrader = providerKeyForFlow === "ctrader" || providerKeyForFlow === "c trader";
+    const isTradeStation = ["tradestation", "trade station", "trade_station"].includes(providerKeyForFlow);
 
     async function handleDownloadBridge() {
         if (!createdConnectionId) {
@@ -719,6 +731,9 @@ export default function DesktopProviderConnectionPage() {
             case "test_success":
                 return "Test Successful";
 
+            case "ready_to_create":
+                return "Ready to Create";
+
             case "test_failed":
                 return "Test Failed";
 
@@ -752,6 +767,28 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback(
                     "error",
                     "Complete cTrader OAuth authorization and explicitly select an account before running verification from the connection details page.",
+                );
+                return;
+            }
+
+            if (isTradeStation) {
+                if (!configuration.connectionName.trim()) {
+                    showActionFeedback("error", "Connection name is required before validating the TradeStation setup.");
+                    return;
+                }
+                if (!validateCredentialReference()) return;
+
+                const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
+                if (providerValidationError) {
+                    showActionFeedback("error", providerValidationError);
+                    return;
+                }
+
+                setTestResponse(null);
+                setWorkflowState("ready_to_create");
+                showActionFeedback(
+                    "success",
+                    "Setup checks passed. Creating this connection will perform the TradeStation OAuth exchange and verify that the exact account ID is permitted to that OAuth identity. No broker session has been created yet.",
                 );
                 return;
             }
@@ -834,7 +871,11 @@ export default function DesktopProviderConnectionPage() {
     async function handleCreateConnection() {
         try {
             if (!validateSelectedProvider()) return;
-            if (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success") {
+            if (isTradeStation && workflowState !== "ready_to_create") {
+                showActionFeedback("error", "Validate the TradeStation setup before creating the provider connection.");
+                return;
+            }
+            if (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") {
                 showActionFeedback("error", "Run Test Connection successfully before creating this provider connection.");
                 return;
             }
@@ -970,25 +1011,27 @@ export default function DesktopProviderConnectionPage() {
                     title="Create desktop provider connection"
                     description={
                         isCTrader
-                            ? "Create a workspace connection, authorize the cTrader identity through Spotware, then select the permitted demo or live account."
+                            ? "Discover the installed cTrader application on an approved Windows computer, then use TTL’s existing Spotware OAuth and account authorization workflow."
                             : isMT4
-                                ? "Create the connection first, install its personalized MT4 bridge, then verify the paired terminal."
+                                ? "Discover the target MT4 installation on an approved Windows computer, then provision and verify its existing connection-scoped TTL bridge."
                                 : isMotiveWave
-                                    ? "Create the connection, pair the existing TTL MotiveWave Bridge with its connection-scoped credential, then verify the session."
-                                    : "Configure the selected desktop platform, test the provider connection and create the authenticated workspace connection."
+                                    ? "Discover the target MotiveWave installation, then pair and verify the existing connection-scoped TTL bridge."
+                                    : "Select an approved Windows Agent and inspect provider installation readiness, then authenticate and test through the existing provider-specific TTL integration before creating the connection."
                     }
                     backHref={`/workspace/${workspaceId}/provider-connections/desktop`}
                     steps={
                         isCTrader
                             ? [
                                 { title: "Connection details", instruction: "Name the connection and choose the demo or live environment." },
-                                { title: "Create connection", instruction: "Create the workspace record before starting Spotware authorization." },
+                                { title: "Agent discovery", instruction: "Select an approved computer and inspect the cTrader installation. Detection does not authorize an account." },
+                                { title: "Create connection", instruction: "Create the workspace record required by the existing Spotware OAuth flow." },
                                 { title: "Authorize identity", instruction: "Complete the read-only OAuth authorization with Spotware." },
                                 { title: "Select account", instruction: "Choose the exact permitted account from the OAuth callback, then verify the connection." },
                             ]
                             : isMT4
                                 ? [
                                     { title: "Connection details", instruction: "Name the connection and select the environment." },
+                                    { title: "Agent discovery", instruction: "Select an approved computer and inspect the target MT4 installation." },
                                     { title: "Create connection", instruction: "Provision a connection-scoped MT4 bridge credential." },
                                     { title: "Install bridge", instruction: "Download the personalized bridge, install it in MQL4/Experts and attach it to the target terminal." },
                                     { title: "Verify pairing", instruction: "Run Test Paired Connection after the terminal bridge is online." },
@@ -996,15 +1039,17 @@ export default function DesktopProviderConnectionPage() {
                                 : isMotiveWave
                                     ? [
                                         { title: "Connection details", instruction: "Name the connection, select the environment and connection mode." },
+                                        { title: "Agent discovery", instruction: "Select an approved computer and inspect the MotiveWave installation and local bridge listener status." },
                                         { title: "Create connection", instruction: "Generate the connection-scoped MotiveWave pairing credential." },
                                         { title: "Pair bridge", instruction: "Configure the existing TTL MotiveWave Bridge with the displayed credential." },
                                         { title: "Verify session", instruction: "Run Test Connection after the bridge session is established." },
                                     ]
                                     : [
                                         { title: "Connection details", instruction: "Name the connection and select the demo or live environment." },
-                                        { title: "Provider configuration", instruction: "Complete the fields and server-side credential reference required by this provider." },
-                                        { title: "Test connection", instruction: "Run Test Connection and inspect the provider authentication and discovery result." },
-                                        { title: "Create connection", instruction: "Create the workspace connection after a successful test." },
+                                        { title: "Agent discovery", instruction: "Select an approved Windows computer, choose the detected installation and inspect provider-specific readiness." },
+                                        { title: "Provider authentication", instruction: "Complete this provider’s existing TTL-managed OAuth, bridge, SDK or secure runtime credential flow." },
+                                        { title: "Test connection", instruction: "Run the canonical provider test and inspect the actual authentication and discovery result." },
+                                        { title: "Create connection", instruction: "Create the workspace connection only after its provider-specific requirements and test gate succeed." },
                                     ]
                     }
                 />
@@ -1047,6 +1092,31 @@ export default function DesktopProviderConnectionPage() {
                 </section>
 
                 <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                <DesktopAgentProviderSelectionPanel
+                    workspaceId={workspaceId}
+                    provider={provider}
+                    onSelectionChange={handleAgentProviderSelectionChange}
+                />
+                {agentProviderSelection ? (
+                    <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
+                                <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
+                                <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
+                                {agentProviderSelection.account_ref ? (
+                                    <p className="mt-1 text-[10px] text-emerald-800">
+                                        Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
+                                    </p>
+                                ) : null}
+                            </div>
+                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Discovery preview · not connection-bound</span>
+                        </div>
+                        <p className="mt-2 text-[10px] leading-5 text-emerald-900">
+                            This is a Stage 4 discovery preview only. The selected Agent and installation are not sent to the provider Test Connection or Create Provider Connection APIs yet. Stage 5 will bind the chosen terminal/account through TTL’s existing connection lifecycle; no connection is created or verified by this selection.
+                        </p>
+                    </section>
+                ) : null}
 
                 {/* ====================================================== */}
                 {/* Provider Credentials */}
@@ -1060,7 +1130,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-base font-semibold tracking-tight">
 
-                                {isCTrader ? "cTrader OAuth Authorization" : "Provider Credentials"}
+                                {isCTrader ? "cTrader OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
 
                             </h2>
 
@@ -1071,7 +1141,7 @@ export default function DesktopProviderConnectionPage() {
                                     : provider.trim().toLowerCase() === "metatrader 4" ||
                                       provider.trim().toLowerCase() === "mt4"
                                         ? "MT4 broker credentials are not entered into TTL. Create the connection first, then download the personalized TTLBridge.mq4 artifact. The pairing credential is already embedded in the downloaded bridge; no token copy or manual token entry is required. The authenticated MT4 terminal supplies the broker, server, account and terminal context."
-                                        : "Enter only the credentials required to authenticate with the selected trading platform. After successful authentication the Desktop Trading Engine automatically discovers the installed trading terminal, broker identity, server, account information, platform capabilities and runtime metadata. No manual platform configuration is required."}
+                                        : "Use the approved Windows Agent discovery result above to inspect the installed provider application and readiness. Then complete only the existing provider-specific TTL authentication path shown below. Browser and Agent must never receive broker passwords, private API keys, OAuth secrets or access tokens; those remain in the customer terminal or the authorized backend credential/OAuth/SDK boundary. Installation detection and local health are not provider authentication."}
 
                             </p>
 
@@ -1453,7 +1523,7 @@ export default function DesktopProviderConnectionPage() {
                                 className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
                                 disabled={submitting || (isMT4 && !createdConnectionId)}
                             >
-                                {isMT4 ? "Test Paired Connection" : "Test Connection"}
+                                {isMT4 ? "Test Paired Connection" : isTradeStation ? "Validate Setup" : "Test Connection"}
                             </button>
                         ) : null}
 
@@ -1463,11 +1533,11 @@ export default function DesktopProviderConnectionPage() {
 
                             className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
 
-                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
+                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") || (isTradeStation && workflowState !== "ready_to_create")}
 
                         >
 
-                            {isMT4 ? "Create MT4 Connection" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
+                            {isMT4 ? "Create MT4 Connection" : isCTrader ? "Create cTrader Connection" : isTradeStation ? "Create TradeStation Connection" : "Create Provider Connection"}
 
                         </button>
 

@@ -38,6 +38,11 @@ export const sierraChartFormDefinition: ProviderFormDefinition = {
                 "displayed account name.",
         },
     ],
+    agentWorkflow: {
+        discovery: "The Agent detects Sierra Chart and checks whether the configured local DTC listener accepts a TCP connection.",
+        readiness: "Listener reachability does not complete DTC logon; the existing DTC protocol handshake must succeed.",
+        authentication: "TTL retains its existing DTC configuration and adapter; DTC credentials stay within the approved provider/TTL boundary.",
+    },
 };
 
 export default sierraChartFormDefinition;

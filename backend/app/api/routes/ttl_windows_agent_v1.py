@@ -105,6 +105,46 @@ class AgentInventoryInstallation(BaseModel):
     display_version: StrictStr | None = Field(default=None, max_length=16)
 
 
+class AgentInventoryAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    account_ref: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    installation_ref: StrictStr | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    account_label: StrictStr = Field(pattern=r"^Account ••••[A-Za-z0-9]{0,4}$", max_length=32)
+    broker_name: StrictStr | None = Field(default=None, max_length=64)
+    server_name: StrictStr | None = Field(default=None, max_length=64)
+    environment: Literal["demo", "live", "contest", "unknown"]
+    currency: StrictStr | None = Field(default=None, max_length=8)
+    connection_state: Literal["connected", "disconnected", "unknown"]
+    source: StrictStr = Field(min_length=1, max_length=64)
+
+
+class AgentProviderReadiness(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    status: Literal[
+        "application_not_detected",
+        "application_not_running",
+        "native_session_attachment_required",
+        "native_session_consent_required",
+        "native_runtime_unavailable",
+        "native_terminal_disconnected",
+        "native_account_not_authorized",
+        "native_session_attached",
+        "ttl_bridge_pairing_required",
+        "oauth_authorization_required",
+        "oauth_authorization_managed_by_ttl",
+        "sdk_authorization_required",
+        "sdk_authorization_managed_by_ttl",
+        "local_bridge_healthy",
+        "local_bridge_auth_required",
+        "local_bridge_unavailable",
+        "local_bridge_listener_available",
+        "dtc_listener_available",
+        "dtc_listener_unavailable",
+    ]
+    reason_code: StrictStr = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    checked_at: datetime
+
+
 class AgentInventoryProvider(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     provider_key: StrictStr
@@ -115,6 +155,8 @@ class AgentInventoryProvider(BaseModel):
     installation_count: StrictInt = Field(ge=0, le=25)
     running_instance_count: StrictInt = Field(ge=0, le=100)
     installations: list[AgentInventoryInstallation] = Field(max_length=5)
+    readiness: AgentProviderReadiness | None = None
+    accounts: list[AgentInventoryAccount] = Field(default_factory=list, max_length=20)
 
 
 class AgentInventoryProjection(BaseModel):
@@ -169,6 +211,14 @@ def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str,
     if len(set(keys)) != 10 or frozenset(keys) != _DESKTOP_AGENT_PROVIDER_KEYS:
         raise ValueError("Inventory must contain the ten registered Desktop providers exactly once.")
     normalized_providers = []
+    discovered_at = value.discovered_at
+    if discovered_at.tzinfo is None or discovered_at.utcoffset() is None:
+        raise ValueError("Inventory discovery timestamp must include a timezone.")
+    now = datetime.now(timezone.utc)
+    discovered_at = discovered_at.astimezone(timezone.utc)
+    if not now - timedelta(minutes=10) <= discovered_at <= now + timedelta(minutes=2):
+        raise ValueError("Inventory discovery timestamp is outside permitted clock skew.")
+
     for item in providers:
         if len(item.installations) > item.installation_count:
             raise ValueError("Inventory contains more installation records than the reported installation count.")
@@ -181,14 +231,23 @@ def _validate_inventory_projection(value: AgentInventoryProjection) -> dict[str,
             raise ValueError("Installed provider status is inconsistent with its counts.")
         if item.status == "running" and item.running_instance_count < 1:
             raise ValueError("Running provider must report at least one running instance.")
-        normalized_providers.append(item.model_dump(mode="json"))
-    discovered_at = value.discovered_at
-    if discovered_at.tzinfo is None or discovered_at.utcoffset() is None:
-        raise ValueError("Inventory discovery timestamp must include a timezone.")
-    now = datetime.now(timezone.utc)
-    discovered_at = discovered_at.astimezone(timezone.utc)
-    if not now - timedelta(minutes=10) <= discovered_at <= now + timedelta(minutes=2):
-        raise ValueError("Inventory discovery timestamp is outside permitted clock skew.")
+
+        account_refs = [account.account_ref for account in item.accounts]
+        if len(account_refs) != len(set(account_refs)):
+            raise ValueError("Inventory contains duplicate provider account references.")
+        for account in item.accounts:
+            if account.installation_ref is not None and account.installation_ref not in installation_ids:
+                raise ValueError("Provider account references an unknown installation.")
+        normalized = item.model_dump(mode="json")
+        if item.readiness is not None:
+            checked_at = item.readiness.checked_at
+            if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+                raise ValueError("Provider readiness timestamp must include a timezone.")
+            checked_at = checked_at.astimezone(timezone.utc)
+            if not now - timedelta(minutes=10) <= checked_at <= now + timedelta(minutes=2):
+                raise ValueError("Provider readiness timestamp is outside permitted clock skew.")
+            normalized["readiness"]["checked_at"] = checked_at.isoformat().replace("+00:00", "Z")
+        normalized_providers.append(normalized)
     return {
         "schema_version": 1,
         "platform": "windows",

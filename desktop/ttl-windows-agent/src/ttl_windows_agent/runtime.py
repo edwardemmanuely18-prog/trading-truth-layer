@@ -11,6 +11,7 @@ from typing import Callable
 from .discovery import discover_local_providers
 from .inventory import collect_host_inventory
 from .models import AgentDiscoveryReport
+from .provider_plugins import configure_mt5_local_session_discovery
 from .inventory_projection import build_inventory_projection
 from .state import AgentStateStore
 
@@ -108,6 +109,10 @@ class AgentRuntime:
                 )
                 return
 
+            current_state = self.state_store.read() or {}
+            configure_mt5_local_session_discovery(
+                current_state.get("mt5_read_only_session_discovery_enabled") is True
+            )
             report = self.discovery_function(inventory)
             status_counts = Counter(item.status.value for item in report.providers)
             summary = {

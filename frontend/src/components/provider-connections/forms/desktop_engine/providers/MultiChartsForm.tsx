@@ -16,6 +16,11 @@ export const multiChartsFormDefinition: ProviderFormDefinition = {
                 "Use the exact account identifier exposed by the active MultiCharts trading profile. A separate TTL connection should be created for each account you want to synchronize.",
         },
     ],
+    agentWorkflow: {
+        discovery: "The Agent detects MultiCharts and probes the existing local TTL bridge health endpoint.",
+        readiness: "Only a valid positive bridge health response is reported healthy; native account selection remains explicit.",
+        authentication: "The existing TTL MultiCharts bridge and provider adapter remain authoritative; account scope is preserved.",
+    },
 };
 
 export default multiChartsFormDefinition;

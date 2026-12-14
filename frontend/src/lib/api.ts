@@ -13160,6 +13160,41 @@ export type TTLWindowsAgentInventoryInstallation = {
     publisher: string | null;
     display_version: string | null;
 };
+export type TTLWindowsAgentInventoryAccount = {
+    account_ref: string;
+    installation_ref?: string | null;
+    account_label: string;
+    broker_name: string | null;
+    server_name: string | null;
+    environment: "demo" | "live" | "contest" | "unknown";
+    currency: string | null;
+    connection_state: "connected" | "disconnected" | "unknown";
+    source: string;
+};
+export type TTLWindowsAgentProviderReadiness = {
+    status:
+        | "application_not_detected"
+        | "application_not_running"
+        | "native_session_attachment_required"
+        | "native_session_consent_required"
+        | "native_runtime_unavailable"
+        | "native_terminal_disconnected"
+        | "native_account_not_authorized"
+        | "native_session_attached"
+        | "ttl_bridge_pairing_required"
+        | "oauth_authorization_required"
+        | "oauth_authorization_managed_by_ttl"
+        | "sdk_authorization_required"
+        | "sdk_authorization_managed_by_ttl"
+        | "local_bridge_healthy"
+        | "local_bridge_auth_required"
+        | "local_bridge_unavailable"
+        | "local_bridge_listener_available"
+        | "dtc_listener_available"
+        | "dtc_listener_unavailable";
+    reason_code: string;
+    checked_at: string;
+};
 export type TTLWindowsAgentInventoryProvider = {
     provider_key: string;
     display_name: string;
@@ -13169,6 +13204,8 @@ export type TTLWindowsAgentInventoryProvider = {
     installation_count: number;
     running_instance_count: number;
     installations: TTLWindowsAgentInventoryInstallation[];
+    readiness?: TTLWindowsAgentProviderReadiness | null;
+    accounts?: TTLWindowsAgentInventoryAccount[];
 };
 export type TTLWindowsAgentInventoryResponse = {
     available: boolean;

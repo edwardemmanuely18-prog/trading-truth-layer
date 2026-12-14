@@ -23,6 +23,11 @@ export const quantowerFormDefinition: ProviderFormDefinition = {
                 "Optional label used as a secondary native-account match when the provider exposes the account name.",
         },
     ],
+    agentWorkflow: {
+        discovery: "The Agent detects Quantower and probes the existing local TTL bridge health endpoint.",
+        readiness: "A healthy bridge response does not substitute for an authenticated Quantower session or explicit account scope.",
+        authentication: "The existing TTL Quantower bridge/native API and server-managed session token remain authoritative.",
+    },
 };
 
 export default quantowerFormDefinition;

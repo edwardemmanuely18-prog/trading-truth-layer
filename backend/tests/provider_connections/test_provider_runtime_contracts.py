@@ -24,7 +24,7 @@ def _service() -> ProviderConnectionsService:
 
 @pytest.mark.parametrize(
     "provider",
-    ["TradeStation", "Trading Technologies", "TT"],
+    ["Trading Technologies", "TT"],
 )
 def test_desktop_providers_without_native_client_factory_fail_explicitly(provider):
     service = _service()
@@ -41,6 +41,59 @@ def test_desktop_providers_without_native_client_factory_fail_explicitly(provide
     assert detail["provider"]
     assert detail["runtime"]
     assert detail["message"]
+
+
+def test_tradestation_passive_hydration_allows_legacy_connection_without_account_id():
+    adapter = _service()._resolve_desktop_adapter(
+        provider="TradeStation",
+        environment="live",
+        credentials={
+            "client_id": "public-client-id",
+            "client_secret": "runtime-only-client-secret",
+            "refresh_token": "runtime-only-refresh-token",
+        },
+        require_runtime=False,
+    )
+
+    assert adapter.client.selected_account_id is None
+    assert adapter.is_connected() is False
+
+
+def test_tradestation_desktop_factory_uses_shared_server_managed_oauth_client():
+    with pytest.raises(ValueError, match="explicit account_id"):
+        _service()._resolve_desktop_adapter(
+            provider="TradeStation",
+            environment="live",
+            credentials={
+                "client_id": "public-client-id",
+                "client_secret": "runtime-only-client-secret",
+                "refresh_token": "runtime-only-refresh-token",
+            },
+        )
+
+    from app.services.evidence_acquisition.desktop_trading_engine.adapters.tradestation_adapter import (
+        TradeStationAdapter as DesktopTradeStationAdapter,
+    )
+    from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import TradeStationDesktopClient
+
+    adapter = _service()._resolve_desktop_adapter(
+        provider="TradeStation",
+        environment="live",
+        credentials={
+            "client_id": "public-client-id",
+            "client_secret": "runtime-only-client-secret",
+            "refresh_token": "runtime-only-refresh-token",
+            "account_id": "TS-ACCOUNT-001",
+        },
+        require_runtime=False,
+    )
+
+    assert isinstance(adapter, DesktopTradeStationAdapter)
+    assert isinstance(adapter.client, TradeStationDesktopClient)
+    assert adapter.client.configuration.environment == "live"
+    assert adapter.client.configuration.api_base.endswith("api.tradestation.com/v3")
+    assert adapter.client.selected_account_id == "TS-ACCOUNT-001"
+    assert adapter.refresh_token == "runtime-only-refresh-token"
 
 
 @pytest.mark.parametrize(

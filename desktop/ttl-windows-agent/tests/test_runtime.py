@@ -73,6 +73,43 @@ def test_runtime_scans_and_stops_gracefully(tmp_path):
     assert len(projection["providers"]) == 10
 
 
+def test_runtime_applies_persisted_mt5_discovery_consent_before_provider_scan(tmp_path, monkeypatch):
+    configured = []
+    monkeypatch.setattr(
+        "ttl_windows_agent.runtime.configure_mt5_local_session_discovery",
+        configured.append,
+    )
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    store.update(mt5_read_only_session_discovery_enabled=True)
+    runtime = AgentRuntime(
+        state_store=store,
+        inventory_collector=lambda: HostInventory("Windows", "AMD64", True),
+        discovery_function=lambda _inventory: _empty_report(),
+    )
+
+    runtime._perform_scan()
+
+    assert configured == [True]
+
+
+def test_runtime_defaults_mt5_discovery_consent_to_disabled(tmp_path, monkeypatch):
+    configured = []
+    monkeypatch.setattr(
+        "ttl_windows_agent.runtime.configure_mt5_local_session_discovery",
+        configured.append,
+    )
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    runtime = AgentRuntime(
+        state_store=store,
+        inventory_collector=lambda: HostInventory("Windows", "AMD64", True),
+        discovery_function=lambda _inventory: _empty_report(),
+    )
+
+    runtime._perform_scan()
+
+    assert configured == [False]
+
+
 def test_runtime_marks_unsupported_host_as_degraded(tmp_path):
     store = AgentStateStore(tmp_path / "agent-state.json")
     runtime = AgentRuntime(

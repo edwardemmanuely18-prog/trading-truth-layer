@@ -21,6 +21,11 @@ export const motiveWaveFormDefinition: ProviderFormDefinition = {
                 "Use Local on the same development machine as MotiveWave. Use TTL Cloud Rendezvous for hosted production use.",
         },
     ],
+    agentWorkflow: {
+        discovery: "The Agent detects MotiveWave and checks the existing local bridge listener on its fixed loopback port.",
+        readiness: "A reachable listener is preliminary only; the existing bridge handshake and pairing test must verify the session.",
+        authentication: "TTL keeps its existing connection-scoped MotiveWave pairing credential and local/cloud rendezvous behavior.",
+    },
 };
 
 export default motiveWaveFormDefinition;

@@ -16,6 +16,8 @@ from pydantic import ValidationError
 
 from app.api.routes.ttl_windows_agent_v1 import (
     AgentHeartbeatPayload,
+    AgentInventoryProjection,
+    _validate_inventory_projection,
     AgentRevokePayload,
     _require_agent_bearer,
 )
@@ -123,3 +125,134 @@ def test_stage3_sql_never_persists_raw_pairing_code_or_agent_token():
     assert "token_hash char(64) NOT NULL" in sql
     assert "agent_token text" not in sql
     assert "pairing_code text" not in sql
+
+
+
+def valid_inventory_payload(*, include_readiness: bool) -> dict:
+    provider_keys = (
+        "mt4", "mt5", "ctrader", "motivewave", "multicharts",
+        "ninjatrader", "quantower", "sierra-chart", "tradestation",
+        "trading-technologies",
+    )
+    providers = []
+    for key in provider_keys:
+        provider = {
+            "provider_key": key,
+            "display_name": key,
+            "family": "desktop",
+            "integration_kind": "native" if key == "mt5" else "ttl_bridge",
+            "status": "running",
+            "installation_count": 1,
+            "running_instance_count": 1,
+            "installations": [{
+                "installation_id": "a" * 64,
+                "display_name": key,
+                "publisher": "Vendor",
+                "display_version": "1.0",
+            }],
+        }
+        if include_readiness:
+            provider["readiness"] = {
+                "status": "local_bridge_healthy" if key == "multicharts" else "native_session_consent_required",
+                "reason_code": "health_ok" if key == "multicharts" else "mt5_local_session_discovery_not_enabled",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+        providers.append(provider)
+    return {
+        "schema_version": 1,
+        "platform": "windows",
+        "architecture": "x64",
+        "discovered_at": datetime.now(timezone.utc).isoformat(),
+        "providers": providers,
+    }
+
+
+def test_stage4_inventory_accepts_additive_provider_readiness():
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(valid_inventory_payload(include_readiness=True)))
+    providers = {item.provider_key: item for item in payload.providers}
+    assert providers["multicharts"].readiness.status == "local_bridge_healthy"
+    assert providers["mt5"].readiness.status == "native_session_consent_required"
+
+
+def test_stage3_inventory_without_readiness_remains_compatible():
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(valid_inventory_payload(include_readiness=False)))
+    assert all(item.readiness is None for item in payload.providers)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda value: value["providers"][0]["readiness"].update(account_id="private-account"),
+        lambda value: value["providers"][0]["readiness"].update(password="must-not-be-accepted"),
+        lambda value: value["providers"][0]["readiness"].update(status="connected"),
+        lambda value: value["providers"][0]["readiness"].update(reason_code="Provider is ready"),
+        lambda value: value["providers"][0]["readiness"].update(command="powershell"),
+    ],
+)
+def test_stage4_readiness_contract_rejects_secrets_commands_and_unrecognized_status(mutation):
+    value = valid_inventory_payload(include_readiness=True)
+    mutation(value)
+    with pytest.raises(ValidationError):
+        AgentInventoryProjection.model_validate_json(json.dumps(value))
+
+
+def _valid_masked_account(*, installation_ref: str | None = "a" * 64, account_ref: str = "b" * 64) -> dict:
+    return {
+        "account_ref": account_ref,
+        "installation_ref": installation_ref,
+        "account_label": "Account ••••7890",
+        "broker_name": "Example Broker",
+        "server_name": "Example-Demo",
+        "environment": "demo",
+        "currency": "USD",
+        "connection_state": "connected",
+        "source": "MetaTrader5.account_info",
+    }
+
+
+def test_stage4_inventory_accepts_masked_installation_scoped_account_metadata():
+    value = valid_inventory_payload(include_readiness=False)
+    value["providers"][1]["accounts"] = [_valid_masked_account()]
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(value))
+    normalized = _validate_inventory_projection(payload)
+    mt5 = next(item for item in normalized["providers"] if item["provider_key"] == "mt5")
+    assert mt5["accounts"][0]["installation_ref"] == "a" * 64
+    assert mt5["accounts"][0]["account_label"] == "Account ••••7890"
+    assert "account_id" not in mt5["accounts"][0]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda account: account.update(account_id="1234567890"),
+        lambda account: account.update(password="not-allowed"),
+        lambda account: account.update(account_label="1234567890"),
+        lambda account: account.update(credential="secret"),
+    ],
+)
+def test_stage4_account_contract_rejects_raw_identifiers_and_secrets(mutation):
+    value = valid_inventory_payload(include_readiness=False)
+    account = _valid_masked_account()
+    mutation(account)
+    value["providers"][1]["accounts"] = [account]
+    with pytest.raises(ValidationError):
+        AgentInventoryProjection.model_validate_json(json.dumps(value))
+
+
+def test_stage4_account_contract_rejects_unknown_installation_reference():
+    value = valid_inventory_payload(include_readiness=False)
+    value["providers"][1]["accounts"] = [_valid_masked_account(installation_ref="c" * 64)]
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(value))
+    with pytest.raises(ValueError, match="unknown installation"):
+        _validate_inventory_projection(payload)
+
+
+def test_stage4_account_contract_rejects_duplicate_account_references():
+    value = valid_inventory_payload(include_readiness=False)
+    value["providers"][1]["accounts"] = [
+        _valid_masked_account(account_ref="b" * 64),
+        _valid_masked_account(account_ref="b" * 64),
+    ]
+    payload = AgentInventoryProjection.model_validate_json(json.dumps(value))
+    with pytest.raises(ValueError, match="duplicate provider account"):
+        _validate_inventory_projection(payload)

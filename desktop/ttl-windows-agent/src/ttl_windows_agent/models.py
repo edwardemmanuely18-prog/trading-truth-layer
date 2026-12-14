@@ -84,6 +84,8 @@ class ProviderDiscoveryResult:
     installed_applications: tuple[InstalledApplication, ...] = ()
     running_instances: tuple[RunningProcess, ...] = ()
     notes: tuple[str, ...] = ()
+    readiness: dict[str, str] | None = None
+    provider_accounts: tuple[Any, ...] = ()
 
     def to_dict(self, *, include_local_paths: bool = False) -> dict[str, Any]:
         return {
@@ -103,6 +105,11 @@ class ProviderDiscoveryResult:
                 for item in self.running_instances
             ],
             "notes": list(self.notes),
+            "readiness": dict(self.readiness) if self.readiness else None,
+            "provider_accounts": [
+                account.to_safe_dict() for account in self.provider_accounts
+                if callable(getattr(account, "to_safe_dict", None))
+            ],
         }
 
 

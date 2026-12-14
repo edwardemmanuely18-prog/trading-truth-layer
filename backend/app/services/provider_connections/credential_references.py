@@ -55,6 +55,11 @@ def _provider_credential_fernet() -> Fernet:
         ) from exc
 
 
+def ensure_provider_credential_override_encryption_ready() -> None:
+    """Fail before OAuth/network activity when refresh-token persistence is unavailable."""
+    _provider_credential_fernet()
+
+
 def _open_provider_credential_override(configuration: Mapping[str, Any]) -> dict[str, Any]:
     envelope = configuration.get(_PROVIDER_CREDENTIAL_OVERRIDE_KEY)
     if envelope is None:

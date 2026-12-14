@@ -20,6 +20,11 @@ export const tradingTechnologiesFormDefinition: ProviderFormDefinition = {
         description:
             "Backend-managed bundle for the provider API key and secret. TTL never requests those values in the browser.",
     },
+    agentWorkflow: {
+        discovery: "The Agent detects TT Desktop and its supported process names.",
+        readiness: "Application detection does not imply an authenticated SDK session.",
+        authentication: "API keys and private credentials remain provisioned in TTL’s backend runtime; the existing TT SDK adapter remains authoritative.",
+    },
 };
 
 export default tradingTechnologiesFormDefinition;
