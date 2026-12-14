@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,9 +10,19 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _run_isolated_python(source: str) -> subprocess.CompletedProcess[str]:
+    # These are import-boundary checks, not database integration tests. Give
+    # each child process an isolated in-memory SQLite URL so importing the
+    # module-level SQLAlchemy engine never depends on a developer's .env,
+    # Neon URL, or Render configuration.
+    env = os.environ.copy()
+    env.pop("TTL_SETTINGS_ENV_FILE", None)
+    env["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
+    env["TTL_DATABASE_SERVICE"] = "api"
+
     return subprocess.run(
         [sys.executable, "-c", source],
         cwd=BACKEND_ROOT,
+        env=env,
         text=True,
         capture_output=True,
         check=False,
