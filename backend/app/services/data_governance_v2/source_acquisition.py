@@ -33,8 +33,7 @@ _RLS_SCOPE_SQL = text(
 )
 
 
-class DataGovernanceSourceContextError(RuntimeError):
-    """The source reader did not receive the canonical workspace RLS context."""
+from .errors import DataGovernanceSourceContextError
 
 
 @dataclass(frozen=True, slots=True)
