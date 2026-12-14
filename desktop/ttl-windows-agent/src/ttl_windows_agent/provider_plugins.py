@@ -14,6 +14,8 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import psutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -259,7 +261,6 @@ def _envelope_data(
 def _probe_mt5(running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
     """Attach read-only to each already-running MT5 terminal using the official API."""
     candidates: list[str] = []
-    import psutil
 
     for process in running:
         executable = str(process.executable_path or "").strip()
