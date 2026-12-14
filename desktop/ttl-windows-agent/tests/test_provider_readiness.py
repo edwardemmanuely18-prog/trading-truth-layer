@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import socket
 import urllib.error
-from contextlib import contextmanager
 from unittest.mock import Mock
 
 import pytest
