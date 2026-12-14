@@ -21,12 +21,9 @@ on:
       - "backend/tests/ttl_windows_agent_v1/**"
       - "backend/tests/ttl_windows_agent_stage3_completion/**"
       - "backend/app/main.py"
-      - "frontend/src/app/workspace/[workspaceId]/provider-connections/desktop/new/**"
-      - "frontend/src/app/workspace/[workspaceId]/provider-connections/[connectionId]/**"
-      - "frontend/src/app/workspace/[workspaceId]/provider-connections/windows-agent/**"
-      - "frontend/src/app/workspace/\[workspaceId\]/provider-connections/desktop/new/**"
-      - "frontend/src/app/workspace/\[workspaceId\]/provider-connections/\[connectionId\]/**"
-      - "frontend/src/app/workspace/\[workspaceId\]/provider-connections/windows-agent/**"
+      - 'frontend/src/app/workspace/\[workspaceId\]/provider-connections/desktop/new/**'
+      - 'frontend/src/app/workspace/\[workspaceId\]/provider-connections/\[connectionId\]/**'
+      - 'frontend/src/app/workspace/\[workspaceId\]/provider-connections/windows-agent/**'
       - "frontend/src/components/provider-connections/DesktopAgentEnrollmentPanel.tsx"
       - "frontend/src/components/provider-connections/DesktopAgentProviderSelectionPanel.tsx"
       - "frontend/src/components/provider-connections/forms/**"
@@ -52,12 +49,9 @@ on:
       - "backend/tests/ttl_windows_agent_v1/**"
       - "backend/tests/ttl_windows_agent_stage3_completion/**"
       - "backend/app/main.py"
-      - "frontend/src/app/workspace/[workspaceId]/provider-connections/desktop/new/**"
-      - "frontend/src/app/workspace/[workspaceId]/provider-connections/[connectionId]/**"
-      - "frontend/src/app/workspace/[workspaceId]/provider-connections/windows-agent/**"
-      - "frontend/src/app/workspace/\[workspaceId\]/provider-connections/desktop/new/**"
-      - "frontend/src/app/workspace/\[workspaceId\]/provider-connections/\[connectionId\]/**"
-      - "frontend/src/app/workspace/\[workspaceId\]/provider-connections/windows-agent/**"
+      - 'frontend/src/app/workspace/\[workspaceId\]/provider-connections/desktop/new/**'
+      - 'frontend/src/app/workspace/\[workspaceId\]/provider-connections/\[connectionId\]/**'
+      - 'frontend/src/app/workspace/\[workspaceId\]/provider-connections/windows-agent/**'
       - "frontend/src/components/provider-connections/DesktopAgentEnrollmentPanel.tsx"
       - "frontend/src/components/provider-connections/WindowsAgentControlPlaneClient.tsx"
       - "frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx"
