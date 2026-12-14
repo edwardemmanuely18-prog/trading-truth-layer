@@ -9,10 +9,15 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
-_SERVICE_EXPORTS = frozenset(
+_ERROR_EXPORTS = frozenset(
     {
         "DataGovernanceConflict",
         "DataGovernanceNotFound",
+        "DataGovernanceSourceContextError",
+    }
+)
+_SERVICE_EXPORTS = frozenset(
+    {
         "get_data_governance_overview",
         "update_record_classification",
         "create_retention_policy",
@@ -24,16 +29,17 @@ _SERVICE_EXPORTS = frozenset(
 )
 _SOURCE_EXPORTS = frozenset(
     {
-        "DataGovernanceSourceContextError",
         "get_workspace_source_record_page",
     }
 )
 
-__all__ = sorted(_SERVICE_EXPORTS | _SOURCE_EXPORTS)
+__all__ = sorted(_ERROR_EXPORTS | _SERVICE_EXPORTS | _SOURCE_EXPORTS)
 
 
 def __getattr__(name: str) -> Any:
-    if name in _SERVICE_EXPORTS:
+    if name in _ERROR_EXPORTS:
+        module_name = ".errors"
+    elif name in _SERVICE_EXPORTS:
         module_name = ".service"
     elif name in _SOURCE_EXPORTS:
         module_name = ".source_acquisition"
