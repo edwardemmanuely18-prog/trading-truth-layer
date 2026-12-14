@@ -51,4 +51,4 @@ def test_single_iis_router_has_expected_current_gate_route_count():
         isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and
         isinstance(dec.func.value, ast.Name) and dec.func.value.id == "router"
         for dec in node.decorator_list))
-    assert route_count == 145
+    assert route_count == 155

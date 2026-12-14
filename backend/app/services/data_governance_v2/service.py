@@ -727,6 +727,10 @@ def submit_retention_policy_version(
         }).mappings().first()
         if version is None:
             raise DataGovernanceNotFound("Retention policy version was not found in this workspace.")
+        if int(actor_user_id) == int(version["created_by_user_id"]):
+            raise DataGovernanceConflict(
+                "The policy author cannot submit their own policy version; an independent submitter is required."
+            )
         latest = db.execute(text("""
             SELECT COALESCE(MAX(version_number),0) AS latest_version
             FROM public.ttl_dg_retention_policy_versions_v2
@@ -949,8 +953,14 @@ def activate_retention_policy_version(
                                       {"effective_from": row["effective_from"]}).scalar()
             if not bool(is_effective):
                 raise DataGovernanceConflict("The policy effective-from instant is in the future; activation is not permitted yet.")
-        if int(actor_user_id) in {int(row["policy_author_user_id"]), int(row["submitted_by_user_id"])}:
-            raise DataGovernanceConflict("The policy author or submitter cannot activate this policy version.")
+        if int(actor_user_id) in {
+            int(row["policy_author_user_id"]),
+            int(row["submitted_by_user_id"]),
+            int(row["decided_by_user_id"]),
+        }:
+            raise DataGovernanceConflict(
+                "The activator must be distinct from the policy author, submitter and independent reviewer."
+            )
         current = db.execute(text("""
             SELECT policy_id::text AS policy_id, activation_event_id::text AS activation_event_id,
                    policy_version_id::text AS policy_version_id, version_number

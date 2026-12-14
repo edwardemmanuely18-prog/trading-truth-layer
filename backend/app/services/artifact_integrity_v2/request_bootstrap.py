@@ -100,6 +100,14 @@ def _legacy_storage(producer: str, session: Session) -> Any:
         # repository/session. ReportAssemblyService stores the adapter on itself.
         from app.services.investigation_center_v2.services.report_assembly import ReportAssemblyService
         storage = ReportAssemblyService(session).storage
+    elif producer == "PROVIDER_REPORTING":
+        # Provider Reporting has no durable legacy blob pointer. New source bytes
+        # are preserved by AIV2 registration; the compatibility adapter fails
+        # closed for historical non-CAS keys.
+        from app.services.provider_reporting_engine.artifact_integrity_bridge import (
+            ProviderReportingLegacyArtifactStorage,
+        )
+        storage = ProviderReportingLegacyArtifactStorage()
     else:  # pragma: no cover - guarded by the public factory below
         raise ArtifactIntegrityBootstrapError("Unsupported artifact-integrity producer")
 
@@ -215,8 +223,8 @@ def bootstrap_artifact_integrity_runtime(
     In ENFORCE mode, the factory and both production providers are mandatory.
     """
     normalized_producer = str(producer or "").strip().upper()
-    if normalized_producer not in {"PTL", "IIS"}:
-        raise ArtifactIntegrityBootstrapError("producer must be PTL or IIS")
+    if normalized_producer not in {"PTL", "IIS", "PROVIDER_REPORTING"}:
+        raise ArtifactIntegrityBootstrapError("producer must be PTL, IIS or PROVIDER_REPORTING")
     if not isinstance(authorization, V2WorkspaceAuthorization):
         raise ArtifactIntegrityBootstrapError("Canonical V2 workspace authorization is required")
     if (
@@ -376,6 +384,7 @@ def _runtime_dependency(producer: str):
 
 get_ptl_artifact_integrity_runtime = _runtime_dependency("PTL")
 get_iis_artifact_integrity_runtime = _runtime_dependency("IIS")
+get_provider_reporting_artifact_integrity_runtime = _runtime_dependency("PROVIDER_REPORTING")
 
 
 __all__ = [
@@ -387,4 +396,5 @@ __all__ = [
     "bootstrap_artifact_integrity_runtime",
     "get_iis_artifact_integrity_runtime",
     "get_ptl_artifact_integrity_runtime",
+    "get_provider_reporting_artifact_integrity_runtime",
 ]

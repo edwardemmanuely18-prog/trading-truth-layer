@@ -130,5 +130,5 @@ def test_route_policy_inventory_reconciles_all_assignment_write_routes_and_prese
     service_routes = inventory["iis_case_access_evidence"]["service_owned_routes"]
     service_route_keys = {(r.get("method"), r.get("path"), r.get("endpoint")) for r in service_routes}
     assert expected.issubset(service_route_keys)
-    assert inventory["route_registration_count"] == 550
-    assert inventory["unique_method_path_count"] == 546
+    assert inventory["route_registration_count"] == 683
+    assert inventory["unique_method_path_count"] == 679

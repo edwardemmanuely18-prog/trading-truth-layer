@@ -6,9 +6,7 @@ from app.models.claim_schema import ClaimSchema
 from app.models.workspace_membership import WorkspaceMembership
 from app.models.import_batch import ImportBatch
 
-from app.models.integrity_alert import (
-    IntegrityAlert,
-)
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState
 
 from app.services.metrics_service import (
     get_workspace_trade_metrics,
@@ -223,24 +221,24 @@ def get_dashboard_overview(
         governance_status = "warning"
 
     active_alerts = (
-        db.query(IntegrityAlert)
+        db.query(IntegrityAlertEffectiveState)
         .filter(
-            IntegrityAlert.workspace_id
+            IntegrityAlertEffectiveState.workspace_id
             == workspace_id,
 
-            IntegrityAlert.status
+            IntegrityAlertEffectiveState.status
             == "open",
         )
         .count()
     )
 
     open_alerts = (
-        db.query(IntegrityAlert)
+        db.query(IntegrityAlertEffectiveState)
         .filter(
-            IntegrityAlert.workspace_id
+            IntegrityAlertEffectiveState.workspace_id
             == workspace_id,
 
-            IntegrityAlert.status
+            IntegrityAlertEffectiveState.status
             == "open",
         )
         .all()

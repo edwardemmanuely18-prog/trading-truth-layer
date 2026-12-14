@@ -15,7 +15,7 @@ def test_four_disclosure_operations_are_on_the_existing_router():
     routes=_routes()
     names={x[2] for x in routes}
     assert {"create_iis_investigation_report_disclosure","list_iis_investigation_report_disclosures","get_iis_investigation_report_disclosure","verify_iis_investigation_report_disclosure"} <= names
-    assert len(routes)==145
+    assert len(routes)==155
 def test_every_disclosure_endpoint_requires_purpose_and_read_or_manage_capability():
     source=ROUTER.read_text(encoding="utf-8")
     for fn in ("create_iis_investigation_report_disclosure","list_iis_investigation_report_disclosures","get_iis_investigation_report_disclosure","verify_iis_investigation_report_disclosure"):

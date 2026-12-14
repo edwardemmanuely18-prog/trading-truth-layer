@@ -30,12 +30,13 @@ check(presentation.includes('relationship.relationship_type === "INSTITUTION_MAN
 check(presentation.includes('relationship.relationship_type === "INSTITUTION_MANAGES_STRATEGY"'), "Institution-to-strategy link uses its canonical directed relationship type");
 check(presentation.includes('relationship.relationship_type === "FUND_HAS_STRATEGY"'), "Fund-to-strategy link uses its canonical directed relationship type");
 check(presentation.includes("relationship.source_subject_id === subject.subject_id"), "Institutional relationship direction is validated from the institution");
-check(presentation.includes("relationship.source_subject_id === fund.subject_id"), "Fund-to-strategy relationship direction is validated from the fund");
+check(presentation.includes('activeFundIds.has(relationship.source_subject_id)'), "Fund-to-strategy source must belong to an institution-linked active fund");
+check(presentation.includes("const fund = fundById.get(relationship.source_subject_id)") && presentation.includes("const strategy = strategyById.get(relationship.target_subject_id)"), "Fund-to-strategy edge resolves its exact source fund and target strategy IDs");
 
-const fundRelationshipBlock = presentation.slice(
-  presentation.indexOf("const activeFundRelationships = relationships.filter"),
-  presentation.indexOf("const fundSubjectIds =", presentation.indexOf("const activeFundRelationships = relationships.filter")),
-);
+const fundResolverStart = presentation.indexOf("const fundById = new Map(");
+const fundResolverEnd = presentation.indexOf("const fundRelationshipById = new Map(", fundResolverStart);
+const fundRelationshipBlock = presentation.slice(fundResolverStart, fundResolverEnd);
+check(fundResolverStart >= 0 && fundResolverEnd > fundResolverStart, "Canonical fund resolver block is present and bounded");
 check(fundRelationshipBlock.includes('candidate.subject_type === "FUND"'), "Related PTL fund subject type is checked");
 check(!fundRelationshipBlock.includes('candidate.profile_status === "ACTIVE"'), "Draft funds are not dropped from active relationship graph");
 check(!presentation.includes('candidate.subject_type === "FUND" && candidate.profile_status === "ACTIVE"'), "Fund traversal does not confuse subject lifecycle with relationship lifecycle");
@@ -65,7 +66,8 @@ check(!presentation.includes("grant.authorized_scope"), "No authorization scope 
 check(presentation.includes("Registered institutional source systems"), "Source systems are not generically described as live connected systems");
 check(presentation.includes("CAPABILITY DISCOVERY COMPLETE"), "Capability discovery is distinguished from operational connection");
 check(presentation.includes("Registered connection reference present"), "Source topology reference is not misrepresented as operational connectivity");
-check(presentation.includes("do not by themselves establish an operational provider connection"), "Source/discovery semantics are explicitly qualified");
+check(presentation.includes("technical connection metadata only"), "Source connection diagnostics are explicitly limited to technical metadata");
+check(presentation.includes("do not establish provider authority, licence validity, effective authorization, successful acquisition or operating effectiveness"), "Source metadata does not overstate provider authority, licensing, authorization, acquisition or operational effectiveness");
 check(presentation.includes("Acquisition posture:"), "IEC acquisition posture remains separately displayed");
 
 // Trust Intelligence overview displays canonical state and its freshness.

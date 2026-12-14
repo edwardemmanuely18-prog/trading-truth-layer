@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.models.trade import Trade
 from app.models.claim_schema import ClaimSchema
-from app.models.integrity_alert import IntegrityAlert
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState
 from app.models.workspace_membership import WorkspaceMembership
 
 
@@ -52,14 +52,14 @@ def get_dashboard_executive_summary(
             "alerts":
                 db.query(
                     func.count(
-                        IntegrityAlert.id
+                        IntegrityAlertEffectiveState.id
                     )
                 )
                 .filter(
-                    IntegrityAlert.workspace_id
+                    IntegrityAlertEffectiveState.workspace_id
                     == workspace_id,
 
-                    IntegrityAlert.status
+                    IntegrityAlertEffectiveState.status
                     == "open",
                 )
                 .scalar() or 0,

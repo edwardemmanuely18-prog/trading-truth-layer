@@ -232,7 +232,7 @@ BEGIN
   IF p_request_type='DISPOSITION' AND v_state.operational_state<>'SUSPENDED' THEN RAISE EXCEPTION 'disposition requests require a suspended workspace' USING ERRCODE='22023'; END IF;
   IF p_request_type IN ('QUARANTINE','RELEASE_QUARANTINE') THEN
     IF p_security_alert_id IS NULL THEN RAISE EXCEPTION 'security alert reference is required' USING ERRCODE='22023'; END IF;
-    SELECT lower(a.status) INTO v_alert_status FROM public.integrity_alerts a WHERE a.id=p_security_alert_id AND a.workspace_id=p_workspace_id FOR SHARE;
+    SELECT lower(s.status) INTO v_alert_status FROM public.integrity_alerts a JOIN public.ttl_integrity_alert_effective_v2 s ON s.id=a.id AND s.workspace_id=a.workspace_id WHERE a.id=p_security_alert_id AND a.workspace_id=p_workspace_id FOR SHARE OF a;
     IF NOT FOUND THEN RAISE EXCEPTION 'workspace security alert reference not found' USING ERRCODE='42501'; END IF;
     IF p_request_type='QUARANTINE' AND v_alert_status IN ('resolved','closed','dismissed') THEN RAISE EXCEPTION 'quarantine requires an unresolved alert' USING ERRCODE='22023'; END IF;
     IF p_request_type='RELEASE_QUARANTINE' THEN
@@ -330,7 +330,7 @@ BEGIN
           v_outcome:='BLOCKED';
           v_details:=v_details||jsonb_build_object('blocker','RELEASE_ALERT_DOES_NOT_MATCH_ACTIVE_QUARANTINE','active_quarantine_alert_id',v_active_alert_id);
         ELSE
-          SELECT lower(a.status) INTO v_alert_status FROM public.integrity_alerts a WHERE a.id=v_request.security_alert_id AND a.workspace_id=p_workspace_id FOR SHARE;
+          SELECT lower(s.status) INTO v_alert_status FROM public.integrity_alerts a JOIN public.ttl_integrity_alert_effective_v2 s ON s.id=a.id AND s.workspace_id=a.workspace_id WHERE a.id=v_request.security_alert_id AND a.workspace_id=p_workspace_id FOR SHARE OF a;
           IF v_alert_status IS NULL OR v_alert_status NOT IN ('resolved','closed') THEN
             v_outcome:='BLOCKED'; v_details:=v_details||jsonb_build_object('blocker','LINKED_SECURITY_ALERT_NOT_RESOLVED');
           ELSE
@@ -418,7 +418,7 @@ BEGIN
     IF v_active_alert_id IS NULL OR v_active_alert_id IS DISTINCT FROM v_request.security_alert_id THEN
       RAISE EXCEPTION 'quarantine release alert does not match the active quarantine' USING ERRCODE='55000';
     END IF;
-    SELECT lower(a.status) INTO v_alert_status FROM public.integrity_alerts a WHERE a.id=v_request.security_alert_id AND a.workspace_id=p_workspace_id FOR SHARE;
+    SELECT lower(s.status) INTO v_alert_status FROM public.integrity_alerts a JOIN public.ttl_integrity_alert_effective_v2 s ON s.id=a.id AND s.workspace_id=a.workspace_id WHERE a.id=v_request.security_alert_id AND a.workspace_id=p_workspace_id FOR SHARE OF a;
     IF v_alert_status IS NULL OR v_alert_status NOT IN ('resolved','closed') THEN RAISE EXCEPTION 'quarantine release requires resolved linked alert' USING ERRCODE='55000'; END IF;
     SELECT e.from_state INTO v_quarantine_prior_state
       FROM public.ttl_workspace_lifecycle_events_v2 e

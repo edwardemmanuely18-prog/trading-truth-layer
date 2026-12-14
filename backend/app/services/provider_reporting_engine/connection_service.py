@@ -701,6 +701,9 @@ class ProviderReportingConnectionService:
         period_start=None,
         period_end=None,
         parameters: dict[str, Any] | None = None,
+        artifact_integrity_runtime=None,
+        artifact_integrity_actor_user_id: int | None = None,
+        artifact_integrity_classification: str | None = None,
     ) -> dict[str, Any]:
         item = self.get(
             workspace_id=workspace_id,
@@ -810,7 +813,11 @@ class ProviderReportingConnectionService:
 
         session, package, sync_result = (
             self.reporting_engine.acquire(
-                request
+                request,
+                artifact_integrity_runtime=artifact_integrity_runtime,
+                actor_user_id=artifact_integrity_actor_user_id,
+                artifact_integrity_classification=artifact_integrity_classification,
+                reporting_connection_id=reporting_connection_id,
             )
         )
 
@@ -865,6 +872,9 @@ class ProviderReportingConnectionService:
                 package.evidence
             ),
         }
+        provider_reporting_lineage = package.metadata.get("provider_reporting_artifact_lineage")
+        if isinstance(provider_reporting_lineage, dict):
+            record["last_sync"]["provider_reporting_artifact_lineage"] = provider_reporting_lineage
         state["connections"][
             reporting_connection_id
         ] = record
@@ -894,6 +904,7 @@ class ProviderReportingConnectionService:
                     for evidence in package.evidence
                 }
             ),
+            "provider_reporting_artifact_lineage": provider_reporting_lineage,
             "synchronization_result": _safe_summary(
                 sync_result
             ),

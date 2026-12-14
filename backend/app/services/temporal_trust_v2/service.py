@@ -2384,6 +2384,130 @@ class TemporalTrustService:
             ),
         }
 
+    def get_workspace_dashboard_state_summary(
+        self,
+        *,
+        workspace_id: int,
+    ) -> Mapping[str, Any]:
+        """Return aggregate-only Temporal Trust state for Dashboard summaries.
+
+        Unlike get_workspace_temporal_state_distribution(), this reader does not
+        fetch or materialize claim/version rows. PostgreSQL groups the small state
+        distribution and returns one row per state, alongside the counts needed
+        to preserve the canonical workspace revalidation determination.
+        """
+        rows = self.db.execute(
+            text(
+                """
+                SELECT
+                    COALESCE(NULLIF(BTRIM(current_state), ''), 'NOT_SUPPLIED') AS normalized_state,
+                    COUNT(*)::BIGINT AS state_count,
+                    COUNT(*) FILTER (
+                        WHERE revalidation_required IS TRUE
+                    )::BIGINT AS required_count,
+                    COUNT(*) FILTER (
+                        WHERE current_state = 'REVALIDATION_REQUIRED'
+                    )::BIGINT AS flagged_count,
+                    COUNT(*) FILTER (
+                        WHERE current_state IN ('NOT_REQUIRED', 'REVALIDATION_NOT_REQUIRED')
+                          AND revalidation_required IS FALSE
+                    )::BIGINT AS explicit_not_required_count,
+                    MAX(updated_at) AS evaluated_at
+                FROM ttl_claim_temporal_state
+                WHERE workspace_id = :workspace_id
+                GROUP BY COALESCE(NULLIF(BTRIM(current_state), ''), 'NOT_SUPPLIED')
+                ORDER BY normalized_state
+                """
+            ),
+            {"workspace_id": int(workspace_id)},
+        ).fetchall()
+
+        population_count = 0
+        required_count = 0
+        flagged_count = 0
+        explicit_not_required_count = 0
+        state_distribution: dict[str, int] = {}
+        latest_updated_at = None
+        latest_epoch = float("-inf")
+
+        for row in rows:
+            state_name = str(row[0] or "NOT_SUPPLIED").strip().upper()
+            state_count = int(row[1] or 0)
+            population_count += state_count
+            required_count += int(row[2] or 0)
+            flagged_count += int(row[3] or 0)
+            explicit_not_required_count += int(row[4] or 0)
+            state_distribution[state_name] = (
+                state_distribution.get(state_name, 0) + state_count
+            )
+
+            timestamp = row[5]
+            if timestamp is None:
+                continue
+            stamp = timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp)
+            try:
+                parsed = (
+                    timestamp
+                    if isinstance(timestamp, datetime)
+                    else datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+                )
+                timestamp_epoch = (
+                    parsed.timestamp()
+                    if parsed.tzinfo is not None and parsed.utcoffset() is not None
+                    else float("-inf")
+                )
+            except (TypeError, ValueError, OverflowError):
+                timestamp_epoch = float("-inf")
+            if timestamp_epoch > latest_epoch:
+                latest_updated_at = stamp
+                latest_epoch = timestamp_epoch
+
+        required = (
+            True if required_count > 0 or flagged_count > 0
+            else False
+            if population_count > 0 and explicit_not_required_count == population_count
+            else None
+        )
+        determination_state = (
+            "REQUIRED"
+            if required is True
+            else "NOT_REQUIRED"
+            if required is False
+            else "NOT_ESTABLISHED"
+        )
+        determination_basis = (
+            "PERSISTED_EXPLICIT_NOT_REQUIRED_STATE"
+            if required is False
+            else "PERSISTED_ACTIVE_REVALIDATION_STATE"
+            if required is True
+            else "NO_EXPLICIT_REVALIDATION_DETERMINATION"
+        )
+
+        determination = {
+            "state": determination_state,
+            "required": required,
+            "determination_established": required is not None,
+            "temporal_state_count": population_count,
+            "required_state_count": required_count,
+            "flagged_state_count": flagged_count,
+            "explicit_not_required_count": explicit_not_required_count,
+            "evaluated_at": latest_updated_at,
+            "basis": determination_basis,
+        }
+        distribution = {
+            "source": "TTL_CLAIM_TEMPORAL_STATE_CANONICAL_LEDGER",
+            "owner": "TEMPORAL_TRUST",
+            "population_count": population_count,
+            "state_distribution": dict(sorted(state_distribution.items())),
+            "latest_state_updated_at": latest_updated_at,
+            "status": "AVAILABLE" if population_count else "NOT_ESTABLISHED",
+            "basis": "AGGREGATE_PERSISTED_CURRENT_STATE_GROUP_COUNTS",
+        }
+        return {
+            "determination": determination,
+            "temporal_state_distribution": distribution,
+        }
+
     def get_workspace_temporal_state_distribution(self, *, workspace_id: int) -> Mapping[str, Any]:
         """Return explicit workspace temporal states and claim/version lineage rows.
 

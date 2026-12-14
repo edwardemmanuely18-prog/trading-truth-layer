@@ -24,7 +24,7 @@ from app.services.artifact_integrity_v2.verification import (
     verify_registered_artifact,
 )
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
-from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ
+from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ, CLAIMS_READ
 from app.core.db import get_db
 from app.api.deps import get_ucs_service
 from app.services.claim_operations_v2 import ClaimOperationsService
@@ -78,6 +78,7 @@ from app.services.public_trust_layer_v2.services import (
     get_subject,
     list_publication_drafts,
     list_public_claim_records,
+    get_public_claim_cei_detail,
     list_relationships,
     list_subjects,
     set_profile_configuration,
@@ -112,6 +113,10 @@ _PTL_DISCLOSURE_MANAGE = _ptl_gate("feature.public_trust.disclosure.manage")
 _PTL_IEC_PROFILE_READ = require_v2_capability_and_optional_entitlement(
     EVIDENCE_ACQUISITION_READ,
     "feature.evidence.acquisition.institutional_connectivity.access",
+)
+_CLAIMS_READ = require_v2_capability_and_optional_entitlement(
+    CLAIMS_READ,
+    "feature.claim_operations.access",
 )
 
 def _raise_domain_error(exc: Exception) -> None:
@@ -396,6 +401,11 @@ def get_ptl_public_claim_records(
     workspace_id: int,
     search: str | None = Query(default=None, max_length=200),
     claim_type: str | None = Query(default=None, max_length=64),
+    pillar_number: int | None = Query(default=None, ge=1, le=12),
+    include_summary: bool = Query(default=False),
+    include_cei_detail: bool = Query(default=False),
+    claim_id: int | None = Query(default=None, gt=0),
+    version_number: int | None = Query(default=None, gt=0),
     sort: str = Query(default="NEWEST", pattern="^(NEWEST|OLDEST)$"),
     page_size: int = Query(default=20, ge=1, le=50),
     cursor: str | None = Query(default=None, max_length=64),
@@ -403,9 +413,26 @@ def get_ptl_public_claim_records(
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.public_claims.list")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_CLAIMS_PAGE),
+    claims_read_access: V2WorkspaceAuthorization = Depends(_CLAIMS_READ),
 ):
-    """Workspace-internal read-only directory of canonical LOCKED/PUBLIC UCS claims."""
+    """Internal PTL claims directory and exact-version, bounded CEI inspection.
+
+    LOCKED/PUBLIC is Claim Operations lifecycle/visibility, not PTL publication.
+    CEI detail is protected by the Claims read capability and is not exposed by
+    the external public verification route.
+    """
     try:
+        if include_cei_detail:
+            if claim_id is None or version_number is None or cursor is not None or pillar_number is not None or search is not None or claim_type is not None or include_summary:
+                raise ValueError("CEI detail requires exactly one claim_id and version_number without directory filters.")
+            return get_public_claim_cei_detail(
+                db,
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
+        if claim_id is not None or version_number is not None:
+            raise ValueError("claim_id and version_number are only accepted with include_cei_detail=true.")
         return list_public_claim_records(
             db,
             ucs=ucs,
@@ -415,6 +442,8 @@ def get_ptl_public_claim_records(
             sort=sort,
             search=search,
             claim_type=claim_type,
+            pillar_number=pillar_number,
+            include_summary=include_summary,
         )
     except PTLClaimSourceUnavailable as exc:
         raise HTTPException(

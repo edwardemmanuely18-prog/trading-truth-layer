@@ -33,7 +33,7 @@ def test_single_router_has_iis03_endpoints_and_preserves_existing_api():
                 for dec in node.decorator_list)
     )
     # Preserves the existing IIS API surface, including governed approver reconciliation and the derived-artifact producer-context read.
-    assert route_count == 145
+    assert route_count == 155
     required = [
         "/assignments", "/assignments/preflight", "/assignments/{assignment_id}/revoke", "/conflicts",
         "/conflicts/{conflict_id}/review", "/planning", "/planning/questions", "/planning/questions/materialize",
@@ -110,7 +110,7 @@ def test_iec_response_correlation_route_uses_evidence_coordination_and_parent_ac
     assert "_IIS_BASE_ACCESS = _iis_route_access(" in source
 
 
-def test_single_iis_router_has_145_unique_method_path_operations():
+def test_single_iis_router_has_155_unique_method_path_operations():
     source = ROUTE.read_text(encoding="utf-8")
     tree = ast.parse(source)
     operations = []
@@ -129,5 +129,5 @@ def test_single_iis_router_has_145_unique_method_path_operations():
             path = ast.literal_eval(decorator.args[0])
             operations.append((method, path))
 
-    assert len(operations) == 145
-    assert len(set(operations)) == 145
+    assert len(operations) == 155
+    assert len(set(operations)) == 155

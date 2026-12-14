@@ -21,12 +21,13 @@ function lacks(source, value, message) {
 }
 
 has(route, "/trust-intelligence-disclosure", "Backend route must exist");
-has(service, "load_materialized_trust_intelligence_overview", "Use ClaimOperationsService bounded canonical TI overview reader");
+has(service, "load_materialized_trust_intelligence_disclosure", "Use ClaimOperationsService PTL-specific materialized TI disclosure reader");
+lacks(service, "load_materialized_trust_intelligence_overview", "PTL disclosure must not invoke the generic TI Overview reader");
 has(service, "INTERNAL_PREVIEW_ONLY", "Projection must remain internal-only");
 has(service, "NOT_ESTABLISHED", "Missing TI values must remain not established");
 has(service, "TEMPORAL_TRUST", "Temporal authority must remain separate");
 has(service, "WITHHELD_PENDING_EXPLICIT_DISCLOSURE_APPROVAL", "Scores and bands must be withheld pending approval");
-has(service, "load_materialized_trust_intelligence_overview", "Do not bypass ClaimOperationsService or rebuild TI in PTL");
+has(service, "ucs: ClaimOperationsService", "Do not bypass ClaimOperationsService or rebuild TI in PTL");
 lacks(service, "get_trust_intelligence_overview_projection", "PTL must not call the persistence-adapter method directly");
 has(service, "engine_metadata.get(field)", "Validate canonical snapshot identity");
 has(service, "_safe_pillar_states", "Pillar state must be allowlisted");

@@ -35,11 +35,17 @@ for (const [id, label] of [
   check(presentation.includes(`"${id}"`) && presentation.includes(`"${label}"`), `Institutional profile navigation contains ${label}`);
 }
 
-// Institutional graph uses exact active PTL relationship records and exact subject IDs.
-check(presentation.includes("listPTLRelationships(workspaceId, fund.subject_id)"), "Fund-to-strategy relationships use the canonical PTL relationship API");
+// Institutional graph uses one bounded, workspace-scoped two-hop canonical projection.
+check(presentation.includes("getPTLRelationshipGraph(workspaceId, match.subject_id)"), "Institutional graph uses the bounded graph API from the exact root subject");
+check(presentation.includes("graph.workspace_id !== workspaceId || graph.subject_id !== match.subject_id"), "Graph response is verified against the exact workspace and root subject");
+check(presentation.includes("graph.items.filter((item) => item.workspace_id === workspaceId)"), "Relationship edges are restricted to the exact workspace");
+check(presentation.includes("graph.subjects.filter((item) => item.workspace_id === workspaceId)"), "Related subjects are restricted to the exact workspace");
 check(presentation.includes('relationship.status === "ACTIVE"'), "Inactive relationships are excluded");
-check(presentation.includes('candidate.subject_type === "FUND"') && presentation.includes('candidate.subject_type === "STRATEGY"'), "Relationship graph validates canonical PTL subject types");
-check(presentation.includes("relationshipPathTruncated"), "Relationship graph reports its bounded fund traversal");
+check(presentation.includes('candidate.subject_type === "FUND"') && presentation.includes('candidate.subject_type === "STRATEGY"'), "Graph resolver validates canonical fund and strategy subject types");
+check(presentation.includes('relationship.source_subject_id === subject.subject_id'), "Institution-to-fund direction is validated from the institution");
+check(presentation.includes('relationship.relationship_type === "FUND_HAS_STRATEGY"') && presentation.includes('activeFundIds.has(relationship.source_subject_id)'), "Fund-to-strategy edges are restricted to institution-linked fund sources");
+check(presentation.includes('fundById.get(relationship.source_subject_id)') && presentation.includes('strategyById.get(relationship.target_subject_id)'), "Fund and strategy endpoints are resolved from canonical directed edge IDs");
+check(presentation.includes("relationshipPathTruncated"), "Graph projection exposes its bounded traversal status");
 check(presentation.includes("relatedStrategyTotal") === false, "No unimplemented relationship total is referenced");
 
 // Exact canonical Trust Intelligence mapping and version binding.

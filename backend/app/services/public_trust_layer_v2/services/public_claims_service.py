@@ -13,14 +13,21 @@ from time import perf_counter
 from typing import Any, Mapping
 
 from app.services.public_trust_layer_v2.commercial_entitlements import ptl_features_required
-from sqlalchemy import and_, tuple_
+from sqlalchemy import and_, case, cast, func, String, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.ucs_claim import UCSClaim
-from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotAvailable
+from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotAvailable, UCSClaimSnapshotCurrent
 from app.services.claim_operations_v2 import ClaimOperationsService
 from app.services.claim_operations_v2.public_verification import PublicClaimVerificationService
-from app.services.claim_operations_v2.models import ClaimType
+from app.services.claim_operations_v2.models import ClaimType, PILLAR_DEFINITIONS
+from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+    cei_summary_sql_columns,
+    summary_from_values,
+    project_claim_cei_detail,
+    SUMMARY_VALUE_LABELS,
+    cei_snapshot_identity_sql_matches,
+)
 
 
 class PTLClaimSourceUnavailable(RuntimeError):
@@ -140,6 +147,7 @@ def _snapshot_public_claim_projections(
     directory_projection_expression = (
         UCSClaimSnapshotAvailable.public_claim_directory_projection_json
     )
+    cei_summary_columns = cei_summary_sql_columns(UCSClaimSnapshotCurrent)
 
     rows = (
         db.query(
@@ -165,6 +173,13 @@ def _snapshot_public_claim_projections(
             UCSClaimSnapshotAvailable.provenance_status,
             UCSClaimSnapshotAvailable.is_current,
             UCSClaimSnapshotAvailable.source_claim_hash,
+            UCSClaimSnapshotCurrent.snapshot_revision_id,
+            UCSClaimSnapshotCurrent.composite_snapshot_id,
+            UCSClaimSnapshotCurrent.source_claim_hash,
+            UCSClaimSnapshotCurrent.generated_at,
+            UCSClaimSnapshotCurrent.provenance_status,
+            *cei_summary_columns,
+            UCSClaim.claim_hash.label("canonical_claim_hash"),
         )
         .outerjoin(
             UCSClaimSnapshotAvailable,
@@ -172,6 +187,14 @@ def _snapshot_public_claim_projections(
                 UCSClaimSnapshotAvailable.workspace_id == UCSClaim.workspace_id,
                 UCSClaimSnapshotAvailable.claim_id == UCSClaim.id,
                 UCSClaimSnapshotAvailable.version_number == UCSClaim.version_number,
+            ),
+        )
+        .outerjoin(
+            UCSClaimSnapshotCurrent,
+            and_(
+                UCSClaimSnapshotCurrent.workspace_id == UCSClaim.workspace_id,
+                UCSClaimSnapshotCurrent.claim_id == UCSClaim.id,
+                UCSClaimSnapshotCurrent.version_number == UCSClaim.version_number,
             ),
         )
         .filter(
@@ -244,6 +267,31 @@ def _snapshot_public_claim_projections(
                     "The PTL directory projection certificate identity does not match the canonical snapshot and is internally inconsistent."
                 )
 
+        # Production query returns the five current-snapshot identity fields and
+        # scalar CEI JSON paths. Short rows are supported only by older focused
+        # test fixtures; they fail closed to NO_CURRENT_HASH_MATCH.
+        if len(row) >= 28 + len(SUMMARY_VALUE_LABELS):
+            cei_values = {label: row[27 + index] for index, label in enumerate(SUMMARY_VALUE_LABELS)}
+            cei_summary = summary_from_values(
+                workspace_id=workspace_id,
+                claim_id=key[0],
+                version_number=key[1],
+                snapshot_revision_id=row[22],
+                composite_snapshot_id=row[23],
+                source_claim_hash=row[24],
+                canonical_claim_hash=row[27 + len(SUMMARY_VALUE_LABELS)],
+                canonical_claim_type=row[11],
+                generated_at=row[25],
+                provenance_status=row[26],
+                values=cei_values,
+            )
+        else:
+            cei_summary = summary_from_values(
+                workspace_id=workspace_id,
+                claim_id=key[0],
+                version_number=key[1],
+            )
+
         result[key] = {
             "canonical_workspace_id": _clean_text(row[2]),
             "canonical_claim_id": _clean_text(row[3]),
@@ -268,6 +316,7 @@ def _snapshot_public_claim_projections(
             "certificate_id": _clean_text(directory_projection.get("certificate_id")),
             "evidence": dict(_mapping(directory_projection.get("evidence"))),
             "observed_scope": dict(_mapping(directory_projection.get("observed_scope"))),
+            "claim_evidence_intelligence": cei_summary,
         }
 
     elapsed = perf_counter() - started
@@ -305,7 +354,7 @@ def _locate_public_verification_records(
 
     started = perf_counter()
     certificate_expression = (
-        UCSClaimSnapshotAvailable.public_claim_directory_projection_json["certificate_id"].astext
+        UCSClaimSnapshotAvailable.public_claim_directory_projection_json["certificate_id"].as_string()
     )
     rows = (
         db.query(
@@ -474,6 +523,95 @@ def _normalize_verification_projection(
     }
 
 
+def _optional_pillar_number(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if 1 <= number <= 12 else None
+
+
+def _portfolio_summary(db: Session, *, workspace_id: int) -> dict[str, Any]:
+    """Aggregate eligible LOCKED/PUBLIC claim versions and current CEI availability by pillar."""
+    cei_root = UCSClaimSnapshotCurrent.bundle_json["claim_intelligence"]["claim_evidence_intelligence"]
+    cei_schema_expression = cei_root["schema_version"].as_string()
+    cei_claim_id_expression = cei_root["claim"]["claim_id"].as_string()
+    cei_version_expression = cei_root["claim"]["version_number"].as_string()
+    cei_claim_type_expression = cei_root["claim"]["claim_type"].as_string()
+    cei_snapshot_expression = cei_root["composite_snapshot_id"].as_string()
+    valid_cei_expression = case((
+        and_(
+            cei_schema_expression == "1.8.0",
+            cei_claim_id_expression == cast(UCSClaim.id, String),
+            cei_version_expression == cast(UCSClaim.version_number, String),
+            cei_claim_type_expression == UCSClaim.claim_type,
+            cei_snapshot_identity_sql_matches(
+                cei_snapshot_id_expression=cei_snapshot_expression,
+                revision_composite_snapshot_id_expression=UCSClaimSnapshotCurrent.composite_snapshot_id,
+                claim_id_expression=UCSClaim.id,
+                version_number_expression=UCSClaim.version_number,
+            ),
+            UCSClaimSnapshotCurrent.snapshot_revision_id.isnot(None),
+            UCSClaimSnapshotCurrent.provenance_status == "CURRENT_HASH_MATCH",
+            func.lower(UCSClaimSnapshotCurrent.source_claim_hash) == func.lower(UCSClaim.claim_hash),
+            func.length(UCSClaimSnapshotCurrent.source_claim_hash) == 64,
+            UCSClaimSnapshotCurrent.source_claim_hash.op("~")(r"^[0-9a-fA-F]{64}$"),
+        ),
+        1,
+    ), else_=None)
+    rows = (
+        db.query(
+            UCSClaim.pillar_number,
+            func.count(UCSClaim.id),
+            func.count(UCSClaimSnapshotCurrent.snapshot_revision_id),
+            func.count(valid_cei_expression),
+        )
+        .outerjoin(
+            UCSClaimSnapshotCurrent,
+            and_(
+                UCSClaimSnapshotCurrent.workspace_id == UCSClaim.workspace_id,
+                UCSClaimSnapshotCurrent.claim_id == UCSClaim.id,
+                UCSClaimSnapshotCurrent.version_number == UCSClaim.version_number,
+            ),
+        )
+        .filter(
+            UCSClaim.workspace_id == workspace_id,
+            UCSClaim.lifecycle == "LOCKED",
+            UCSClaim.visibility == "PUBLIC",
+            UCSClaim.pillar_number >= 1,
+            UCSClaim.pillar_number <= 12,
+        )
+        .group_by(UCSClaim.pillar_number)
+        .all()
+    )
+    grouped = {int(row[0]): (int(row[1] or 0), int(row[2] or 0), int(row[3] or 0)) for row in rows}
+    definitions = {int(item.number): item for item in PILLAR_DEFINITIONS.values()}
+    pillars = []
+    for number in range(1, 13):
+        definition = definitions.get(number)
+        versions, current_snapshots, current_cei = grouped.get(number, (0, 0, 0))
+        pillars.append({
+            "pillar_number": number,
+            "title": str(getattr(definition, "title", f"Pillar {number}")),
+            "role": "CROSS_PILLAR_SYNTHESIS" if number == 12 else "DOMAIN_PILLAR",
+            "eligible_claim_version_count": versions,
+            "current_hash_matched_snapshot_count": current_snapshots,
+            "current_cei_projection_count": current_cei,
+        })
+    return {
+        "scope": "WORKSPACE_LOCKED_PUBLIC_CLAIM_VERSIONS",
+        "eligible_claim_version_count": sum(item[0] for item in grouped.values()),
+        "current_hash_matched_snapshot_count": sum(item[1] for item in grouped.values()),
+        "current_cei_projection_count": sum(item[2] for item in grouped.values()),
+        "represented_pillar_count": sum(1 for item in pillars if item["eligible_claim_version_count"] > 0),
+        "pillars": pillars,
+        "authority": "CLAIM_OPERATIONS_UCS_AND_CURRENT_HASH_MATCHED_UCS_SNAPSHOT",
+        "notice": "Counts are workspace-wide eligible claim versions, not institution-specific totals. CEI projections count only current hash-matched snapshot materializations; no verification or sufficiency score is inferred.",
+    }
+
+
 def _project_public_claim(
     *,
     library_claim: Mapping[str, Any],
@@ -564,6 +702,7 @@ def _project_public_claim(
             "claim_number": library_claim.get("claim_number"),
             "name": _clean_text(projection.get("canonical_name") or library_claim.get("name")),
             "claim_type": _clean_text(projection.get("canonical_claim_type") or library_claim.get("claim_type")),
+            "pillar_number": _optional_pillar_number(library_claim.get("pillar_number")),
             "version": version_number,
             "purpose": _clean_text(projection.get("canonical_purpose") or library_claim.get("purpose")),
             "institutional_question": _clean_text(
@@ -571,6 +710,16 @@ def _project_public_claim(
                 or library_claim.get("institutional_question")
             ),
             "claim_hash": _clean_text(library_claim.get("claim_hash")),
+        },
+        "claim_evidence_intelligence": dict(_mapping(projection.get("claim_evidence_intelligence"))) or {
+            "availability": "NO_CURRENT_HASH_MATCH",
+            "authority": "CLAIM_OPERATIONS_CEI",
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "decision_state": None,
+            "sections": {},
+            "notice": "No current source-hash-matched CEI projection is available for this exact claim version. Historical CEI availability is not inferred.",
         },
         "claim_lifecycle": {
             "status": lifecycle_status,
@@ -645,6 +794,27 @@ def _project_public_claim(
 
 
 @ptl_features_required('feature.public_trust.page.public_claims_verification_records.access')
+def get_public_claim_cei_detail(
+    db: Session,
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+) -> dict[str, Any]:
+    """Return one bounded, internal CEI detail projection for an exact claim version."""
+    from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+        get_public_claim_cei_detail as _read_current_claim_cei_detail,
+    )
+
+    return _read_current_claim_cei_detail(
+        db,
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+
+
+@ptl_features_required('feature.public_trust.page.public_claims_verification_records.access')
 def list_public_claim_records(
     db: Session,
     *,
@@ -655,6 +825,8 @@ def list_public_claim_records(
     sort: str = "NEWEST",
     search: str | None = None,
     claim_type: str | None = None,
+    pillar_number: int | None = None,
+    include_summary: bool = False,
 ) -> dict[str, Any]:
     """Return a bounded, read-only directory of Claim Operations LOCKED/PUBLIC records."""
     started = perf_counter()
@@ -670,6 +842,9 @@ def list_public_claim_records(
     if normalized_type and normalized_type not in supported_types:
         raise ValueError("Unsupported canonical claim type filter.")
     normalized_search = _clean_text(search)
+    normalized_pillar = _optional_pillar_number(pillar_number)
+    if pillar_number is not None and normalized_pillar is None:
+        raise ValueError("pillar_number must be an integer between 1 and 12.")
     if normalized_search and len(normalized_search) > 200:
         raise ValueError("search must be 200 characters or fewer.")
 
@@ -683,6 +858,7 @@ def list_public_claim_records(
         claim_type=normalized_type,
         lifecycle="LOCKED",
         visibility="PUBLIC",
+        pillar_number=normalized_pillar,
     )
     library_elapsed = perf_counter() - library_started
 
@@ -747,13 +923,14 @@ def list_public_claim_records(
             "requested_versions": len(claim_versions),
             "snapshot_projection_count": len(snapshot_projections),
             "certificate_count": len(certificate_ids),
-            "database_reads_after_library": int(bool(claim_versions)) + int(bool(certificate_ids)),
+            "database_reads_after_library": int(bool(claim_versions)) + int(bool(certificate_ids)) + int(bool(include_summary)),
             "library_seconds": round(library_elapsed, 6),
             "snapshot_projection_seconds": round(snapshot_elapsed, 6),
             "locator_batch_seconds": round(locator_elapsed, 6),
             "projection_seconds": round(project_elapsed, 6),
             "total_seconds": round(total_elapsed, 6),
             "per_claim_full_hydration": False,
+            "claim_cei_summary_from_current_hash_matched_revision": True,
         },
         flush=True,
     )
@@ -770,8 +947,10 @@ def list_public_claim_records(
             "lifecycle": "LOCKED",
             "visibility": "PUBLIC",
             "claim_type": normalized_type,
+            "pillar_number": normalized_pillar,
             "search": normalized_search,
         },
+        "portfolio_summary": _portfolio_summary(db, workspace_id=workspace_id) if include_summary else None,
         "source_authority": {
             "claim_definition_and_lifecycle": "CLAIM_OPERATIONS_UCS",
             "verification_outcome": "TVS",
@@ -782,4 +961,4 @@ def list_public_claim_records(
     }
 
 
-__all__ = ["PTLClaimSourceUnavailable", "list_public_claim_records"]
+__all__ = ["PTLClaimSourceUnavailable", "list_public_claim_records", "get_public_claim_cei_detail"]

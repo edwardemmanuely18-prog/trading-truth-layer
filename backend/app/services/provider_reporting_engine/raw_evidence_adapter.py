@@ -124,7 +124,8 @@ class ReportingRawEvidenceAdapter:
             ),
             additional_metadata={
                 "source_engine": "PROVIDER_REPORTING_ENGINE",
-                "reporting_connection_id": package.connection_id,
+                "reporting_connection_id": package.metadata.get("reporting_connection_id"),
+                "provider_connection_id": package.connection_id,
                 "reporting_artifact_id": package.artifact_id,
                 "reporting_report_id": package.report_id,
                 "adapter_provider": effective_provider_id,
@@ -146,6 +147,9 @@ class ReportingRawEvidenceAdapter:
                 "max_leverage": package.metadata.get("max_leverage") or context_row.get("max_leverage"),
                 "source_artifact_hash": package.metadata.get(
                     "source_artifact_hash",
+                ),
+                "provider_reporting_artifact_lineage": package.metadata.get(
+                    "provider_reporting_artifact_lineage",
                 ),
             },
         )
@@ -1150,6 +1154,11 @@ class ReportingRawEvidenceAdapter:
                                 else None
                             ),
                             "provider_reference": provider_reference,
+                            **(
+                                {"provider_reporting_artifact_lineage": package.metadata["provider_reporting_artifact_lineage"]}
+                                if package.metadata.get("provider_reporting_artifact_lineage") is not None
+                                else {}
+                            ),
                         },
                     },
                     custom_fields={
@@ -1158,6 +1167,13 @@ class ReportingRawEvidenceAdapter:
                         "provider_source_context_id": provider_source_context_id,
                         "workspace_id": package.workspace_id,
                         "connection_id": package.connection_id,
+                        "provider_connection_id": package.connection_id,
+                        "reporting_connection_id": package.metadata.get("reporting_connection_id"),
+                        **(
+                            {"provider_reporting_artifact_lineage": package.metadata["provider_reporting_artifact_lineage"]}
+                            if package.metadata.get("provider_reporting_artifact_lineage") is not None
+                            else {}
+                        ),
                         "account_id": (
                             account_id
                             if evidence_type_name == "ACCOUNT"

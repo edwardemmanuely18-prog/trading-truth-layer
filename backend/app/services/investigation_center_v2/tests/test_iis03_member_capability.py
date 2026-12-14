@@ -42,7 +42,19 @@ def test_authority_approver_uses_explicit_elevated_v2_authorization():
 
 def test_preserved_workspace_boundary_keeps_email_mfa_and_effective_assignment_checks():
     source = (BACKEND / "app" / "api" / "authorization_v2_deps.py").read_text(encoding="utf-8")
-    assert "user_requires_mfa" in source
+    dependency_source = (BACKEND / "app" / "api" / "deps.py").read_text(encoding="utf-8")
+
+    # MFA policy resolution is centralized in the authenticated request
+    # dependency and consumed at the V2 workspace authorization boundary.
+    assert "from app.api.deps import _request_mfa_required, get_current_user" in source
+    assert "_request_mfa_required(request, db, current_user)" in source
+    assert 'getattr(request.state, "ttl_session_mfa_verified", False)' in source
+    assert "def _request_mfa_required(" in dependency_source
+    assert "user_requires_mfa(db, user.id)" in dependency_source
+
+    # Preserve verified identity, active membership and effective assignment
+    # capability resolution; do not require the legacy MFA symbol to be
+    # imported directly into authorization_v2_deps.py.
     assert "email_verified" in source
     assert "ensure_membership_active" in source
     assert "resolve_member_access" in source

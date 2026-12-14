@@ -118,7 +118,7 @@ class AwsArtifactIntegrityProviderFactory:
             raise AwsArtifactIntegrityConfigurationError("authorized workspace identifier is invalid")
         if isinstance(actor_user_id, bool) or not isinstance(actor_user_id, int) or actor_user_id <= 0:
             raise AwsArtifactIntegrityConfigurationError("authorized actor identifier is invalid")
-        if str(producer or "").upper() not in {"PTL", "IIS"}:
+        if str(producer or "").upper() not in {"PTL", "IIS", "PROVIDER_REPORTING"}:
             raise AwsArtifactIntegrityConfigurationError("unsupported artifact producer")
         # Lazy import avoids pulling FastAPI route dependencies into application
         # configuration inspection and non-enforced test environments.

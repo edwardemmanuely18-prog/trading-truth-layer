@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.services.market_environment.context.market_scope import scope_identity
 from app.services.market_environment.models import (
+    MarketEnvironmentDimension,
     MarketEnvironmentState,
     MarketEnvironmentStateScopeProfile,
     MarketEnvironmentAuditEvent,
@@ -105,6 +106,35 @@ class ContemporaneousDimensionStateMaterializer:
 
         scheduled_time = profile.scheduled_time_utc or DEFAULT_SCHEDULED_TIME_UTC
         scheduled_cutoff = datetime.combine(today, scheduled_time, tzinfo=timezone.utc)
+
+        # GLOBAL is a platform-wide catalogue snapshot, not a claim-selected
+        # subset. Older registrations may have captured only the dimensions
+        # active when the profile was first created. Reconcile the profile to
+        # the live enabled catalogue before checking idempotency so a partial
+        # same-day snapshot cannot be reported as complete.
+        if profile.scope_code == "GLOBAL":
+            required_dimension_codes = [
+                str(code)
+                for code in self.db.execute(
+                    select(MarketEnvironmentDimension.dimension_code)
+                    .where(MarketEnvironmentDimension.enabled.is_(True))
+                    .order_by(
+                        MarketEnvironmentDimension.display_order,
+                        MarketEnvironmentDimension.dimension_code,
+                    )
+                ).scalars().all()
+            ]
+            if not required_dimension_codes:
+                raise ValueError("No enabled canonical Market Environment dimensions are available for GLOBAL materialization.")
+            profile.dimension_codes = required_dimension_codes
+        else:
+            required_dimension_codes = sorted({
+                str(code).strip().upper()
+                for code in (profile.dimension_codes or [])
+                if str(code).strip()
+            })
+
+        required_dimensions = set(required_dimension_codes)
         existing = self._existing_today(profile.scope_code, today)
         existing_snapshot_rows = []
         if existing is not None and not force_refresh:
@@ -126,7 +156,6 @@ class ContemporaneousDimensionStateMaterializer:
                     )
                 ).scalars().all()
                 existing_dimensions = {row.dimension_code for row in existing_snapshot_rows}
-                required_dimensions = set(profile.dimension_codes or [])
                 # Snapshots created before scope-aware materialization do not carry
                 # the immutable scope descriptor or per-dimension applicability
                 # record. Reusing one would make the new resolver appear current
@@ -182,7 +211,7 @@ class ContemporaneousDimensionStateMaterializer:
                 scope_code=profile.scope_code,
                 as_of_date=today,
                 scope_descriptor=profile.scope_definition,
-                dimension_codes=profile.dimension_codes,
+                dimension_codes=required_dimension_codes,
                 contemporaneous=True,
             )
         except ValueError as exc:

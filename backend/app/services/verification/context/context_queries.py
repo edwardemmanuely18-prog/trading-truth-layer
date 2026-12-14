@@ -15,7 +15,7 @@ from app.models.workspace import Workspace
 from app.models.trade import Trade
 from app.models.evidence_record import EvidenceRecord
 from app.models.integrity_scan import IntegrityScan
-from app.models.integrity_alert import IntegrityAlert
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState
 from app.models.review_statement import ReviewStatement
 from app.models.claim_dispute import ClaimDispute
 from app.models.audit_event import AuditEvent
@@ -45,7 +45,7 @@ class VerificationContextData:
 
     integrity_scan: IntegrityScan | None
 
-    integrity_alerts: list[IntegrityAlert]
+    integrity_alerts: list[IntegrityAlertEffectiveState]
 
     review_statements: list[ReviewStatement]
 

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
 from uuid import uuid4
+
+from app.services.artifact_integrity_v2.integration_mode import ArtifactIntegrityMode
 
 from .artifact_store import ArtifactStore, InMemoryArtifactStore
 from .capability_registry import ProviderCapabilityRegistry
@@ -13,9 +16,12 @@ from .connectors import (
     PortalExportConnector,
 )
 from .exceptions import (
+    ProviderReportingArtifactIntegrityError,
+    ReportingSynchronizationError,
     UnsupportedAcquisitionMethodError,
     UnsupportedReportError,
 )
+from .artifact_integrity_bridge import register_provider_report_artifact
 from .models import (
     AcquisitionMethod,
     ReportRequest,
@@ -118,7 +124,29 @@ class ProviderReportingEngine:
             parameters=dict(parameters or {}),
         )
 
-    def acquire(self, request: ReportRequest):
+    def acquire(
+        self,
+        request: ReportRequest,
+        *,
+        artifact_integrity_runtime=None,
+        actor_user_id: int | None = None,
+        artifact_integrity_classification: str | None = None,
+        reporting_connection_id: str | None = None,
+    ):
+        raw_mode = os.environ.get("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED").strip().upper()
+        try:
+            integrity_mode = ArtifactIntegrityMode(raw_mode)
+        except ValueError as exc:
+            raise ProviderReportingArtifactIntegrityError(
+                "TTL_ARTIFACT_INTEGRITY_V2_MODE must be DISABLED or ENFORCE"
+            ) from exc
+        if integrity_mode is ArtifactIntegrityMode.DISABLED:
+            artifact_integrity_runtime = None
+        elif artifact_integrity_runtime is None:
+            raise ProviderReportingArtifactIntegrityError(
+                "ENFORCE mode requires a request-bound Provider Reporting Artifact Integrity runtime"
+            )
+
         self.validator.validate_request(request)
         connection = self.connections.resolve(request.connection_id)
         if request.workspace_id != connection.workspace_id:
@@ -180,7 +208,20 @@ class ProviderReportingEngine:
                 connection=connection,
             )
             self.validator.validate_artifact(artifact)
-            self.artifact_store.put(artifact)
+            provider_reporting_lineage = None
+            if artifact_integrity_runtime is None:
+                # Legacy/disabled mode remains unchanged. ENFORCE-mode requests
+                # must supply the request-bound AIV2 runtime from the route.
+                self.artifact_store.put(artifact)
+            else:
+                provider_reporting_lineage = register_provider_report_artifact(
+                    artifact_integrity_runtime,
+                    report_request=request,
+                    artifact=artifact,
+                    reporting_connection_id=str(reporting_connection_id or ""),
+                    actor_user_id=actor_user_id,
+                    classification=str(artifact_integrity_classification or ""),
+                )
             session.artifact_id = artifact.artifact_id
             session.advance(ReportStatus.ARTIFACT_PRESERVED)
 
@@ -203,6 +244,11 @@ class ProviderReportingEngine:
                 provider_source_context_id = (request.parameters or {}).get("provider_source_context_id")
                 if provider_source_context_id:
                     package.metadata["provider_source_context_id"] = str(provider_source_context_id)
+                if reporting_connection_id:
+                    package.metadata["reporting_connection_id"] = str(reporting_connection_id)
+                package.metadata["provider_connection_id"] = str(request.connection_id)
+                if provider_reporting_lineage is not None:
+                    package.metadata["provider_reporting_artifact_lineage"] = provider_reporting_lineage
             session.package_id = package.package_id
             session.advance(ReportStatus.MAPPED)
 
@@ -213,6 +259,23 @@ class ProviderReportingEngine:
 
             raw_evidence = self.raw_adapter.build(package)
             sync_result = self.synchronizer.synchronize(raw_evidence)
+            sync_errors = (
+                sync_result.get("errors")
+                if isinstance(sync_result, dict)
+                else getattr(sync_result, "errors", None)
+            )
+            has_sync_errors = (
+                bool(sync_result.get("has_errors"))
+                if isinstance(sync_result, dict)
+                else bool(getattr(sync_result, "has_errors", False))
+            )
+            sync_succeeded = getattr(sync_result, "succeeded", None)
+            if isinstance(sync_result, dict):
+                sync_succeeded = sync_result.get("succeeded", sync_result.get("status") in {"SUCCESS", "SUCCEEDED"})
+            if sync_result is None or has_sync_errors or sync_errors or sync_succeeded is False:
+                raise ReportingSynchronizationError(
+                    "One or more provider-report evidence records failed UEA synchronization."
+                )
             session.complete(ReportStatus.SYNCHRONIZED)
             return session, package, sync_result
         except Exception as exc:

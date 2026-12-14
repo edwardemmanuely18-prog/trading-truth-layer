@@ -5,7 +5,7 @@ Source-domain adapters will populate the optional sections in later batches.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -106,6 +106,146 @@ class DashboardMarketEnvironmentSummary(BaseModel):
     last_success_at: datetime | None = None
 
 
+class DashboardMarketEnvironmentCatalogueSummary(BaseModel):
+    """Platform-global visible catalogue coverage; not workspace entitlement counts."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["PLATFORM_GLOBAL"] = "PLATFORM_GLOBAL"
+    enabled_dimensions: NonNegativeCount
+    sources_total: NonNegativeCount
+    sources_enabled: NonNegativeCount
+    datasets_total: NonNegativeCount
+    datasets_enabled: NonNegativeCount
+    series_total: NonNegativeCount
+    series_enabled: NonNegativeCount
+
+
+class DashboardMarketEnvironmentProviderReadiness(BaseModel):
+    """Aggregate of connector presence and recorded acquisition outcomes only."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["PLATFORM_GLOBAL"] = "PLATFORM_GLOBAL"
+    total_sources: NonNegativeCount
+    connectors_configured: NonNegativeCount
+    last_recorded_success: NonNegativeCount
+    recent_failure: NonNegativeCount
+    disabled: NonNegativeCount
+    not_tested: NonNegativeCount
+    not_configured: NonNegativeCount
+    credential_readiness_not_assessed: NonNegativeCount
+    interpretation: str
+
+
+class DashboardMarketEnvironmentObservationCurrency(BaseModel):
+    """Platform-global current-observation temporal provenance, without values."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["PLATFORM_GLOBAL"] = "PLATFORM_GLOBAL"
+    current_observations: NonNegativeCount
+    series_with_current_observations: NonNegativeCount
+    latest_observation_period_start: date | None = None
+    latest_observed_at: datetime | None = None
+    latest_released_at: datetime | None = None
+    latest_vintage_date: date | None = None
+    latest_ingested_at: datetime | None = None
+
+
+class DashboardMarketEnvironmentReleaseCurrency(BaseModel):
+    """Platform-global source release publication and vintage timestamps."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["PLATFORM_GLOBAL"] = "PLATFORM_GLOBAL"
+    total_releases: NonNegativeCount
+    latest_published_at: datetime | None = None
+    latest_reference_period_end: date | None = None
+    latest_vintage_date: date | None = None
+    latest_recorded_at: datetime | None = None
+
+
+class DashboardMarketEnvironmentDimensionState(BaseModel):
+    """One latest persisted GLOBAL state for an enabled canonical dimension."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    dimension_code: str
+    display_name: str
+    methodology_status: str
+    has_current_global_state: bool
+    state_label: str | None = None
+    directional_state: str | None = None
+    confidence_band: str | None = None
+    freshness_status: str | None = None
+    coherence_status: str | None = None
+    series_observed: NonNegativeCount | None = None
+    series_expected: NonNegativeCount | None = None
+    as_of_date: date | None = None
+    generated_at: datetime | None = None
+    methodology_version: str | None = None
+
+
+class DashboardMarketEnvironmentGlobalDimensionStates(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["GLOBAL"] = "GLOBAL"
+    enabled_dimensions: NonNegativeCount
+    dimensions_with_state: NonNegativeCount
+    latest_snapshot_id: str | None = None
+    latest_snapshot_as_of_date: date | None = None
+    latest_snapshot_generated_at: datetime | None = None
+    snapshot_dimension_count: NonNegativeCount = 0
+    snapshot_coherence_status: str | None = None
+    snapshot_is_complete: bool = False
+    states: list[DashboardMarketEnvironmentDimensionState]
+
+
+class DashboardMarketEnvironmentWorkspaceAcquisition(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["WORKSPACE"] = "WORKSPACE"
+    workspace_id: int = Field(gt=0)
+    total_runs: NonNegativeCount
+    succeeded_runs: NonNegativeCount
+    failed_runs: NonNegativeCount
+    pending_runs: NonNegativeCount
+    running_runs: NonNegativeCount
+    cancelled_runs: NonNegativeCount
+    status_counts: dict[str, NonNegativeCount]
+    last_success_at: datetime | None = None
+    latest_run_created_at: datetime | None = None
+
+
+class DashboardMarketEnvironmentGovernanceBoundaries(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    universal_market_score: Literal["NOT_PROVIDED"] = "NOT_PROVIDED"
+    causal_attribution: Literal["NOT_ESTABLISHED"] = "NOT_ESTABLISHED"
+    regime_classification: Literal["RESEARCH_GATED"] = "RESEARCH_GATED"
+    claim_scope_authority: Literal["CLAIM_OPERATIONS"] = "CLAIM_OPERATIONS"
+    provider_connectivity_basis: Literal["RECORDED_ACQUISITION_ONLY"] = "RECORDED_ACQUISITION_ONLY"
+
+
+class DashboardMarketEnvironmentContextData(BaseModel):
+    """Source-attributed bounded Market Environment dashboard projection."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    workspace_id: int = Field(gt=0)
+    generated_at: datetime
+    catalogue: DashboardMarketEnvironmentCatalogueSummary
+    provider_readiness: DashboardMarketEnvironmentProviderReadiness
+    observation_currency: DashboardMarketEnvironmentObservationCurrency
+    release_currency: DashboardMarketEnvironmentReleaseCurrency
+    global_dimension_states: DashboardMarketEnvironmentGlobalDimensionStates
+    workspace_acquisition: DashboardMarketEnvironmentWorkspaceAcquisition
+    governance_boundaries: DashboardMarketEnvironmentGovernanceBoundaries
+    limitations: list[str]
+
+
+class DashboardMarketEnvironmentContextResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: DashboardOverviewSource
+    data: DashboardMarketEnvironmentContextData | None = None
+
+
 class DashboardDataGovernanceSummary(BaseModel):
     """Workspace classification coverage and retention-policy register counts."""
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -160,6 +300,88 @@ class DashboardTrustIntelligenceSummary(BaseModel):
     temporal_owner: str | None = None
     temporal_limitation: str | None = None
     canonical_generated_at: datetime | None = None
+
+
+class DashboardTrustIntelligenceSubdomainHighlight(BaseModel):
+    """One bounded, source-reported field displayed on a Dashboard subdomain card."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+    value: str = Field(min_length=1, max_length=240)
+
+
+class DashboardTrustIntelligenceSubdomainSummary(BaseModel):
+    """Compact Dashboard summary; specialist registers remain in their owning domain."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subdomain_id: str = Field(min_length=5, max_length=8)
+    key: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=120)
+    owner: Literal["TRUST_INTELLIGENCE", "TEMPORAL_TRUST"]
+    status: Literal[
+        "available",
+        "partial",
+        "not_established",
+        "not_materialized",
+        "commercially_restricted",
+        "unavailable",
+        "not_reported",
+    ]
+    materialized: bool | None = None
+    availability_reason: str | None = None
+    availability_message: str | None = None
+    summary: str | None = None
+    highlights: list[DashboardTrustIntelligenceSubdomainHighlight] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    generated_at: datetime | None = None
+
+
+class DashboardTrustIntelligenceAssessmentData(BaseModel):
+    """Allowlisted canonical TI domain read model for Dashboard assessment.
+
+    Values are copied from the owning TI V2 read model. Dashboard does not
+    recalculate state, confidence, readiness, pillar posture or Temporal Trust.
+    The Dashboard receives compact `subdomain_summaries` only. Specialist
+    subdomain registers and analytical payloads remain in their owning domain.
+    The `subdomains` compatibility mapping is intentionally empty. Commercially
+    omitted models are represented as restricted, not missing or unmaterialized.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    domain: str = Field(min_length=1)
+    contract_version: str = Field(min_length=1)
+    workspace_id: int = Field(gt=0)
+    claim_id: int | None = None
+    version_number: int | None = None
+    availability: dict[str, Any] = Field(default_factory=dict)
+    state: dict[str, Any] = Field(default_factory=dict)
+    canonical_state: dict[str, Any] = Field(default_factory=dict)
+    pillar_intelligence: dict[str, Any] = Field(default_factory=dict)
+    pillar_relationships: list[dict[str, Any]] = Field(default_factory=list)
+    subdomains: dict[str, Any] = Field(default_factory=dict)
+    subdomain_summaries: list[DashboardTrustIntelligenceSubdomainSummary] = Field(default_factory=list)
+    subdomain_projection_status: Literal["included", "commercially_restricted", "not_reported"] = "not_reported"
+    graphs: dict[str, Any] = Field(default_factory=dict)
+    temporal_context: dict[str, Any] = Field(default_factory=dict)
+    workspace_temporal_monitoring: dict[str, Any] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    analytical_intelligence: dict[str, Any] = Field(default_factory=dict)
+    workspace_claim_monitoring: dict[str, Any] = Field(default_factory=dict)
+    overview_contract: dict[str, Any] = Field(default_factory=dict)
+
+
+class DashboardTrustIntelligenceAssessmentResponse(BaseModel):
+    """Source-attributed, workspace-scoped TI assessment response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: DashboardOverviewSource
+    data: DashboardTrustIntelligenceAssessmentData | None = None
 
 
 class DashboardAdministrationSettingsSummary(BaseModel):
@@ -324,3 +546,27 @@ class DashboardOverviewProjection(BaseModel):
     sources: list[DashboardOverviewSource]
     data: DashboardOverviewData
     limitations: list[str]
+
+class DashboardOperationalHealthControlPostureData(BaseModel):
+    """Bounded operational source summaries; no cross-domain health score is calculated."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: int = Field(gt=0)
+    generated_at: datetime
+    evidence_acquisition: DashboardEvidenceAcquisitionSummary | None = None
+    evidence_registry: DashboardEvidenceRegistrySummary | None = None
+    claims_verification: DashboardClaimsVerificationOversightData | None = None
+    market_environment: DashboardMarketEnvironmentSummary | None = None
+    trust_intelligence: DashboardTrustIntelligenceSummary | None = None
+    administration: DashboardAdministrationSummary | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
+class DashboardOperationalHealthControlPostureResponse(BaseModel):
+    """Read-only operational projection with source-specific status envelopes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sources: list[DashboardOverviewSource]
+    data: DashboardOperationalHealthControlPostureData

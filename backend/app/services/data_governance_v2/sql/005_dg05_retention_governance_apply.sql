@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS public.ttl_dg_retention_policy_submissions_v2 (
     CONSTRAINT ck_ttl_dg_retention_submission_reason_v2
         CHECK (char_length(btrim(submission_reason)) >= 5),
     CONSTRAINT ck_ttl_dg_retention_submission_hash_v2
-        CHECK (submission_sha256 ~ '^[0-9a-f]{64}$')
+        CHECK (submission_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT ck_ttl_dg_retention_submission_actor_independent_v2
+        CHECK (submitted_by_user_id <> policy_author_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS public.ttl_dg_retention_policy_decisions_v2 (
@@ -121,9 +123,48 @@ CREATE TABLE IF NOT EXISTS public.ttl_dg_retention_policy_activation_events_v2 (
         CHECK (char_length(btrim(activation_reason)) >= 5),
     CONSTRAINT ck_ttl_dg_retention_activation_independent_v2
         CHECK (activated_by_user_id <> policy_author_user_id AND activated_by_user_id <> submitted_by_user_id),
+    CONSTRAINT ck_ttl_dg_retention_activation_actor_separation_v3
+        CHECK (
+            policy_author_user_id <> submitted_by_user_id
+            AND activated_by_user_id <> policy_author_user_id
+            AND activated_by_user_id <> submitted_by_user_id
+            AND activated_by_user_id <> decided_by_user_id
+        ),
     CONSTRAINT ck_ttl_dg_retention_supersedes_pair_v2
         CHECK ((supersedes_policy_id IS NULL) = (supersedes_activation_event_id IS NULL))
 );
+
+-- Additive actor-separation guards also cover installations where the DG-05
+-- lifecycle tables were created by an earlier package version. Existing rows
+-- are validated; any violation aborts this transaction without rewriting data.
+DO $dg05_actor_separation_constraints$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid='public.ttl_dg_retention_policy_submissions_v2'::regclass
+          AND conname='ck_ttl_dg_retention_submission_actor_independent_v2'
+    ) THEN
+        ALTER TABLE public.ttl_dg_retention_policy_submissions_v2
+            ADD CONSTRAINT ck_ttl_dg_retention_submission_actor_independent_v2
+            CHECK (submitted_by_user_id <> policy_author_user_id);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid='public.ttl_dg_retention_policy_activation_events_v2'::regclass
+          AND conname='ck_ttl_dg_retention_activation_actor_separation_v3'
+    ) THEN
+        ALTER TABLE public.ttl_dg_retention_policy_activation_events_v2
+            ADD CONSTRAINT ck_ttl_dg_retention_activation_actor_separation_v3
+            CHECK (
+                policy_author_user_id <> submitted_by_user_id
+                AND activated_by_user_id <> policy_author_user_id
+                AND activated_by_user_id <> submitted_by_user_id
+                AND activated_by_user_id <> decided_by_user_id
+            );
+    END IF;
+END
+$dg05_actor_separation_constraints$;
 
 CREATE TABLE IF NOT EXISTS public.ttl_dg_retention_policy_current_v2 (
     workspace_id integer NOT NULL,

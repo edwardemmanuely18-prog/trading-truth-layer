@@ -824,6 +824,10 @@ class EvidenceCanonicalizer:
         Transform RawEvidence into CanonicalEvidence while preserving the
         complete semantic EvidenceTiming contract.
         """
+        from app.services.universal_evidence_adapter.domain.transport.artifact_lineage import (
+            PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY,
+            validate_provider_reporting_artifact_lineage,
+        )
 
         canonical_timing = self._timing_from_raw(evidence)
 
@@ -833,6 +837,19 @@ class EvidenceCanonicalizer:
         # the claim eligibility resolver. Never use synchronized_at as an
         # evidence-event timestamp.
         metadata = dict(evidence.custom_fields or {})
+        provider_lineage = metadata.get(PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY)
+        if provider_lineage is not None:
+            evidence_workspace_id = getattr(
+                getattr(getattr(evidence, "metadata", None), "workspace", None),
+                "workspace_id",
+                None,
+            )
+            metadata[PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY] = (
+                validate_provider_reporting_artifact_lineage(
+                    provider_lineage,
+                    workspace_id=evidence_workspace_id,
+                )
+            )
 
         # Preserve transport-level environment/provider reference explicitly.
         environment = self._first_non_empty(

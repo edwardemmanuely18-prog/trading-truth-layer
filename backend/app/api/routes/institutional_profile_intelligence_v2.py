@@ -38,6 +38,12 @@ from app.services.public_trust_layer_v2.institutional_intelligence import (
     claim_matches_institutional_connections,
     safe_claim_projection,
 )
+from app.services.public_trust_layer_v2.institutional_source_projection import (
+    safe_system_connection_projection,
+)
+from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+    load_claim_cei_summaries,
+)
 from app.services.authorization_v2.capabilities import CLAIMS_READ
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
 
@@ -120,6 +126,7 @@ def _institution_topology(
                     IECSourceNodeModel.source_node_id,
                     IECSourceNodeModel.psc_id,
                     IECSourceNodeModel.source_label,
+                    IECSourceNodeModel.state,
                 )
                 .filter(
                     IECSourceNodeModel.workspace_id == workspace_id,
@@ -135,6 +142,13 @@ def _institution_topology(
             IECInstitutionalSystemConnectionModel.vendor_name,
             IECInstitutionalSystemConnectionModel.source_role,
             IECInstitutionalSystemConnectionModel.state,
+            IECInstitutionalSystemConnectionModel.source_node_id,
+            IECInstitutionalSystemConnectionModel.environment,
+            IECInstitutionalSystemConnectionModel.transport_type,
+            IECInstitutionalSystemConnectionModel.auth_mode,
+            IECInstitutionalSystemConnectionModel.last_http_status,
+            IECInstitutionalSystemConnectionModel.last_test_at,
+            IECInstitutionalSystemConnectionModel.last_discovery_at,
         )
         if include_nodes
         else (IECInstitutionalSystemConnectionModel.system_connection_id,)
@@ -359,12 +373,14 @@ def get_institutional_subject_evidence(
             "source_node_count": len(nodes),
             "system_connection_count": len(connections),
             "system_connections": [
-                {
-                    "system_name": str(item.system_name),
-                    "vendor_name": str(item.vendor_name),
-                    "source_role": str(item.source_role),
-                    "state": str(item.state),
-                }
+                safe_system_connection_projection(
+                    item,
+                    source_node_state=(
+                        node_by_id.get(str(item.source_node_id)).state
+                        if node_by_id.get(str(item.source_node_id)) is not None
+                        else None
+                    ),
+                )
                 for item in connections
             ],
         },
@@ -430,6 +446,7 @@ def get_institutional_subject_claims(
     with timed_stage("ptl.profile.claims.safe_claim_projection"):
         grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
         matched_total = 0
+        matched_claim_versions: list[tuple[int, int]] = []
         for claim in claims:
             matched, matched_connections = claim_matches_institutional_connections(
                 claim,
@@ -442,7 +459,25 @@ def get_institutional_subject_claims(
             if pillar_number not in range(1, 13):
                 continue
             grouped[pillar_number].append(projected)
+            claim_id = projected.get("claim_id")
+            version_number = projected.get("version_number")
+            if isinstance(claim_id, int) and claim_id > 0 and isinstance(version_number, int) and version_number > 0:
+                matched_claim_versions.append((claim_id, version_number))
             matched_total += 1
+
+    # One batched, scalar-only CEI read for all claims explicitly mapped to this
+    # institution. PTL Profile receives compact summaries; full CEI detail stays
+    # in PTL-02 / Claim Operations and is never hydrated here.
+    with timed_stage("ptl.profile.claims.claim_cei_summary_projection"):
+        cei_summaries = load_claim_cei_summaries(
+            db,
+            workspace_id=workspace_id,
+            claim_versions=tuple(matched_claim_versions),
+        )
+        for pillar_claims in grouped.values():
+            for projected_claim in pillar_claims:
+                identity = (projected_claim.get("claim_id"), projected_claim.get("version_number"))
+                projected_claim["claim_evidence_intelligence"] = cei_summaries.get(identity)
 
     with timed_stage("ptl.profile.claims.pillar_catalogue_projection"):
         for rows in grouped.values():

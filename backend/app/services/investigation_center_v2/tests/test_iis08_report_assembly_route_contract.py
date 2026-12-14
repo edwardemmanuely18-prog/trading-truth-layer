@@ -23,7 +23,7 @@ def _operations():
 
 def test_iis0803_adds_four_report_assembly_and_artifact_routes_to_the_single_router():
     operations = _operations()
-    assert len(operations) == 153
+    assert len(operations) == 155
     expected = {
         ("put", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/document"),
         ("post", "/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/reports/{report_id}/versions/{version_number}/render"),

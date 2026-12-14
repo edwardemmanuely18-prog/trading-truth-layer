@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+from sqlalchemy.dialects import postgresql
+
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
     EvidenceLifecycle,
     EvidenceRegistryRecord,
@@ -117,7 +119,7 @@ def test_unclassified_filter_includes_missing_or_blank_evidence_class():
     }
 
 
-def test_database_workspace_summary_uses_one_statement_snapshot():
+def test_database_workspace_summary_uses_grouping_sets_in_one_statement_snapshot():
     session = MagicMock()
     session.execute.return_value.all.return_value = [
         ("total", "", 3),
@@ -133,14 +135,34 @@ def test_database_workspace_summary_uses_one_statement_snapshot():
 
     assert session.execute.call_count == 1
     statement = session.execute.call_args.args[0]
-    sql = str(statement).upper()
-    assert "UNION ALL" in sql
-    assert sql.count("V2_EVIDENCE_REGISTRY.WORKSPACE_ID") == 4
+    sql = str(statement.compile(dialect=postgresql.dialect())).upper()
+    assert "GROUPING SETS" in sql
+    assert "GROUPING(" in sql
+    assert "UNION ALL" not in sql
+    assert sql.count("V2_EVIDENCE_REGISTRY.WORKSPACE_ID") == 1
     assert result == {
         "total_records": 3,
         "lifecycle_counts": {"REGISTERED": 1, "VERIFIED": 2},
         "provider_counts": {"Alpha Broker": 2, "Beta Broker": 1},
         "evidence_type_counts": {"TRADE": 3},
+    }
+    session.close.assert_called_once()
+
+
+def test_database_workspace_summary_returns_zero_for_empty_workspace():
+    session = MagicMock()
+    # GROUPING SETS includes the empty grouping set, so count(*) still emits
+    # the total row with zero when the requested workspace has no records.
+    session.execute.return_value.all.return_value = [("total", "", 0)]
+    persistence = DatabaseEvidenceRegistryPersistence(session_factory=lambda: session)
+
+    result = persistence.workspace_summary(404)
+
+    assert result == {
+        "total_records": 0,
+        "lifecycle_counts": {},
+        "provider_counts": {},
+        "evidence_type_counts": {},
     }
     session.close.assert_called_once()
 

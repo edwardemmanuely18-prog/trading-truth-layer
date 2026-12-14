@@ -13,7 +13,7 @@ type IISSelectOption = {
   data?: Record<string, unknown>;
 };
 
-type IISOperationFieldKind = "text" | "textarea" | "select" | "multi-select" | "list" | "datetime" | "checkbox" | "summary";
+type IISOperationFieldKind = "text" | "textarea" | "select" | "multi-select" | "list" | "datetime" | "checkbox" | "summary" | "milestone-updates";
 type IISOperationFieldTarget = "path" | "payload";
 type IISOperationFieldContext = {
   datasets: Record<string, unknown>;
@@ -65,6 +65,7 @@ type IISOperationSpec = {
    */
   refreshOnSuccess?: boolean;
   loadSelectionContext?: (fieldKey: string, value: string) => Promise<unknown>;
+  selectionToFieldValues?: (selectedContext: unknown, datasets: Record<string, unknown>) => Record<string, unknown>;
   buildPayload?: (values: Record<string, unknown>, context: IISOperationFieldContext) => IISRecordPayload;
   execute: (ids: Record<string, string>, payload: IISRecordPayload) => Promise<unknown>;
 };
@@ -464,6 +465,10 @@ function DatasetPanel({ spec, value, error, loading, onReload, fullWidth = false
   );
 }
 
+const COMPLETION_EVIDENCE_ACTION_EMPTY_MESSAGE = "No corrective actions are currently eligible for completion evidence submission. The designated action owner must first report an action as Completed. The action then becomes available for evidence submission, subject to authorization and lifecycle checks.";
+const COMPLETION_VALIDATION_ACTION_EMPTY_MESSAGE = "No corrective actions are currently available for independent completion validation. An action must be reported Completed and have a completion-evidence submission awaiting validation. Reviewer authorization and separation-of-duties checks also apply.";
+const COMPLETION_VALIDATION_SUBMISSION_EMPTY_MESSAGE = "No completion submissions are awaiting validation for this action. The designated action owner must submit completion evidence first; submissions that already have a validation decision are excluded.";
+
 function SearchableRecordPicker({
   label, value, options, onChange, multiple = false, placeholder, emptyMessage, disabled = false,
 }: {
@@ -506,7 +511,7 @@ function SearchableRecordPicker({
         <div className="absolute left-0 right-0 z-40 mt-1 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
           <input autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} onClick={(event) => event.stopPropagation()} placeholder="Search available case records…" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-slate-500" aria-label={`Search ${label.toLowerCase()}`} />
           <div role="listbox" aria-multiselectable={multiple || undefined} className="mt-2 max-h-64 overflow-auto">
-            {filteredOptions.length === 0 ? <p className="px-3 py-4 text-xs text-slate-500">{emptyMessage || "No eligible records are available in this investigation."}</p> : filteredOptions.map((option) => {
+            {filteredOptions.length === 0 ? <p className="px-3 py-4 text-xs text-slate-500">{options.length === 0 ? (emptyMessage || "No eligible records are available in this investigation.") : "No records match your search."}</p> : filteredOptions.map((option) => {
               const selected = selectedValues.includes(option.value);
               return <button key={option.value} type="button" role="option" aria-selected={selected} onClick={() => choose(option)} className={`flex w-full items-start gap-2 rounded-lg px-3 py-2.5 text-left transition hover:bg-slate-50 ${selected ? "bg-slate-50" : ""}`}>
                 <span aria-hidden="true" className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${selected ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-transparent"}`}>✓</span>
@@ -558,7 +563,7 @@ function getListEntryMetrics(value: unknown): ListEntryMetric[] {
 }
 
 function normalizedFieldValue(field: IISOperationFieldSpec, value: unknown): unknown {
-  if (field.kind === "multi-select") return Array.isArray(value) ? value : [];
+  if (field.kind === "multi-select" || field.kind === "milestone-updates") return Array.isArray(value) ? value : [];
   if (field.kind === "list") {
     if (Array.isArray(value)) return value;
     return String(value || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
@@ -568,7 +573,7 @@ function normalizedFieldValue(field: IISOperationFieldSpec, value: unknown): unk
 
 function OperationPanel({ spec, datasets, onCompleted }: { spec: IISOperationSpec; datasets: Record<string, unknown>; onCompleted: () => void }) {
   const [fieldValues, setFieldValues] = useState<Record<string, unknown>>(() => Object.fromEntries(
-    (spec.fields || []).map((field) => [field.key, field.kind === "multi-select" ? [] : field.kind === "checkbox" ? false : ""]),
+    (spec.fields || []).map((field) => [field.key, field.kind === "multi-select" || field.kind === "milestone-updates" ? [] : field.kind === "checkbox" ? false : ""]),
   ));
   const [selectionContext, setSelectionContext] = useState<unknown>(null);
   const [selectionLoading, setSelectionLoading] = useState(false);
@@ -609,7 +614,13 @@ function OperationPanel({ spec, datasets, onCompleted }: { spec: IISOperationSpe
       setSelectionLoading(true);
       try {
         const selected = await spec.loadSelectionContext(field.key, String(value));
-        if (requestSequence === selectionLoadSequence.current) setSelectionContext(selected);
+        if (requestSequence === selectionLoadSequence.current) {
+          setSelectionContext(selected);
+          if (spec.selectionToFieldValues) {
+            const selectedValues = spec.selectionToFieldValues(selected, datasets);
+            setFieldValues((current) => ({ ...current, ...selectedValues }));
+          }
+        }
       } catch (loadError) {
         if (requestSequence === selectionLoadSequence.current) {
           setSelectionContext(null);
@@ -756,6 +767,43 @@ function OperationPanel({ spec, datasets, onCompleted }: { spec: IISOperationSpe
                   </div> : <div className="mt-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-500">{field.description || "No source-declared temporal attributes were returned."}</div>}
                 </section>;
               }
+              if (field.kind === "milestone-updates") {
+                const selected = isRecord(context.selectedContext) ? context.selectedContext : {};
+                const selectedAction = isRecord(selected.action) ? selected.action : selected;
+                const selectedPlan = isRecord(selectedAction.action_plan) ? selectedAction.action_plan : {};
+                const milestones = Array.isArray(selectedPlan.milestones) ? selectedPlan.milestones.filter(isRecord) : [];
+                const rows = Array.isArray(value) ? value.filter(isRecord) : [];
+                const allowedMilestoneStatuses: Record<string, string[]> = {
+                  NOT_STARTED: ["IN_PROGRESS", "BLOCKED", "DEFERRED"],
+                  IN_PROGRESS: ["REPORTED_COMPLETE", "BLOCKED", "DEFERRED"],
+                  BLOCKED: ["IN_PROGRESS", "DEFERRED"],
+                  DEFERRED: ["IN_PROGRESS", "BLOCKED"],
+                  REPORTED_COMPLETE: [],
+                };
+                const updateRow = (code: string, patch: Record<string, unknown>) => {
+                  const current = rows.find((item) => String(item.milestone_code || "") === code);
+                  const currentStatus = String(current?.status || milestones.find((item) => String(item.milestone_code || "") === code)?.status || "NOT_STARTED").toUpperCase();
+                  const next = rows.filter((item) => String(item.milestone_code || "") !== code);
+                  next.push({ milestone_code: code, status: currentStatus, progress_note: "", ...current, ...patch });
+                  updateLocalField(field.key, next);
+                };
+                return <section key={field.key} className={field.wide ? "md:col-span-2 min-w-0 rounded-xl border border-slate-200 p-3" : "min-w-0 rounded-xl border border-slate-200 p-3"}>
+                  <div className="text-xs font-semibold text-slate-700">{field.label}</div>
+                  {field.description ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{field.description}</p> : null}
+                  {milestones.length === 0 ? <p className="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-500">Select an action to load its current plan milestones. No milestone updates will be sent unless you add a progress note.</p>
+                    : <div className="mt-3 space-y-3">{milestones.map((milestone, index) => {
+                      const code = String(milestone.milestone_code || "");
+                      const row = rows.find((item) => String(item.milestone_code || "") === code);
+                      const currentStatus = String(row?.status || milestone.status || "NOT_STARTED").toUpperCase();
+                      const statusOptions = [currentStatus, ...(allowedMilestoneStatuses[currentStatus] || [])];
+                      return <div key={code || index} className="grid gap-2 rounded-lg bg-slate-50 p-3 md:grid-cols-2">
+                        <div className="min-w-0 md:col-span-2"><div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{formatIISLabel(code || `Milestone ${index + 1}`)}</div><div className="mt-1 text-xs font-semibold text-slate-800">{String(milestone.title || "Untitled milestone")}</div><div className="mt-0.5 text-[10px] text-slate-500">Current state: {formatIISLabel(milestone.status || "NOT_STARTED")}</div></div>
+                        <label className="block text-[10px] font-semibold text-slate-600">New milestone state<select value={currentStatus} onChange={(event) => updateRow(code, { status: event.target.value })} disabled={running || selectionLoading} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal">{statusOptions.map((status) => <option key={status} value={status}>{formatIISLabel(status)}</option>)}</select></label>
+                        <label className="block text-[10px] font-semibold text-slate-600">Progress note (8–2,000 characters)<textarea value={String(row?.progress_note || "")} onChange={(event) => updateRow(code, { progress_note: event.target.value })} minLength={8} maxLength={2000} rows={2} disabled={running || selectionLoading} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal" placeholder="Leave blank to leave this milestone unchanged." /></label>
+                      </div>;
+                    })}</div>}
+                </section>;
+              }
               if (field.kind === "checkbox") {
                 return <section key={field.key} className={field.wide ? "md:col-span-2" : "min-w-0"}>
                   <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-white p-3">
@@ -772,7 +820,7 @@ function OperationPanel({ spec, datasets, onCompleted }: { spec: IISOperationSpe
                   onChange={(next) => void updateField(field, next)}
                   multiple={field.kind === "multi-select"}
                   placeholder={field.placeholder}
-                  emptyMessage={field.description || "No eligible records are available in this investigation."}
+                  emptyMessage={spec.id === "submit-completion-evidence" && field.key === "actionId" ? COMPLETION_EVIDENCE_ACTION_EMPTY_MESSAGE : spec.id === "validate-completion-evidence" && field.key === "actionId" ? COMPLETION_VALIDATION_ACTION_EMPTY_MESSAGE : spec.id === "validate-completion-evidence" && field.key === "submission_id" ? COMPLETION_VALIDATION_SUBMISSION_EMPTY_MESSAGE : field.description || "No eligible records are available in this investigation."}
                   disabled={running || selectionLoading}
                 /> : <label className="block text-xs font-semibold text-slate-700">
                   {field.label}{requiredMark}
@@ -791,7 +839,7 @@ function OperationPanel({ spec, datasets, onCompleted }: { spec: IISOperationSpe
                   {exceededListEntries.length > 0 ? <p role="alert" className="text-[10px] leading-4 text-rose-700">{exceededListEntries.map((entry) => `Line ${entry.lineNumber}`).join(", ")} exceed the {listMaxLength}-character limit. Shorten each affected entry. TTL preserves your text and will not truncate or omit it automatically.</p> : <p className="text-[10px] leading-4 text-slate-400">Blank lines are ignored. Each non-empty line is submitted as a separate entry.</p>}
                 </div> : null}
                 {field.description && field.kind !== "select" && field.kind !== "multi-select" ? <p className="mt-1.5 text-[10px] leading-4 text-slate-500">{field.description}</p> : null}
-                {field.kind === "select" || field.kind === "multi-select" ? <>{field.description ? <p className="mt-1.5 text-[10px] leading-4 text-slate-500">{field.description}</p> : null}{field.required && options.length === 0 ? <p className="mt-1 text-[10px] text-amber-700">No authorized records are currently available for this selector.</p> : null}</> : null}
+                {field.kind === "select" || field.kind === "multi-select" ? <>{field.description ? <p className="mt-1.5 text-[10px] leading-4 text-slate-500">{field.description}</p> : null}{field.required && options.length === 0 ? <p className="mt-1 text-[10px] leading-4 text-amber-700">{spec.id === "submit-completion-evidence" && field.key === "actionId" ? "Available after the designated action owner reports the action Completed. Authorization and lifecycle checks still apply." : spec.id === "validate-completion-evidence" && field.key === "actionId" ? "An action must be Completed and have a completion-evidence submission awaiting independent validation. Reviewer separation-of-duties checks still apply." : spec.id === "validate-completion-evidence" && field.key === "submission_id" ? "Select an eligible corrective action first. Its completion history supplies only submissions without an existing validation decision." : "No authorized records are currently available for this selector."}</p> : null}</> : null}
               </div>;
             })}
           </div>

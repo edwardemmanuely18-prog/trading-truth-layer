@@ -806,9 +806,7 @@ export default function Page(
                                     "Acknowledging alert..."
                                 );
 
-                                await acknowledgeAlert(
-                                    alert.id
-                                );
+                                await acknowledgeAlert(alert.id, workspaceId);
 
                                 await load();
 
@@ -866,9 +864,7 @@ export default function Page(
                                     "Starting investigation..."
                                 );
 
-                                await investigateAlert(
-                                    alert.id
-                                );
+                                await investigateAlert(alert.id, workspaceId);
 
                                 await load();
 
@@ -927,9 +923,7 @@ export default function Page(
                                     "Resolving alert..."
                                 );
 
-                                await resolveAlert(
-                                    alert.id
-                                );
+                                await resolveAlert(alert.id, workspaceId);
 
                                 await load();
 

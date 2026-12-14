@@ -5,9 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 
-from app.models.integrity_alert import (
-    IntegrityAlert,
-)
+from app.models.integrity_alert_effective_state import IntegrityAlertEffectiveState as IntegrityAlert
+from app.api.authorization_v2_deps import require_v2_domain_access
+
 
 router = APIRouter(
     prefix="/integrity-alert-feed",
@@ -15,7 +15,8 @@ router = APIRouter(
 )
 
 
-@router.get("/{workspace_id}")
+_READ_INTEGRITY_ALERTS = require_v2_domain_access("trust_intelligence", "read_only")
+@router.get("/{workspace_id}", dependencies=[Depends(_READ_INTEGRITY_ALERTS)])
 def get_alert_feed(
     workspace_id: int,
     db: Session = Depends(get_db),

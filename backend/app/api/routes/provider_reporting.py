@@ -22,6 +22,11 @@ from app.api.acquisition_entitlement import (
     is_acquisition_adapter_available,
 )
 from app.core.db import get_db
+from app.services.artifact_integrity_v2.request_bootstrap import (
+    BOOTSTRAP_CONTEXT_SESSION_INFO_KEY,
+    get_provider_reporting_artifact_integrity_runtime,
+)
+from app.services.artifact_integrity_v2.producer_runtime import resolve_artifact_integrity_runtime
 from app.services.authorization_v2.capabilities import (
     PROVIDER_REPORTING_READ,
     PROVIDER_REPORTING_MANAGE,
@@ -31,6 +36,9 @@ from pydantic import BaseModel, Field
 from app.services.provider_reporting_engine.connection_service import (
     ProviderReportingConnectionService,
 )
+from app.services.provider_reporting_engine.artifact_integrity_bridge import (
+    resolve_provider_reporting_artifact_classification,
+)
 from app.services.provider_connections.service import provider_connections_service
 from app.services.provider_reporting_engine.models import (
     AcquisitionMethod,
@@ -39,6 +47,7 @@ from app.services.provider_reporting_engine.models import (
 from app.services.provider_reporting_engine.exceptions import (
     ConfigurationError,
     ProviderReportingError,
+    ProviderReportingArtifactIntegrityError,
     UnsupportedAcquisitionMethodError,
     UnsupportedReportError,
 )
@@ -394,6 +403,9 @@ def synchronize(
         get_provider_reporting_service
     ),
     db: Session = Depends(get_db),
+    artifact_integrity_runtime_binding: Any = Depends(
+        get_provider_reporting_artifact_integrity_runtime
+    ),
 ):
     logger.info(
         "Provider Reporting synchronization requested | "
@@ -424,6 +436,34 @@ def synchronize(
                     current_user=current_user,
                     db=db,
                 )
+        try:
+            artifact_integrity_runtime = resolve_artifact_integrity_runtime(
+                db,
+                workspace_id,
+            )
+        except Exception as exc:
+            raise ProviderReportingArtifactIntegrityError(
+                "The request-bound Provider Reporting Artifact Integrity runtime is unavailable."
+            ) from exc
+
+        artifact_integrity_classification = None
+        if artifact_integrity_runtime is not None:
+            if artifact_integrity_runtime_binding is not artifact_integrity_runtime:
+                raise ProviderReportingArtifactIntegrityError(
+                    "The Provider Reporting Artifact Integrity dependency did not resolve the exact bound runtime."
+                )
+            bootstrap_context = db.info.get(BOOTSTRAP_CONTEXT_SESSION_INFO_KEY)
+            if (
+                not isinstance(bootstrap_context, dict)
+                or bootstrap_context.get("producer") != "PROVIDER_REPORTING"
+                or bootstrap_context.get("actor_user_id") != current_user.id
+                or bootstrap_context.get("workspace_id") != workspace_id
+            ):
+                raise ProviderReportingArtifactIntegrityError(
+                    "The Provider Reporting Artifact Integrity runtime binding does not match the authorized actor/workspace."
+                )
+            artifact_integrity_classification = resolve_provider_reporting_artifact_classification()
+
         parameters = dict(request.parameters or {})
 
         sync_started = True
@@ -434,6 +474,9 @@ def synchronize(
             period_start=request.period_start,
             period_end=request.period_end,
             parameters=parameters,
+            artifact_integrity_runtime=artifact_integrity_runtime,
+            artifact_integrity_actor_user_id=(current_user.id if artifact_integrity_runtime is not None else None),
+            artifact_integrity_classification=artifact_integrity_classification,
         )
 
         status = (
@@ -481,6 +524,29 @@ def synchronize(
             operation_id=operation_id,
         )
         return result
+
+    except ProviderReportingArtifactIntegrityError as exc:
+        if sync_started:
+            _record_provider_reporting_notification(
+                db,
+                workspace_id=workspace_id,
+                reporting_connection_id=reporting_connection_id,
+                provider_id=(reporting_connection or {}).get("provider_id"),
+                report_id=request.report_id,
+                result={"status": "FAILED"},
+                operation_id=operation_id,
+                failed=True,
+            )
+        logger.error(
+            "Provider Reporting Artifact Integrity closure failed | workspace=%s | reporting_connection=%s | error_type=%s",
+            workspace_id,
+            reporting_connection_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Provider Report artifact preservation is unavailable; synchronization was not completed.",
+        ) from exc
 
     except ProviderReportingError as exc:
         if sync_started:

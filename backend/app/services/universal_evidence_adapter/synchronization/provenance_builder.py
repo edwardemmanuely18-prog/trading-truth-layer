@@ -1231,9 +1231,35 @@ class ProvenanceBuilder:
         Build provenance directly from RawEvidence and evaluate its field
         completeness using the canonical Desktop Evidence Contract.
         """
+        from app.services.universal_evidence_adapter.domain.transport.artifact_lineage import (
+            PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY,
+            validate_provider_reporting_artifact_lineage,
+        )
 
         completeness = self.assess_completeness(evidence)
         source_engine = self._resolve_source_engine(evidence)
+        provenance_metadata = {
+            "completeness_contract": (
+                "iean_external_v1"
+                if self._evidence_type_key(evidence) in self._IEAN_REQUIRED_FIELDS
+                else "desktop_v2"
+            ),
+            "completeness_version": "1.0",
+        }
+        additional_metadata = getattr(evidence.metadata, "additional_metadata", None)
+        additional_metadata = additional_metadata if isinstance(additional_metadata, dict) else {}
+        custom_fields = getattr(evidence, "custom_fields", None)
+        custom_fields = custom_fields if isinstance(custom_fields, dict) else {}
+        provider_lineage = additional_metadata.get(PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY)
+        if provider_lineage is None:
+            provider_lineage = custom_fields.get(PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY)
+        if provider_lineage is not None:
+            provenance_metadata[PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY] = (
+                validate_provider_reporting_artifact_lineage(
+                    provider_lineage,
+                    workspace_id=evidence.metadata.workspace.workspace_id,
+                )
+            )
 
         logger.debug(
             "Resolved source engine for provenance",
@@ -1264,14 +1290,7 @@ class ProvenanceBuilder:
             original_deal_id=evidence.provider_ids.deal_id,
             original_position_id=evidence.provider_ids.position_id,
             original_execution_id=evidence.provider_ids.execution_id,
-            metadata={
-                "completeness_contract": (
-                    "iean_external_v1"
-                    if self._evidence_type_key(evidence) in self._IEAN_REQUIRED_FIELDS
-                    else "desktop_v2"
-                ),
-                "completeness_version": "1.0",
-            },
+            metadata=provenance_metadata,
             completeness=completeness,
         )
 

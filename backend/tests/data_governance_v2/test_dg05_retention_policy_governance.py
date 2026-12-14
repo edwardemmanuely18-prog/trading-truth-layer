@@ -90,6 +90,10 @@ def test_independent_decision_is_database_enforced_and_activation_requires_appro
     assert "ck_ttl_dg_retention_activation_independent_v2" in sql
     assert "activated_by_user_id <> policy_author_user_id" in sql
     assert "activated_by_user_id <> submitted_by_user_id" in sql
+    assert "ck_ttl_dg_retention_submission_actor_independent_v2" in sql
+    assert "submitted_by_user_id <> policy_author_user_id" in sql
+    assert "ck_ttl_dg_retention_activation_actor_separation_v3" in sql
+    assert "activated_by_user_id <> decided_by_user_id" in sql
 
 
 def test_current_projection_allows_one_active_policy_per_record_family():
@@ -112,6 +116,8 @@ def test_service_uses_family_advisory_lock_canonical_hash_independent_actor_and_
     assert "Only an independently approved submission can be activated." in service
     assert "effective_from" in service and "activation is not permitted yet" in service
     assert "ON CONFLICT (workspace_id, record_type_code) DO UPDATE" in service
+    assert "The policy author cannot submit their own policy version" in service
+    assert "The activator must be distinct from the policy author, submitter and independent reviewer." in service
 
 
 def test_three_dg05_routes_use_retention_manage_capability_and_bound_workspace_context():
@@ -179,6 +185,19 @@ def test_successor_version_cannot_bypass_pending_review_or_unactivated_approval(
     assert "Resolve the pending independent review before creating a successor policy version." in successor
     assert "Activate the approved policy version before creating its successor." in successor
     assert "Only an immutable DRAFT version can be submitted." in service
+
+
+def test_dg05_actor_separation_preflight_and_postcheck_are_read_only_and_complete():
+    preflight = (BACKEND / "app/services/data_governance_v2/sql/007_dg05_actor_separation_preflight_read_only.sql").read_text(encoding="utf-8")
+    postcheck = (BACKEND / "app/services/data_governance_v2/sql/006_dg05_retention_governance_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "BEGIN TRANSACTION READ ONLY" in preflight
+    assert "RAISE NOTICE" in preflight
+    assert "INSERT INTO" not in preflight.upper()
+    assert "UPDATE " not in preflight.upper()
+    assert "DELETE FROM" not in preflight.upper()
+    assert "actor_separation_constraints" in postcheck
+    assert "submission_actor_separation_violations" in postcheck
+    assert "activation_actor_separation_violations" in postcheck
 
 
 def test_frontend_governance_banner_does_not_describe_all_policies_as_draft_only():

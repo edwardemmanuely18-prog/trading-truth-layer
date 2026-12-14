@@ -52,6 +52,9 @@ _SAFE_FIELDS = frozenset({
     "database_message",
 })
 _OVERVIEW_PATH = re.compile(r"^/api/workspaces/[1-9][0-9]*/dashboard/v2/overview$")
+_ASSESSMENT_PATH = re.compile(r"^/api/workspaces/[1-9][0-9]*/dashboard/v2/trust-intelligence-assessment$")
+_INVESTIGATION_OVERSIGHT_PATH = re.compile(r"^/api/workspaces/[1-9][0-9]*/dashboard/v2/investigation-action-oversight$")
+_MARKET_ENVIRONMENT_CONTEXT_PATH = re.compile(r"^/api/workspaces/[1-9][0-9]*/dashboard/v2/market-environment-context$")
 
 
 def _safe_payload(fields: dict[str, Any]) -> dict[str, Any]:
@@ -262,6 +265,12 @@ def diagnostic_operation(
     normalized_path = str(path or "")
     if _OVERVIEW_PATH.fullmatch(normalized_path):
         return "dashboard.overview"
+    if _ASSESSMENT_PATH.fullmatch(normalized_path):
+        return "dashboard.trust_intelligence_assessment"
+    if _INVESTIGATION_OVERSIGHT_PATH.fullmatch(normalized_path):
+        return "dashboard.investigation_action_oversight"
+    if _MARKET_ENVIRONMENT_CONTEXT_PATH.fullmatch(normalized_path):
+        return "dashboard.market_environment_context"
     for pattern, operation in _PTL_PROFILE_PATHS:
         if pattern.fullmatch(normalized_path):
             return operation
@@ -276,7 +285,7 @@ def diagnostic_operation(
 
 
 class DashboardDiagnosticsMiddleware:
-    # Request-scoped diagnostics for Dashboard overview and allowlisted PTL profile GETs.
+    # Request-scoped diagnostics for Dashboard projections and allowlisted PTL profile GETs.
     def __init__(self, app):
         self.app = app
 
@@ -312,7 +321,12 @@ class DashboardDiagnosticsMiddleware:
                 headers = list(message.get("headers", []))
                 request_header = (
                     b"x-ttl-dashboard-request-id"
-                    if operation == "dashboard.overview"
+                    if operation in {
+                        "dashboard.overview",
+                        "dashboard.trust_intelligence_assessment",
+                        "dashboard.investigation_action_oversight",
+                        "dashboard.market_environment_context",
+                    }
                     else b"x-ttl-ptl-profile-request-id"
                 )
                 headers = [

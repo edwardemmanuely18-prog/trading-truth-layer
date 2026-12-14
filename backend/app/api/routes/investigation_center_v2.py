@@ -3795,7 +3795,7 @@ def list_iis_case_events(
     workspace_id: int, investigation_id: str,
     limit: int = Query(default=250, ge=1, le=500),
     access_purpose: str = Header(..., alias="X-IIS-Access-Purpose", min_length=8, max_length=2000),
-    authorization: Any = Depends(_IIS_FINDING_APPROVAL_ACCESS), db: Session = Depends(get_db),
+    authorization: Any = Depends(_IIS_ANALYSIS_READ), db: Session = Depends(get_db),
 ):
     try:
         return {"case_events": FindingsConclusionsService(db).list_case_events(

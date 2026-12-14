@@ -268,8 +268,8 @@ def test_assessment_criteria_routes_use_existing_planning_capabilities_and_case_
 
 def test_route_inventory_registers_exactly_four_new_iis_operations_with_existing_guard_aliases():
     inventory = json.loads(INVENTORY.read_text(encoding="utf-8"))
-    assert inventory["route_registration_count"] == 596
-    assert inventory["unique_method_path_count"] == 592
+    assert inventory["route_registration_count"] == 683
+    assert inventory["unique_method_path_count"] == 679
     rows = [row for row in inventory["routes"] if "criteria-revisions" in row.get("path", "")]
     assert len(rows) == 4
     assert all(row["module"] == "app.api.routes.investigation_center_v2" for row in rows)
@@ -295,15 +295,15 @@ def test_existing_route_inventory_acceptance_counts_include_only_the_four_added_
     root = APP_ROOT.parent
     policy_test = (root / "tests" / "test_a0_3_route_policy_registry.py").read_text(encoding="utf-8")
     reconciliation_test = (root / "tests" / "test_route_inventory_reconciliation.py").read_text(encoding="utf-8")
-    assert 'route_registration_count"] == 596' in policy_test
-    assert 'unique_method_path_count"] == 592' in policy_test
-    assert 'len(iis_rows) == 151' in policy_test
-    assert 'report.security_review_required_count == 376' in policy_test
-    assert 'report.existing_v2_guard_route_count == 298' in policy_test
-    assert 'existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 147' in policy_test
-    assert 'route_registration_count"] == len(routes) == 596' in reconciliation_test
-    assert 'unique_method_path_count"] == len({(r["method"], r["path"]) for r in routes}) == 592' in reconciliation_test
-    assert 'investigation_center_v2"]) == 151' in reconciliation_test
+    assert 'route_registration_count"] == 683' in policy_test
+    assert 'unique_method_path_count"] == 679' in policy_test
+    assert 'len(iis_rows) == 155' in policy_test
+    assert 'report.security_review_required_count == 406' in policy_test
+    assert 'report.existing_v2_guard_route_count == 269' in policy_test
+    assert 'existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 114' in policy_test
+    assert 'route_registration_count"] == len(routes) == 683' in reconciliation_test
+    assert 'unique_method_path_count"] == len({(r["method"], r["path"]) for r in routes}) == 679' in reconciliation_test
+    assert 'investigation_center_v2"]) == 155' in reconciliation_test
 
 
 def test_no_authorized_scope_history_or_billing_entitlement_files_are_targets():

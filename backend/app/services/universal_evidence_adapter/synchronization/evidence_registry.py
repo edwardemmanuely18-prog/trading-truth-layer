@@ -539,6 +539,11 @@ class EvidenceRegistry:
         fallback. This is important for Provider Reporting, where the
         synchronization method also carries the specific acquisition method.
         """
+        from app.services.universal_evidence_adapter.domain.transport.artifact_lineage import (
+            PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY,
+            validate_provider_reporting_artifact_lineage,
+        )
+
         metadata: dict[str, Any] = {}
         transport_metadata = getattr(evidence, "metadata", None)
         synchronization = getattr(transport_metadata, "synchronization", None)
@@ -550,6 +555,22 @@ class EvidenceRegistry:
         custom_fields = custom_fields if isinstance(custom_fields, dict) else {}
         raw_payload = getattr(evidence, "raw_payload", None)
         raw_payload = raw_payload if isinstance(raw_payload, dict) else {}
+
+        provider_lineage = additional_metadata.get(PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY)
+        if provider_lineage is None:
+            provider_lineage = custom_fields.get(PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY)
+        if provider_lineage is not None:
+            evidence_workspace_id = getattr(
+                getattr(getattr(evidence, "metadata", None), "workspace", None),
+                "workspace_id",
+                None,
+            )
+            metadata[PROVIDER_REPORTING_ARTIFACT_LINEAGE_KEY] = (
+                validate_provider_reporting_artifact_lineage(
+                    provider_lineage,
+                    workspace_id=evidence_workspace_id,
+                )
+            )
 
         source_engine = (
             EvidenceRegistry._normalize_source_engine(

@@ -112,6 +112,7 @@ def _case_access_denial_guidance(reason_code: str, action: str | None) -> dict[s
     if normalized_reason in {
         "CASE_UNAVAILABLE_DURING_ACCESS_REVALIDATION",
         "ASSIGNMENT_CHANGED_DURING_ACCESS_REVALIDATION",
+        "ACCESS_REVALIDATION_UNSTABLE",
     }:
         return {
             "message": "The case or assignment changed while IIS was revalidating access. The protected operation was stopped before applying a change.",
@@ -603,3 +604,309 @@ __all__ = [
     "assignment_scope_matches",
     "require_case_access",
 ]
+
+
+def require_case_read_access_batch_for_actions(
+    db,
+    *,
+    workspace_id: int,
+    investigation_ids: list[str],
+    principal_id: str,
+    purpose: str,
+    actions: list[str] | tuple[str, ...] = ("READ",),
+    prevalidated_entitlement_actions: set[str] | frozenset[str] = frozenset(),
+    max_revalidation_rounds: int = 3,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Authorize a bounded Dashboard portfolio across canonical read actions.
+
+    Case assignments, clearance, exact subject/claim boundaries, conflicts,
+    restricted-purpose rules, per-action audit records and lock/revalidation
+    are preserved. The same candidate, assignment and conflict rows are fetched
+    once for the whole set of read actions, rather than once per case/action.
+
+    ``prevalidated_entitlement_actions`` is reserved for a Dashboard route that
+    has already enforced the exact IIS feature set for each requested action
+    before entering this read model. All other callers use the canonical IIS
+    commercial entitlement evaluator here.
+    """
+    from sqlalchemy import bindparam
+
+    principal = str(principal_id or "").strip()
+    normalized_purpose = str(purpose or "").strip()
+    if len(normalized_purpose) < 8:
+        raise CaseAccessDenied(
+            "A specific access purpose of at least 8 characters is required",
+            reason_code="ACCESS_PURPOSE_TOO_SHORT",
+            action="READ",
+        )
+    if not principal:
+        raise ValueError("An authenticated IIS principal is required.")
+
+    permitted_actions = ("READ", "READ_TEMPORAL", "READ_ANALYSIS", "READ_REPORTS")
+    action_list = list(dict.fromkeys(str(item).strip().upper() for item in actions))
+    if not action_list or any(item not in permitted_actions for item in action_list):
+        raise ValueError("Dashboard batch access supports only canonical IIS read actions.")
+    prevalidated = {str(item).strip().upper() for item in prevalidated_entitlement_actions}
+    if not prevalidated.issubset(set(action_list)):
+        raise ValueError("Entitlement prevalidation cannot include an unrequested IIS action.")
+
+    ids = list(dict.fromkeys(
+        str(item).strip() for item in investigation_ids if str(item).strip()
+    ))
+    if len(ids) > 50:
+        raise ValueError("Dashboard IIS case-access batches are limited to 50 candidate cases.")
+    if not ids:
+        return {action: {} for action in action_list}
+
+    def execute_rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        query = text(sql).bindparams(bindparam("investigation_ids", expanding=True))
+        return [dict(row) for row in db.execute(query, params).mappings().all()]
+
+    case_sql = """
+        SELECT investigation_id, workspace_id, claim_id, version_number,
+               case_classification, initiated_by_user_id, subject_reference_json
+        FROM ttl_investigation_cases_v2
+        WHERE workspace_id=:workspace_id
+          AND investigation_id IN :investigation_ids
+        ORDER BY investigation_id
+    """
+    assignment_sql = """
+        SELECT investigation_id, assignment_id, role, actions_json,
+               clearance_level, access_boundary_json
+        FROM ttl_iis_case_access_v2
+        WHERE workspace_id=:workspace_id
+          AND investigation_id IN :investigation_ids
+          AND principal_type='INTERNAL_USER'
+          AND principal_id=:principal_id
+          AND revoked_at IS NULL
+          AND effective_at <= NOW()
+          AND (expires_at IS NULL OR expires_at > NOW())
+        ORDER BY investigation_id, assigned_at DESC, assignment_id
+    """
+    conflict_sql = """
+        SELECT investigation_id, conflict_id, conflict_status
+        FROM ttl_iis_case_conflicts_v2
+        WHERE workspace_id=:workspace_id
+          AND investigation_id IN :investigation_ids
+          AND principal_type='INTERNAL_USER'
+          AND principal_id=:principal_id
+          AND conflict_status IN ('DECLARED','UNDER_REVIEW','RECUSAL_REQUIRED','RECUSAL_ACCEPTED')
+        ORDER BY investigation_id, conflict_id
+    """
+
+    base_params = {"workspace_id": int(workspace_id), "investigation_ids": ids}
+    case_rows = execute_rows(case_sql, base_params)
+    cases_by_id = {str(row["investigation_id"]): row for row in case_rows}
+    if not cases_by_id:
+        return {action: {} for action in action_list}
+
+    assignments_rows = execute_rows(
+        assignment_sql, {**base_params, "principal_id": principal}
+    )
+    conflicts_rows = execute_rows(
+        conflict_sql, {**base_params, "principal_id": principal}
+    )
+
+    def group_by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            grouped.setdefault(str(row["investigation_id"]), []).append(row)
+        return grouped
+
+    assignments_by_case = group_by_case(assignments_rows)
+    conflicts_by_case = group_by_case(conflicts_rows)
+
+    def evaluate(
+        case: Mapping[str, Any],
+        assignments: list[dict[str, Any]],
+        conflicts: list[dict[str, Any]],
+        action: str,
+    ) -> tuple[dict[str, Any] | None, str]:
+        permitted_assignment = next(
+            (item for item in assignments if assignment_allows(item, case, action)),
+            None,
+        )
+        if not assignments:
+            reason = "NO_ACTIVE_CASE_ASSIGNMENT"
+        elif permitted_assignment is None:
+            reason = "ROLE_CLEARANCE_OR_SCOPE_NOT_PERMITTED"
+        else:
+            reason = "ALLOW"
+
+        if conflicts and action != "DECLARE_CONFLICT":
+            return None, "ACTIVE_CONFLICT_REQUIRES_RECUSAL"
+        if (
+            str(case.get("case_classification") or "CONFIDENTIAL").upper() == "RESTRICTED"
+            and len(normalized_purpose) < 16
+        ):
+            return None, "RESTRICTED_CASE_REQUIRES_DETAILED_PURPOSE"
+        return (permitted_assignment, reason) if permitted_assignment is not None else (None, reason)
+
+    def record_decisions(items: list[tuple[str, str, bool, str]]) -> None:
+        if not items:
+            return
+        decided_at = datetime.now(timezone.utc)
+        payload = [
+            {
+                "decision_id": f"iis-access:{uuid4()}",
+                "workspace_id": int(workspace_id),
+                "investigation_id": case_id,
+                "principal_id": principal,
+                "action": action,
+                "purpose": normalized_purpose,
+                "permitted": permitted,
+                "reason": reason,
+                "decided_at": decided_at,
+            }
+            for case_id, action, permitted, reason in items
+        ]
+        db.execute(
+            text("""
+                INSERT INTO ttl_iis_access_decisions_v2
+                    (decision_id, workspace_id, investigation_id, principal_type,
+                     principal_id, action, access_purpose, permitted, decision_reason, decided_at)
+                VALUES
+                    (:decision_id, :workspace_id, :investigation_id, 'INTERNAL_USER',
+                     :principal_id, :action, :purpose, :permitted, :reason, :decided_at)
+            """),
+            payload,
+        )
+
+    initially_allowed: dict[str, dict[str, dict[str, Any]]] = {
+        action: {} for action in action_list
+    }
+    initial_denials: list[tuple[str, str, bool, str]] = []
+
+    for action in action_list:
+        for investigation_id in ids:
+            case = cases_by_id.get(investigation_id)
+            if case is None:
+                # The canonical single-case policy raises KeyError without an
+                # access-decision row when the exact workspace case is absent.
+                continue
+            assignment, reason = evaluate(
+                case,
+                assignments_by_case.get(investigation_id, []),
+                conflicts_by_case.get(investigation_id, []),
+                action,
+            )
+            if assignment is None:
+                initial_denials.append((investigation_id, action, False, reason))
+            else:
+                initially_allowed[action][investigation_id] = assignment
+
+    if initial_denials:
+        record_decisions(initial_denials)
+        db.commit()
+
+    # Each action retains its own commercial rule. The route may explicitly
+    # mark an action prevalidated only after enforcing the exact same features.
+    try:
+        for action in action_list:
+            if initially_allowed[action] and action not in prevalidated:
+                require_iis_case_action_entitlements(
+                    db, workspace_id=int(workspace_id), action=action
+                )
+    except EntitlementError as exc:
+        denied = [
+            (case_id, action, False, f"COMMERCIAL_ENTITLEMENT_DENIED:{exc.code}")
+            for case_id in initially_allowed.get(action, {})
+        ]
+        record_decisions(denied)
+        db.commit()
+        raise
+
+    initial_allows = [
+        (case_id, action, True, "ALLOW")
+        for action, by_case in initially_allowed.items()
+        for case_id in by_case
+    ]
+    if not initial_allows:
+        return {action: {} for action in action_list}
+    record_decisions(initial_allows)
+    db.commit()
+
+    remaining = {action: dict(by_case) for action, by_case in initially_allowed.items()}
+    rounds = max(1, min(int(max_revalidation_rounds), 3))
+    for _round in range(rounds):
+        union_ids = sorted({case_id for by_case in remaining.values() for case_id in by_case})
+        if not union_ids:
+            return {action: {} for action in action_list}
+
+        lock_params = {**base_params, "investigation_ids": union_ids}
+        locked_cases = execute_rows(case_sql + " FOR SHARE", lock_params)
+        locked_cases_by_id = {str(row["investigation_id"]): row for row in locked_cases}
+        locked_assignments = execute_rows(
+            assignment_sql + " FOR SHARE", {**lock_params, "principal_id": principal}
+        )
+        locked_conflicts = execute_rows(
+            conflict_sql + " FOR SHARE", {**lock_params, "principal_id": principal}
+        )
+        locked_assignments_by_case = group_by_case(locked_assignments)
+        locked_conflicts_by_case = group_by_case(locked_conflicts)
+
+        stable: dict[str, dict[str, dict[str, Any]]] = {
+            action: {} for action in action_list
+        }
+        denied_after_lock: list[tuple[str, str, bool, str]] = []
+        for action, by_case in remaining.items():
+            for investigation_id, initial_assignment in by_case.items():
+                locked_case = locked_cases_by_id.get(investigation_id)
+                if locked_case is None:
+                    denied_after_lock.append((investigation_id, action, False, "CASE_UNAVAILABLE_DURING_ACCESS_REVALIDATION"))
+                    continue
+                current_assignment, reason = evaluate(
+                    locked_case,
+                    locked_assignments_by_case.get(investigation_id, []),
+                    locked_conflicts_by_case.get(investigation_id, []),
+                    action,
+                )
+                if current_assignment is None:
+                    denied_after_lock.append((investigation_id, action, False, reason))
+                elif str(current_assignment.get("assignment_id")) != str(initial_assignment.get("assignment_id")):
+                    denied_after_lock.append((investigation_id, action, False, "ASSIGNMENT_CHANGED_DURING_ACCESS_REVALIDATION"))
+                else:
+                    stable[action][investigation_id] = current_assignment
+
+        if not denied_after_lock:
+            return stable
+        record_decisions(denied_after_lock)
+        db.commit()
+        remaining = stable
+
+    # The last commit released locks before all remaining grants could be
+    # protected through the aggregate read; fail closed after repeated churn.
+    final_denials = [
+        (case_id, action, False, "ACCESS_REVALIDATION_UNSTABLE")
+        for action, by_case in remaining.items()
+        for case_id in by_case
+    ]
+    if final_denials:
+        record_decisions(final_denials)
+        db.commit()
+    return {action: {} for action in action_list}
+
+
+def require_case_read_access_batch(
+    db,
+    *,
+    workspace_id: int,
+    investigation_ids: list[str],
+    principal_id: str,
+    purpose: str,
+    max_revalidation_rounds: int = 3,
+) -> dict[str, dict[str, Any]]:
+    """Backward-compatible single-action wrapper for bounded READ portfolios."""
+    return require_case_read_access_batch_for_actions(
+        db,
+        workspace_id=workspace_id,
+        investigation_ids=investigation_ids,
+        principal_id=principal_id,
+        purpose=purpose,
+        actions=("READ",),
+        max_revalidation_rounds=max_revalidation_rounds,
+    )["READ"]
+
+
+__all__.append("require_case_read_access_batch")
+__all__.append("require_case_read_access_batch_for_actions")

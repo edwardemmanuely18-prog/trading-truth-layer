@@ -11,6 +11,14 @@ from app.services.entitlements_v2.contracts import EntitlementIntegrityError, En
 from app.services.investigation_center_v2 import commercial_access as commercial
 
 
+def _allow_validated_mapping(monkeypatch, calls=None):
+    def allow(db, *, entitlement_key, resource_type, resource_key):
+        if calls is not None:
+            calls.append((db, entitlement_key, resource_type, resource_key))
+
+    monkeypatch.setattr(commercial, "require_validated_resource_mapping", allow)
+
+
 def test_entitlement_checks_are_noop_while_staged_rollout_flag_is_disabled(monkeypatch):
     monkeypatch.setattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False, raising=False)
 
@@ -18,6 +26,7 @@ def test_entitlement_checks_are_noop_while_staged_rollout_flag_is_disabled(monke
         raise AssertionError("Entitlements evaluator must not run while rollout is disabled")
 
     monkeypatch.setattr(commercial, "evaluate_feature_entitlement", should_not_evaluate)
+    monkeypatch.setattr(commercial, "require_validated_resource_mapping", should_not_evaluate)
     commercial.require_iis_entitlements(
         object(),
         workspace_id=42,
@@ -34,6 +43,8 @@ def test_entitlement_checks_delegate_to_canonical_evaluator(monkeypatch):
         return SimpleNamespace(allowed=True)
 
     db = object()
+    mapping_calls = []
+    _allow_validated_mapping(monkeypatch, mapping_calls)
     monkeypatch.setattr(commercial, "evaluate_feature_entitlement", evaluate)
     commercial.require_iis_entitlements(
         db,
@@ -45,6 +56,13 @@ def test_entitlement_checks_delegate_to_canonical_evaluator(monkeypatch):
         (db, 42, commercial.FEATURE_IIS_ACCESS),
         (db, 42, commercial.FEATURE_IIS_CASE_REVIEW),
     ]
+    assert [
+        (key, resource_type, resource_key)
+        for _, key, resource_type, resource_key in mapping_calls
+    ] == [
+        (commercial.FEATURE_IIS_ACCESS, "subdomain", "investigation_centre:case_portfolio"),
+        (commercial.FEATURE_IIS_CASE_REVIEW, "operation", commercial.FEATURE_IIS_CASE_REVIEW),
+    ]
 
 
 def test_duplicate_entitlement_keys_are_evaluated_once(monkeypatch):
@@ -55,6 +73,8 @@ def test_duplicate_entitlement_keys_are_evaluated_once(monkeypatch):
         calls.append(entitlement_key)
         return SimpleNamespace(allowed=True)
 
+    mapping_calls = []
+    _allow_validated_mapping(monkeypatch, mapping_calls)
     monkeypatch.setattr(commercial, "evaluate_feature_entitlement", evaluate)
     commercial.require_iis_entitlements(
         object(),
@@ -69,6 +89,10 @@ def test_duplicate_entitlement_keys_are_evaluated_once(monkeypatch):
     )
 
     assert calls == [commercial.FEATURE_IIS_ACCESS, commercial.FEATURE_IIS_CASE_REVIEW]
+    assert [item[1] for item in mapping_calls] == [
+        commercial.FEATURE_IIS_ACCESS,
+        commercial.FEATURE_IIS_CASE_REVIEW,
+    ]
 
 
 def test_unexpected_evaluator_failure_is_classified_as_integrity_unavailable(monkeypatch):
@@ -77,6 +101,7 @@ def test_unexpected_evaluator_failure_is_classified_as_integrity_unavailable(mon
     def fail(*args, **kwargs):
         raise OSError("database connection interrupted")
 
+    _allow_validated_mapping(monkeypatch)
     monkeypatch.setattr(commercial, "evaluate_feature_entitlement", fail)
     with pytest.raises(EntitlementIntegrityError, match="iis_entitlement_evaluation_unavailable"):
         commercial.require_iis_entitlements(
@@ -84,8 +109,29 @@ def test_unexpected_evaluator_failure_is_classified_as_integrity_unavailable(mon
         )
 
 
+def test_unvalidated_resource_mapping_fails_closed_before_entitlement_evaluation(monkeypatch):
+    monkeypatch.setattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+
+    def reject_mapping(*args, **kwargs):
+        raise RuntimeError("mapping unavailable")
+
+    def should_not_evaluate(*args, **kwargs):
+        raise AssertionError("Entitlement evaluation must not run without a validated mapping")
+
+    monkeypatch.setattr(commercial, "require_validated_resource_mapping", reject_mapping)
+    monkeypatch.setattr(commercial, "evaluate_feature_entitlement", should_not_evaluate)
+
+    with pytest.raises(EntitlementIntegrityError, match="iis_entitlement_evaluation_unavailable"):
+        commercial.require_iis_entitlements(
+            object(),
+            workspace_id=42,
+            entitlement_keys=(commercial.FEATURE_IIS_ACCESS,),
+        )
+
+
 def test_false_or_missing_iis_feature_fails_closed(monkeypatch):
     monkeypatch.setattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+    _allow_validated_mapping(monkeypatch)
     monkeypatch.setattr(
         commercial,
         "evaluate_feature_entitlement",
@@ -216,7 +262,7 @@ def test_every_registered_iis_route_retains_authorization_and_parent_commercial_
             and default.args
         }
         registered.append((node.name, dependency_names))
-    assert len(registered) == 153
+    assert len(registered) == 155
     assert all(any(name.startswith("_IIS_") for name in deps) for _, deps in registered)
     assert "_IIS_ENTITLEMENT_DEPENDENCIES" in source
     assert "normalize_iis_entitlement_keys(operation_entitlements)" in source

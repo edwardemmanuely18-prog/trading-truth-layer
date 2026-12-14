@@ -96,13 +96,27 @@ def test_dg04_queries_are_static_selects_and_use_bound_workspace_scope():
     for code, reader in dg_source._SOURCE_ROOT_READERS.items():
         sql = str(reader.statement)
         normalized = re.sub(r"\s+", " ", sql).strip().upper()
-        assert normalized.startswith("SELECT "), code
+
+        # CLAIM_SNAPSHOT deliberately uses read-only CTEs to combine immutable
+        # revision metadata with legacy snapshot metadata. It is still one
+        # bounded SELECT statement, but its projection aliases are intentionally
+        # different from the ordinary source_row wrapper used by other readers.
+        if code == "CLAIM_SNAPSHOT":
+            assert normalized.startswith("WITH LATEST_REVISION AS ("), code
+            assert "FROM PUBLIC.UCS_CLAIM_SNAPSHOT_REVISIONS" in normalized, code
+            assert "FROM PUBLIC.UCS_CLAIM_SNAPSHOTS" in normalized, code
+            assert "TO_JSONB(REVISION_METADATA)" in normalized, code
+            assert "TO_JSONB(LEGACY_METADATA)" in normalized, code
+            assert "UNION ALL" in normalized, code
+        else:
+            assert normalized.startswith("SELECT "), code
+            assert "TO_JSONB(SOURCE_ROW)" in normalized, code
+
         assert ":WORKSPACE_ID" in normalized, code
         assert ":FETCH_LIMIT" in normalized and ":OFFSET" in normalized, code
         assert ";" not in sql, code
         assert not re.search(r"\b(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER|CREATE)\b", normalized), code
         assert "{" not in sql and "}" not in sql, code
-        assert "TO_JSONB(SOURCE_ROW)" in normalized, code
 
 
 def test_dg04_every_root_projection_matches_the_registered_field_allowlist():
