@@ -52,40 +52,33 @@
 
 ## Stage 4 — Provider-native plugins
 
-### Implemented in the Stage 4 onboarding/readiness increment
+### Implemented
 
-### Implemented in the Stage 4 provider-plugin increment
+- [x] Ten provider-specific Windows Agent plugin classes registered independently of TTL's provider engine registry; IBKR remains Gateway Engine-owned and excluded.
+- [x] Shared Desktop setup page lists approved Agents, previews the latest synchronized installation inventory, and displays masked provider account previews with installation-scoped opaque references.
+- [x] Strict, additive Agent inventory readiness/account schema; Stage 3 snapshots without these optional fields remain compatible.
+- [x] MT5 native read-only terminal/account discovery through the pinned Windows MetaTrader5 package. Discovery is disabled by default and requires explicit per-user opt-in; the disable command revokes local consent.
+- [x] MotiveWave and MultiCharts local bridge handshakes, heartbeat correlation, and account operations against the existing TTL bridge contracts.
+- [x] NinjaTrader AddOn health/account endpoint probing and Quantower bridge health/snapshot probing; HTTP authentication failures are surfaced as pending rather than bypassed.
+- [x] Sierra Chart read-only DTC logon, account-list request and logoff; the Agent sends no trading/order messages and reports authentication requirements when the DTC server requires credentials.
+- [x] MT4, cTrader, TradeStation and Trading Technologies retain their existing TTL-managed bridge pairing, OAuth and SDK credential boundaries; no parallel credential store is added.
+- [x] Backend validation rejects raw account identifiers, secrets, duplicate account references and references to unknown installations.
+- [x] Windows/Ubuntu Agent tests, backend contract tests, frontend typecheck and Windows package build have passed on earlier Stage 4 revisions.
 
-- [x] Ten provider-specific plugin classes registered separately from TTL's provider engine registry; IBKR remains excluded.
-- [x] MT5 read-only terminal/account probe using the Windows MetaTrader5 package; explicit per-user opt-in and disable commands are required before native attachment.
-- [x] Masked account labels and HMAC-derived opaque account references, scoped to visible installation references; raw account IDs and executable paths remain local.
-- [x] MotiveWave and MultiCharts correlated handshake/heartbeat/account operations against their existing local TTL bridge contracts.
-- [x] NinjaTrader AddOn health/account endpoints and Quantower bridge health/snapshot endpoints are probed without sending credentials; unauthorized responses remain explicit.
-- [x] Sierra Chart DTC read-only logon/account-list/logoff probe; no order-related message types are emitted.
-- [x] MT4, cTrader, TradeStation and Trading Technologies retain their existing TTL-managed pairing/OAuth/SDK credential boundaries; no second secret store is introduced.
-- [x] Strict backend/frontend inventory contract includes readiness and masked account previews while remaining compatible with older Stage 3 snapshots.
-- [ ] Live Windows validation with installed vendor terminals, bridge configurations and authorized provider sessions.
+### Remaining provider acceptance and integration work
 
-- [x] Shared Desktop setup form uses the approved Windows Agent inventory for provider installation discovery across all ten Desktop providers.
-- [x] Inventory carries an optional strict provider-readiness result while remaining backward compatible with Stage 3 snapshots.
-- [x] Read-only, bounded, fixed-loopback health/listener checks for the existing MotiveWave, MultiCharts, NinjaTrader, Quantower and Sierra Chart local interfaces.
-- [x] Explicit pending states for MT5 native attachment, MT4 bridge pairing, cTrader/TradeStation OAuth and Trading Technologies SDK authorization.
-- [x] Provider-specific discovery/readiness/authentication guidance rendered by all ten provider form definitions.
-- [x] Readiness contract and privacy tests reject secrets, account identifiers, commands and unknown statuses.
-- [x] Windows Agent test matrix, backend inventory-contract tests and frontend TypeScript CI passed for this increment.
-- [ ] Complete live Windows-machine verification against each installed provider and its actual bridge/OAuth/SDK session.
-
-- [ ] MT5 session attachment and account discovery.
-- [ ] MT4 existing bridge discovery/pairing health.
-- [ ] cTrader existing OAuth lifecycle integration.
-- [ ] MotiveWave existing bridge discovery/pairing health.
-- [ ] MultiCharts existing bridge discovery/health.
-- [ ] NinjaTrader existing AddOn discovery/health.
-- [ ] Quantower existing bridge/native API discovery.
-- [ ] Sierra Chart DTC endpoint discovery/health.
-- [ ] TradeStation existing OAuth/API integration.
-- [ ] Trading Technologies existing SDK integration.
-- [ ] IBKR remains a separate Gateway Engine capability.
+- [ ] MT4: provision its existing per-connection bridge after canonical Provider Connection creation, then verify pairing with a live terminal.
+- [ ] MT5: run live Windows acceptance with multiple existing terminals, confirm process-to-terminal association and account metadata, then bind a selected account through Stage 5.
+- [ ] cTrader: validate an actual TTL-managed Spotware OAuth identity and explicit permitted account selection.
+- [ ] MotiveWave: validate the paired local bridge against a real terminal and configured connection-scoped pairing token.
+- [ ] MultiCharts: validate the local bridge handshake/account response with a real terminal and native account(s).
+- [ ] NinjaTrader: validate AddOn authentication, health and account access with the existing bridge API key provisioned through the supported TTL path.
+- [ ] Quantower: validate bridge authentication and account snapshot with its existing TTL session token.
+- [ ] Sierra Chart: validate DTC configuration, logon requirements, account response and graceful logoff with a live Sierra Chart instance.
+- [ ] TradeStation: validate the existing TTL-managed OAuth/API flow and permitted account discovery.
+- [ ] Trading Technologies: validate the existing backend-managed SDK session and account scope.
+- [ ] Bind the selected Agent, installation and account to the canonical Provider Connections test/create lifecycle in Stage 5.
+- [ ] Complete per-provider Windows live acceptance, multi-terminal isolation, reconnect/revocation and evidence-scope tests before customer enablement.
 
 ## Stage 5 — TTL connection lifecycle integration
 
