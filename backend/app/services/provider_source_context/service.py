@@ -249,6 +249,57 @@ class ProviderSourceContextService:
             provider_connection_id=str(provider_connection_id),
         )
 
+    def update_binding_provenance(
+        self,
+        *,
+        workspace_id: int,
+        psc_id: str,
+        provenance: SourceProvenance,
+        actor_id: str | None = None,
+        reason: str | None = None,
+    ) -> ProviderSourceContext:
+        """Record a provenance-only update without advancing PSC lifecycle state."""
+        context = self.get(workspace_id=workspace_id, psc_id=psc_id)
+        if context.state == PSCState.ARCHIVED:
+            raise ValueError("Archived PSC cannot receive binding provenance updates.")
+
+        now = self._utcnow()
+        updated = replace(
+            context,
+            provenance=provenance,
+            current_version=context.current_version + 1,
+            updated_at=now,
+        )
+        before_hash = context_snapshot_hash(context)
+        after_hash = context_snapshot_hash(updated)
+        self.repository.update(updated)
+        self.repository.record_version(
+            context=updated,
+            snapshot_hash=after_hash,
+            snapshot_json=context_snapshot(updated),
+            change_type="CONNECTION_BINDING_PROVENANCE_UPDATED",
+            change_reason=reason,
+            actor_type=SourceLifecycleActorType.USER,
+            actor_id=actor_id,
+            effective_at=now,
+        )
+        self.repository.record_event(
+            event_id=self._new_id("psc-event"),
+            workspace_id=updated.workspace_id,
+            psc_id=updated.psc_id,
+            event_type="PSC_CONNECTION_BINDING_PROVENANCE_UPDATED",
+            old_state=context.state.value,
+            new_state=updated.state.value,
+            before_hash=before_hash,
+            after_hash=after_hash,
+            actor_type=SourceLifecycleActorType.USER,
+            actor_id=actor_id,
+            reason=reason,
+            metadata={"operation": "desktop_agent_binding_provenance_update"},
+            occurred_at=now,
+        )
+        return updated
+
     def deactivate_connection_bindings(
         self,
         *,
