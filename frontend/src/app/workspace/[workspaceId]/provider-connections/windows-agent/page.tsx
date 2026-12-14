@@ -51,7 +51,8 @@ async function getPublishedWindowsAgentRelease(): Promise<PublishedWindowsAgentR
         const assets = release.assets || [];
         const installer = assets.find((asset) => asset.name === "TTLWindowsAgent-Setup-x64.exe");
         const checksum = assets.find((asset) => asset.name === "TTLWindowsAgent-Setup-x64.exe.sha256");
-        if (!installer?.browser_download_url || !checksum?.browser_download_url) return null;
+        const buildType = assets.find((asset) => asset.name === "BUILD-TYPE.txt");
+        if (!installer?.browser_download_url || !checksum?.browser_download_url || !buildType?.browser_download_url) return null;
 
         const safeGitHubDownload = (value: string) => {
             try {
@@ -61,9 +62,32 @@ async function getPublishedWindowsAgentRelease(): Promise<PublishedWindowsAgentR
                 return false;
             }
         };
-        if (!safeGitHubDownload(installer.browser_download_url) || !safeGitHubDownload(checksum.browser_download_url)) {
+        if (
+            !safeGitHubDownload(installer.browser_download_url) ||
+            !safeGitHubDownload(checksum.browser_download_url) ||
+            !safeGitHubDownload(buildType.browser_download_url)
+        ) {
             return null;
         }
+
+        // A release is customer-downloadable only when the marker explicitly
+        // records successful Authenticode signing and the checksum is valid.
+        const [checksumResponse, buildTypeResponse] = await Promise.all([
+            fetch(checksum.browser_download_url, { cache: "no-store" }),
+            fetch(buildType.browser_download_url, { cache: "no-store" }),
+        ]);
+        if (!checksumResponse.ok || !buildTypeResponse.ok) return null;
+
+        const [checksumText, buildTypeText] = await Promise.all([
+            checksumResponse.text(),
+            buildTypeResponse.text(),
+        ]);
+        if (buildTypeText.trim() !== "signed-release") return null;
+
+        const checksumMatch = checksumText.trim().match(
+            /^([a-f0-9]{64})\\s+TTLWindowsAgent-Setup-x64\\.exe$/,
+        );
+        if (!checksumMatch || !installer.size || installer.size <= 0) return null;
 
         return {
             version: (release.tag_name || "").replace(/^ttl-agent-v/, ""),
@@ -72,7 +96,8 @@ async function getPublishedWindowsAgentRelease(): Promise<PublishedWindowsAgentR
             release_url: release.html_url || "",
             installer_url: installer.browser_download_url,
             checksum_url: checksum.browser_download_url,
-            installer_size: installer.size || 0,
+            sha256: checksumMatch[1],
+            installer_size: installer.size,
         };
     } catch {
         return null;
