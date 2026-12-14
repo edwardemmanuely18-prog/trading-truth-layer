@@ -13162,6 +13162,7 @@ export type TTLWindowsAgentInventoryInstallation = {
 };
 export type TTLWindowsAgentInventoryAccount = {
     account_ref: string;
+    installation_ref?: string | null;
     account_label: string;
     broker_name: string | null;
     server_name: string | null;
