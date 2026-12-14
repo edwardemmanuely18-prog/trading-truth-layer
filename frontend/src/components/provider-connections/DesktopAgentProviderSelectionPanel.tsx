@@ -306,6 +306,24 @@ export default function DesktopAgentProviderSelectionPanel({
         ? INTEGRATION_COPY[providerInventory.integration_kind]
         : null;
     const selectedAgentOnline = selectedAgent ? isRecentlySeen(selectedAgent) : false;
+
+    if (!providerKey) {
+        const isInteractiveBrokers = normalizeProvider(provider) === "interactive brokers";
+        return (
+            <section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Windows Agent compatibility</p>
+                <h2 className="mt-1 text-sm font-semibold text-slate-950">{provider} is not selected through Windows Desktop Agent discovery</h2>
+                <p className="mt-2 text-xs leading-5 text-slate-600">
+                    {isInteractiveBrokers
+                        ? "Interactive Brokers is handled by TTL's Gateway Engine workflow. Its account authorization and connection binding must use the existing Gateway provider setup, not the Windows Desktop Agent catalogue."
+                        : "This provider is outside the current ten-provider Windows Desktop Agent catalogue. Continue with its existing provider-specific connection and authorization workflow."}
+                </p>
+                <p className="mt-2 text-[10px] leading-5 text-slate-500">
+                    No Agent installation or account selection will be attached from this panel. The canonical Provider Connection remains unchanged.
+                </p>
+            </section>
+        );
+    }
     const noticeStyle = {
         error: "border-rose-200 bg-rose-50 text-rose-900",
         warning: "border-amber-200 bg-amber-50 text-amber-900",
@@ -316,7 +334,7 @@ export default function DesktopAgentProviderSelectionPanel({
         <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 4 · Provider readiness</p>
+                    <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">Stage 5 · Windows Agent binding</p>
                     <h2 className="mt-1 text-base font-semibold text-slate-950">Inspect the approved computer and {provider} installation</h2>
                     <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">
                         Select an approved computer, then choose the exact installation and account that this Provider Connection should refer to. TTL validates the latest Agent snapshot before storing the selection. This does not log in to the broker, issue terminal commands, or verify the provider connection.
