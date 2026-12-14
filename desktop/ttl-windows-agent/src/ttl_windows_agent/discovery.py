@@ -7,7 +7,7 @@ from typing import Protocol
 
 from . import __version__
 from .catalogue import DESKTOP_PROVIDER_SPECS, ProviderSpec
-from .provider_readiness import assess_provider_readiness
+from .provider_plugins import build_desktop_provider_plugins
 from .models import (
     AgentDiscoveryReport,
     DiscoveryStatus,
@@ -29,7 +29,7 @@ class ProviderDiscoveryPlugin(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ManifestDiscoveryPlugin:
-    """Safe manifest-driven discovery used until a provider adds native probes."""
+    """Manifest installation detection plus its provider-native read-only plugin."""
 
     spec: ProviderSpec
 
@@ -55,6 +55,12 @@ class ManifestDiscoveryPlugin:
         else:
             status = DiscoveryStatus.NOT_DETECTED
 
+        native_plugin = build_desktop_provider_plugins()[self.spec.key]
+        probe = native_plugin.probe(
+            installed=bool(installations),
+            running=running,
+        )
+
         return ProviderDiscoveryResult(
             provider_key=self.spec.key,
             display_name=self.spec.display_name,
@@ -64,11 +70,8 @@ class ManifestDiscoveryPlugin:
             installed_applications=installations,
             running_instances=running,
             notes=self.spec.notes,
-            readiness=assess_provider_readiness(
-                self.spec.key,
-                installed=bool(installations),
-                running=bool(running),
-            ).to_dict(),
+            readiness=probe.to_readiness(),
+            provider_accounts=probe.accounts,
         )
 
 
