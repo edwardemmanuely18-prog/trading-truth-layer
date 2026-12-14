@@ -266,6 +266,42 @@ class ProviderSourceContextRepository:
         finally:
             db.close()
 
+    def get_active_connection_binding(
+        self,
+        workspace_id: int,
+        provider_connection_id: str,
+    ) -> dict[str, Any] | None:
+        """Return the active PSC binding for one connection without exposing secrets elsewhere."""
+        db = self._session()
+        try:
+            row = (
+                db.query(ProviderSourceConnectionBindingModel)
+                .filter(
+                    ProviderSourceConnectionBindingModel.workspace_id == int(workspace_id),
+                    ProviderSourceConnectionBindingModel.provider_connection_id == str(provider_connection_id),
+                    ProviderSourceConnectionBindingModel.state == BindingState.ACTIVE.value,
+                )
+                .order_by(ProviderSourceConnectionBindingModel.effective_from.desc())
+                .first()
+            )
+            if row is None:
+                return None
+            return {
+                "binding_id": row.binding_id,
+                "workspace_id": row.workspace_id,
+                "psc_id": row.psc_id,
+                "provider_connection_id": row.provider_connection_id,
+                "role": row.binding_role,
+                "state": row.state,
+                "credential_reference": row.credential_reference,
+                "effective_from": row.effective_from,
+                "effective_to": row.effective_to,
+                "authorization": dict(row.authorization_json or {}),
+                "notes": row.notes,
+            }
+        finally:
+            db.close()
+
     def update(self, context: ProviderSourceContext) -> None:
         db = self._session()
         try:
