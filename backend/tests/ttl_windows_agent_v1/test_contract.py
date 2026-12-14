@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.api.routes.ttl_windows_agent_v1 import (
     AgentHeartbeatPayload,
+    AgentInventoryProjection,
     AgentRevokePayload,
     _require_agent_bearer,
 )
@@ -123,3 +124,72 @@ def test_stage3_sql_never_persists_raw_pairing_code_or_agent_token():
     assert "token_hash char(64) NOT NULL" in sql
     assert "agent_token text" not in sql
     assert "pairing_code text" not in sql
+
+
+
+def valid_inventory_payload(*, include_readiness: bool) -> dict:
+    provider_keys = (
+        "mt4", "mt5", "ctrader", "motivewave", "multicharts",
+        "ninjatrader", "quantower", "sierra-chart", "tradestation",
+        "trading-technologies",
+    )
+    providers = []
+    for key in provider_keys:
+        provider = {
+            "provider_key": key,
+            "display_name": key,
+            "family": "desktop",
+            "integration_kind": "native" if key == "mt5" else "ttl_bridge",
+            "status": "running",
+            "installation_count": 1,
+            "running_instance_count": 1,
+            "installations": [{
+                "installation_id": "a" * 64,
+                "display_name": key,
+                "publisher": "Vendor",
+                "display_version": "1.0",
+            }],
+        }
+        if include_readiness:
+            provider["readiness"] = {
+                "status": "local_bridge_healthy" if key == "multicharts" else "native_session_attachment_required",
+                "reason_code": "health_ok" if key == "multicharts" else "native_session_attachment_required",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+        providers.append(provider)
+    return {
+        "schema_version": 1,
+        "platform": "windows",
+        "architecture": "x64",
+        "discovered_at": datetime.now(timezone.utc).isoformat(),
+        "providers": providers,
+    }
+
+
+def test_stage4_inventory_accepts_additive_provider_readiness():
+    payload = AgentInventoryProjection.model_validate(valid_inventory_payload(include_readiness=True))
+    providers = {item.provider_key: item for item in payload.providers}
+    assert providers["multicharts"].readiness.status == "local_bridge_healthy"
+    assert providers["mt5"].readiness.status == "native_session_attachment_required"
+
+
+def test_stage3_inventory_without_readiness_remains_compatible():
+    payload = AgentInventoryProjection.model_validate(valid_inventory_payload(include_readiness=False))
+    assert all(item.readiness is None for item in payload.providers)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda value: value["providers"][0]["readiness"].update(account_id="private-account"),
+        lambda value: value["providers"][0]["readiness"].update(password="must-not-be-accepted"),
+        lambda value: value["providers"][0]["readiness"].update(status="connected"),
+        lambda value: value["providers"][0]["readiness"].update(reason_code="Provider is ready"),
+        lambda value: value["providers"][0]["readiness"].update(command="powershell"),
+    ],
+)
+def test_stage4_readiness_contract_rejects_secrets_commands_and_unrecognized_status(mutation):
+    value = valid_inventory_payload(include_readiness=True)
+    mutation(value)
+    with pytest.raises(ValidationError):
+        AgentInventoryProjection.model_validate(value)
