@@ -25,7 +25,7 @@ TTL Windows Agent is the customer-side Windows runtime for read-only discovery o
 8. Once the first discovery scan has completed, refresh the discovered application inventory in the TTL page.
 
 ### Background startup and identity reuse
-- The optional sign-in setting writes a per-user `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run` entry; no administrator privileges or Windows service are required.
+- The optional sign-in setting writes a per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry; no administrator privileges or Windows service are required.
 - On Windows sign-in, the Agent starts in the tray with a background flag. A paired Agent reuses the existing DPAPI-protected device identity, reconnects to TTL, and resumes heartbeat and inventory synchronization without generating a new activation code.
 - If sign-in startup runs before the first interactive pairing is completed, it exits quietly without showing an activation window. The customer can complete activation by opening TTL Windows Agent from the Start menu.
 - The installer preserves the customer's startup-task selection during upgrades and removes the per-user startup entry during uninstall.
