@@ -135,7 +135,7 @@ export function useWorkspacePageAccessV2(workspaceId: number, entitlementKey: st
 
   const currentSnapshot = snapshot.requestKey === requestKey
     ? snapshot
-    : { requestKey, decision: null, state: "loading" as const, error: null };
+    : { requestKey, decision: null, state: "loading" as const, error: null, errorCode: null };
 
   return {
     decision: currentSnapshot.decision,
