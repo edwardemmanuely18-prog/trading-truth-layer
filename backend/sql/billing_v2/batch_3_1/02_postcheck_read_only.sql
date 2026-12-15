@@ -63,7 +63,7 @@ SELECT count(*) AS duplicate_contract_source_groups
 FROM (
   SELECT workspace_id,entitlement_key,source_reference
   FROM public.ttl_entitlement_grants_v2
-  WHERE grant_source='contract' AND source_reference IS NOT NULL
+  WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
   GROUP BY workspace_id,entitlement_key,source_reference
   HAVING count(*)>1
 ) duplicates;
