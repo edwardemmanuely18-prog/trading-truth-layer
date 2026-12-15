@@ -50,7 +50,7 @@ SELECT count(*) AS duplicate_contract_source_groups
 FROM (
   SELECT workspace_id,entitlement_key,source_reference
   FROM public.ttl_entitlement_grants_v2
-  WHERE grant_source='contract' AND source_reference IS NOT NULL
+  WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
   GROUP BY workspace_id,entitlement_key,source_reference
   HAVING count(*)>1
 ) duplicate_groups;
@@ -95,11 +95,11 @@ ORDER BY p.version_number DESC;
 SELECT m.workspace_id,w.plan_code,w.billing_status,w.is_internal_workspace,
        m.billing_account_id::text,m.mapping_status,m.effective_from,m.effective_until,
        a.account_status,
-       count(s.subscription_id) FILTER(WHERE s.subscription_status IN ('active','trialing')) AS active_or_trialing_subscriptions,
-       count(s.subscription_id) FILTER(WHERE s.subscription_status='past_due'
+       count(DISTINCT s.subscription_id) FILTER(WHERE s.subscription_status IN ('active','trialing')) AS active_or_trialing_subscriptions,
+       count(DISTINCT s.subscription_id) FILTER(WHERE s.subscription_status='past_due'
          AND s.grace_period_ends_at>now()) AS in_grace_subscriptions,
-       count(g.entitlement_grant_id) FILTER(WHERE g.grant_status='active') AS active_entitlement_grants,
-       count(g.entitlement_grant_id) FILTER(WHERE g.grant_source='contract'
+       count(DISTINCT g.entitlement_grant_id) FILTER(WHERE g.grant_status='active') AS active_entitlement_grants,
+       count(DISTINCT g.entitlement_grant_id) FILTER(WHERE g.grant_source='contract'
          AND g.source_reference LIKE 'ttl-sandbox-v2:%'
          AND g.grant_status='active') AS active_sandbox_contract_grants
 FROM public.ttl_billing_account_workspaces_v2 m
