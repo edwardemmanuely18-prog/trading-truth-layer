@@ -27,6 +27,7 @@ from app.models.workspace_membership import WorkspaceMembership
 from app.services.administration_v2.access_catalog import (
     CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
 )
+from app.services.billing_v2.workspace_entitlements import materialize_workspace_entitlements
 from app.services.administration_v2.membership_lifecycle import (
     ensure_initial_membership_assignment,
 )
@@ -250,6 +251,13 @@ def provision_additional_workspace_with_owner(
                 "code": "shared_workspace_initial_access_baseline_mismatch",
                 "message": "Workspace provisioning encountered an unexpected active system baseline; the transaction must be rolled back.",
             },
+        )
+
+    if bool(getattr(settings, "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED", False)):
+        materialize_workspace_entitlements(
+            db,
+            workspace_id=int(workspace.id),
+            actor_user_id=normalized_user_id,
         )
 
     db.flush()
