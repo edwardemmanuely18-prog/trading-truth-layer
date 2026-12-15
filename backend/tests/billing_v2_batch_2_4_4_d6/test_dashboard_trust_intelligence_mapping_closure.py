@@ -93,9 +93,9 @@ def test_dashboard_analytics_page_decisions_use_exact_operation_mappings():
             ("operation", "dashboard.v2.claims_verification_oversight.read"),
         ),
     }
-    class_block = route_source.split(
-        "SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES = {", 1
-    )[1].split("}", 1)[0]
+    class_start = route_source.index("SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES = {")
+    class_end = route_source.index("\\n}\\n", class_start)
+    class_block = route_source[class_start:class_end]
 
     for key, (domain, mapping) in expected.items():
         assert f'"{key}": "{domain}"' in route_source
