@@ -1017,7 +1017,7 @@ async def _serve_agent_stream(
                 decoded = json.loads(raw)
                 message_type = decoded.get("type") if isinstance(decoded, dict) else None
                 if message_type == "heartbeat":
-                    payload = AgentHeartbeatPayload.model_validate(decoded)
+                    payload = AgentHeartbeatPayload.model_validate_json(raw)
                     health = payload.validated_health()
                     if payload.sent_at.tzinfo is None or payload.sent_at.utcoffset() is None:
                         raise ValueError("sent_at must include a timezone")
@@ -1060,7 +1060,7 @@ async def _serve_agent_stream(
                     ack_type = "heartbeat.ack"
                     ack_sequence = payload.sequence
                 elif message_type == "inventory.snapshot":
-                    inventory_message = AgentInventoryMessage.model_validate(decoded)
+                    inventory_message = AgentInventoryMessage.model_validate_json(raw)
                     inventory_payload = _validate_inventory_projection(inventory_message.payload)
                     sent_at = inventory_message.sent_at.astimezone(timezone.utc)
                     if inventory_message.sent_at.tzinfo is None or inventory_message.sent_at.utcoffset() is None:
