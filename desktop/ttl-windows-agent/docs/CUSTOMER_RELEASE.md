@@ -54,7 +54,7 @@ the signed-release marker and checksum manifest are valid.
 ## Customer installation behavior
 
 The generated Inno Setup installer:
-- Runs per-user under `%LOCALAPPDATA%\\Programs\\Trading Truth Layer\\Windows Agent`; it does not require elevation.
+- Runs per-user under `%LOCALAPPDATA%\Programs\Trading Truth Layer\Windows Agent`; it does not require elevation.
 - Presents **Launch TTL Windows Agent when setup finishes** on the Finish page, enabled by default. The first interactive launch displays the ten-minute activation code.
 - Presents **Start TTL Windows Agent automatically when I sign in to Windows** as an optional task, unchecked for a fresh install.
 - Preserves the selected startup task on upgrades using Inno Setup's previous-task selection.
