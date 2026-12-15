@@ -147,6 +147,8 @@ class Settings(BaseSettings):
     # Production value must be explicitly reviewed during Batch 5 promotion.
     TTL_BILLING_PAST_DUE_GRACE_HOURS: int = 0
     TTL_ENTITLEMENTS_V2_ENABLED: bool = False
+    # Separate release gate for approved workspace plan grant materialization.
+    TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED: bool = False
     TTL_USAGE_METERING_V2_ENABLED: bool = False
     TTL_USAGE_MAINTENANCE_BATCH_SIZE: int = 250
     TTL_USAGE_MAINTENANCE_POLL_SECONDS: float = 30.0
