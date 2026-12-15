@@ -62,7 +62,7 @@ $ttl_b31_guard$;
 CREATE UNIQUE INDEX uq_ttl_contract_entitlement_grant_workspace_v2
   ON public.ttl_entitlement_grants_v2
     (workspace_id,entitlement_key,grant_source,source_reference)
-  WHERE grant_source='contract' AND source_reference IS NOT NULL;
+  WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%';
 
 CREATE OR REPLACE FUNCTION public.ttl_materialize_workspace_plan_entitlements_v2(
   p_workspace_id integer,
@@ -141,11 +141,11 @@ BEGIN
     IF v_owner_assignment_count<>1 THEN
       RAISE EXCEPTION 'one active canonical workspace owner baseline is required' USING ERRCODE='42501';
     END IF;
-    v_event_source := 'workspace_provisioning';
+    v_event_source := 'system';
   ELSIF v_session_user='ttl_billing_processor_worker'
      AND pg_has_role(v_session_user,'ttl_billing_processor','member')
      AND p_actor_user_id IS NULL THEN
-    v_event_source := 'billing_processor';
+    v_event_source := 'system';
   ELSE
     RAISE EXCEPTION 'workspace entitlement materialization caller is not authorized' USING ERRCODE='42501';
   END IF;
@@ -214,8 +214,14 @@ BEGIN
     AND (
       (
         s.subscription_status IN ('active','trialing')
-        AND (s.current_period_start IS NULL OR s.current_period_start<=v_now)
+        AND COALESCE(s.current_period_start,s.created_at)<=v_now
         AND (s.current_period_end IS NULL OR s.current_period_end>v_now)
+      )
+      OR
+      (
+        s.subscription_status IN ('active','trialing')
+        AND COALESCE(s.current_period_start,s.created_at)>v_now
+        AND (s.current_period_end IS NULL OR s.current_period_end>COALESCE(s.current_period_start,s.created_at))
       )
       OR
       (
@@ -248,8 +254,14 @@ BEGIN
       AND (
         (
           s.subscription_status IN ('active','trialing')
-          AND (s.current_period_start IS NULL OR s.current_period_start<=v_now)
+          AND COALESCE(s.current_period_start,s.created_at)<=v_now
           AND (s.current_period_end IS NULL OR s.current_period_end>v_now)
+        )
+        OR
+        (
+          s.subscription_status IN ('active','trialing')
+          AND COALESCE(s.current_period_start,s.created_at)>v_now
+          AND (s.current_period_end IS NULL OR s.current_period_end>COALESCE(s.current_period_start,s.created_at))
         )
         OR
         (
@@ -273,7 +285,7 @@ BEGIN
     UPDATE public.ttl_entitlement_grants_v2
        SET grant_status='revoked',
            effective_until=CASE
-             WHEN effective_from<v_now THEN v_now
+             WHEN effective_from<v_effective_from THEN v_effective_from
              ELSE effective_from+interval '1 microsecond'
            END
      WHERE workspace_id=p_workspace_id
@@ -526,7 +538,7 @@ BEGIN
         ELSE false
       END
     ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
-      WHERE grant_source='contract' AND source_reference IS NOT NULL
+      WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
     DO UPDATE SET
       billing_account_id=EXCLUDED.billing_account_id,
       entitlement_value=EXCLUDED.entitlement_value,
@@ -544,8 +556,12 @@ BEGIN
       v_billing_account_id,p_workspace_id,
       CASE WHEN v_session_user='ttl_app_runtime' THEN p_actor_user_id ELSE NULL END,
       'workspace_entitlements_materialized',
-      v_event_source,
+      'system',
       jsonb_build_object(
+        'invocation_context',CASE
+          WHEN v_session_user='ttl_app_runtime' THEN 'workspace_provisioning'
+          ELSE 'billing_processor'
+        END,
         'grant_source',v_grant_source,
         'source_reference',v_source_reference,
         'plan_version_id',v_plan_version_id,
