@@ -16,7 +16,7 @@ export default function EntitlementPageGate({ entitlementKey, featureLabel, chil
   const params = useParams();
   const rawWorkspaceId = Array.isArray(params?.workspaceId) ? params.workspaceId[0] : params?.workspaceId;
   const workspaceId = Number(rawWorkspaceId);
-  const { decision, state, refresh } = useWorkspacePageAccessV2(workspaceId, entitlementKey);
+  const { decision, state, refresh, errorCode } = useWorkspacePageAccessV2(workspaceId, entitlementKey);
 
   // Keep the existing V1 access path operational until the V2 rollout flag is enabled.
   // Once enabled, missing, blocked or malformed grants deny access in this UI boundary.
@@ -29,6 +29,32 @@ export default function EntitlementPageGate({ entitlementKey, featureLabel, chil
           <div className="h-2 w-28 animate-pulse rounded-full bg-slate-200" />
           <p className="mt-5 text-sm text-slate-600">Verifying this workspace&apos;s commercial access.</p>
         </div>
+      </div>
+    );
+  }
+
+  if (state === "denied") {
+    const dashboardDomainDenied = errorCode === "workspace_domain_access_denied";
+    const missingAssignment = errorCode === "workspace_access_assignment_missing";
+    return (
+      <div className="mx-auto max-w-4xl px-6 py-20">
+        <section className="rounded-2xl border border-rose-200 bg-white p-8 shadow-sm">
+          <h1 className="text-xl font-semibold text-slate-950">Workspace authorization required</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-600">
+            {dashboardDomainDenied
+              ? "Your current member access assignment does not include the Dashboard Read-only permission. The workspace's commercial entitlement is checked separately."
+              : missingAssignment
+                ? "This membership does not have one active, effective Authorization V2 access assignment for the workspace."
+                : "Your current workspace authorization does not permit this page. The workspace's commercial entitlement is checked separately."}
+          </p>
+          <p className="mt-3 text-sm leading-6 text-slate-600">
+            Ask the workspace Authorization administrator to review the active membership and its effective V2 domain access. Dashboard viewing requires at least Read-only Dashboard access.
+          </p>
+          {errorCode ? <p className="mt-3 text-xs text-slate-500">Authorization result: {errorCode.replace(/_/g, " ")}</p> : null}
+          <button type="button" onClick={refresh} className="mt-5 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">
+            Retry authorization
+          </button>
+        </section>
       </div>
     );
   }
