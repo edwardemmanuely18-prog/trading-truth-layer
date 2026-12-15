@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import EvidenceSourceCoverageClient from "@/components/dashboard-v2/EvidenceSourceCoverageClient";
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 
 type PageProps = {
   params: Promise<{ workspaceId: string }>;
@@ -13,5 +14,12 @@ export default async function EvidenceSourceCoveragePage({ params }: PageProps) 
     notFound();
   }
 
-  return <EvidenceSourceCoverageClient workspaceId={workspaceId} />;
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.dashboard.analytics.core"
+      featureLabel="Evidence and Source Coverage"
+    >
+      <EvidenceSourceCoverageClient workspaceId={workspaceId} />
+    </EntitlementPageGate>
+  );
 }
