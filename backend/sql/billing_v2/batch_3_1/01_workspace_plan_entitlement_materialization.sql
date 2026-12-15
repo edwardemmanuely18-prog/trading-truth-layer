@@ -34,7 +34,7 @@ BEGIN
   IF (SELECT count(*) FROM (
        SELECT workspace_id,entitlement_key,source_reference
        FROM public.ttl_entitlement_grants_v2
-       WHERE grant_source='contract' AND source_reference IS NOT NULL
+       WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
        GROUP BY workspace_id,entitlement_key,source_reference
        HAVING count(*)>1
      ) duplicates)<>0 THEN
@@ -146,6 +146,9 @@ BEGIN
      AND pg_has_role(v_session_user,'ttl_billing_processor','member')
      AND p_actor_user_id IS NULL THEN
     v_event_source := 'system';
+  ELSIF v_session_user='neondb_owner'
+     AND p_actor_user_id IS NULL THEN
+    v_event_source := 'system';
   ELSE
     RAISE EXCEPTION 'workspace entitlement materialization caller is not authorized' USING ERRCODE='42501';
   END IF;
@@ -166,7 +169,7 @@ BEGIN
       'plan_version_id',NULL,
       'subscription_id',NULL,
       'materialized_grants',0,
-      'revoked_fallback_grants',0,
+      'ended_fallback_grants',0,
       'skipped_internal_workspace',true
     );
   END IF;
@@ -282,11 +285,13 @@ BEGIN
     v_grant_source := 'plan_subscription';
     v_source_reference := v_paddle_subscription_id;
 
+    -- Keep Sandbox effective until a scheduled paid subscription starts.
+    -- If the paid period has already started, expire Sandbox at this transaction's time.
     UPDATE public.ttl_entitlement_grants_v2
-       SET grant_status='revoked',
+       SET grant_status='active',
            effective_until=CASE
-             WHEN effective_from<v_effective_from THEN v_effective_from
-             ELSE effective_from+interval '1 microsecond'
+             WHEN v_effective_from>v_now THEN v_effective_from
+             ELSE v_now
            END
      WHERE workspace_id=p_workspace_id
        AND billing_account_id=v_billing_account_id
@@ -560,14 +565,15 @@ BEGIN
       jsonb_build_object(
         'invocation_context',CASE
           WHEN v_session_user='ttl_app_runtime' THEN 'workspace_provisioning'
-          ELSE 'billing_processor'
+          WHEN v_session_user='ttl_billing_processor_worker' THEN 'billing_processor'
+          ELSE 'database_owner_reconciliation'
         END,
         'grant_source',v_grant_source,
         'source_reference',v_source_reference,
         'plan_version_id',v_plan_version_id,
         'subscription_id',v_subscription_id,
         'materialized_grants',v_inserted_count,
-        'revoked_fallback_grants',v_revoked_count
+        'ended_fallback_grants',v_revoked_count
       ),
       v_now
     );
@@ -581,7 +587,7 @@ BEGIN
     'plan_version_id',v_plan_version_id,
     'subscription_id',v_subscription_id,
     'materialized_grants',v_inserted_count,
-    'revoked_fallback_grants',v_revoked_count,
+    'ended_fallback_grants',v_revoked_count,
     'eligible_plan_values',v_value_count,
     'skipped_internal_workspace',false
   );
