@@ -90,7 +90,13 @@ function NoticeBanner({ notice }: { notice: Notice }) {
     );
 }
 
-export default function WindowsAgentControlPlaneClient({ release }: { release: PublishedWindowsAgentRelease | null }) {
+export default function WindowsAgentControlPlaneClient({
+    release,
+    internalValidationEnabled,
+}: {
+    release: PublishedWindowsAgentRelease | null;
+    internalValidationEnabled: boolean;
+}) {
     const params = useParams<{ workspaceId: string }>();
     const workspaceId = Number(params.workspaceId);
 
@@ -235,28 +241,28 @@ export default function WindowsAgentControlPlaneClient({ release }: { release: P
                     )}
                 </section>
 
-                <section className="mt-5 rounded-xl border border-amber-200 bg-amber-50/70 p-5 sm:p-6">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div className="max-w-3xl">
-                            <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800">Internal validation only · unsigned build</p>
-                            <h2 className="mt-1 text-base font-semibold text-slate-950">Test the Windows Agent download workflow</h2>
-                            <p className="mt-1 text-xs leading-5 text-slate-700">
-                                The signed customer installer is not yet published. Authorized repository users can retrieve the current internal validation package from GitHub Actions to test installation and device enrollment. This package is unsigned and must not be distributed to customers.
-                            </p>
-                            <p className="mt-2 text-[10px] leading-5 text-slate-600">
-                                Build 0.4.0 · main · commit 73da3ea · Artifact expires 13 January 2027. GitHub sign-in and repository access are required.
-                            </p>
+                {internalValidationEnabled ? (
+                    <section className="mt-5 rounded-xl border border-amber-200 bg-amber-50/70 p-5 sm:p-6">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="max-w-3xl">
+                                <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800">Internal validation only · unsigned build</p>
+                                <h2 className="mt-1 text-base font-semibold text-slate-950">Test the Windows Agent download workflow</h2>
+                                <p className="mt-1 text-xs leading-5 text-slate-700">
+                                    This download is available only to authorized members of the designated internal validation workspace. It is an unsigned test build and must not be distributed to customers.
+                                </p>
+                                <p className="mt-2 text-[10px] leading-5 text-slate-600">
+                                    Build 0.4.0 · main · commit 73da3ea. TTL checks your workspace permissions again before sending the package.
+                                </p>
+                            </div>
+                            <a
+                                href={`/api/ttl-windows-agent/internal-validation/${workspaceId}`}
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-white px-5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                            >
+                                Download internal validation installer
+                            </a>
                         </div>
-                        <a
-                            href="https://github.com/edwardemmanuely18-prog/trading-truth-layer/actions/runs/49359570011/artifacts/16795680390"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-white px-5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
-                        >
-                            Open internal validation package
-                        </a>
-                    </div>
-                </section>
+                    </section>
+                ) : null}
 
                 <section className="mt-5 grid gap-3 sm:grid-cols-3">
                     <article className="rounded-xl border border-slate-200 bg-white p-4">
