@@ -99,6 +99,7 @@ jobs:
           ArchitecturesAllowed=x64
           ArchitecturesInstallIn64BitMode=x64
           PrivilegesRequired=lowest
+          UsePreviousTasks=yes
           Compression=lzma2
           SolidCompression=yes
           WizardStyle=modern
@@ -108,8 +109,7 @@ jobs:
 
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
-          Name: "startwithwindows"; Description: "Start TTL Windows Agent automatically when I sign in to Windows"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked exclusive
-          Name: "nostartwithwindows"; Description: "Turn off automatic sign-in startup (if previously enabled)"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked exclusive
+          Name: "startwithwindows"; Description: "Start TTL Windows Agent automatically when I sign in to Windows"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked
 
           [Files]
           Source: "dist\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -119,11 +119,10 @@ jobs:
           Name: "{autodesktop}\TTL Windows Agent"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
           [Run]
-          ; Preserve the existing preference when neither optional task is selected on upgrade.
-          ; These mutually exclusive tasks only change the HKCU Run entry after explicit selection.
-          Filename: "{app}\{#AppExeName}"; Parameters: "install-startup"; StatusMsg: "Enabling TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated; Tasks: startwithwindows
-          Filename: "{app}\{#AppExeName}"; Parameters: "remove-startup"; StatusMsg: "Disabling TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated; Tasks: nostartwithwindows
-          ; Launch the windowed Agent after setup. The Finish-page option is enabled by default.
+          ; Apply the customer's startup preference; previous task selection is reused on upgrades.
+          Filename: "{app}\{#AppExeName}"; Parameters: "install-startup"; StatusMsg: "Configuring TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: startwithwindows
+          Filename: "{app}\{#AppExeName}"; Parameters: "remove-startup"; StatusMsg: "Saving TTL Windows Agent startup preference..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: not startwithwindows
+          ; Launch the windowed Agent after setup. The Finish-page checkbox is enabled by default.
           Filename: "{app}\{#AppExeName}"; Description: "Launch TTL Windows Agent when setup finishes"; Flags: postinstall nowait skipifsilent
 
           [UninstallRun]
@@ -137,10 +136,10 @@ jobs:
         run: |
           $iss = Get-Content "TTLWindowsAgent.iss" -Raw
           $required = @(
-            'Name: "startwithwindows"; Description: "Start TTL Windows Agent automatically when I sign in to Windows"; GroupDescription: "Automatic startup:"; Flags: unchecked',
-            'Parameters: "remove-startup"; StatusMsg: "Disabling TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated; Tasks: nostartwithwindows',
-            'Parameters: "install-startup"; StatusMsg: "Enabling TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated; Tasks: startwithwindows',
-            'Name: "nostartwithwindows"; Description: "Turn off automatic sign-in startup (if previously enabled)"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked exclusive',
+            'UsePreviousTasks=yes',
+            'Name: "startwithwindows"; Description: "Start TTL Windows Agent automatically when I sign in to Windows"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked',
+            'Parameters: "install-startup"; StatusMsg: "Configuring TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: startwithwindows',
+            'Parameters: "remove-startup"; StatusMsg: "Saving TTL Windows Agent startup preference..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: not startwithwindows',
             'Description: "Launch TTL Windows Agent when setup finishes"; Flags: postinstall nowait skipifsilent',
             '[UninstallRun]'
           )
