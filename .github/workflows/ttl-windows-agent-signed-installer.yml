@@ -99,6 +99,7 @@ jobs:
           ArchitecturesAllowed=x64
           ArchitecturesInstallIn64BitMode=x64
           PrivilegesRequired=lowest
+          UsePreviousTasks=yes
           Compression=lzma2
           SolidCompression=yes
           WizardStyle=modern
@@ -107,7 +108,8 @@ jobs:
           Uninstallable=yes
 
           [Tasks]
-          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+          Name: "startwithwindows"; Description: "Start TTL Windows Agent automatically when I sign in to Windows"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked
 
           [Files]
           Source: "dist\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -117,10 +119,35 @@ jobs:
           Name: "{autodesktop}\TTL Windows Agent"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
           [Run]
-          Filename: "{app}\{#AppExeName}"; Description: "Launch TTL Windows Agent"; Flags: postinstall nowait skipifsilent
+          ; Apply the customer's startup preference; previous task selection is reused on upgrades.
+          Filename: "{app}\{#AppExeName}"; Parameters: "install-startup"; StatusMsg: "Configuring TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: startwithwindows
+          Filename: "{app}\{#AppExeName}"; Parameters: "remove-startup"; StatusMsg: "Saving TTL Windows Agent startup preference..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: not startwithwindows
+          ; Launch the windowed Agent after setup. The Finish-page checkbox is enabled by default.
+          Filename: "{app}\{#AppExeName}"; Description: "Launch TTL Windows Agent when setup finishes"; Flags: postinstall nowait skipifsilent
+
+          [UninstallRun]
+          ; Remove the per-user HKCU Run entry before uninstall removes the executable.
+          Filename: "{app}\{#AppExeName}"; Parameters: "remove-startup"; Flags: runhidden waituntilterminated
           "@
           $iss | Set-Content -Path "TTLWindowsAgent.iss" -Encoding utf8
 
+      - name: Validate customer installer experience options
+        shell: pwsh
+        run: |
+          $iss = Get-Content "TTLWindowsAgent.iss" -Raw
+          $required = @(
+            'UsePreviousTasks=yes',
+            'Name: "startwithwindows"; Description: "Start TTL Windows Agent automatically when I sign in to Windows"; GroupDescription: "Automatic startup (optional):"; Flags: unchecked',
+            'Parameters: "install-startup"; StatusMsg: "Configuring TTL Windows Agent sign-in startup..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: startwithwindows',
+            'Parameters: "remove-startup"; StatusMsg: "Saving TTL Windows Agent startup preference..."; Flags: runhidden waituntilterminated skipifsilent; Tasks: not startwithwindows',
+            'Description: "Launch TTL Windows Agent when setup finishes"; Flags: postinstall nowait skipifsilent',
+            '[UninstallRun]'
+          )
+          foreach ($entry in $required) {
+            if (-not $iss.Contains($entry)) {
+              throw "Installer experience configuration is missing: $entry"
+            }
+          }
       - name: Install Inno Setup
         shell: pwsh
         run: |

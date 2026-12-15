@@ -118,6 +118,11 @@ def health_projection(
     }
 
 
+def _should_prompt_for_first_run_activation(*, identity_exists: bool, background: bool) -> bool:
+    """Only an interactive first launch may open the one-time activation window."""
+    return not identity_exists and not background
+
+
 def _show_user_error(title: str, message: str) -> None:
     """Show startup failures in the windowed build, which has no console."""
     try:
@@ -133,7 +138,7 @@ def _show_user_error(title: str, message: str) -> None:
         return
 
 
-def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
+def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -> int:
     if sys.platform != "win32":
         print("The persistent TTL Windows Agent runtime is supported only on Windows.", file=sys.stderr)
         return 2
@@ -162,7 +167,18 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool) -> int:
         instance_lock.release()
         return 2
 
-    if identity is None and not identity_store.exists():
+    identity_exists = identity_store.exists()
+    if identity is None and not identity_exists and background:
+        logger.info(
+            "Background sign-in launch skipped first-run activation because this Windows user has not paired the Agent yet."
+        )
+        instance_lock.release()
+        return 0
+
+    if _should_prompt_for_first_run_activation(
+        identity_exists=identity is not None or identity_exists,
+        background=background,
+    ):
         api_base_url = str(os.environ.get("TTL_API_BASE_URL", "https://trading-truth-layer.onrender.com")).strip()
         try:
             activated = run_first_launch_activation(
@@ -322,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.tray and args.no_tray:
             print("Choose either --tray or --no-tray, not both.", file=sys.stderr)
             return 2
-        return _run_agent(paths=paths, use_tray=not args.no_tray)
+        return _run_agent(paths=paths, use_tray=not args.no_tray, background=args.background)
 
     if args.command == "unpair":
         if sys.platform != "win32":
