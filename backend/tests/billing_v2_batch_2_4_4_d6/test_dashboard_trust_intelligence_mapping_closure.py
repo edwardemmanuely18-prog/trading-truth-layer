@@ -78,6 +78,31 @@ def test_dashboard_page_access_key_is_in_backend_route_allowlist():
     assert '"feature.dashboard.access": "dashboard"' in route_source
 
 
+def test_dashboard_analytics_page_decisions_use_exact_operation_mappings():
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+
+    expected = {
+        "feature.dashboard.analytics.core": (
+            "dashboard",
+            ("operation", "dashboard.v2.institutional_overview.read"),
+        ),
+        "feature.dashboard.analytics.advanced": (
+            "dashboard",
+            ("operation", "dashboard.v2.claims_verification_oversight.read"),
+        ),
+    }
+    class_block = route_source.split(
+        "SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES = {", 1
+    )[1].split("}", 1)[0]
+
+    for key, (domain, mapping) in expected.items():
+        assert f'"{key}": "{domain}"' in route_source
+        assert f'"{key}": "operation"' in class_block
+        assert KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS[key] == mapping
+
+
 def test_trust_intelligence_page_mappings_match_canonical_subdomains():
     for key, expected in EXPECTED_TI_PAGE_MAPPINGS.items():
         assert PAGE_ACCESS_ENTITLEMENT_RESOURCE_MAPPINGS[key] == expected
