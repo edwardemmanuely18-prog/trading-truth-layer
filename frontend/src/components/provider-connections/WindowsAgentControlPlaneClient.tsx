@@ -108,6 +108,8 @@ export default function WindowsAgentControlPlaneClient({
     const [revokeTarget, setRevokeTarget] = useState<TTLWindowsAgentRecord | null>(null);
     const [revokeReason, setRevokeReason] = useState("Device retired by workspace administrator");
     const [revokeLoading, setRevokeLoading] = useState(false);
+    const [internalValidationAvailable, setInternalValidationAvailable] = useState(false);
+    const [internalValidationChecking, setInternalValidationChecking] = useState(false);
 
     const activeCount = agents.filter((agent) => agent.agent_status === "active").length;
     const revokedCount = agents.filter((agent) => agent.agent_status === "revoked").length;
@@ -140,6 +142,40 @@ export default function WindowsAgentControlPlaneClient({
     useEffect(() => {
         void loadAgents();
     }, [loadAgents]);
+
+    useEffect(() => {
+        if (!internalValidationEnabled || !Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+            setInternalValidationAvailable(false);
+            return;
+        }
+
+        let cancelled = false;
+        setInternalValidationChecking(true);
+        fetch(`/api/ttl-windows-agent/v1/workspaces/${workspaceId}/internal-validation/status`, {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+        })
+            .then(async (response) => {
+                if (!response.ok) return false;
+                const payload = await response.json();
+                return payload?.available === true;
+            })
+            .then((available) => {
+                if (!cancelled) setInternalValidationAvailable(available);
+            })
+            .catch(() => {
+                if (!cancelled) setInternalValidationAvailable(false);
+            })
+            .finally(() => {
+                if (!cancelled) setInternalValidationChecking(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [workspaceId, internalValidationEnabled]);
 
     async function handleRevoke() {
         if (!revokeTarget) return;
@@ -254,12 +290,18 @@ export default function WindowsAgentControlPlaneClient({
                                     Build 0.4.0 · main · commit 73da3ea. TTL checks your workspace permissions again before sending the package.
                                 </p>
                             </div>
-                            <a
-                                href={`/api/ttl-windows-agent/internal-validation/${workspaceId}`}
-                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-white px-5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
-                            >
-                                Download internal validation installer
-                            </a>
+                            {internalValidationAvailable ? (
+                                <a
+                                    href={`/api/ttl-windows-agent/v1/workspaces/${workspaceId}/internal-validation/download`}
+                                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-white px-5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                                >
+                                    Download internal validation installer
+                                </a>
+                            ) : (
+                                <span className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-200 bg-white px-5 py-2 text-xs font-semibold text-amber-900">
+                                    {internalValidationChecking ? "Checking package…" : "Internal package unavailable"}
+                                </span>
+                            )}
                         </div>
                     </section>
                 ) : null}
