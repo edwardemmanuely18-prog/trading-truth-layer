@@ -38,6 +38,11 @@ router = APIRouter(prefix="/entitlements/v2", tags=["entitlements-v2"])
 SUPPORTED_PAGE_ACCESS_DOMAINS = {
     # Dashboard root: page-level commercial grant, with actor/domain checks still enforced below.
     "feature.dashboard.access": "dashboard",
+    # Dashboard analytics are operation-class decisions. The page-access API
+    # projects these exact existing operation grants; the underlying dashboard
+    # APIs independently enforce the same mapped operations.
+    "feature.dashboard.analytics.core": "dashboard",
+    "feature.dashboard.analytics.advanced": "dashboard",
     # Claim Operations
     "feature.claim_operations.access": "claim_operations",
     "feature.claim_operations.page.overview.access": "claim_operations",
@@ -141,6 +146,8 @@ SUPPORTED_PAGE_ACCESS_DOMAINS = {
 # operation-class UI decisions; this endpoint still does not authorize execution.
 SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES = {
     **{key: "page_access" for key in SUPPORTED_PAGE_ACCESS_DOMAINS},
+    "feature.dashboard.analytics.core": "operation",
+    "feature.dashboard.analytics.advanced": "operation",
     "feature.evidence.acquisition.engine.desktop_trading": "operation",
     "feature.evidence.acquisition.engine.gateway": "operation",
     "feature.evidence.acquisition.engine.financial": "operation",
