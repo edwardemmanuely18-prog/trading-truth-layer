@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.api.routes.ttl_windows_agent_v1 import (
     AgentHeartbeatPayload,
+    AgentInventoryMessage,
     AgentInventoryProjection,
     _validate_inventory_projection,
     AgentRevokePayload,
@@ -165,6 +166,37 @@ def valid_inventory_payload(*, include_readiness: bool) -> dict:
         "discovered_at": datetime.now(timezone.utc).isoformat(),
         "providers": providers,
     }
+
+
+def test_agent_stream_frames_accept_strict_json_uuid_and_datetime_fields():
+    heartbeat_raw = json.dumps(valid_heartbeat_payload())
+
+    # Strict Python-object validation rejects the UUID/timestamp strings that
+    # are valid JSON wire representations. The stream must validate raw JSON.
+    with pytest.raises(ValidationError):
+        AgentHeartbeatPayload.model_validate(json.loads(heartbeat_raw))
+
+    heartbeat = AgentHeartbeatPayload.model_validate_json(heartbeat_raw)
+    assert heartbeat.message_id is not None
+    assert heartbeat.sent_at.tzinfo is not None
+
+    inventory_message = {
+        "schema_version": 1,
+        "type": "inventory.snapshot",
+        "message_id": "f58f1792-0b41-4b63-bc0e-7d079bc1a52e",
+        "sequence": 2,
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+        "payload": valid_inventory_payload(include_readiness=True),
+    }
+    inventory_raw = json.dumps(inventory_message)
+
+    with pytest.raises(ValidationError):
+        AgentInventoryMessage.model_validate(json.loads(inventory_raw))
+
+    parsed_inventory = AgentInventoryMessage.model_validate_json(inventory_raw)
+    assert parsed_inventory.message_id is not None
+    assert parsed_inventory.sent_at.tzinfo is not None
+    assert len(parsed_inventory.payload.providers) == 10
 
 
 def test_stage4_inventory_accepts_additive_provider_readiness():
