@@ -173,7 +173,6 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
         background=background,
     ):
         api_base_url = str(os.environ.get("TTL_API_BASE_URL", "https://trading-truth-layer.onrender.com")).strip()
-        api_base_url = str(os.environ.get("TTL_API_BASE_URL", "https://trading-truth-layer.onrender.com")).strip()
         try:
             activated = run_first_launch_activation(
                 api_base_url=api_base_url,
