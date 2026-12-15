@@ -6,7 +6,7 @@ import { getPageAccessDecision } from "@/lib/billing-v2-api";
 import type { PageAccessDecisionV2 } from "@/lib/billing-v2-contracts";
 import { parseEntitlementsV2RolloutStatus } from "@/lib/entitlements-v2-rollout";
 
-type EntitlementState = "loading" | "ready" | "disabled" | "error";
+type EntitlementState = "loading" | "ready" | "disabled" | "denied" | "error";
 
 type RolloutStatusCacheEntry = {
   expiresAt: number;
@@ -18,6 +18,7 @@ type EntitlementSnapshot = {
   decision: PageAccessDecisionV2 | null;
   state: EntitlementState;
   error: string | null;
+  errorCode: string | null;
 };
 
 // The parent IIS gate and its page-specific child gate mount together. Share
@@ -66,6 +67,7 @@ export function useWorkspacePageAccessV2(workspaceId: number, entitlementKey: st
     decision: null,
     state: "loading",
     error: null,
+    errorCode: null,
   });
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
@@ -86,6 +88,7 @@ export function useWorkspacePageAccessV2(workspaceId: number, entitlementKey: st
             decision: null,
             state: "error",
             error: "A valid workspace could not be resolved.",
+            errorCode: null,
           });
         }
         return;
@@ -98,13 +101,13 @@ export function useWorkspacePageAccessV2(workspaceId: number, entitlementKey: st
         // Rollout disabled: retain the existing Authorization V2 / domain
         // authorization path and do not request a commercial page decision.
         if (!enabled) {
-          setSnapshot({ requestKey, decision: null, state: "disabled", error: null });
+          setSnapshot({ requestKey, decision: null, state: "disabled", error: null, errorCode: null });
           return;
         }
 
         const result = await getPageAccessDecision(workspaceId, entitlementKey);
         if (!active) return;
-        setSnapshot({ requestKey, decision: result, state: "ready", error: null });
+        setSnapshot({ requestKey, decision: result, state: "ready", error: null, errorCode: null });
       } catch (reason: unknown) {
         if (!active) return;
         // Compatibility for a flag transition between the status handshake
@@ -112,15 +115,17 @@ export function useWorkspacePageAccessV2(workspaceId: number, entitlementKey: st
         const disabled = reason instanceof ApiError &&
           reason.status === 503 &&
           reason.payload?.code === "entitlements_v2_disabled";
+        const authorizationDenied = reason instanceof ApiError && reason.status === 403;
         setSnapshot({
           requestKey,
           decision: null,
-          state: disabled ? "disabled" : "error",
+          state: disabled ? "disabled" : authorizationDenied ? "denied" : "error",
           error: disabled
             ? null
             : reason instanceof Error
               ? reason.message
               : "Unable to verify workspace entitlements.",
+          errorCode: reason instanceof ApiError ? reason.payload?.code ?? null : null,
         });
       }
     })();
@@ -136,6 +141,7 @@ export function useWorkspacePageAccessV2(workspaceId: number, entitlementKey: st
     decision: currentSnapshot.decision,
     state: currentSnapshot.state,
     error: currentSnapshot.error,
+    errorCode: currentSnapshot.errorCode,
     refresh,
   };
 }
