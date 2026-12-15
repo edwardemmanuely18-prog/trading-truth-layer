@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import InstitutionalOverviewClient from "@/components/dashboard-v2/InstitutionalOverviewClient";
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 
 export default async function WorkspaceDashboardV2Page({
   params,
@@ -13,5 +14,12 @@ export default async function WorkspaceDashboardV2Page({
     notFound();
   }
 
-  return <InstitutionalOverviewClient workspaceId={workspaceId} />;
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.dashboard.analytics.core"
+      featureLabel="Institutional Dashboard Analytics"
+    >
+      <InstitutionalOverviewClient workspaceId={workspaceId} />
+    </EntitlementPageGate>
+  );
 }
