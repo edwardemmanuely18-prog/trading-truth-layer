@@ -25,11 +25,8 @@ BEGIN
      OR has_table_privilege('ttl_app_runtime','public.ttl_entitlement_grants_v2','DELETE') THEN
     RAISE EXCEPTION 'TTL Batch 3.1 stopped: API runtime must remain read-only on entitlement grants';
   END IF;
-  IF NOT has_table_privilege('ttl_billing_processor_worker','public.ttl_entitlement_grants_v2','SELECT')
-     OR NOT has_table_privilege('ttl_billing_processor_worker','public.ttl_entitlement_grants_v2','INSERT')
-     OR NOT has_table_privilege('ttl_billing_processor_worker','public.ttl_entitlement_grants_v2','UPDATE')
-     OR NOT pg_has_role('ttl_billing_processor_worker','ttl_billing_processor','member') THEN
-    RAISE EXCEPTION 'TTL Batch 3.1 stopped: billing processor grant-ledger privileges/role membership are incomplete';
+  IF NOT pg_has_role('ttl_billing_processor_worker','ttl_billing_processor','member') THEN
+    RAISE EXCEPTION 'TTL Batch 3.1 stopped: billing processor worker is not a member of the dedicated processor capability role';
   END IF;
   IF (SELECT count(*) FROM (
        SELECT workspace_id,entitlement_key,source_reference
@@ -222,12 +219,6 @@ BEGIN
       )
       OR
       (
-        s.subscription_status IN ('active','trialing')
-        AND COALESCE(s.current_period_start,s.created_at)>v_now
-        AND (s.current_period_end IS NULL OR s.current_period_end>COALESCE(s.current_period_start,s.created_at))
-      )
-      OR
-      (
         s.subscription_status='past_due'
         AND s.grace_period_ends_at IS NOT NULL
         AND s.grace_period_ends_at>v_now
@@ -259,12 +250,6 @@ BEGIN
           s.subscription_status IN ('active','trialing')
           AND COALESCE(s.current_period_start,s.created_at)<=v_now
           AND (s.current_period_end IS NULL OR s.current_period_end>v_now)
-        )
-        OR
-        (
-          s.subscription_status IN ('active','trialing')
-          AND COALESCE(s.current_period_start,s.created_at)>v_now
-          AND (s.current_period_end IS NULL OR s.current_period_end>COALESCE(s.current_period_start,s.created_at))
         )
         OR
         (
