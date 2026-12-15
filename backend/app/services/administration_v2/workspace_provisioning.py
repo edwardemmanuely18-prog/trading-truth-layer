@@ -18,6 +18,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.rls_context import set_rls_user_context, set_rls_workspace_context
+from app.core.config import settings
+from app.services.billing_v2.workspace_entitlements import materialize_workspace_entitlements
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.administration_v2.access_catalog import CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE
@@ -87,6 +89,7 @@ def provision_workspace_with_owner(
     workspace_name: str,
     workspace_overrides: Mapping[str, Any] | None = None,
     baseline_reason: str = "Initial customer pre-subscription access baseline.",
+    materialize_entitlements: bool = False,
 ) -> tuple[Workspace, WorkspaceMembership]:
     """Create one workspace and its owner baseline atomically in the caller's transaction.
 
@@ -185,6 +188,16 @@ def provision_workspace_with_owner(
                 "Workspace provisioning encountered an unexpected active system baseline; "
                 "the transaction must be rolled back rather than widen or replace owner access."
             ),
+        )
+
+    if (
+        materialize_entitlements
+        and bool(getattr(settings, "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED", False))
+    ):
+        materialize_workspace_entitlements(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=normalized_user_id,
         )
 
     db.flush()
