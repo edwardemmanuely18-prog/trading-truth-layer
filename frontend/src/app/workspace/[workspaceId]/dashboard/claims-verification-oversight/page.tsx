@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { RefreshCw, ArrowUpRight, ShieldCheck, ClipboardList } from "lucide-react";
 import Navbar from "../../../../../components/Navbar";
+import EntitlementPageGate from "../../../../../components/entitlement/EntitlementPageGate";
 import { useWorkspaceTime } from "../../../../../components/WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "../../../../../lib/workspace-time";
 import { getApiErrorCode, isApiError } from "../../../../../lib/api";
@@ -287,7 +288,7 @@ function SourceContextCard({ source, timezone, locale, dateFormat }: {
   );
 }
 
-export default function ClaimsVerificationOversightPage() {
+function ClaimsVerificationOversightContent() {
   const params = useParams<{ workspaceId: string }>();
   const workspaceId = Number(params.workspaceId);
   const { timezone, locale, dateFormat } = useWorkspaceTime();
@@ -585,5 +586,17 @@ export default function ClaimsVerificationOversightPage() {
         </div>
       </main>
     </>
+  );
+}
+
+
+export default function ClaimsVerificationOversightPage() {
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.dashboard.analytics.advanced"
+      featureLabel="Claims and Verification Oversight"
+    >
+      <ClaimsVerificationOversightContent />
+    </EntitlementPageGate>
   );
 }
