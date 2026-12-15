@@ -123,9 +123,7 @@ export default async function WindowsAgentControlPlanePage({
     const internalValidationEnabled =
         Number.isSafeInteger(workspaceId) &&
         workspaceId > 0 &&
-        internalWorkspaceIds.has(workspaceId) &&
-        Boolean(process.env.TTL_GITHUB_ACTIONS_READ_TOKEN) &&
-        Boolean(process.env.TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_ARTIFACT_ID);
+        internalWorkspaceIds.has(workspaceId);
 
     return (
         <WindowsAgentControlPlaneClient
