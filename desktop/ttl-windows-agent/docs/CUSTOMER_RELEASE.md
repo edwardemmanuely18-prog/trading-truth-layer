@@ -43,12 +43,24 @@ Before publishing the draft release, confirm:
   digest matches the installer.
 - The release tag and displayed version are correct.
 - The installer has been tested on a clean supported Windows 10/11 x64
-  computer, including installation, launch, activation, approval, and clean
-  uninstall.
+  computer, including installation, automatic Finish-page launch, activation,
+  approval, optional sign-in startup, restart/identity reuse, upgrade with
+  startup preference preservation, and clean uninstall/startup-entry removal.
 
 Only then publish the GitHub draft release. The TTL Windows Agent page discovers
 published non-draft `ttl-agent-v*` releases and exposes the installer only when
 the signed-release marker and checksum manifest are valid.
+
+## Customer installation behavior
+
+The generated Inno Setup installer:
+- Runs per-user under `%LOCALAPPDATA%\\Programs\\Trading Truth Layer\\Windows Agent`; it does not require elevation.
+- Presents **Launch TTL Windows Agent when setup finishes** on the Finish page, enabled by default. The first interactive launch displays the ten-minute activation code.
+- Presents **Start TTL Windows Agent automatically when I sign in to Windows** as an optional task, unchecked for a fresh install.
+- Preserves the selected startup task on upgrades using Inno Setup's previous-task selection.
+- Uses the existing per-user HKCU Run registration and launches the windowed tray executable with `run --tray --background`.
+- Exits quietly for a background sign-in launch if the user has not completed first-time pairing. Once paired, it reuses the existing DPAPI-protected identity and reconnects without requesting a new code.
+- Removes the per-user startup entry before uninstall removes the executable.
 
 ## Internal builds
 
