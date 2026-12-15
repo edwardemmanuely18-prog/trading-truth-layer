@@ -8,6 +8,9 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
+from app.services.billing_v2.workspace_entitlements import materialize_workspace_entitlements
+
 from .contracts import (
     EntitlementMaterializationError,
     canonical_json_bytes,
@@ -184,6 +187,17 @@ def materialize_subscription_entitlements(
             "effective_at": effective_at,
         },
     )
+
+    # Reconcile each active workspace against its current persisted subscription
+    # before any lifecycle branch writes an entitlement snapshot. The database
+    # function validates the dedicated worker login and owns all grant writes.
+    if bool(getattr(settings, "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED", False)):
+        for workspace_id in active_workspace_ids:
+            materialize_workspace_entitlements(
+                db,
+                workspace_id=workspace_id,
+                actor_user_id=None,
+            )
 
     # Preserve the existing paid entitlement set during the configured
     # payment-recovery window. This does not mint a fresh grant: it only keeps
