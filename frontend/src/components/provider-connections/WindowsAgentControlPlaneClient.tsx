@@ -90,7 +90,13 @@ function NoticeBanner({ notice }: { notice: Notice }) {
     );
 }
 
-export default function WindowsAgentControlPlaneClient({ release }: { release: PublishedWindowsAgentRelease | null }) {
+export default function WindowsAgentControlPlaneClient({
+    release,
+    internalValidationEnabled,
+}: {
+    release: PublishedWindowsAgentRelease | null;
+    internalValidationEnabled: boolean;
+}) {
     const params = useParams<{ workspaceId: string }>();
     const workspaceId = Number(params.workspaceId);
 
@@ -102,6 +108,8 @@ export default function WindowsAgentControlPlaneClient({ release }: { release: P
     const [revokeTarget, setRevokeTarget] = useState<TTLWindowsAgentRecord | null>(null);
     const [revokeReason, setRevokeReason] = useState("Device retired by workspace administrator");
     const [revokeLoading, setRevokeLoading] = useState(false);
+    const [internalValidationAvailable, setInternalValidationAvailable] = useState(false);
+    const [internalValidationChecking, setInternalValidationChecking] = useState(false);
 
     const activeCount = agents.filter((agent) => agent.agent_status === "active").length;
     const revokedCount = agents.filter((agent) => agent.agent_status === "revoked").length;
@@ -134,6 +142,40 @@ export default function WindowsAgentControlPlaneClient({ release }: { release: P
     useEffect(() => {
         void loadAgents();
     }, [loadAgents]);
+
+    useEffect(() => {
+        if (!internalValidationEnabled || !Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+            setInternalValidationAvailable(false);
+            return;
+        }
+
+        let cancelled = false;
+        setInternalValidationChecking(true);
+        fetch(`/api/ttl-windows-agent/v1/workspaces/${workspaceId}/internal-validation/status`, {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+        })
+            .then(async (response) => {
+                if (!response.ok) return false;
+                const payload = await response.json();
+                return payload?.available === true;
+            })
+            .then((available) => {
+                if (!cancelled) setInternalValidationAvailable(available);
+            })
+            .catch(() => {
+                if (!cancelled) setInternalValidationAvailable(false);
+            })
+            .finally(() => {
+                if (!cancelled) setInternalValidationChecking(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [workspaceId, internalValidationEnabled]);
 
     async function handleRevoke() {
         if (!revokeTarget) return;
@@ -234,6 +276,35 @@ export default function WindowsAgentControlPlaneClient({ release }: { release: P
                         </p>
                     )}
                 </section>
+
+                {internalValidationEnabled ? (
+                    <section className="mt-5 rounded-xl border border-amber-200 bg-amber-50/70 p-5 sm:p-6">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="max-w-3xl">
+                                <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800">Internal validation only · unsigned build</p>
+                                <h2 className="mt-1 text-base font-semibold text-slate-950">Test the Windows Agent download workflow</h2>
+                                <p className="mt-1 text-xs leading-5 text-slate-700">
+                                    This download is available only to authorized members of the designated internal validation workspace. It is an unsigned test build and must not be distributed to customers.
+                                </p>
+                                <p className="mt-2 text-[10px] leading-5 text-slate-600">
+                                    Build 0.4.0 · main · commit 73da3ea. TTL checks your workspace permissions again before sending the package.
+                                </p>
+                            </div>
+                            {internalValidationAvailable ? (
+                                <a
+                                    href={`/api/ttl-windows-agent/v1/workspaces/${workspaceId}/internal-validation/download`}
+                                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-white px-5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                                >
+                                    Download internal validation installer
+                                </a>
+                            ) : (
+                                <span className="inline-flex min-h-11 items-center justify-center rounded-lg border border-amber-200 bg-white px-5 py-2 text-xs font-semibold text-amber-900">
+                                    {internalValidationChecking ? "Checking package…" : "Internal package unavailable"}
+                                </span>
+                            )}
+                        </div>
+                    </section>
+                ) : null}
 
                 <section className="mt-5 grid gap-3 sm:grid-cols-3">
                     <article className="rounded-xl border border-slate-200 bg-white p-4">

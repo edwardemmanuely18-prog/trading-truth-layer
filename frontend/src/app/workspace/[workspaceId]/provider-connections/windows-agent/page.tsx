@@ -104,7 +104,31 @@ async function getPublishedWindowsAgentRelease(): Promise<PublishedWindowsAgentR
     }
 }
 
-export default async function WindowsAgentControlPlanePage() {
-    const release = await getPublishedWindowsAgentRelease();
-    return <WindowsAgentControlPlaneClient release={release} />;
+export default async function WindowsAgentControlPlanePage({
+    params,
+}: {
+    params: Promise<{ workspaceId: string }>;
+}) {
+    const [{ workspaceId: workspaceIdRaw }, release] = await Promise.all([
+        params,
+        getPublishedWindowsAgentRelease(),
+    ]);
+    const workspaceId = Number(workspaceIdRaw);
+    const internalWorkspaceIds = new Set(
+        (process.env.TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_WORKSPACE_IDS || "")
+            .split(",")
+            .map((value) => Number(value.trim()))
+            .filter((value) => Number.isSafeInteger(value) && value > 0),
+    );
+    const internalValidationEnabled =
+        Number.isSafeInteger(workspaceId) &&
+        workspaceId > 0 &&
+        internalWorkspaceIds.has(workspaceId);
+
+    return (
+        <WindowsAgentControlPlaneClient
+            release={release}
+            internalValidationEnabled={internalValidationEnabled}
+        />
+    );
 }

@@ -14,15 +14,18 @@ import hmac
 import json
 import re
 import secrets
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+import httpx
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -49,6 +52,152 @@ _DESKTOP_AGENT_MANAGE = require_v2_capability_and_optional_entitlement(
     EVIDENCE_ACQUISITION_MANAGE,
     "feature.evidence.acquisition.engine.desktop_trading",
 )
+
+
+_INTERNAL_VALIDATION_REPOSITORY = "edwardemmanuely18-prog/trading-truth-layer"
+_INTERNAL_VALIDATION_ARTIFACT_NAME = "TTLWindowsAgent-10"
+_INTERNAL_VALIDATION_SOURCE_SHA = "73da3ea9c49f3b610328ea5cb9d798ff7ab48981"
+_INTERNAL_VALIDATION_ARTIFACT_DIGEST = "sha256:191d53dc7a269e9a210b665464c3e0aa52f33ee16ba72778972c55c020d5dfa4"
+
+
+def _internal_validation_settings(workspace_id: int) -> tuple[str, str] | None:
+    """Return the configured Actions artifact ID and token for the allowlisted workspace."""
+    allowed_workspaces = {
+        int(value.strip())
+        for value in os.getenv("TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_WORKSPACE_IDS", "").split(",")
+        if value.strip().isdigit() and int(value.strip()) > 0
+    }
+    if workspace_id not in allowed_workspaces:
+        return None
+    artifact_id = os.getenv("TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_ARTIFACT_ID", "").strip()
+    token = os.getenv("TTL_GITHUB_ACTIONS_READ_TOKEN", "").strip()
+    if not artifact_id.isdigit() or not token:
+        return None
+    return artifact_id, token
+
+
+async def _get_internal_validation_artifact(
+    artifact_id: str,
+    token: str,
+) -> dict[str, Any] | None:
+    """Verify the expected immutable Actions artifact before advertising or streaming it."""
+    url = (
+        "https://api.github.com/repos/"
+        f"{_INTERNAL_VALIDATION_REPOSITORY}/actions/artifacts/{artifact_id}"
+    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
+            response = await client.get(url, headers=headers)
+        if response.status_code != 200:
+            return None
+        artifact = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+
+    workflow_run = artifact.get("workflow_run") or {}
+    if (
+        artifact.get("name") != _INTERNAL_VALIDATION_ARTIFACT_NAME
+        or artifact.get("expired") is not False
+        or artifact.get("digest") != _INTERNAL_VALIDATION_ARTIFACT_DIGEST
+        or str(workflow_run.get("head_sha") or "").lower() != _INTERNAL_VALIDATION_SOURCE_SHA
+        or int(artifact.get("size_in_bytes") or 0) <= 0
+    ):
+        return None
+    return artifact
+
+
+@router.get("/workspaces/{workspace_id}/internal-validation/status")
+async def get_internal_validation_download_status(
+    workspace_id: int,
+    response: Response,
+    access: V2WorkspaceAuthorization = Depends(_AGENT_MANAGE),
+):
+    """Expose the unsigned internal installer only to authorized members of the test workspace."""
+    if int(access.workspace_id) != int(workspace_id):
+        raise HTTPException(status_code=404, detail="Windows Agent validation package not found.")
+    configuration = _internal_validation_settings(workspace_id)
+    if configuration is None:
+        _no_store(response)
+        return {"available": False}
+    artifact_id, token = configuration
+    artifact = await _get_internal_validation_artifact(artifact_id, token)
+    _no_store(response)
+    return {
+        "available": artifact is not None,
+        "version": "0.4.0",
+        "commit": _INTERNAL_VALIDATION_SOURCE_SHA[:7],
+    }
+
+
+@router.get("/workspaces/{workspace_id}/internal-validation/download")
+async def download_internal_validation_package(
+    workspace_id: int,
+    access: V2WorkspaceAuthorization = Depends(_AGENT_MANAGE),
+):
+    """Stream the unsigned test artifact after workspace, token and artifact-integrity checks."""
+    if int(access.workspace_id) != int(workspace_id):
+        raise HTTPException(status_code=404, detail="Windows Agent validation package not found.")
+    configuration = _internal_validation_settings(workspace_id)
+    if configuration is None:
+        raise HTTPException(status_code=404, detail="Windows Agent validation package not found.")
+    artifact_id, token = configuration
+    artifact = await _get_internal_validation_artifact(artifact_id, token)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="The expected internal validation artifact is unavailable.")
+
+    client = httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(180.0, connect=10.0),
+    )
+    download_url = (
+        "https://api.github.com/repos/"
+        f"{_INTERNAL_VALIDATION_REPOSITORY}/actions/artifacts/{artifact_id}/zip"
+    )
+    request = client.build_request(
+        "GET",
+        download_url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        upstream = await client.send(request, stream=True)
+    except httpx.HTTPError as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail="The validation package could not be retrieved from GitHub.") from exc
+
+    if upstream.status_code != 200:
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=502, detail="GitHub did not return the validation package.")
+
+    async def stream_artifact():
+        try:
+            async for chunk in upstream.aiter_bytes():
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    headers = {
+        "Content-Disposition": 'attachment; filename="TTLWindowsAgent-InternalValidation-0.4.0.zip"',
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    }
+    content_length = upstream.headers.get("content-length")
+    if content_length and content_length.isdigit():
+        headers["Content-Length"] = content_length
+    return StreamingResponse(stream_artifact(), media_type="application/zip", headers=headers)
+
 
 _PAIRING_CODE_LIFETIME = timedelta(minutes=10)
 _AGENT_TOKEN_PREFIX = "ttlwa_dev_"
