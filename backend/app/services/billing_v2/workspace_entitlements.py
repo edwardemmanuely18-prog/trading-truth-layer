@@ -7,6 +7,9 @@ subscription or published free Sandbox plan.
 """
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -26,7 +29,7 @@ def materialize_workspace_entitlements(
     *,
     workspace_id: int,
     actor_user_id: int | None,
-) -> int:
+) -> dict[str, Any]:
     """Materialize eligible grants in the caller's transaction.
 
     actor_user_id is required for the API runtime role and must be None for the
@@ -48,7 +51,16 @@ def materialize_workspace_entitlements(
             "actor_user_id": int(actor_user_id) if actor_user_id is not None else None,
         },
     ).scalar_one()
-    return int(result or 0)
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("workspace_entitlement_materialization_response_invalid") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("workspace_entitlement_materialization_response_invalid")
+    if int(result.get("workspace_id") or 0) != int(workspace_id):
+        raise RuntimeError("workspace_entitlement_materialization_workspace_mismatch")
+    return result
 
 
 __all__ = ["materialize_workspace_entitlements"]
