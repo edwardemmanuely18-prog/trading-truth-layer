@@ -168,6 +168,13 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
         return 2
 
     identity_exists = identity_store.exists()
+    if identity is None and not identity_exists and background:
+        logger.info(
+            "Background sign-in launch skipped first-run activation because this Windows user has not paired the Agent yet."
+        )
+        instance_lock.release()
+        return 0
+
     if _should_prompt_for_first_run_activation(
         identity_exists=identity is not None or identity_exists,
         background=background,
