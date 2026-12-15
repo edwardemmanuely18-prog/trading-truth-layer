@@ -15,12 +15,21 @@ TTL Windows Agent is the customer-side Windows runtime for read-only discovery o
 - Ed25519 update manifest verification; updates remain disabled until production keys/origin are pinned.
 
 ### First-run self-service enrollment
-1. Install and launch `TTLWindowsAgent.exe`.
-2. On first launch the Agent opens a small activation window and displays a ten-minute, single-use code.
+1. Download and open `TTLWindowsAgent-Setup-x64.exe` from the TTL Windows Agent page.
+2. Complete the per-user Windows installer. The Finish page offers **Launch TTL Windows Agent when setup finishes**, enabled by default.
+3. The Agent opens its first-run activation window and displays a ten-minute, single-use code.
+4. The installer also offers **Start TTL Windows Agent automatically when I sign in to Windows**, unchecked by default. This is an explicit per-user opt-in.
 3. Sign in to TTL and open **Provider Connections → Desktop → choose a provider**.
 4. Enter the code in **Connect a trading computer**, review the device label, Agent version and public-key fingerprint, then approve it.
 5. Keep the Agent activation window open. It will receive the approval and save its device identity locally using Windows DPAPI.
-6. Once the first discovery scan has completed, refresh the discovered application inventory in the TTL page.
+7. Once the first discovery scan has completed, refresh the discovered application inventory in the TTL page.
+
+### Background startup and identity reuse
+- The optional sign-in setting writes a per-user `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run` entry; no administrator privileges or Windows service are required.
+- On Windows sign-in, the Agent starts in the tray with a background flag. A paired Agent reuses the existing DPAPI-protected device identity, reconnects to TTL, and resumes heartbeat and inventory synchronization without generating a new activation code.
+- If sign-in startup runs before the first interactive pairing is completed, it exits quietly without showing an activation window. The customer can complete activation by opening TTL Windows Agent from the Start menu.
+- The installer preserves the customer's startup-task selection during upgrades and removes the per-user startup entry during uninstall.
+- A customer can change the setting by rerunning the installer and selecting or clearing the optional startup task.
 
 No PowerShell, command-line arguments, or pasted bearer tokens are required for normal customer onboarding. The legacy CLI `pair` command remains available for backward-compatible internal diagnostics only.
 
@@ -67,7 +76,7 @@ Run the tray runtime:
 ttl-windows-agent run --tray
 ```
 
-The Agent's default packaged launch starts the tray runtime and opens the self-service activation window only when no DPAPI-protected identity exists. A paired Agent starts its runtime without prompting again.
+The Agent's default packaged launch starts the tray runtime and opens the self-service activation window only when no DPAPI-protected identity exists. A paired Agent starts its runtime without prompting again. Sign-in startup uses the same windowed executable with `run --tray --background`; it never opens first-run activation in a background session.
 
 ## Packaging and release boundary
 
