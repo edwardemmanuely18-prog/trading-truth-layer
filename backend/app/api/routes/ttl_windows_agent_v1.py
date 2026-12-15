@@ -41,6 +41,19 @@ from app.services.authorization_v2.capabilities import IDENTITY_MANAGE, EVIDENCE
 
 router = APIRouter(prefix="/ttl-windows-agent/v1", tags=["TTL Windows Agent"])
 
+_SETTINGS_ENTITLEMENT = "feature.administration.page.settings.access"
+_AGENT_MANAGE = require_v2_capability_and_optional_mapped_entitlement(
+    IDENTITY_MANAGE,
+    _SETTINGS_ENTITLEMENT,
+    "subdomain",
+    "administration:settings",
+)
+_DESKTOP_AGENT_MANAGE = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_MANAGE,
+    "feature.evidence.acquisition.engine.desktop_trading",
+)
+
+
 _INTERNAL_VALIDATION_REPOSITORY = "edwardemmanuely18-prog/trading-truth-layer"
 _INTERNAL_VALIDATION_ARTIFACT_NAME = "TTLWindowsAgent-10"
 _INTERNAL_VALIDATION_SOURCE_SHA = "73da3ea9c49f3b610328ea5cb9d798ff7ab48981"
@@ -185,18 +198,6 @@ async def download_internal_validation_package(
         headers["Content-Length"] = content_length
     return StreamingResponse(stream_artifact(), media_type="application/zip", headers=headers)
 
-
-_SETTINGS_ENTITLEMENT = "feature.administration.page.settings.access"
-_AGENT_MANAGE = require_v2_capability_and_optional_mapped_entitlement(
-    IDENTITY_MANAGE,
-    _SETTINGS_ENTITLEMENT,
-    "subdomain",
-    "administration:settings",
-)
-_DESKTOP_AGENT_MANAGE = require_v2_capability_and_optional_entitlement(
-    EVIDENCE_ACQUISITION_MANAGE,
-    "feature.evidence.acquisition.engine.desktop_trading",
-)
 
 _PAIRING_CODE_LIFETIME = timedelta(minutes=10)
 _AGENT_TOKEN_PREFIX = "ttlwa_dev_"
