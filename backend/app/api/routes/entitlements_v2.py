@@ -22,6 +22,7 @@ from app.services.entitlements_v2.resource_mappings import (
     require_validated_resource_mapping,
 )
 from app.services.entitlements_v2.usage import get_quota_projection
+from app.services.billing_v2.workspace_entitlements import materialize_workspace_entitlements
 from app.services.authorization_v2.member_access_resolver import (
     MemberDomainAccessError,
     require_domain_level,
@@ -313,6 +314,66 @@ def get_page_access_entitlement_decision(
         "reason": None if granted else ("feature_not_in_plan" if valid_contract else "entitlement_contract_mismatch"),
         "effective_at": projection["effective_at"],
     }
+
+
+@router.post("/workspaces/{workspace_id}/reconcile")
+def reconcile_workspace_plan_entitlements(
+    workspace_id: int,
+    access: V2WorkspaceAuthorization = Depends(get_v2_workspace_authorization),
+    db: Session = Depends(get_db),
+):
+    """Owner-only, idempotent reconciliation of the workspace's current plan grants.
+
+    This is the recovery path for existing workspaces created before plan grants
+    were materialized during provisioning. The database function revalidates
+    owner identity, baseline assignment, workspace mapping and the active plan.
+    """
+    _ensure_enabled()
+    _authorized_workspace(workspace_id, access)
+    if not bool(getattr(settings, "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED", False)):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "workspace_entitlement_materialization_disabled",
+                "message": "Workspace plan reconciliation is not enabled yet.",
+            },
+        )
+    if str(getattr(access.membership, "role", "") or "").strip().lower() != "owner":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "workspace_owner_required",
+                "message": "Only the active workspace owner can request plan entitlement reconciliation.",
+            },
+        )
+    try:
+        result = materialize_workspace_entitlements(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+        )
+        db.commit()
+        projection = get_effective_entitlement_projection(
+            db,
+            workspace_id=workspace_id,
+        )
+        return {
+            "workspace_id": workspace_id,
+            "reconciliation": result,
+            "effective_entitlements": projection,
+        }
+    except EntitlementError as exc:
+        db.rollback()
+        _raise_entitlement_error(exc)
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "workspace_entitlement_reconciliation_failed",
+                "message": "TTL could not reconcile this workspace's current plan entitlements.",
+            },
+        ) from exc
 
 
 @router.get("/workspaces/{workspace_id}/effective")
