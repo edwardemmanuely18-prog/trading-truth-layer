@@ -19,10 +19,10 @@ TTL Windows Agent is the customer-side Windows runtime for read-only discovery o
 2. Complete the per-user Windows installer. The Finish page offers **Launch TTL Windows Agent when setup finishes**, enabled by default.
 3. The Agent opens its first-run activation window and displays a ten-minute, single-use code.
 4. The installer also offers **Start TTL Windows Agent automatically when I sign in to Windows**, unchecked by default. This is an explicit per-user opt-in.
-3. Sign in to TTL and open **Provider Connections → Desktop → choose a provider**.
-4. Enter the code in **Connect a trading computer**, review the device label, Agent version and public-key fingerprint, then approve it.
-5. Keep the Agent activation window open. It will receive the approval and save its device identity locally using Windows DPAPI.
-7. Once the first discovery scan has completed, refresh the discovered application inventory in the TTL page.
+5. Sign in to TTL and open **Provider Connections → Desktop → choose a provider**.
+6. Enter the code in **Connect a trading computer**, review the device label, Agent version and public-key fingerprint, then approve it.
+7. Keep the Agent activation window open. It will receive the approval and save its device identity locally using Windows DPAPI.
+8. Once the first discovery scan has completed, refresh the discovered application inventory in the TTL page.
 
 ### Background startup and identity reuse
 - The optional sign-in setting writes a per-user `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run` entry; no administrator privileges or Windows service are required.
