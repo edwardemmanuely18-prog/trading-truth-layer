@@ -19,6 +19,10 @@
 - [x] Graceful stop and process signal handling.
 - [x] Windows system-tray controls for scan, logs and exit.
 - [x] Opt-in HKCU Run startup registration; no automatic enrollment.
+- [x] Customer installer Finish-page launch enabled by default.
+- [x] Optional, unchecked per-user Windows sign-in startup task with upgrade preference preservation and uninstall cleanup.
+- [x] Background sign-in launch reuses the existing DPAPI identity and exits quietly if first-time pairing has not yet been completed.
+- [ ] Validate the generated installer on clean Windows 10/11 x64, including first-run activation, sign-in restart, upgrade preference preservation and uninstall cleanup.
 - [x] Rotating local logs.
 - [x] Privacy-minimized diagnostic support ZIP.
 - [x] Ed25519 signed-update manifest verification; no update download/install without pinned keys.
