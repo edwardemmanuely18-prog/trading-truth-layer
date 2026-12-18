@@ -501,14 +501,23 @@ export default function TrustIntelligenceOverview({
   // timeline consumes that same population through this local wrapper rather
   // than requiring a second copy in workspace_claim_monitoring.
   const workspaceClaimMonitoringForGraphs = useMemo(() => {
-    if (!workspaceHistoryComplete) return {};
+    if (!workspaceHistory.loaded) return {};
     const pillarIntelligence = asRecord(overviewData.pillar_intelligence);
     if (!Object.keys(pillarIntelligence).length) return {};
     return {
       ...workspaceClaimMonitoring,
       pillar_intelligence: pillarIntelligence,
+      projection_population_complete: workspaceHistoryComplete,
+      projection_population_status: workspaceHistoryComplete ? "COMPLETE" : "PARTIALLY_LOADED",
+      page_series_count: loadedSeriesCount,
     };
-  }, [workspaceHistoryComplete, workspaceClaimMonitoring, overviewData.pillar_intelligence]);
+  }, [
+    workspaceHistory.loaded,
+    workspaceHistoryComplete,
+    workspaceClaimMonitoring,
+    overviewData.pillar_intelligence,
+    loadedSeriesCount,
+  ]);
   const crossPillarData = resolveCrossPillarData(
     subdomains,
     overviewData,
@@ -658,21 +667,26 @@ export default function TrustIntelligenceOverview({
         </div>
       </SectionCard>
       </section>
-      <section id="overview-analytical" className="scroll-mt-24">
-        {workspaceHistoryComplete ? (
+      <section id="overview-analytical" className="scroll-mt-24 space-y-3">
+        {!workspaceHistoryComplete && workspaceHistory.loaded ? (
+          <div className="rounded-xl border border-cyan-100 bg-cyan-50/70 px-4 py-2.5 text-xs text-cyan-950" role="status" aria-live="polite">
+            Workspace analytical charts are updating automatically · showing {loadedSeriesCount.toLocaleString("en-US")} of {Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} canonical claim series.
+          </div>
+        ) : null}
+        {workspaceHistory.loaded && Object.keys(analyticalIntelligence).length > 0 ? (
+          <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={overviewData} />
+        ) : workspaceHistoryComplete && Object.keys(analyticalIntelligence).length > 0 ? (
           <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={overviewData} />
         ) : (
           <SectionCard
             title="Workspace analytical intelligence"
-            description="The complete workspace analytical population is assembled automatically from bounded canonical history reads."
+            description="Workspace analytical and verification coverage is loading automatically from bounded canonical history reads."
           >
             <div className="flex items-center gap-2 text-xs leading-5 text-slate-600" role="status" aria-live="polite">
               <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-cyan-600" />
               {workspaceHistory.error
                 ? stringValue(workspaceHistory.error, "Workspace analytical history is temporarily unavailable. Refresh the page to retry.")
-                : workspaceHistory.loading || workspaceHistory.hasMore
-                  ? `Preparing complete analytical coverage automatically · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`
-                  : stringValue(workspaceClaimMonitoring.error, "Complete canonical analytical coverage is not currently available.")}
+                : `Preparing workspace analytical coverage · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`}
             </div>
           </SectionCard>
         )}
@@ -681,7 +695,7 @@ export default function TrustIntelligenceOverview({
       <TrustIntelligenceGraphGallery
         graphs={graphs}
         workspaceClaimMonitoring={workspaceClaimMonitoringForGraphs}
-        analytical={workspaceHistoryComplete && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
+        analytical={workspaceHistory.loaded && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
         data={overviewData}
         overviewMode
         title="Institutional monitoring"
@@ -974,8 +988,15 @@ export default function TrustIntelligenceOverview({
           <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2.5 text-[12px] font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">Expand dependency-health evidence and exceptions</summary><div className="border-t border-slate-100 p-3"><KeyValueTable value={dependencyHealth} /></div></details>
         </SectionCard>
       </div>
-      {workspaceHistoryComplete ? (
-        <TrustIntelligencePillarIntelligence data={overviewData} />
+      {workspaceHistory.loaded ? (
+        <div className="space-y-2">
+          {!workspaceHistoryComplete ? (
+            <div className="rounded-xl border border-cyan-100 bg-cyan-50/70 px-4 py-2.5 text-xs text-cyan-950" role="status" aria-live="polite">
+              Pillar diagnostics are progressively populated · {loadedSeriesCount.toLocaleString("en-US")} of {Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} canonical claim series loaded. Workspace totals remain marked as incomplete until reconciliation finishes.
+            </div>
+          ) : null}
+          <TrustIntelligencePillarIntelligence data={overviewData} />
+        </div>
       ) : (
         <SectionCard
           title="Pillar intelligence"
@@ -984,7 +1005,7 @@ export default function TrustIntelligenceOverview({
           <p className="text-xs leading-5 text-slate-600" role="status" aria-live="polite">
             {workspaceHistory.error
               ? stringValue(workspaceHistory.error, "Pillar diagnostics are temporarily unavailable. Refresh the page to retry.")
-              : `Loading all eleven pillar populations automatically · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`}
+              : "Loading the eleven canonical pillar populations automatically…"}
           </p>
         </SectionCard>
       )}
