@@ -66,6 +66,7 @@ from app.services.trust_intelligence_v2.domain_contract import (
 )
 
 from app.services.trust_intelligence_v2.commercial_projection import build_core_ti_overview_projection
+from app.services.trust_intelligence_v2.workspace_projection import load_workspace_projection
 
 from app.services.trust_intelligence_v2.domain_resolver import (
     load_workspace_claim_inventory,
@@ -1965,6 +1966,34 @@ def get_trust_intelligence_domain(
     if not _has_advanced_ti_entitlement(workspace_id=workspace_id, db=db):
         return build_core_ti_overview_projection(resolved)
     return resolved
+
+@router.get("/workspace-projection")
+def get_trust_intelligence_workspace_projection(
+    workspace_id: int,
+    access: Any = Depends(require_v2_intelligence_access),
+    commercial_access: Any = Depends(_TI_CORE_MAPPED_ACCESS),
+    db: Session = Depends(get_db),
+):
+    """Read the last complete workspace-level TI Overview projection.
+
+    The projection is a prepared, tenant-scoped read model. Missing or disabled
+    projections are reported explicitly so the frontend can retain the existing
+    bounded keyset-pagination fallback without changing canonical data.
+    """
+    try:
+        return load_workspace_projection(db, workspace_id=workspace_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "Trust Intelligence workspace projection read failed",
+            extra={"workspace_id": workspace_id, "exception_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Trust Intelligence workspace projection is temporarily unavailable.",
+        ) from exc
+
 
 @router.get("/workspace-claims")
 def get_trust_intelligence_workspace_claim_page(
