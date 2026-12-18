@@ -95,6 +95,7 @@ DECLARE
   v_inserted_count integer := 0;
   v_sandbox_fallback_inserted_count integer := 0;
   v_revoked_count integer := 0;
+  v_transition_count integer := 0;
   v_value_count integer := 0;
   v_now timestamptz := clock_timestamp();
   v_event_source text;
@@ -170,7 +171,7 @@ BEGIN
       'plan_version_id',NULL,
       'subscription_id',NULL,
       'materialized_grants',0,
-      'ended_fallback_grants',0,
+      'fallback_grants_adjusted',0,
       'skipped_internal_workspace',true
     );
   END IF;
@@ -346,7 +347,14 @@ BEGIN
          AND grant_source='contract'
          AND source_reference LIKE 'ttl-sandbox-v2:%'
          AND source_reference<>'ttl-sandbox-v2:'||v_sandbox_plan_version_id::text
-         AND grant_status IN ('active','scheduled');
+         AND grant_status IN ('active','scheduled')
+         AND (grant_status,effective_until) IS DISTINCT FROM
+             ('revoked'::text,CASE
+               WHEN effective_from<v_now THEN v_now
+               ELSE effective_from+interval '1 microsecond'
+             END);
+
+      GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
 
       UPDATE public.ttl_entitlement_grants_v2
          SET grant_status='active',
@@ -355,7 +363,12 @@ BEGIN
          AND billing_account_id=v_billing_account_id
          AND grant_source='contract'
          AND source_reference='ttl-sandbox-v2:'||v_sandbox_plan_version_id::text
-         AND grant_status IN ('active','scheduled');
+         AND grant_status IN ('active','scheduled')
+         AND (grant_status,effective_until) IS DISTINCT FROM
+             ('active'::text,v_effective_from);
+
+      GET DIAGNOSTICS v_transition_count = ROW_COUNT;
+      v_revoked_count := v_revoked_count + v_transition_count;
     ELSE
       UPDATE public.ttl_entitlement_grants_v2
          SET grant_status='active',
@@ -364,10 +377,12 @@ BEGIN
          AND billing_account_id=v_billing_account_id
          AND grant_source='contract'
          AND source_reference LIKE 'ttl-sandbox-v2:%'
-         AND grant_status IN ('active','scheduled');
-    END IF;
+         AND grant_status IN ('active','scheduled')
+         AND (grant_status,effective_until) IS DISTINCT FROM
+             ('active'::text,v_now);
 
-    GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
+      GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
+    END IF;
 
     -- Only the current TTL Platform subscription may remain active. Stale
     -- subscriptions for this product are revoked; unrelated billing products
@@ -491,7 +506,20 @@ BEGIN
       entitlement_value=EXCLUDED.entitlement_value,
       grant_status='active',
       effective_from=EXCLUDED.effective_from,
-      effective_until=EXCLUDED.effective_until;
+      effective_until=EXCLUDED.effective_until
+    WHERE ROW(
+      ttl_entitlement_grants_v2.billing_account_id,
+      ttl_entitlement_grants_v2.entitlement_value,
+      ttl_entitlement_grants_v2.grant_status,
+      ttl_entitlement_grants_v2.effective_from,
+      ttl_entitlement_grants_v2.effective_until
+    ) IS DISTINCT FROM ROW(
+      EXCLUDED.billing_account_id,
+      EXCLUDED.entitlement_value,
+      EXCLUDED.grant_status,
+      EXCLUDED.effective_from,
+      EXCLUDED.effective_until
+    );
 
     GET DIAGNOSTICS v_inserted_count = ROW_COUNT;
 
@@ -647,12 +675,40 @@ BEGIN
       END
     ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
       WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.ttl_entitlement_grants_v2 existing
+        WHERE existing.workspace_id=p_workspace_id
+          AND existing.entitlement_key=d.entitlement_key
+          AND existing.grant_status='active'
+          AND existing.effective_from<=v_now
+          AND (existing.effective_until IS NULL OR existing.effective_until>v_now)
+          AND NOT (
+            existing.grant_source='contract'
+            AND existing.source_reference=v_source_reference
+          )
+      )
+    ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
+      WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
     DO UPDATE SET
       billing_account_id=EXCLUDED.billing_account_id,
       entitlement_value=EXCLUDED.entitlement_value,
       grant_status='active',
       effective_from=EXCLUDED.effective_from,
-      effective_until=NULL;
+      effective_until=NULL
+    WHERE ROW(
+      ttl_entitlement_grants_v2.billing_account_id,
+      ttl_entitlement_grants_v2.entitlement_value,
+      ttl_entitlement_grants_v2.grant_status,
+      ttl_entitlement_grants_v2.effective_from,
+      ttl_entitlement_grants_v2.effective_until
+    ) IS DISTINCT FROM ROW(
+      EXCLUDED.billing_account_id,
+      EXCLUDED.entitlement_value,
+      EXCLUDED.grant_status,
+      EXCLUDED.effective_from,
+      EXCLUDED.effective_until
+    );
 
     GET DIAGNOSTICS v_inserted_count = ROW_COUNT;
   END IF;
@@ -676,7 +732,7 @@ BEGIN
         'plan_version_id',v_plan_version_id,
         'subscription_id',v_subscription_id,
         'materialized_grants',v_inserted_count,
-        'ended_fallback_grants',v_revoked_count
+        'fallback_grants_adjusted',v_revoked_count
       ),
       v_now
     );
@@ -690,7 +746,7 @@ BEGIN
     'plan_version_id',v_plan_version_id,
     'subscription_id',v_subscription_id,
     'materialized_grants',v_inserted_count,
-    'ended_fallback_grants',v_revoked_count,
+    'fallback_grants_adjusted',v_revoked_count,
     'eligible_plan_values',v_value_count,
     'skipped_internal_workspace',false
   );
@@ -731,7 +787,20 @@ COMMIT;
         entitlement_value=EXCLUDED.entitlement_value,
         grant_status='active',
         effective_from=EXCLUDED.effective_from,
-        effective_until=EXCLUDED.effective_until;
+        effective_until=EXCLUDED.effective_until
+      WHERE ROW(
+        ttl_entitlement_grants_v2.billing_account_id,
+        ttl_entitlement_grants_v2.entitlement_value,
+        ttl_entitlement_grants_v2.grant_status,
+        ttl_entitlement_grants_v2.effective_from,
+        ttl_entitlement_grants_v2.effective_until
+      ) IS DISTINCT FROM ROW(
+        EXCLUDED.billing_account_id,
+        EXCLUDED.entitlement_value,
+        EXCLUDED.grant_status,
+        EXCLUDED.effective_from,
+        EXCLUDED.effective_until
+      );
 
       GET DIAGNOSTICS v_sandbox_fallback_inserted_count = ROW_COUNT;
       v_inserted_count := v_inserted_count + v_sandbox_fallback_inserted_count;
@@ -884,7 +953,7 @@ COMMIT;
         'plan_version_id',v_plan_version_id,
         'subscription_id',v_subscription_id,
         'materialized_grants',v_inserted_count,
-        'ended_fallback_grants',v_revoked_count
+        'fallback_grants_adjusted',v_revoked_count
       ),
       v_now
     );
@@ -898,7 +967,7 @@ COMMIT;
     'plan_version_id',v_plan_version_id,
     'subscription_id',v_subscription_id,
     'materialized_grants',v_inserted_count,
-    'ended_fallback_grants',v_revoked_count,
+    'fallback_grants_adjusted',v_revoked_count,
     'eligible_plan_values',v_value_count,
     'skipped_internal_workspace',false
   );
