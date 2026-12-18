@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime
 from time import perf_counter
 from typing import Any, Mapping
 
@@ -118,6 +118,8 @@ def _latest_market_context_references(
     latest_materialized_at: datetime | None = None
 
     for row in latest_rows:
+        claim_id = int(row.claim_id)
+        version_number = int(row.version_number)
         status = str(row.context_status or "UNKNOWN").strip().upper() or "UNKNOWN"
         status_counts[status] = status_counts.get(status, 0) + 1
         observations = row.observation_references if isinstance(row.observation_references, list) else []
