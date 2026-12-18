@@ -16,15 +16,25 @@ BEGIN
     IF current_database() <> 'neondb' THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_WRONG_DATABASE';
     END IF;
-    IF current_user <> 'neondb_owner' THEN
+    IF current_user <> 'neondb_owner' OR session_user <> 'neondb_owner' THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_WRONG_DDL_ROLE';
     END IF;
     IF to_regclass('public.workspaces') IS NULL OR to_regclass('public.workspace_memberships') IS NULL THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_BASE_SCHEMA_MISSING';
     END IF;
-    SELECT oid INTO v_runtime FROM pg_roles WHERE rolname='ttl_app_runtime';
-    IF v_runtime IS NULL OR EXISTS (SELECT 1 FROM pg_roles WHERE oid=v_runtime AND (rolsuper OR rolbypassrls)) THEN
+    SELECT oid INTO v_runtime FROM pg_roles
+    WHERE rolname='ttl_app_runtime'
+      AND rolcanlogin
+      AND NOT rolsuper
+      AND NOT rolbypassrls
+      AND NOT rolcreatedb
+      AND NOT rolcreaterole
+      AND NOT rolinherit;
+    IF v_runtime IS NULL THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_RUNTIME_ROLE_UNSAFE';
+    END IF;
+    IF NOT has_table_privilege('ttl_app_runtime','public.workspace_memberships','SELECT') THEN
+        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_MEMBERSHIP_SELECT_MISSING';
     END IF;
     IF to_regclass('public.ttl_canonical_events_v2') IS NOT NULL
        OR to_regclass('public.ttl_event_source_observations_v2') IS NOT NULL
@@ -390,14 +400,14 @@ CREATE UNIQUE INDEX uq_ttl_event_adjudications_one_root_pair
 CREATE FUNCTION public.ttl_event_intelligence_reject_mutation_v2()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path TO 'pg_catalog','public'
+SET search_path TO 'pg_catalog'
 AS $function$
 BEGIN
     RAISE EXCEPTION 'Canonical Event Intelligence records are append-only'
         USING ERRCODE='55000';
 END;
 $function$;
-
+ALTER FUNCTION public.ttl_event_intelligence_reject_mutation_v2() OWNER TO neondb_owner;
 
 ALTER TABLE public.ttl_canonical_events_v2 ENABLE ROW LEVEL SECURITY;
 CREATE POLICY ttl_canonical_events_workspace_scope_v2
@@ -510,7 +520,7 @@ CREATE FUNCTION public.ttl_event_intelligence_validate_revision_v2()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO 'pg_catalog','public'
+SET search_path TO 'pg_catalog'
 AS $function$
 DECLARE
     v_prior record;
@@ -582,6 +592,7 @@ BEGIN
         USING ERRCODE='0A000';
 END;
 $function$;
+ALTER FUNCTION public.ttl_event_intelligence_validate_revision_v2() OWNER TO neondb_owner;
 
 CREATE TRIGGER trg_ttl_event_relationships_validate_revision_v2
     BEFORE INSERT ON public.ttl_event_relationships_v2
