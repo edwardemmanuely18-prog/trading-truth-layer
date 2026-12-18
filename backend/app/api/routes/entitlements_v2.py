@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.authorization_v2_deps import (
@@ -214,6 +217,198 @@ def get_entitlements_v2_rollout_status(
     return {
         "workspace_id": workspace_id,
         "enabled": bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)),
+    }
+
+
+_NAVIGATION_EXACT_MAPPINGS_SQL = text(
+    """
+    SELECT requested.entitlement_key
+    FROM jsonb_to_recordset(CAST(:mapping_rows AS jsonb)) AS requested(
+      entitlement_key text,
+      resource_type text,
+      resource_key text
+    )
+    JOIN public.ttl_entitlement_definitions_v2 d
+      ON d.entitlement_key = requested.entitlement_key
+    JOIN public.ttl_entitlement_resource_mappings_v2 rm
+      ON rm.entitlement_id = d.entitlement_id
+     AND rm.resource_type = requested.resource_type
+     AND rm.resource_key = requested.resource_key
+     AND rm.mapping_status = 'validated'
+    GROUP BY requested.entitlement_key
+    HAVING count(*) = 1
+    """
+)
+
+
+@router.get("/workspaces/{workspace_id}/navigation")
+def get_workspace_navigation_entitlements_v2(
+    workspace_id: int,
+    response: Response,
+    access: V2WorkspaceAuthorization = Depends(get_v2_workspace_authorization),
+    db: Session = Depends(get_db),
+):
+    """Return the exact, actor-scoped V2 navigation decision bundle.
+
+    This endpoint is a batched UI projection of the same time-effective grants,
+    exact resource mappings and Authorization V2 domain/capability checks used
+    by the page-decision and protected route dependencies. It does not replace
+    route-level enforcement. Quota limits are returned separately from page
+    access: a depleted quota can disable an operation without locking its page.
+    """
+    _authorized_workspace(workspace_id, access)
+    response.headers["Cache-Control"] = "no-store, private"
+    if not bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)):
+        return {
+            "workspace_id": workspace_id,
+            "enabled": False,
+            "effective_at": None,
+            "domain_access": dict(access.effective_access.domain_access),
+            "domains": {},
+            "pages": {},
+            "page_reasons": {},
+            "operations": {},
+            "quota_limits": {},
+        }
+
+    try:
+        projection = get_effective_entitlement_projection(
+            db, workspace_id=workspace_id
+        )
+    except EntitlementError as exc:
+        _raise_entitlement_error(exc)
+
+    expected_mappings = {
+        key: KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS.get(key)
+        for key in SUPPORTED_PAGE_ACCESS_ENTITLEMENTS
+    }
+    mapping_rows = [
+        {
+            "entitlement_key": key,
+            "resource_type": mapping[0],
+            "resource_key": mapping[1],
+        }
+        for key, mapping in expected_mappings.items()
+        if mapping is not None
+    ]
+    validated_mapping_keys: set[str] = set()
+    if mapping_rows:
+        rows = db.execute(
+            _NAVIGATION_EXACT_MAPPINGS_SQL,
+            {"mapping_rows": json.dumps(mapping_rows, separators=(",", ":"))},
+        ).mappings().all()
+        validated_mapping_keys = {
+            str(row["entitlement_key"]) for row in rows
+        }
+
+    pages: dict[str, bool] = {}
+    page_reasons: dict[str, str | None] = {}
+    for entitlement_key, required_domain in SUPPORTED_PAGE_ACCESS_DOMAINS.items():
+        actor_allowed = True
+        if required_domain == "trust_intelligence":
+            try:
+                require_v2_capability("intelligence.read")(access)
+            except HTTPException:
+                actor_allowed = False
+        elif entitlement_key == "feature.administration.page.billings.access":
+            try:
+                require_v2_capability("billing.read")(access)
+            except HTTPException:
+                actor_allowed = False
+        else:
+            try:
+                require_domain_level(
+                    access.effective_access,
+                    required_domain,
+                    "read_only",
+                )
+            except MemberDomainAccessError:
+                actor_allowed = False
+
+        if not actor_allowed:
+            pages[entitlement_key] = False
+            page_reasons[entitlement_key] = "actor_domain_or_capability_denied"
+            continue
+
+        # Billing remains reachable to authorized billing readers before a
+        # paid subscription exists; this matches the single-page decision API.
+        if entitlement_key == "feature.administration.page.billings.access":
+            pages[entitlement_key] = True
+            page_reasons[entitlement_key] = "billing_read_capability_authorized"
+            continue
+
+        if entitlement_key not in expected_mappings or expected_mappings[entitlement_key] is None:
+            pages[entitlement_key] = False
+            page_reasons[entitlement_key] = "resource_mapping_contract_missing"
+            continue
+        if entitlement_key not in validated_mapping_keys:
+            pages[entitlement_key] = False
+            page_reasons[entitlement_key] = "resource_mapping_not_exactly_validated"
+            continue
+
+        row = projection["entitlements"].get(entitlement_key)
+        if row is None:
+            pages[entitlement_key] = False
+            page_reasons[entitlement_key] = projection.get(
+                "blocked_entitlements", {}
+            ).get(entitlement_key, "no_effective_grant")
+            continue
+
+        expected_class = SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES[entitlement_key]
+        valid_contract = (
+            row.get("entitlement_type") == "feature"
+            and row.get("value_type") == "boolean"
+            and row.get("enforcement_class") == expected_class
+            and isinstance(row.get("value"), bool)
+        )
+        granted = valid_contract and row.get("value") is True
+        pages[entitlement_key] = granted
+        page_reasons[entitlement_key] = (
+            None if granted
+            else "feature_not_in_plan" if valid_contract
+            else "entitlement_contract_mismatch"
+        )
+
+    domain_access = dict(access.effective_access.domain_access)
+    domains = {domain: False for domain in domain_access}
+    for entitlement_key, required_domain in SUPPORTED_PAGE_ACCESS_DOMAINS.items():
+        if pages.get(entitlement_key) is True:
+            domains[required_domain] = True
+
+    operations: dict[str, bool] = {}
+    quota_limits: dict[str, dict[str, object]] = {}
+    for key, row in projection["entitlements"].items():
+        if key not in validated_mapping_keys:
+            continue
+        if (
+            row.get("entitlement_type") == "feature"
+            and row.get("value_type") == "boolean"
+            and row.get("enforcement_class") == "operation"
+            and isinstance(row.get("value"), bool)
+        ):
+            operations[key] = row["value"] is True
+        elif (
+            row.get("entitlement_type") == "quota"
+            and row.get("enforcement_class") == "quota"
+            and row.get("value_type") in {"integer", "numeric"}
+        ):
+            quota_limits[key] = {
+                "limit": row.get("value"),
+                "unit_label": row.get("unit_label"),
+                "window_type": row.get("quota_window"),
+            }
+
+    return {
+        "workspace_id": workspace_id,
+        "enabled": True,
+        "effective_at": projection["effective_at"],
+        "domain_access": domain_access,
+        "domains": domains,
+        "pages": pages,
+        "page_reasons": page_reasons,
+        "operations": operations,
+        "quota_limits": quota_limits,
+        "projection_source": projection["projection_source"],
     }
 
 
