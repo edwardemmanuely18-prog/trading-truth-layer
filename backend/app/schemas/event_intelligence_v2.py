@@ -61,6 +61,8 @@ class CanonicalEventIdentity(EventContractModel):
     occurrence_status: OccurrenceStatus
     identity_basis: EventIdentityBasis
     identity_state: EventIdentityState = "RESOLVED"
+    identity_fingerprint: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    identity_adjudication_reference: CanonicalObjectReference | None = None
     time_precision: EventTimePrecision = "UNKNOWN"
     occurred_at: datetime | None = None
     occurrence_date: date | None = None
@@ -112,10 +114,19 @@ class CanonicalEventIdentity(EventContractModel):
         elif any((self.occurred_at, self.occurrence_date, self.period_start, self.period_end)):
             raise ValueError("UNKNOWN event time precision cannot carry an occurrence-time value.")
 
-        if self.identity_state == "RESOLVED" and self.identity_basis == "GOVERNED_CROSS_SOURCE_MATCH":
-            # The approving adjudication remains separately auditable; no fuzzy
-            # title/time match is considered proof of identity.
-            pass
+        if self.identity_basis == "SOURCE_NATIVE_ID" and self.identity_fingerprint is None:
+            raise ValueError("SOURCE_NATIVE_ID events require an exact-source identity fingerprint.")
+        if self.identity_basis in {"GOVERNED_CROSS_SOURCE_MATCH", "MANUAL_CANONICALIZATION"}:
+            if self.identity_adjudication_reference is None:
+                raise ValueError("Cross-source and manual canonicalization require an explicit identity adjudication reference.")
+            adjudication = self.identity_adjudication_reference
+            if adjudication.workspace_id != self.workspace_id:
+                raise ValueError("Identity adjudication reference must belong to the event workspace.")
+            if adjudication.owner_domain.upper() != "EVENT_INTELLIGENCE" or adjudication.object_type.upper() != "EVENT_IDENTITY_ADJUDICATION":
+                raise ValueError("Identity adjudication reference must identify an EVENT_INTELLIGENCE adjudication.")
+        elif self.identity_adjudication_reference is not None:
+            if self.identity_adjudication_reference.workspace_id != self.workspace_id:
+                raise ValueError("Identity adjudication reference must belong to the event workspace.")
         if self.updated_at and self.updated_at < self.created_at:
             raise ValueError("updated_at cannot precede created_at.")
         return self
@@ -172,6 +183,8 @@ class EventSourceObservation(EventContractModel):
     def validate_observation_scope_and_time(self):
         if self.event_reference.workspace_id != self.workspace_id:
             raise ValueError("Event source observation event reference must belong to its workspace.")
+        if self.event_reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or self.event_reference.object_type.upper() != "CANONICAL_EVENT":
+            raise ValueError("Event source observation must reference a canonical EVENT_INTELLIGENCE event.")
         if self.source_reference.workspace_id != self.workspace_id:
             raise ValueError("Event source reference must belong to its workspace.")
         if self.source_domain.strip().upper() != self.source_reference.owner_domain.strip().upper():
@@ -295,6 +308,7 @@ class EventIdentityAdjudication(EventContractModel):
     right_event_reference: CanonicalObjectReference
     decision: IdentityDecision
     decision_state: IdentityDecisionState = "PROPOSED"
+    canonical_event_reference: CanonicalObjectReference | None = None
     basis: Literal[
         "SOURCE_CROSSWALK",
         "AUTHORITATIVE_REFERENCE",
@@ -321,8 +335,22 @@ class EventIdentityAdjudication(EventContractModel):
             raise ValueError("An event identity adjudication requires two distinct event identities.")
         if self.adjudicator_reference and self.adjudicator_reference.workspace_id != self.workspace_id:
             raise ValueError("Adjudicator reference must belong to the adjudication workspace.")
+        if self.canonical_event_reference:
+            if self.canonical_event_reference.workspace_id != self.workspace_id:
+                raise ValueError("Canonical event reference must belong to the adjudication workspace.")
+            if self.canonical_event_reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or self.canonical_event_reference.object_type.upper() != "CANONICAL_EVENT":
+                raise ValueError("Canonical adjudication result must reference an EVENT_INTELLIGENCE canonical event.")
         if self.decision_state == "APPROVED" and (self.decided_at is None or self.adjudicator_reference is None):
             raise ValueError("Approved event identity adjudications require a timestamp and adjudicator reference.")
+        if self.decision_state == "APPROVED" and self.decision == "SAME_OCCURRENCE" and self.canonical_event_reference is None:
+            raise ValueError("Approved SAME_OCCURRENCE adjudications require an explicit canonical event reference.")
+        if self.decision != "SAME_OCCURRENCE" and self.canonical_event_reference is not None:
+            raise ValueError("Only SAME_OCCURRENCE adjudications may designate a canonical event reference.")
+        if self.canonical_event_reference and self.canonical_event_reference.canonical_id not in {
+            self.left_event_reference.canonical_id,
+            self.right_event_reference.canonical_id,
+        }:
+            raise ValueError("Canonical adjudication result must select one of the adjudicated event identities.")
         return self
 
 
