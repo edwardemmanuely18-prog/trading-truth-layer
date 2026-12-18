@@ -970,7 +970,7 @@ export default function TrustIntelligenceOverview({
           title="Canonical driver findings"
           items={
             pick(
-              data,
+              overviewData,
               "drivers",
               "primary_drivers",
             ) ??
