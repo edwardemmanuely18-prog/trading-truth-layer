@@ -78,17 +78,29 @@ BEGIN
     IF EXISTS (
         SELECT 1
         FROM (VALUES
+            ('ix_ttl_canonical_events_workspace_occurred'),
+            ('ix_ttl_canonical_events_workspace_type'),
+            ('ix_ttl_canonical_events_workspace_identity_state'),
             ('uq_ttl_canonical_events_workspace_fingerprint'),
             ('uq_ttl_canonical_events_workspace_source_native'),
+            ('ix_ttl_event_source_observations_event'),
+            ('ix_ttl_event_source_observations_source'),
+            ('ix_ttl_event_source_observations_identity'),
             ('uq_ttl_event_source_observations_fingerprint'),
             ('uq_ttl_event_source_observations_source_key'),
+            ('ix_ttl_event_relationships_event'),
+            ('ix_ttl_event_relationships_target'),
+            ('ix_ttl_event_relationships_related_event'),
             ('uq_ttl_event_relationships_one_successor'),
             ('uq_ttl_event_relationships_one_root'),
+            ('ix_ttl_event_adjudications_left'),
+            ('ix_ttl_event_adjudications_right'),
+            ('ix_ttl_event_adjudications_canonical'),
             ('uq_ttl_event_adjudications_one_successor'),
             ('uq_ttl_event_adjudications_one_root_pair')
         ) AS expected(name)
         WHERE to_regclass('public.' || expected.name) IS NOT NULL
-    ) THEN
+    )THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_UNIQUE_INDEX_ALREADY_EXISTS';
     END IF;
 END;
