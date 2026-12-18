@@ -71,7 +71,6 @@ CREATE TABLE public.ttl_canonical_events_v2 (
         AND length(btrim(source_canonical_id)) BETWEEN 1 AND 512
         AND length(btrim(source_event_id)) BETWEEN 1 AND 512
         AND identity_fingerprint ~ '^sha256:[0-9a-f]{64}
-    CONSTRAINT ck_ttl_canonical_events_time_precision CHECK (
         (time_precision='INSTANT' AND occurred_at IS NOT NULL AND occurrence_date IS NULL AND period_start IS NULL AND period_end IS NULL)
         OR
         (time_precision='DATE_ONLY' AND occurrence_date IS NOT NULL AND occurred_at IS NULL AND period_start IS NULL AND period_end IS NULL)
@@ -680,14 +679,7 @@ CREATE INDEX ix_ttl_event_adjudications_canonical
     ON public.ttl_event_identity_adjudications_v2 (workspace_id, canonical_event_id)
     WHERE canonical_event_id IS NOT NULL;
 
--- The deferred composite FK allows one transaction to insert a selected event
--- and its adjudication without mutating an already-persisted canonical event.
-ALTER TABLE public.ttl_canonical_events_v2
-    ADD CONSTRAINT fk_ttl_canonical_events_identity_adjudication
-    FOREIGN KEY (workspace_id, identity_adjudication_id)
-    REFERENCES public.ttl_event_identity_adjudications_v2 (workspace_id, adjudication_id)
-    ON DELETE RESTRICT
-    DEFERRABLE INITIALLY DEFERRED;
+
 
 -- Event identities, source observations, relationships and adjudications are immutable.
 CREATE FUNCTION public.ttl_event_intelligence_reject_mutation_v2()
