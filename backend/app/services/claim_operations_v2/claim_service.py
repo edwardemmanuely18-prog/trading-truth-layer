@@ -67,6 +67,9 @@ from app.services.trust_intelligence_v2.materialized_state_projection import (
     overview_projection_from_payload,
     subdomain_projection_from_payload,
 )
+from app.services.trust_intelligence_v2.workspace_inventory_cache import (
+    invalidate_workspace_claim_inventory,
+)
 
 from .claim_engine import ClaimOperationsEngine
 from .claim_lifecycle_gate import (
@@ -2425,6 +2428,11 @@ class SQLAlchemyUCSApplicationPersistence:
     ) -> None:
         self.db = db
         self.engine = ClaimOperationsEngine()
+        self._workspace_inventory_invalidations: set[int] = set()
+
+    def _mark_workspace_inventory_changed(self, workspace_id: int) -> None:
+        if int(workspace_id) > 0:
+            self._workspace_inventory_invalidations.add(int(workspace_id))
 
     def list_claim_inventory(
         self,
@@ -3128,6 +3136,7 @@ class SQLAlchemyUCSApplicationPersistence:
 
         self.db.add(row)
         self.db.flush()
+        self._mark_workspace_inventory_changed(identity.workspace_id)
 
         return claim
 
@@ -3188,10 +3197,14 @@ class SQLAlchemyUCSApplicationPersistence:
         row.published_by = claim.published_by
         row.locked_by = claim.locked_by
         self.db.flush()
+        self._mark_workspace_inventory_changed(identity.workspace_id)
         return claim
 
     def commit(self) -> None:
         self.db.commit()
+        for workspace_id in tuple(self._workspace_inventory_invalidations):
+            invalidate_workspace_claim_inventory(self.db, workspace_id)
+        self._workspace_inventory_invalidations.clear()
 
     def list_claims_for_types(
         self,
