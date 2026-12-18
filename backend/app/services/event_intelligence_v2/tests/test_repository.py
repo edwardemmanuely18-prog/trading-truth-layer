@@ -392,7 +392,8 @@ def test_resolve_same_occurrence_adjudication_uses_exact_pair_and_workspace():
     sql, params = db.calls[0]
     assert "NOT EXISTS" in sql
     assert "successor.supersedes_adjudication_id=head.adjudication_id" in sql
-    assert "decision='SAME_OCCURRENCE' AND head.decision_state='APPROVED'" in sql
+    assert "head.decision='SAME_OCCURRENCE'" in sql
+    assert "head.decision_state='APPROVED'" in sql
     assert params["workspace_id"] == 41
     assert params["left_event_id"] == min(left, right)
     assert params["right_event_id"] == max(left, right)
