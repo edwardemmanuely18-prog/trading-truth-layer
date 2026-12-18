@@ -3,29 +3,17 @@ import type { ProviderFormDefinition } from "../../types";
 export const metaTrader5FormDefinition: ProviderFormDefinition = {
     provider: "MetaTrader 5",
     engine: "desktop_engine",
-    title: "MetaTrader 5 — Secure Runtime Credentials",
+    title: "MetaTrader 5 — Native Windows Agent",
     description:
-        "Connect to the customer-side MetaTrader 5 terminal. Broker login details and passwords must be provisioned in the backend credential environment; TTL never asks for or stores them in the browser. The local Windows runtime discovers the installed terminal.",
-    fields: [
-        {
-            name: "terminal_path",
-            label: "Terminal Executable (optional)",
-            placeholder: "Automatically discover terminal64.exe",
-            description:
-                "Leave blank when MT5 is installed in its standard location on the Windows acquisition runtime.",
-        },
-    ],
-    credentialReference: {
-        label: "Server-side MT5 credential reference",
-        required: true,
-        placeholder: "env://TTL_MT5_CREDENTIALS",
-        description:
-            "The backend environment variable contains a JSON bundle with login, password and server. Secrets are resolved only inside the backend; this reference is not saved in a browser draft.",
-    },
+        "Connect the approved TTL Windows Agent to an existing, running MetaTrader 5 terminal. Select the exact installation and account discovered on that computer. TTL never asks for or stores the broker password, and the Agent attaches only after the Windows user explicitly enables read-only session discovery.",
+    fields: [],
     agentWorkflow: {
-        discovery: "The Agent discovers MT5 installations and running terminals on the approved Windows computer; multiple installations are kept distinct.",
-        readiness: "MT5 native session and account discovery is disabled by default. The Windows user must explicitly enable read-only discovery on this computer before the Agent may attach to an already-running terminal.",
-        authentication: "The existing server-side credential reference remains the secure compatibility path; native session attachment must never move broker credentials into the Agent or browser.",
+        discovery:
+            "The approved Agent discovers distinct MT5 installations and running terminals on the selected Windows computer. The connection is bound to one exact installation and one opaque account reference.",
+        readiness:
+            "Native session discovery is disabled by default. The Windows user must explicitly enable read-only discovery locally. Installation detection alone is not session or account verification.",
+        authentication:
+            "The Agent attaches to the already-running MT5 session without submitting a login or password. Broker credentials are never entered in the browser, sent to TTL, or stored by the Agent.",
     },
 };
 

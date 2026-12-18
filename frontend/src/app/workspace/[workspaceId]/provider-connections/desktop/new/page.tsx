@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
@@ -22,6 +22,9 @@ import {
     testPairedDesktopConnection,
     createDesktopConnection,
     bindDesktopAgentToProviderConnection,
+    getTTLWindowsAgentInventory,
+    enqueueTTLWindowsAgentMT5Command,
+    getTTLWindowsAgentMT5CommandStatus,
     downloadDesktopBridge,
 } from "../../../../../../lib/api";
 
@@ -104,6 +107,7 @@ export default function DesktopProviderConnectionPage() {
 
     const providerKey = normalizeDesktopProviderKey(provider);
     const providerAvailable = OPERATIONAL_DESKTOP_PROVIDERS.has(providerKey);
+    const isMT5Provider = ["metatrader 5", "metatrader5", "mt5"].includes(providerKey);
 
     // ============================================================
     // Desktop Connection Configuration
@@ -159,7 +163,7 @@ export default function DesktopProviderConnectionPage() {
 
         synchronizationProfile: "complete_verification",
 
-        evidenceCategories: [
+        evidenceCategories: ([
             "trades",
             "orders",
             "deals",
@@ -177,7 +181,7 @@ export default function DesktopProviderConnectionPage() {
             "prices",
             "activity",
             "history",
-        ],
+        ] as EvidenceCategory[]).filter((category) => !isMT5Provider || (category !== "user" && category !== "activity")),
 
         synchronization: {
             mode: "manual",
@@ -228,7 +232,9 @@ export default function DesktopProviderConnectionPage() {
 
     const [credentialReference, setCredentialReference] = useState("");
     const [agentProviderSelection, setAgentProviderSelection] = useState<DesktopAgentProviderSelection | null>(null);
+    const mt5LatestSelectionRef = useRef<DesktopAgentProviderSelection | null>(null);
     const handleAgentProviderSelectionChange = useCallback((selection: DesktopAgentProviderSelection | null) => {
+        mt5LatestSelectionRef.current = selection;
         setAgentProviderSelection(selection);
     }, []);
 
@@ -239,8 +245,18 @@ export default function DesktopProviderConnectionPage() {
         // Environment-backed credential references are intentionally never
         // restored from or written into browser drafts.
         setCredentialReference("");
+        mt5LatestSelectionRef.current = null;
         setAgentProviderSelection(null);
-    }, [provider]);
+        setMt5AgentVerification(null);
+        setConfiguration((previous) => ({
+            ...previous,
+            evidenceCategories: isMT5Provider
+                ? previous.evidenceCategories.filter(
+                    (category) => category !== "user" && category !== "activity",
+                  )
+                : previous.evidenceCategories,
+        }));
+    }, [provider, isMT5Provider]);
 
     // ============================================================
     // Runtime UI State
@@ -275,6 +291,13 @@ export default function DesktopProviderConnectionPage() {
     const [createdConnectionId, setCreatedConnectionId] =
         useState<string | null>(null);
     const [agentBindingOutcome, setAgentBindingOutcome] = useState<{ ok: boolean; message: string } | null>(null);
+    const [mt5AgentVerification, setMt5AgentVerification] = useState<{
+        accountLabel: string;
+        brokerName: string | null;
+        serverName: string | null;
+        terminalVersion: string | null;
+        checks: Array<{ name: string; passed: boolean }>;
+    } | null>(null);
 
     const [bridgeDownloadUrl, setBridgeDownloadUrl] =
         useState<string | null>(null);
@@ -301,6 +324,97 @@ export default function DesktopProviderConnectionPage() {
             state,
             message,
         });
+    }
+
+
+    async function runMT5AgentCommand(
+        operation: "verify" | "acquire",
+        providerConnectionId?: string,
+    ) {
+        if (!agentProviderSelection) {
+            throw new Error("Select an approved Windows Agent, the exact MT5 installation and its account before continuing.");
+        }
+        if (agentProviderSelection.provider_key !== "mt5") {
+            throw new Error("The selected Agent inventory entry is not a MetaTrader 5 installation.");
+        }
+        const selectedAccountRef = agentProviderSelection.account_ref;
+        if (typeof selectedAccountRef !== "string" || selectedAccountRef.length === 0 || !agentProviderSelection.account_selection_required) {
+            throw new Error("Select the exact MT5 account reported by the approved Agent before continuing.");
+        }
+
+        // Agent inventory is refreshed in the background. Never queue against
+        // a stale snapshot hash or assume the selected account still belongs
+        // to the same installation after a scan has advanced.
+        const selection = { ...agentProviderSelection, account_ref: selectedAccountRef };
+        const latest = await getTTLWindowsAgentInventory(workspaceId, selection.agent_id);
+        if (!latest.available || !latest.inventory || !latest.inventory_sha256 || !/^[0-9a-f]{64}$/.test(latest.inventory_sha256)) {
+            throw new Error("The approved Agent has no current, integrity-checked inventory snapshot. Keep the Agent online and reload its inventory.");
+        }
+        const mt5 = latest.inventory.providers.find((item) => item.provider_key === "mt5");
+        const installation = mt5?.installations.find((item) => item.installation_id === selection.installation_id);
+        const account = mt5?.accounts?.find((item) => item.account_ref === selection.account_ref && item.installation_ref === selection.installation_id);
+        if (!installation || !account) {
+            throw new Error("The selected MT5 installation or account is no longer present in the latest Agent snapshot. Reload the inventory and select it again.");
+        }
+        if (mt5?.readiness?.status !== "native_session_attached" || mt5.status !== "running" || account.connection_state !== "connected") {
+            throw new Error("The selected MT5 terminal is installed but its explicitly consented connected session is not ready. Keep that exact terminal open, enable local read-only discovery and reload.");
+        }
+        if (account.environment !== "unknown" && account.environment !== configuration.environment) {
+            throw new Error("The selected MT5 account environment does not match the Demo/Live connection environment.");
+        }
+        const refreshedSelection: DesktopAgentProviderSelection = {
+            ...selection,
+            provider_status: mt5.status,
+            readiness: mt5.readiness,
+            inventory_sha256: latest.inventory_sha256,
+            account_label: account.account_label,
+            account_environment: account.environment,
+        };
+        mt5LatestSelectionRef.current = refreshedSelection;
+        setAgentProviderSelection(refreshedSelection);
+
+        const receipt = await enqueueTTLWindowsAgentMT5Command(
+            workspaceId,
+            selection.agent_id,
+            operation,
+            {
+                installation_id: selection.installation_id,
+                account_ref: selection.account_ref,
+                inventory_sha256: latest.inventory_sha256,
+                environment: configuration.environment,
+                evidence_categories: configuration.evidenceCategories.filter(
+                    (category) => !isMT5Provider || (category !== "user" && category !== "activity"),
+                ),
+                history_days: 30,
+                ...(providerConnectionId ? { provider_connection_id: providerConnectionId } : {}),
+            },
+        );
+
+        const deadline = Date.now() + (operation === "acquire" ? 150_000 : 90_000);
+        while (Date.now() < deadline) {
+            const status = await getTTLWindowsAgentMT5CommandStatus(
+                workspaceId,
+                selection.agent_id,
+                receipt.command_id,
+            );
+            if (status.status === "completed") {
+                if (!status.result?.success || status.result.verified !== true) {
+                    throw new Error(status.error_code || `The Windows Agent ${operation} operation did not pass verification.`);
+                }
+                if (operation === "verify") {
+                    return status.result;
+                }
+                if (!status.result.ingestion_summary || status.result.ingestion_summary.failed > 0) {
+                    throw new Error("The MT5 Agent returned evidence, but TTL did not confirm complete evidence registration.");
+                }
+                return status.result;
+            }
+            if (status.status === "failed" || status.status === "expired") {
+                throw new Error(status.error_code || `The Windows Agent ${operation} command ${status.status}.`);
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        }
+        throw new Error(`The Windows Agent ${operation} operation did not finish before its safety timeout. The command remains auditable; refresh the Agent status before retrying.`);
     }
 
     function validateSelectedProvider(): boolean {
@@ -356,6 +470,10 @@ export default function DesktopProviderConnectionPage() {
     const isMT4 =
         providerKeyForFlow === "metatrader 4" ||
         providerKeyForFlow === "mt4";
+    const isMT5 =
+        providerKeyForFlow === "metatrader 5" ||
+        providerKeyForFlow === "metatrader5" ||
+        providerKeyForFlow === "mt5";
     const isMotiveWave = providerKeyForFlow === "motivewave";
     const isCTrader = providerKeyForFlow === "ctrader" || providerKeyForFlow === "c trader";
     const isTradeStation = ["tradestation", "trade station", "trade_station"].includes(providerKeyForFlow);
@@ -383,20 +501,17 @@ export default function DesktopProviderConnectionPage() {
     function toggleEvidenceCategory(
         category: EvidenceCategory,
     ) {
+        if (isMT5Provider && (category === "user" || category === "activity")) {
+            return;
+        }
         setConfiguration((previous) => {
-            const exists =
-                previous.evidenceCategories.includes(category);
-
+            const exists = previous.evidenceCategories.includes(category);
             return {
                 ...previous,
+                synchronizationProfile: "custom",
                 evidenceCategories: exists
-                    ? previous.evidenceCategories.filter(
-                        (item) => item !== category,
-                    )
-                    : [
-                        ...previous.evidenceCategories,
-                        category,
-                    ],
+                    ? previous.evidenceCategories.filter((item) => item !== category)
+                    : [...previous.evidenceCategories, category],
             };
         });
 
@@ -413,12 +528,11 @@ export default function DesktopProviderConnectionPage() {
     function handleSelectAllEvidence() {
         const allSelected =
             configuration.evidenceCategories.length ===
-            ALL_EVIDENCE_CATEGORIES.length;
+            availableEvidenceCategories.length;
 
         updateConfiguration({
-            evidenceCategories: allSelected
-                ? []
-                : [...ALL_EVIDENCE_CATEGORIES],
+            synchronizationProfile: "custom",
+            evidenceCategories: allSelected ? [] : [...availableEvidenceCategories],
         });
 
         showActionFeedback(
@@ -500,6 +614,12 @@ export default function DesktopProviderConnectionPage() {
         "activity",
         "history",
     ];
+
+    const availableEvidenceCategories = isMT5Provider
+        ? ALL_EVIDENCE_CATEGORIES.filter(
+            (category) => category !== "user" && category !== "activity",
+          )
+        : ALL_EVIDENCE_CATEGORIES;
 
     function formatSynchronizationMode(
         mode: SynchronizationMode,
@@ -625,36 +745,56 @@ export default function DesktopProviderConnectionPage() {
         }[];
     }[];
 
+    const visibleEvidenceGroups = isMT5Provider
+        ? EVIDENCE_GROUPS.map((group) => ({
+            ...group,
+            items: group.items.filter(
+                (item) => item.value !== "user" && item.value !== "activity",
+            ),
+          })).filter((group) => group.items.length > 0)
+        : EVIDENCE_GROUPS;
+    const PROFILE_EVIDENCE_CATEGORIES: Record<Exclude<SynchronizationProfile, "custom">, EvidenceCategory[]> = {
+        complete_verification: [...ALL_EVIDENCE_CATEGORIES],
+        performance_analytics: [
+            "trades", "orders", "deals", "positions", "account", "balance",
+            "equity", "symbols", "prices", "activity", "history",
+        ],
+        risk_monitoring: [
+            "trades", "orders", "positions", "account", "balance", "equity",
+            "margin", "buying_power", "broker", "server",
+        ],
+    };
+
     const SYNCHRONIZATION_PROFILES = [
         {
             value: "complete_verification" as const,
             title: "Complete Verification",
-            description:
-                "Acquire every canonical evidence category required for institutional verification and due diligence.",
+            description: "Acquire the full canonical evidence scope required for institutional verification and due diligence.",
             recommended: true,
         },
         {
             value: "performance_analytics" as const,
             title: "Performance Analytics",
-            description:
-                "Synchronize only trading performance, executions and portfolio analytics.",
+            description: "Acquire trading activity, executions, account performance and portfolio history.",
             recommended: false,
         },
         {
             value: "risk_monitoring" as const,
             title: "Risk Monitoring",
-            description:
-                "Synchronize balances, equity, margin, buying power and exposure metrics.",
-            recommended: false,
-        },
-        {
-            value: "custom" as const,
-            title: "Custom Profile",
-            description:
-                "Use the manually selected evidence categories from the previous section.",
+            description: "Acquire account, balance, equity, margin, buying-power and exposure evidence.",
             recommended: false,
         },
     ];
+
+    function selectSynchronizationProfile(profile: Exclude<SynchronizationProfile, "custom">) {
+        updateConfiguration({
+            synchronizationProfile: profile,
+            evidenceCategories: PROFILE_EVIDENCE_CATEGORIES[profile].filter(
+                (category) => availableEvidenceCategories.includes(category),
+            ),
+        });
+        showActionFeedback("success", `${formatProfile(profile)} preset applied to the evidence selection.`);
+    }
 
     function formatDiscoveryValue(
         value: string | null | undefined,
@@ -695,6 +835,7 @@ export default function DesktopProviderConnectionPage() {
         setCreatedConnectionId(null);
         setAgentBindingOutcome(null);
         setAgentProviderSelection(null);
+        setMt5AgentVerification(null);
         setBridgeDownloadUrl(null);
 
         setActionFeedback({
@@ -767,6 +908,29 @@ export default function DesktopProviderConnectionPage() {
         try {
             if (!validateSelectedProvider()) return;
 
+            if (isMT5) {
+                if (!configuration.connectionName.trim()) {
+                    showActionFeedback("error", "Connection name is required before verifying the MT5 Agent session.");
+                    return;
+                }
+                setSubmitting(true);
+                setTestResponse(null);
+                setMt5AgentVerification(null);
+                setWorkflowState("testing");
+                showActionFeedback("working", "Requesting consent-gated verification from the selected Windows Agent and MT5 terminal...");
+                const result = await runMT5AgentCommand("verify");
+                setMt5AgentVerification({
+                    accountLabel: result.account_label || "Selected MT5 account",
+                    brokerName: result.broker_name ?? null,
+                    serverName: result.server_name ?? null,
+                    terminalVersion: result.terminal_version ?? null,
+                    checks: Array.isArray(result.checks) ? result.checks : [],
+                });
+                setWorkflowState("test_success");
+                showActionFeedback("success", `MT5 Agent verification passed for ${result.account_label || "the selected account"}. Installation, local consent, connected session, account identity and environment checks passed.`);
+                return;
+            }
+
             if (isCTrader) {
                 showActionFeedback(
                     "error",
@@ -810,7 +974,7 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback("working", "Checking the paired MT4 bridge and verifying the trading account...");
 
                 const response = await testPairedDesktopConnection(workspaceId, createdConnectionId);
-                setTestResponse(response as any);
+
 
                 if (!response.verified) {
                     setWorkflowState("test_failed");
@@ -874,6 +1038,7 @@ export default function DesktopProviderConnectionPage() {
 
     async function handleCreateConnection() {
         let agentBindingFailedMessage: string | null = null;
+        let selectedAgentBinding = agentProviderSelection;
         try {
             if (!validateSelectedProvider()) return;
             if (isTradeStation && workflowState !== "ready_to_create") {
@@ -888,12 +1053,16 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback("error", "Connection name is required before creating the provider connection.");
                 return;
             }
-            if (agentProviderSelection?.account_selection_required && !agentProviderSelection.account_ref) {
+            if (isMT5 && (!agentProviderSelection || !mt5AgentVerification)) {
+                showActionFeedback("error", "Verify the selected MT5 installation and account through the Windows Agent before creating this connection.");
+                return;
+            }
+            if (selectedAgentBinding?.account_selection_required && !selectedAgentBinding.account_ref) {
                 showActionFeedback("error", "The selected computer reports trading accounts. Select the exact account that belongs to this new Provider Connection.");
                 return;
             }
-            if (agentProviderSelection?.account_environment) {
-                const accountEnvironment = agentProviderSelection.account_environment.toLowerCase();
+            if (selectedAgentBinding?.account_environment) {
+                const accountEnvironment = selectedAgentBinding.account_environment.toLowerCase();
                 const connectionEnvironment = String(configuration.environment || "").toLowerCase();
                 const compatibleEnvironments: Record<string, string[]> = {
                     demo: ["demo", "sandbox", "paper"],
@@ -905,6 +1074,23 @@ export default function DesktopProviderConnectionPage() {
                 if (!compatible) {
                     showActionFeedback("error", "The selected Agent account environment does not match the connection environment. Choose a matching account or change the connection environment.");
                     return;
+                }
+            }
+
+            if (isMT5) {
+                setSubmitting(true);
+                showActionFeedback("working", "Revalidating the exact MT5 terminal session and account immediately before creating the Provider Connection...");
+                const verification = await runMT5AgentCommand("verify");
+                setMt5AgentVerification({
+                    accountLabel: verification.account_label || "Selected MT5 account",
+                    brokerName: verification.broker_name ?? null,
+                    serverName: verification.server_name ?? null,
+                    terminalVersion: verification.terminal_version ?? null,
+                    checks: Array.isArray(verification.checks) ? verification.checks : [],
+                });
+                selectedAgentBinding = mt5LatestSelectionRef.current ?? agentProviderSelection;
+                if (!selectedAgentBinding) {
+                    throw new Error("The MT5 Agent selection could not be refreshed. Reload the approved computer and try again.");
                 }
             }
 
@@ -954,9 +1140,11 @@ export default function DesktopProviderConnectionPage() {
                 connection_name: configuration.connectionName,
                 environment: configuration.environment,
                 synchronization_profile: configuration.synchronizationProfile,
-                evidence_categories: configuration.evidenceCategories,
+                evidence_categories: configuration.evidenceCategories.filter(
+                    (category) => !isMT5Provider || (category !== "user" && category !== "activity"),
+                ),
                 credentials: isCTrader ? {} : buildSubmittedCredentials(),
-                credential_reference: isCTrader
+                credential_reference: isCTrader || isMT5
                     ? undefined
                     : credentialReference.trim() || undefined,
             });
@@ -973,17 +1161,19 @@ export default function DesktopProviderConnectionPage() {
 
             // Agent discovery is attached only after the canonical connection exists.
             // It does not authenticate, test, or verify the provider connection.
-            if (agentProviderSelection) {
+            if (selectedAgentBinding) {
                 try {
                     await bindDesktopAgentToProviderConnection(workspaceId, response.id, {
-                        agent_id: agentProviderSelection.agent_id,
-                        installation_id: agentProviderSelection.installation_id,
-                        account_ref: agentProviderSelection.account_ref,
-                        inventory_sha256: agentProviderSelection.inventory_sha256,
+                        agent_id: selectedAgentBinding.agent_id,
+                        installation_id: selectedAgentBinding.installation_id,
+                        account_ref: selectedAgentBinding.account_ref,
+                        inventory_sha256: selectedAgentBinding.inventory_sha256,
                     });
                     setAgentBindingOutcome({
                         ok: true,
-                        message: "The selected Windows computer, installation and account reference were saved to PSC. Provider authentication and verification remain separate.",
+                        message: isMT5
+                            ? "The verified Windows Agent, exact MT5 installation and opaque account reference were bound to this Provider Source Context."
+                            : "The selected Windows computer, installation and account reference were saved to PSC. Provider authentication and verification remain separate.",
                     });
                 } catch (bindingError) {
                     const message = bindingError instanceof Error
@@ -997,7 +1187,7 @@ export default function DesktopProviderConnectionPage() {
                 }
             }
 
-            if (agentProviderSelection && agentBindingFailedMessage !== null) {
+            if (selectedAgentBinding && agentBindingFailedMessage !== null) {
                 setWorkflowState("created");
                 showActionFeedback(
                     "error",
@@ -1029,12 +1219,32 @@ export default function DesktopProviderConnectionPage() {
                 return;
             }
 
+            if (isMT5 && selectedAgentBinding) {
+                setWorkflowState("creating");
+                showActionFeedback("working", "Provider Connection created and Agent binding saved. Requesting the first MT5 evidence acquisition and registering its results in the Evidence Registry...");
+                try {
+                    const acquisition = await runMT5AgentCommand("acquire", response.id);
+                    const summary = acquisition.ingestion_summary!;
+                    setWorkflowState("created");
+                    showActionFeedback(
+                        "success",
+                        `MT5 full workflow passed. ${summary.registered} evidence records registered and ${summary.duplicates} safely deduplicated; ${summary.failed} failures. Opening the new Provider Connection.`,
+                    );
+                } catch (acquisitionError) {
+                    setWorkflowState("created");
+                    const message = acquisitionError instanceof Error ? acquisitionError.message : "Initial MT5 evidence acquisition failed.";
+                    showActionFeedback("error", `The MT5 Provider Connection and Agent binding were created, but the first evidence acquisition did not complete: ${message} Open the connection details to inspect and retry after resolving the issue.`);
+                }
+                router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
+                return;
+            }
+
             setWorkflowState("created");
             showActionFeedback(
-                agentProviderSelection && agentBindingFailedMessage !== null
+                selectedAgentBinding && agentBindingFailedMessage !== null
                     ? "error"
                     : "success",
-                agentProviderSelection && agentBindingFailedMessage !== null
+                selectedAgentBinding && agentBindingFailedMessage !== null
                     ? `Provider Connection created, but Agent binding was not saved: ${agentBindingFailedMessage} Open the connection details page to retry.`
                     : `Provider connection "${response.connection_name}" created successfully.`,
             );
@@ -1080,6 +1290,8 @@ export default function DesktopProviderConnectionPage() {
                     description={
                         isCTrader
                             ? "Discover the installed cTrader application on an approved Windows computer, then use TTL’s existing Spotware OAuth and account authorization workflow."
+                            : isMT5
+                                ? "Select and verify an explicitly consented, connected MT5 terminal session through the approved Windows Agent, then create the connection and acquire its first evidence package."
                             : isMT4
                                 ? "Discover the target MT4 installation on an approved Windows computer, then provision and verify its existing connection-scoped TTL bridge."
                                 : isMotiveWave
@@ -1186,8 +1398,22 @@ export default function DesktopProviderConnectionPage() {
                             <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
                         </div>
                         <p className="mt-2 text-[10px] leading-5 text-emerald-900">
-                            The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider.
+                            {isMT5
+                                ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
+                                : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
                         </p>
+                    </section>
+                ) : null}
+                {isMT5 && mt5AgentVerification ? (
+                    <section className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">MT5 Agent verification</p>
+                        <h2 className="mt-1 text-sm font-semibold text-emerald-950">{mt5AgentVerification.accountLabel}</h2>
+                        <p className="mt-1 text-[10px] text-emerald-800">{[mt5AgentVerification.brokerName, mt5AgentVerification.serverName, mt5AgentVerification.terminalVersion].filter(Boolean).join(" · ") || "Native terminal session verified"}</p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            {mt5AgentVerification.checks.map((check) => (
+                                <span key={check.name} className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-[9px] font-semibold text-emerald-800">✓ {check.name.replaceAll("_", " ")}</span>
+                            ))}
+                        </div>
                     </section>
                 ) : null}
 
@@ -1203,7 +1429,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-base font-semibold tracking-tight">
 
-                                {isCTrader ? "cTrader OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
+                                {isCTrader ? "cTrader OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
 
                             </h2>
 
@@ -1211,6 +1437,8 @@ export default function DesktopProviderConnectionPage() {
 
                                 {isCTrader
                                     ? "TTL manages the cTrader application credentials on the backend. Authorize each cTrader identity through Spotware, then choose the exact demo or live trading account. Access tokens and refresh tokens are exchanged and encrypted server-side; they are never entered or displayed here."
+                                    : isMT5
+                                        ? "MT5 uses the selected, explicitly consented Windows Agent session. No terminal path, broker password or server-side credential reference is entered here. Verify the exact running installation and account before creating the connection."
                                     : provider.trim().toLowerCase() === "metatrader 4" ||
                                       provider.trim().toLowerCase() === "mt4"
                                         ? "MT4 broker credentials are not entered into TTL. Create the connection first, then download the personalized TTLBridge.mq4 artifact. The pairing credential is already embedded in the downloaded bridge; no token copy or manual token entry is required. The authenticated MT4 terminal supplies the broker, server, account and terminal context."
@@ -1406,6 +1634,55 @@ export default function DesktopProviderConnectionPage() {
                 </div>
 
                 {/* ====================================================== */}
+                {/* Synchronization Preset */}
+                {/* ====================================================== */}
+
+                <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
+
+                    <div className="flex items-center justify-between">
+
+                        <div>
+
+                            <h2 className="text-base font-semibold tracking-tight">
+
+                                Synchronization Preset
+
+                            </h2>
+
+                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
+
+                                Choose a preset to populate the evidence scope below. The preset is a starting configuration; you can refine individual categories in Evidence Selection, which becomes a Custom scope when edited.
+
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                    <div className="mt-6 grid gap-4 lg:grid-cols-3">
+                        {SYNCHRONIZATION_PROFILES.map((profile) => (
+                            <ProfileCard
+                                key={profile.value}
+                                title={profile.title}
+                                description={profile.description}
+                                recommended={profile.recommended}
+                                selected={
+                                    configuration.synchronizationProfile ===
+                                    profile.value
+                                }
+                                onSelect={() => selectSynchronizationProfile(profile.value)}
+                            />
+                        ))}
+                    </div>
+                    {configuration.synchronizationProfile === "custom" ? (
+                        <p className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[10px] leading-5 text-blue-900">
+                            Custom scope is active. The evidence categories below are the authoritative acquisition selection.
+                        </p>
+                    ) : null}
+
+                </div>
+
+                {/* ====================================================== */}
                 {/* Evidence Selection */}
                 {/* ====================================================== */}
 
@@ -1423,11 +1700,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
 
-                                Select which canonical evidence categories should be
-                                synchronized from this provider. Every selected category
-                                will be translated into the Trading Truth Layer
-                                institutional evidence model before entering the Evidence
-                                Acquisition Runtime.
+                                This is the authoritative set of canonical evidence categories that TTL will request from the provider. A preset above populates this list; editing any category changes the profile to Custom.
 
                             </p>
 
@@ -1447,7 +1720,7 @@ export default function DesktopProviderConnectionPage() {
                     </div>
 
                     <div className="mt-10 grid gap-6 lg:grid-cols-2 xl:grid-cols-4">
-                        {EVIDENCE_GROUPS.map((group) => (
+                        {visibleEvidenceGroups.map((group) => (
                             <EvidenceGroup
                                 key={group.title}
                                 title={group.title}
@@ -1456,63 +1729,6 @@ export default function DesktopProviderConnectionPage() {
                                     configuration.evidenceCategories
                                 }
                                 onToggle={toggleEvidenceCategory}
-                            />
-                        ))}
-                    </div>
-
-                </div>
-
-                {/* ====================================================== */}
-                {/* Synchronization Profile */}
-                {/* ====================================================== */}
-
-                <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
-
-                    <div className="flex items-center justify-between">
-
-                        <div>
-
-                            <h2 className="text-base font-semibold tracking-tight">
-
-                                Synchronization Profile
-
-                            </h2>
-
-                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
-
-                                Synchronization profiles define which canonical evidence
-                                categories will be acquired and how the Desktop Trading
-                                Engine should construct the synchronization pipeline for
-                                this provider connection.
-
-                            </p>
-
-                        </div>
-
-                    </div>
-
-                    <div className="mt-10 grid gap-6 lg:grid-cols-2">
-                        {SYNCHRONIZATION_PROFILES.map((profile) => (
-                            <ProfileCard
-                                key={profile.value}
-                                title={profile.title}
-                                description={profile.description}
-                                recommended={profile.recommended}
-                                selected={
-                                    configuration.synchronizationProfile ===
-                                    profile.value
-                                }
-                                onSelect={() => {
-                                    updateConfiguration({
-                                        synchronizationProfile:
-                                            profile.value,
-                                    });
-
-                                    showActionFeedback(
-                                        "success",
-                                        `${profile.title} profile selected.`,
-                                    );
-                                }}
                             />
                         ))}
                     </div>
@@ -1596,7 +1812,7 @@ export default function DesktopProviderConnectionPage() {
                                 className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:opacity-50"
                                 disabled={submitting || (isMT4 && !createdConnectionId)}
                             >
-                                {isMT4 ? "Test Paired Connection" : isTradeStation ? "Validate Setup" : "Test Connection"}
+                                {isMT4 ? "Test Paired Connection" : isMT5 ? "Verify MT5 Agent Session" : isTradeStation ? "Validate Setup" : "Test Connection"}
                             </button>
                         ) : null}
 
@@ -1610,7 +1826,7 @@ export default function DesktopProviderConnectionPage() {
 
                         >
 
-                            {isMT4 ? "Create MT4 Connection" : isCTrader ? "Create cTrader Connection" : isTradeStation ? "Create TradeStation Connection" : "Create Provider Connection"}
+                            {isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : isTradeStation ? "Create TradeStation Connection" : "Create Provider Connection"}
 
                         </button>
 

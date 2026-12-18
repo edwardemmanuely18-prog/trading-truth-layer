@@ -66,8 +66,17 @@ class CredentialReferenceTests(unittest.TestCase):
                 environ={"TTL_TEST": json.dumps({"login": 1, "nested": {"password": "x"}})},
             )
 
-    def test_mt5_inline_credentials_are_rejected_for_new_connections(self):
-        with self.assertRaisesRegex(CredentialReferenceError, "must use a server-side credential_reference"):
+    def test_mt5_agent_native_creation_accepts_no_credentials_or_reference(self):
+        runtime, persisted = prepare_desktop_connection_credentials(
+            provider="MetaTrader 5",
+            credentials={},
+            credential_reference=None,
+        )
+        self.assertEqual(runtime, {})
+        self.assertEqual(persisted, {})
+
+    def test_mt5_inline_credentials_are_still_rejected_for_agent_native_creation(self):
+        with self.assertRaisesRegex(CredentialReferenceError, "Inline secret credential fields are not accepted"):
             prepare_desktop_connection_credentials(
                 provider="MetaTrader 5",
                 credentials={"login": 123, "password": "secret", "server": "Demo"},

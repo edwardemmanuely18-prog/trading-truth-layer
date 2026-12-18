@@ -27,8 +27,6 @@ class CredentialReferenceError(ValueError):
 _ENV_REFERENCE = re.compile(r"^env://([A-Za-z_][A-Za-z0-9_]*)$")
 _MT5_KEYS = {"login", "password", "server"}
 _DESKTOP_REFERENCE_REQUIRED_PROVIDERS = {
-    "mt5",
-    "metatrader 5",
     "tradestation",
     "trade station",
     "trade_station",
@@ -290,15 +288,15 @@ def prepare_desktop_connection_credentials(
         credential_reference=credential_reference,
     )
 
-    if provider_key in {"mt5", "metatrader 5"}:
+    if provider_key in {"mt5", "metatrader 5", "metatrader5"} and credential_reference:
+        # Legacy reference-backed connections remain readable and can still be
+        # created through the compatibility API. New Agent-native MT5 records
+        # contain no broker credential reference and authenticate only by
+        # attaching read-only to the customer's explicitly consented session.
         missing = sorted(key for key in _MT5_KEYS if runtime_credentials.get(key) in (None, ""))
         if missing:
-            if not credential_reference:
-                raise CredentialReferenceError(
-                    "New MT5 connections must use a server-side credential_reference; inline MT5 credentials are not accepted."
-                )
             raise CredentialReferenceError(
-                "MT5 credential bundle is missing required keys: " + ", ".join(missing)
+                "Legacy MT5 credential bundle is missing required keys: " + ", ".join(missing)
             )
         try:
             int(runtime_credentials["login"])

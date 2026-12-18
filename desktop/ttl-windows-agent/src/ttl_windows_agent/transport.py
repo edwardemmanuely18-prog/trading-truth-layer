@@ -231,6 +231,13 @@ class AgentTransportClient:
                             raise AgentTransportError("Inventory acknowledgement did not match the request.")
                         self.state_store.update(last_inventory_sha256=inventory_sha256)
 
+                # Commands are fetched over authenticated HTTPS. The WebSocket
+                # remains the heartbeat/inventory channel; provider operations
+                # are bounded request/response work items, never unsolicited
+                # server-side terminal control frames.
+                if not stop_event.is_set():
+                    await self._poll_agent_command_once()
+
                 await asyncio.to_thread(stop_event.wait, self.heartbeat_interval_seconds)
 
             await websocket.close(code=1000, reason="Agent stopping")
@@ -238,6 +245,122 @@ class AgentTransportClient:
             cloud_connection_state="disconnected",
             cloud_disconnected_at=datetime.now(timezone.utc).isoformat(),
         )
+
+    async def _poll_agent_command_once(self) -> bool:
+        """Claim and execute at most one bounded Agent command per heartbeat."""
+        command_url = (
+            f"{self.identity.api_base_url}/api/ttl-windows-agent/v1/"
+            f"agents/{self.identity.agent_id}/commands/next"
+        )
+        headers = {"Authorization": f"Bearer {self.identity.access_token}"}
+        try:
+            async with self.http_client_factory(
+                verify=True,
+                timeout=httpx.Timeout(20.0, connect=8.0),
+                follow_redirects=False,
+            ) as client:
+                response = await client.get(command_url, headers=headers)
+                if response.status_code in {401, 403, 404}:
+                    raise AgentAuthorizationError("Agent command authorization is no longer valid.")
+                response.raise_for_status()
+                body = response.json()
+        except AgentAuthorizationError:
+            raise
+        except (httpx.HTTPError, ValueError) as exc:
+            # A transient command-poll failure must not interrupt the active
+            # heartbeat/inventory session. The server will leave pending work
+            # queued for the next poll.
+            self.logger.warning("Agent command poll unavailable; error_type=%s", type(exc).__name__)
+            return False
+
+        command = body.get("command") if isinstance(body, dict) else None
+        if command is None:
+            return False
+        if not isinstance(command, dict):
+            self.logger.warning("Agent command response rejected; reason=invalid_shape")
+            return False
+
+        command_id = command.get("command_id")
+        command_type = str(command.get("command_type") or "")
+        command_payload = command.get("payload")
+        if not isinstance(command_id, str) or not isinstance(command_payload, dict):
+            self.logger.warning("Agent command rejected; reason=missing_fields")
+            return False
+
+        result = await asyncio.to_thread(
+            self._execute_agent_command,
+            command,
+            self.state_store,
+        )
+        result_url = (
+            f"{self.identity.api_base_url}/api/ttl-windows-agent/v1/"
+            f"agents/{self.identity.agent_id}/commands/{command_id}/result"
+        )
+        result_headers = {
+            **headers,
+            "Content-Type": "application/json",
+        }
+        # Result submission is idempotent server-side. Retry a few times while
+        # retaining the exact result in memory; never log evidence or account data.
+        for attempt in range(3):
+            try:
+                async with self.http_client_factory(
+                    verify=True,
+                    timeout=httpx.Timeout(90.0, connect=8.0),
+                    follow_redirects=False,
+                ) as client:
+                    response = await client.post(
+                        result_url,
+                        headers=result_headers,
+                        json={"result": result},
+                    )
+                    if response.status_code in {401, 403, 404}:
+                        raise AgentAuthorizationError("Agent command result authorization failed.")
+                    response.raise_for_status()
+                    receipt = response.json()
+                    if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
+                        raise AgentTransportError("TTL did not acknowledge the Agent command result.")
+                    self.logger.info(
+                        "Agent command completed; command_type=%s success=%s",
+                        command_type,
+                        bool(result.get("success")),
+                    )
+                    return True
+            except AgentAuthorizationError:
+                raise
+            except (httpx.HTTPError, ValueError, AgentTransportError) as exc:
+                if attempt == 2:
+                    self.logger.error(
+                        "Agent command result could not be acknowledged; command_type=%s error_type=%s",
+                        command_type,
+                        type(exc).__name__,
+                    )
+                    return False
+                await asyncio.sleep(0.5 * (2 ** attempt))
+        return False
+
+    @staticmethod
+    def _execute_agent_command(command: dict[str, Any], state_store: AgentStateStore) -> dict[str, Any]:
+        """Run only the explicitly allowlisted MT5 read-only command surface."""
+        command_type = str(command.get("command_type") or "")
+        payload = command.get("payload") if isinstance(command.get("payload"), dict) else {}
+        operation = "verify" if command_type == "mt5.verify" else "acquire"
+        account_ref = payload.get("account_ref") if isinstance(payload.get("account_ref"), str) else None
+        try:
+            from .mt5_acquisition import MT5AcquisitionError, execute_mt5_agent_command
+
+            if command_type not in {"mt5.verify", "mt5.acquire"}:
+                raise MT5AcquisitionError("agent_command_unsupported", "Unsupported Agent command type.")
+            return execute_mt5_agent_command(command, state_store)
+        except Exception as exc:
+            error_code = getattr(exc, "code", None) or "mt5_agent_execution_failed"
+            return {
+                "success": False,
+                "operation": operation,
+                "verified": False,
+                "account_ref": account_ref,
+                "error_code": str(error_code)[:96],
+            }
 
     @staticmethod
     def _close_code(exc: Exception) -> int | None:

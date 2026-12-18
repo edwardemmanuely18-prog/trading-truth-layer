@@ -7933,6 +7933,7 @@ class ProviderConnectionsService:
 
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
+        agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
         desktop_credentials, persisted_credential_config = prepare_desktop_connection_credentials(
             provider=provider,
             credentials=credentials,
@@ -8035,7 +8036,10 @@ class ProviderConnectionsService:
                     if account_value not in (None, ""):
                         desktop_credentials["account_id"] = str(account_value)
                         break
-        if provider_key in {"metatrader 5", "mt5"}:
+        if provider_key in {"metatrader 5", "mt5"} and not agent_native_mt5:
+            # Environment-backed MT5 credentials and local terminal paths are
+            # strictly a legacy compatibility path. Agent-native connections
+            # resolve both locally and never persist hosted machine defaults.
             desktop_credentials.setdefault("server", os.getenv("MT5_SERVER"))
             desktop_credentials.setdefault("terminal_path", os.getenv("MT5_TERMINAL"))
 
@@ -8044,6 +8048,10 @@ class ProviderConnectionsService:
             provider=provider,
             environment=environment,
             credentials=desktop_credentials,
+            # Agent-native MT5 connections are deliberately inert on the hosted
+            # API. Native attach/test/acquisition occurs on the approved Windows
+            # Agent, never by enabling the legacy hosted MT5 adapter.
+            require_runtime=not agent_native_mt5,
         )
         bridge_configuration = {
             "mode": bridge_definition.mode.value,
@@ -8068,7 +8076,11 @@ class ProviderConnectionsService:
                 "synchronization_profile": synchronization_profile,
                 "evidence_categories": list(evidence_categories),
             },
-            status=ConnectionStatus.WAITING_FOR_BRIDGE if waiting_for_bridge else ConnectionStatus.CONNECTING,
+            status=(
+                ConnectionStatus.WAITING_FOR_BRIDGE if waiting_for_bridge
+                else ConnectionStatus.DISCONNECTED if agent_native_mt5
+                else ConnectionStatus.CONNECTING
+            ),
             health=ConnectionHealth.UNKNOWN,
             connected=False,
             verified=False,
@@ -8092,7 +8104,7 @@ class ProviderConnectionsService:
                 raise
 
         runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
-        if not waiting_for_bridge and not ctrader_oauth_pending and not desktop_provider.connected:
+        if not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
             try:
                 desktop_provider.connect()
             except Exception:
@@ -8111,7 +8123,7 @@ class ProviderConnectionsService:
             runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
-        elif ctrader_oauth_pending:
+        elif ctrader_oauth_pending or agent_native_mt5:
             runtime_connection.status = ConnectionStatus.DISCONNECTED
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
