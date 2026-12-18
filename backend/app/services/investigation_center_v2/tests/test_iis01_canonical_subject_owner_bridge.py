@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -179,6 +178,29 @@ def test_ptl_registry_unavailable_fails_closed_to_pending():
     assert subject["candidate_id"] == candidate_id
     assert subject["resolution"]["outcome"] == "SOURCE_UNAVAILABLE"
 
+
+def test_ptl_subject_without_candidate_stays_pending_without_registry_lookup():
+    db = _PTLSubjectDB()
+
+    subject, status = _resolve(db)
+
+    assert status == "PENDING"
+    assert "id" not in subject
+    assert subject["resolution"]["owner_domain"] == "PTL_SUBJECT_REGISTRY"
+    assert db.calls == []
+
+
+def test_investment_mandate_alias_normalizes_to_explicit_pending_type():
+    db = _PTLSubjectDB()
+
+    subject, status = _resolve(db, subject_type="MANDATE", candidate_id="mandate-ref-9")
+
+    assert status == "PENDING"
+    assert subject["type"] == "INVESTMENT_MANDATE"
+    assert subject["candidate_id"] == "mandate-ref-9"
+    assert subject["resolution"]["owner_domain"] == "UNRESOLVED_OWNER"
+    assert "IIS case mandate" in subject["resolution"]["reason"]
+    assert db.calls == []
 
 def test_investment_mandate_is_not_confused_with_strategy_or_iis_case_mandate():
     db = _PTLSubjectDB()
