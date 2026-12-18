@@ -574,7 +574,7 @@ def test_approved_same_occurrence_must_select_one_adjudicated_canonical_event():
 
 
 def test_distinct_occurrence_decision_cannot_select_canonical_event():
-    with pytest.raises(ValidationError, match="Only SAME_OCCURRENCE"):
+    with pytest.raises(ValidationError, match="Only approved SAME_OCCURRENCE"):
         EventIdentityAdjudication.model_validate({
             "adjudication_id": uuid4(),
             "workspace_id": 41,
