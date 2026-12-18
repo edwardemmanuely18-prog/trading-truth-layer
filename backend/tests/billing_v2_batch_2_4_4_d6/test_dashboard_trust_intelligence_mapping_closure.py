@@ -384,3 +384,54 @@ def test_registration_and_workspace_creation_request_controlled_entitlement_mate
     workspace_call = workspaces_source.split("provision_workspace_with_owner(", 1)[1].split(")", 1)[0]
     assert "materialize_entitlements=True" in registration_call
     assert "materialize_entitlements=True" in workspace_call
+
+
+
+def test_materialization_service_is_wired_to_billing_subscription_processing_behind_flag():
+    processor_source = (
+        BACKEND_ROOT / "app/services/billing_v2/processor/entitlements.py"
+    ).read_text(encoding="utf-8")
+    service_source = (
+        BACKEND_ROOT / "app/services/billing_v2/workspace_entitlements.py"
+    ).read_text(encoding="utf-8")
+    config_source = (
+        BACKEND_ROOT / "app/core/config.py"
+    ).read_text(encoding="utf-8")
+
+    assert "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED" in processor_source
+    assert "for workspace_id in active_workspace_ids" in processor_source
+    assert "actor_user_id=None" in processor_source
+    assert "ttl_materialize_workspace_plan_entitlements_v2" in service_source
+    assert "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED: bool = False" in config_source
+
+
+def test_owner_reconciliation_uses_verified_v2_capability_and_transactional_projection():
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+    start = route_source.index('@router.post("/workspaces/{workspace_id}/reconcile")')
+    end = route_source.index('@router.get("/workspaces/{workspace_id}/effective")', start)
+    route = route_source[start:end]
+
+    assert 'Depends(require_v2_capability("billing.read"))' in route
+    assert "_authorized_workspace(workspace_id, access)" in route
+    assert "access.user_id" in route
+    assert "db.commit()" in route
+    assert "db.rollback()" in route
+    assert route.index("get_effective_entitlement_projection(") < route.index("db.commit()")
+
+
+def test_dashboard_gate_distinguishes_domain_authorization_from_transport_failure():
+    hook = (
+        FRONTEND_ROOT / "hooks/useWorkspaceEntitlementsV2.ts"
+    ).read_text(encoding="utf-8")
+    gate = (
+        FRONTEND_ROOT / "components/entitlement/EntitlementPageGate.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert '"denied"' in hook
+    assert "reason.status === 403" in hook
+    assert "reason.payload?.code ?? null" in hook
+    assert 'errorCode === "workspace_domain_access_denied"' in gate
+    assert "Workspace authorization required" in gate
+    assert "Access verification unavailable" in gate
