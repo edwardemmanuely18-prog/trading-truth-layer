@@ -25,6 +25,8 @@ def _ref(
     owner_domain="EVENT_INTELLIGENCE",
     object_type="CANONICAL_EVENT",
     canonical_id="event-001",
+    version=None,
+    snapshot_id=None,
 ):
     if owner_domain.upper() == "EVENT_INTELLIGENCE" and object_type.upper() == "CANONICAL_EVENT":
         try:
@@ -36,6 +38,8 @@ def _ref(
         owner_domain=owner_domain,
         object_type=object_type,
         canonical_id=canonical_id,
+        version=version,
+        snapshot_id=snapshot_id,
     )
 
 
@@ -578,3 +582,30 @@ def test_source_event_fingerprint_is_stable_when_event_type_classification_chang
         source_event_id="native-123",
     )
     assert first == second
+
+
+
+def test_observation_fingerprint_changes_when_source_version_or_snapshot_changes():
+    base = _ref(
+        owner_domain="BROKER_ADAPTER",
+        object_type="SOURCE_RECORD",
+        canonical_id="record-001",
+    )
+    versioned = _ref(
+        owner_domain="BROKER_ADAPTER",
+        object_type="SOURCE_RECORD",
+        canonical_id="record-001",
+        version="v2",
+        snapshot_id="snapshot-2026-12",
+    )
+    first = source_observation_fingerprint(
+        workspace_id=41,
+        source_reference=base,
+        observation_idempotency_key="broker-observation-0001",
+    )
+    second = source_observation_fingerprint(
+        workspace_id=41,
+        source_reference=versioned,
+        observation_idempotency_key="broker-observation-0001",
+    )
+    assert first != second
