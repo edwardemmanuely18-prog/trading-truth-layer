@@ -76,8 +76,12 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_TRIGGER_FUNCTION_ALREADY_EXISTS';
     END IF;
     IF to_regclass('public.uq_ttl_event_relationships_one_successor') IS NOT NULL
-       OR to_regclass('public.uq_ttl_event_adjudications_one_successor') IS NOT NULL THEN
-        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_REVISION_INDEX_ALREADY_EXISTS';
+       OR to_regclass('public.uq_ttl_event_relationships_one_root') IS NOT NULL
+       OR to_regclass('public.uq_ttl_event_adjudications_one_successor') IS NOT NULL
+       OR to_regclass('public.uq_ttl_event_adjudications_one_root_pair') IS NOT NULL
+       OR to_regclass('public.uq_ttl_canonical_events_workspace_source_native') IS NOT NULL
+       OR to_regclass('public.uq_ttl_event_source_observations_source_key') IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_UNIQUE_INDEX_ALREADY_EXISTS';
     END IF;
 END;
 $preflight$;
