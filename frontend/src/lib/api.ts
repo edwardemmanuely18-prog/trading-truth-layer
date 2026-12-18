@@ -7715,19 +7715,6 @@ function responseRequestDiagnostics(response: Response): Pick<ApiErrorPayload, "
   };
 }
 
-function responseRequestDiagnostics(response: Response): Pick<ApiErrorPayload, "request_id" | "cf_ray_id"> {
-  const requestId =
-    response.headers.get("x-request-id") ||
-    response.headers.get("x-correlation-id") ||
-    response.headers.get("x-render-request-id") ||
-    undefined;
-  const cfRayId = response.headers.get("cf-ray") || undefined;
-  return {
-    ...(requestId ? { request_id: requestId } : {}),
-    ...(cfRayId ? { cf_ray_id: cfRayId } : {}),
-  };
-}
-
 function getApiBaseUrl() {
   return "";
 }
@@ -9083,7 +9070,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
         message,
         res.status,
         payload,
-        rawText.slice(0, MAX_API_ERROR_BODY_CHARS),
+        payload?.upstream ? "" : rawText.slice(0, MAX_API_ERROR_BODY_CHARS),
       );
     }
 
@@ -9138,7 +9125,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
         invalidResponseMessage,
         res.status,
         invalidPayload,
-        responseText.slice(0, MAX_API_ERROR_BODY_CHARS)
+        invalidPayload?.upstream ? "" : responseText.slice(0, MAX_API_ERROR_BODY_CHARS)
       );
     }
 
