@@ -56,7 +56,6 @@ SUPPORTED_PAGE_ACCESS_DOMAINS = {
     "feature.claim_operations.page.schema_registry.access": "claim_operations",
     "feature.claim_operations.page.claim_library.access": "claim_operations",
     "feature.claim_operations.page.templates.access": "claim_operations",
-    "feature.claims.read": "claim_operations",
     # Evidence Acquisition page and engine UI gates
     "feature.evidence.acquisition.access": "evidence_acquisition",
     "feature.evidence.acquisition.sources.read": "evidence_acquisition",
