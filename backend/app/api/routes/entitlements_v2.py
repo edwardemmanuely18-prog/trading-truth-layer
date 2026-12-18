@@ -319,7 +319,7 @@ def get_page_access_entitlement_decision(
 @router.post("/workspaces/{workspace_id}/reconcile")
 def reconcile_workspace_plan_entitlements(
     workspace_id: int,
-    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("workspace.settings.manage")),
     db: Session = Depends(get_db),
 ):
     """Owner-baseline-only, idempotent reconciliation of the workspace's current plan grants.
