@@ -4365,6 +4365,10 @@ export type ApiErrorPayload = {
   domain?: string;
   required_level?: string;
   actual_level?: string;
+  request_id?: string;
+  cf_ray_id?: string;
+  upstream?: "cloudflare" | "html";
+  retryable?: boolean;
 };
 
 export type IISOperationFeedback = {
@@ -4382,6 +4386,8 @@ export type IISOperationFeedback = {
   next_step?: string;
   changes_applied?: boolean;
   audit_recorded?: boolean;
+  request_id?: string;
+  cf_ray_id?: string;
 };
 
 export const IIS_OPERATION_FEEDBACK_EVENT = "ttl:iis-operation-feedback";
@@ -7693,6 +7699,51 @@ function parseApiErrorPayload(rawText: string): ApiErrorPayload | null {
   return null;
 }
 
+const MAX_API_ERROR_BODY_CHARS = 8192;
+
+function responseRequestDiagnostics(response: Response): Pick<ApiErrorPayload, "request_id" | "cf_ray_id"> {
+  const requestId =
+    response.headers.get("x-request-id") ||
+    response.headers.get("x-correlation-id") ||
+    response.headers.get("x-render-request-id") ||
+    undefined;
+  const cfRayId = response.headers.get("cf-ray") || undefined;
+  return {
+    ...(requestId ? { request_id: requestId } : {}),
+    ...(cfRayId ? { cf_ray_id: cfRayId } : {}),
+  };
+}
+
+function parseApiErrorResponse(response: Response, rawText: string): ApiErrorPayload | null {
+  const diagnostics = responseRequestDiagnostics(response);
+  const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+  const bodyLooksHtml = /^\\s*(?:<!doctype\\s+html|<html(?:\\s|>))/i.test(rawText);
+  const isHtml = contentType.includes("text/html") || bodyLooksHtml;
+
+  if (isHtml) {
+    const cfMitigated = String(response.headers.get("cf-mitigated") || "").toLowerCase();
+    const isCloudflareChallenge =
+      cfMitigated === "challenge" ||
+      (/just a moment|challenges\\.cloudflare\\.com|cf-chl-|cf_chl_/i.test(rawText) &&
+        (contentType.includes("text/html") || bodyLooksHtml));
+    const message = isCloudflareChallenge
+      ? "Cloudflare security verification interrupted this API request. Retry shortly. The upstream HTML response was suppressed."
+      : "The API returned an HTML page instead of the expected JSON response. Retry shortly. The upstream HTML response was suppressed.";
+    return {
+      code: isCloudflareChallenge ? "upstream_security_challenge" : "unexpected_html_response",
+      message,
+      detail: message,
+      upstream: isCloudflareChallenge ? "cloudflare" : "html",
+      retryable: true,
+      ...diagnostics,
+    };
+  }
+
+  const parsed = parseApiErrorPayload(rawText);
+  if (!parsed) return Object.keys(diagnostics).length ? diagnostics : null;
+  return { ...parsed, ...diagnostics };
+}
+
 function getApiBaseUrl() {
   return "";
 }
@@ -8977,7 +9028,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       }
 
       const rawText = await res.text();
-      const payload = parseApiErrorPayload(rawText);
+      const payload = parseApiErrorResponse(res, rawText);
 
       const message =
           payload?.message ||
@@ -9032,6 +9083,8 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
           ),
           changes_applied: payload?.changes_applied,
           audit_recorded: payload?.audit_recorded,
+          request_id: payload?.request_id,
+          cf_ray_id: payload?.cf_ray_id,
         });
       }
 
@@ -9039,7 +9092,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
         message,
         res.status,
         payload,
-        rawText,
+        rawText.slice(0, MAX_API_ERROR_BODY_CHARS),
       );
     }
 
@@ -9071,23 +9124,29 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       return parsed;
     } catch (parseError) {
       if (parseError instanceof ApiError) throw parseError;
+      const invalidPayload = parseApiErrorResponse(res, responseText);
+      const invalidResponseMessage =
+        invalidPayload?.message || "Invalid JSON response from server";
       if (isIISMutation) {
         const label = getIISOperationLabel(finalPath, requestMethod);
         publishIISOperationFeedback({
           outcome: "error",
           title: `${label} response could not be read`,
-          message: "The server returned a successful HTTP status, but the response could not be read as JSON. Refresh the affected register before retrying.",
+          message: invalidResponseMessage + " Refresh the affected register before retrying.",
           method: requestMethod,
           path: finalPath,
           workspace_id: getIISWorkspaceId(finalPath),
           status: res.status,
+          code: invalidPayload?.code,
+          request_id: invalidPayload?.request_id,
+          cf_ray_id: invalidPayload?.cf_ray_id,
         });
       }
       throw new ApiError(
-        "Invalid JSON response from server",
+        invalidResponseMessage,
         res.status,
-        null,
-        responseText
+        invalidPayload,
+        responseText.slice(0, MAX_API_ERROR_BODY_CHARS)
       );
     }
 
