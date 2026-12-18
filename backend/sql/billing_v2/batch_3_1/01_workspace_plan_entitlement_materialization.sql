@@ -315,6 +315,7 @@ AND billing_account_id=v_billing_account_id
 AND grant_source='contract'
 AND source_reference LIKE 'ttl-sandbox-v2:%'
 AND grant_status IN ('active','scheduled')
+AND NOT v_use_future_subscription
 AND (grant_status,effective_until) IS DISTINCT FROM
     ('revoked'::text,GREATEST(effective_from+interval '1 microsecond',v_now));
 GET DIAGNOSTICS v_fallback_count = ROW_COUNT;
