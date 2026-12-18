@@ -501,7 +501,7 @@ export default function TrustIntelligenceOverview({
   // timeline consumes that same population through this local wrapper rather
   // than requiring a second copy in workspace_claim_monitoring.
   const workspaceClaimMonitoringForGraphs = useMemo(() => {
-    if (!workspaceHistory.loaded) return {};
+    if (!inlineHistoryComplete && !workspaceHistory.loaded) return {};
     const pillarIntelligence = asRecord(overviewData.pillar_intelligence);
     if (!Object.keys(pillarIntelligence).length) return {};
     return {
@@ -512,6 +512,7 @@ export default function TrustIntelligenceOverview({
       page_series_count: loadedSeriesCount,
     };
   }, [
+    inlineHistoryComplete,
     workspaceHistory.loaded,
     workspaceHistoryComplete,
     workspaceClaimMonitoring,
@@ -988,7 +989,7 @@ export default function TrustIntelligenceOverview({
           <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2.5 text-[12px] font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">Expand dependency-health evidence and exceptions</summary><div className="border-t border-slate-100 p-3"><KeyValueTable value={dependencyHealth} /></div></details>
         </SectionCard>
       </div>
-      {workspaceHistory.loaded ? (
+      {inlineHistoryComplete || workspaceHistory.loaded ? (
         <div className="space-y-2">
           {!workspaceHistoryComplete ? (
             <div className="rounded-xl border border-cyan-100 bg-cyan-50/70 px-4 py-2.5 text-xs text-cyan-950" role="status" aria-live="polite">
