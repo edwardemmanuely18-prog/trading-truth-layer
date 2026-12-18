@@ -320,7 +320,7 @@ def get_page_access_entitlement_decision(
 @router.post("/workspaces/{workspace_id}/reconcile")
 def reconcile_workspace_plan_entitlements(
     workspace_id: int,
-    access: V2WorkspaceAuthorization = Depends(get_v2_workspace_authorization),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("workspace.settings.manage")),
     db: Session = Depends(get_db),
 ):
     """Owner-only, idempotent reconciliation of the workspace's current plan grants.
@@ -337,14 +337,6 @@ def reconcile_workspace_plan_entitlements(
             detail={
                 "code": "workspace_entitlement_materialization_disabled",
                 "message": "Workspace plan reconciliation is not enabled yet.",
-            },
-        )
-    if str(getattr(access.membership, "role", "") or "").strip().lower() != "owner":
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "workspace_owner_required",
-                "message": "Only the active workspace owner can request plan entitlement reconciliation.",
             },
         )
     try:
