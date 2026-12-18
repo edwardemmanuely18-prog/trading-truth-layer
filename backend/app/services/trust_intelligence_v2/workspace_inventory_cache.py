@@ -51,9 +51,6 @@ class WorkspaceClaimInventoryCache:
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
         key = (database_engine, int(workspace_id))
-        cached = self._get(key)
-        if cached is not None:
-            return cached
 
         with self._lock:
             entry = self._key_locks.get(key)
@@ -67,21 +64,24 @@ class WorkspaceClaimInventoryCache:
 
         try:
             with key_lock:
-                for attempt in range(2):
-                    cached = self._get(key)
-                    if cached is not None:
-                        return cached
-                    with self._lock:
-                        generation = self._generations.get(key, 0)
+                cached = self._get(key)
+                if cached is not None:
+                    return cached
 
+                with self._lock:
+                    generation = self._generations.get(key, 0)
+
+                for attempt in range(2):
                     loaded = deepcopy(loader())
                     with self._lock:
-                        if self._generations.get(key, 0) == generation:
+                        current_generation = self._generations.get(key, 0)
+                        if current_generation == generation:
                             self._items[key] = (loaded, monotonic() + self.ttl_seconds)
                             self._items.move_to_end(key)
                             while len(self._items) > self.max_entries:
                                 self._items.popitem(last=False)
                             return deepcopy(loaded)
+                        generation = current_generation
 
                     # A committed write invalidated the inventory while this
                     # query was running. Retry once under the same key lock;
@@ -118,8 +118,7 @@ class WorkspaceClaimInventoryCache:
         key = (database_engine, int(workspace_id))
         with self._lock:
             self._items.pop(key, None)
-            if key in self._key_locks:
-                self._generations[key] = self._generations.get(key, 0) + 1
+            self._generations[key] = self._generations.get(key, 0) + 1
 
     def clear(self) -> None:
         with self._lock:
