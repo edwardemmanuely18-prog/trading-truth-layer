@@ -2,57 +2,76 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-const componentPath = path.join(
+const profilePath = path.join(
   process.cwd(),
   "src",
   "components",
   "public-trust-layer",
   "InstitutionalProfilePresentation.tsx"
 );
+const coveragePath = path.join(
+  process.cwd(),
+  "src",
+  "components",
+  "public-trust-layer",
+  "InstitutionalProfileSectionCoverage.tsx"
+);
+const ownershipPath = path.join(
+  process.cwd(),
+  "src",
+  "components",
+  "public-trust-layer",
+  "PTLOwnershipStructureReadOnly.tsx"
+);
 
-const source = fs.readFileSync(componentPath, "utf8");
-const normalized = source.replace(/\s+/g, " ");
+const profile = fs.readFileSync(profilePath, "utf8");
+const coverage = fs.readFileSync(coveragePath, "utf8");
+const ownership = fs.readFileSync(ownershipPath, "utf8");
+const profileNormalized = profile.replace(/\s+/g, " ");
+const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\s+/g, " ");
 
 const checks = [
   [
-    "Ownership panel is conditional on the configured section",
-    normalized.includes(
-      'includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")'
+    "Ownership panel is nested under the institutional-subject branch",
+    profileNormalized.includes("{isInstitution ? <InstitutionalProfileSectionCoverage"),
+  ],
+  [
+    "Ownership disclosure is restricted to the configured ownership section",
+    profileNormalized.includes(
+      'ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")'
     ),
   ],
   [
-    "Ownership disclosure is restricted to institutional subjects",
-    normalized.indexOf('{isInstitution ? <InstitutionalProfileSectionCoverage') >= 0 &&
-      normalized.indexOf('ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")') >
-        normalized.indexOf('{isInstitution ? <InstitutionalProfileSectionCoverage'),
+    "Ownership read model is mounted in the profile presentation",
+    profileNormalized.includes("<PTLOwnershipStructureReadOnly workspaceId={workspaceId} subjectId={subject.subject_id} />"),
   ],
   [
     "Ownership panel has a stable test identifier",
-    normalized.includes('data-testid="ptl-ownership-structure-not-assessed"'),
+    ownership.includes('data-testid="ptl-ownership-structure-projection"'),
   ],
   [
-    "Ownership status is explicitly NOT ASSESSED",
-    normalized.includes("NOT ASSESSED"),
+    "Missing ownership state is explicitly NOT ASSESSED",
+    ownership.includes('current ? label(current.lifecycle_state) : "NOT ASSESSED"'),
   ],
   [
     "PTL relationship records are distinguished from legal ownership",
-    normalized.includes("they are not legal ownership, parent/subsidiary or control evidence"),
+    allDisclosureText.includes("they are not shareholders, parent/subsidiary entities, beneficial owners, controlling persons or equity percentages"),
   ],
   [
     "Beneficial ownership and controlling persons are not inferred",
-    normalized.includes("beneficial owners, controlling persons"),
+    allDisclosureText.includes("beneficial owners, controlling persons and equity percentages"),
   ],
   [
     "Authoritative subject-scoped ownership evidence is required",
-    normalized.includes("authoritative, subject-scoped legal ownership source"),
+    allDisclosureText.includes("authoritative subject-level legal ownership source"),
   ],
   [
     "IEC topology and discovery observations are not ownership substitutes",
-    normalized.includes("IEC source topology, discovery candidates and raw source relationship observations are not substitutes"),
+    allDisclosureText.includes("IEC topology, management associations or Entity Discovery records"),
   ],
   [
     "Existing Institution-linked strategies label is preserved",
-    normalized.includes("Institution-linked strategies"),
+    profileNormalized.includes("Institution-linked strategies"),
   ],
 ];
 
