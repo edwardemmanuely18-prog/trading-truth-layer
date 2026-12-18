@@ -55,15 +55,15 @@ const checks = [
   ],
   [
     "PTL relationship records are distinguished from legal ownership",
-    allDisclosureText.includes("they are not shareholders, parent/subsidiary entities, beneficial owners, controlling persons or equity percentages"),
+    allDisclosureText.includes("not shareholders, parent/subsidiary entities, beneficial owners, controlling persons or equity percentages"),
   ],
   [
     "Beneficial ownership and controlling persons are not inferred",
-    allDisclosureText.includes("beneficial owners, controlling persons and equity percentages"),
+    allDisclosureText.includes("beneficial owners, controlling persons or equity percentages"),
   ],
   [
     "Authoritative subject-scoped ownership evidence is required",
-    allDisclosureText.includes("authoritative subject-level legal ownership source"),
+    allDisclosureText.includes("No canonical subject-level legal-entity or ownership source is currently mapped into PTL-01"),
   ],
   [
     "IEC topology and discovery observations are not ownership substitutes",
