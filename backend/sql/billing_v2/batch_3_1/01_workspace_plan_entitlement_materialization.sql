@@ -81,6 +81,8 @@ DECLARE
   v_billing_account_id uuid;
   v_mapping_count integer := 0;
   v_active_subscription_count integer := 0;
+  v_future_subscription_count integer := 0;
+  v_use_future_subscription boolean := false;
   v_plan_version_id uuid;
   v_subscription_id uuid;
   v_paddle_subscription_id text;
@@ -227,11 +229,32 @@ BEGIN
     );
 
   IF v_active_subscription_count>1 THEN
-    RAISE EXCEPTION 'multiple_effective_ttl_platform_subscriptions_require_reconciliation'
+    RAISE EXCEPTION 'multiple_current_ttl_platform_subscriptions_require_reconciliation'
       USING ERRCODE='23514';
   END IF;
 
-  IF v_active_subscription_count=1 THEN
+  -- If no subscription is effective now, select exactly one future-dated paid
+  -- subscription. Its grants are stored with future effective_from values and
+  -- the Sandbox fallback is bounded to that paid start time.
+  IF v_active_subscription_count=0 THEN
+    SELECT count(*)::integer
+      INTO v_future_subscription_count
+    FROM public.ttl_subscriptions_v2 s
+    JOIN public.ttl_plan_versions_v2 p ON p.plan_version_id=s.plan_version_id
+    WHERE s.billing_account_id=v_billing_account_id
+      AND p.product_key='ttl_platform'
+      AND s.subscription_status IN ('active','trialing')
+      AND COALESCE(s.current_period_start,s.created_at)>v_now
+      AND (s.current_period_end IS NULL OR s.current_period_end>COALESCE(s.current_period_start,s.created_at));
+
+    IF v_future_subscription_count>1 THEN
+      RAISE EXCEPTION 'multiple_future_ttl_platform_subscriptions_require_reconciliation'
+        USING ERRCODE='23514';
+    END IF;
+    v_use_future_subscription := (v_future_subscription_count=1);
+  END IF;
+
+  IF v_active_subscription_count=1 OR v_use_future_subscription THEN
     SELECT s.plan_version_id,s.subscription_id,s.paddle_subscription_id,
            s.subscription_status,
            COALESCE(s.current_period_start,s.created_at),
@@ -247,16 +270,25 @@ BEGIN
       AND p.product_key='ttl_platform'
       AND (
         (
-          s.subscription_status IN ('active','trialing')
+          NOT v_use_future_subscription
+          AND s.subscription_status IN ('active','trialing')
           AND COALESCE(s.current_period_start,s.created_at)<=v_now
           AND (s.current_period_end IS NULL OR s.current_period_end>v_now)
         )
         OR
         (
-          s.subscription_status='past_due'
+          NOT v_use_future_subscription
+          AND s.subscription_status='past_due'
           AND s.grace_period_ends_at IS NOT NULL
           AND s.grace_period_ends_at>v_now
           AND (s.current_period_start IS NULL OR s.current_period_start<=v_now)
+        )
+        OR
+        (
+          v_use_future_subscription
+          AND s.subscription_status IN ('active','trialing')
+          AND COALESCE(s.current_period_start,s.created_at)>v_now
+          AND (s.current_period_end IS NULL OR s.current_period_end>COALESCE(s.current_period_start,s.created_at))
         )
       )
     ORDER BY s.updated_at DESC,s.subscription_id DESC
