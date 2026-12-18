@@ -112,7 +112,6 @@ class EventIntelligenceRepository:
         fingerprint = source_event_identity_fingerprint(
             workspace_id=workspace_id,
             source_reference=source_ref,
-            event_type=event.event_type,
             source_event_id=event.source_event_id,
         )
         params = {
@@ -175,7 +174,7 @@ class EventIntelligenceRepository:
                 "Event fingerprint conflict could not be resolved inside the workspace."
             )
         identity_fields = (
-            "workspace_id", "event_id", "event_type", "identity_basis", "source_owner_domain",
+            "workspace_id", "event_type", "identity_basis", "source_owner_domain",
             "source_object_type", "source_canonical_id", "source_event_id",
             "identity_fingerprint",
         )
@@ -206,7 +205,6 @@ class EventIntelligenceRepository:
             source_event_identity_fingerprint(
                 workspace_id=workspace_id,
                 source_reference=source_ref,
-                event_type=observation.event_type,
                 source_event_id=observation.source_event_id,
             )
             if observation.source_event_id else None
