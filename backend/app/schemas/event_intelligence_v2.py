@@ -270,10 +270,39 @@ class EventRelationship(EventContractModel):
         if self.event_reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or self.event_reference.object_type.upper() != "CANONICAL_EVENT":
             raise ValueError("Event relationship source must be a canonical EVENT_INTELLIGENCE event.")
         expected_targets = _RELATIONSHIP_TARGETS[self.relationship_type]
-        if self.target_reference.object_type.upper() not in expected_targets:
+        target_type = self.target_reference.object_type.upper()
+        target_owner = self.target_reference.owner_domain.upper()
+        if target_type not in expected_targets:
             raise ValueError(
                 f"{self.relationship_type} requires target object_type in {sorted(expected_targets)}."
             )
+        allowed_owners: dict[str, frozenset[str]] = {
+            "INVOLVES_SUBJECT": frozenset({"PTL_SUBJECT_REGISTRY", "INSTITUTIONAL_SOURCE_TOPOLOGY"}),
+            "AFFECTS_SUBJECT": frozenset({"PTL_SUBJECT_REGISTRY", "INSTITUTIONAL_SOURCE_TOPOLOGY"}),
+            "CLAIM_ASSERTS_EVENT": frozenset({"CLAIM_OPERATIONS"}),
+            "CLAIM_REFERENCES_EVENT": frozenset({"CLAIM_OPERATIONS"}),
+            "CLASSIFIED_UNDER_PILLAR": frozenset({"CLAIM_OPERATIONS"}),
+            "SUPPORTED_BY_EVIDENCE": frozenset({"EVIDENCE_REGISTRY"}),
+            "CONTRADICTED_BY_EVIDENCE": frozenset({"EVIDENCE_REGISTRY"}),
+            "CORROBORATED_BY_EVIDENCE": frozenset({"EVIDENCE_REGISTRY"}),
+            "EXAMINED_BY_IIS_CASE": frozenset({"INVESTIGATION_CENTER"}),
+            "CONTEXTUALIZED_BY_MARKET": frozenset({"MARKET_ENVIRONMENT"}),
+            "RELATED_TO_EVENT": frozenset({"EVENT_INTELLIGENCE"}),
+        }
+        if target_owner not in allowed_owners[self.relationship_type]:
+            raise ValueError(
+                f"{self.relationship_type} requires target owner_domain in "
+                f"{sorted(allowed_owners[self.relationship_type])}."
+            )
+        if self.relationship_type in {"INVOLVES_SUBJECT", "AFFECTS_SUBJECT"}:
+            expected_owner = (
+                "INSTITUTIONAL_SOURCE_TOPOLOGY" if target_type == "ACCOUNT"
+                else "PTL_SUBJECT_REGISTRY"
+            )
+            if target_owner != expected_owner:
+                raise ValueError(
+                    f"{self.relationship_type} requires {expected_owner} for {target_type}."
+                )
         if self.relationship_type == "CLASSIFIED_UNDER_PILLAR":
             pillar_code = self.target_reference.canonical_id.strip().upper()
             if pillar_code not in _LOWER_PILLARS:
