@@ -31,7 +31,21 @@ BEGIN
        OR to_regclass('public.ttl_event_relationships_v2') IS NOT NULL
        OR to_regclass('public.ttl_event_identity_adjudications_v2') IS NOT NULL
        OR to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()') IS NOT NULL
-       OR to_regprocedure('public.ttl_event_intelligence_validate_revision_v2()') IS NOT NULL THEN
+       OR to_regprocedure('public.ttl_event_intelligence_validate_revision_v2()') IS NOT NULL
+       OR EXISTS (
+            SELECT 1
+            FROM (VALUES
+                ('uq_ttl_canonical_events_workspace_fingerprint'),
+                ('uq_ttl_canonical_events_workspace_source_native'),
+                ('uq_ttl_event_source_observations_fingerprint'),
+                ('uq_ttl_event_source_observations_source_key'),
+                ('uq_ttl_event_relationships_one_successor'),
+                ('uq_ttl_event_relationships_one_root'),
+                ('uq_ttl_event_adjudications_one_successor'),
+                ('uq_ttl_event_adjudications_one_root_pair')
+            ) AS expected(name)
+            WHERE to_regclass('public.' || expected.name) IS NOT NULL
+       ) THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_OBJECTS_ALREADY_EXIST_RECONCILE_BEFORE_APPLY';
     END IF;
 END;
