@@ -5,6 +5,7 @@ const DEV_USER_ID: number | null = null;
 const ACTIVE_WORKSPACE_STORAGE_KEY = "ttl_active_workspace_id";
 
 import { shouldCoalesceApiGet } from "./iis-actor-session-request-policy";
+import { classifyUnexpectedApiResponse } from "./api-response-diagnostics";
 import type {
     WorkspaceEntitlements,
 } from "./entitlements";
@@ -7714,34 +7715,17 @@ function responseRequestDiagnostics(response: Response): Pick<ApiErrorPayload, "
   };
 }
 
-function parseApiErrorResponse(response: Response, rawText: string): ApiErrorPayload | null {
-  const diagnostics = responseRequestDiagnostics(response);
-  const contentType = String(response.headers.get("content-type") || "").toLowerCase();
-  const bodyLooksHtml = /^\\s*(?:<!doctype\\s+html|<html(?:\\s|>))/i.test(rawText);
-  const isHtml = contentType.includes("text/html") || bodyLooksHtml;
-
-  if (isHtml) {
-    const cfMitigated = String(response.headers.get("cf-mitigated") || "").toLowerCase();
-    const isCloudflareChallenge =
-      cfMitigated === "challenge" ||
-      (/just a moment|challenges\\.cloudflare\\.com|cf-chl-|cf_chl_/i.test(rawText) &&
-        (contentType.includes("text/html") || bodyLooksHtml));
-    const message = isCloudflareChallenge
-      ? "Cloudflare security verification interrupted this API request. Retry shortly. The upstream HTML response was suppressed."
-      : "The API returned an HTML page instead of the expected JSON response. Retry shortly. The upstream HTML response was suppressed.";
-    return {
-      code: isCloudflareChallenge ? "upstream_security_challenge" : "unexpected_html_response",
-      message,
-      detail: message,
-      upstream: isCloudflareChallenge ? "cloudflare" : "html",
-      retryable: true,
-      ...diagnostics,
-    };
-  }
-
-  const parsed = parseApiErrorPayload(rawText);
-  if (!parsed) return Object.keys(diagnostics).length ? diagnostics : null;
-  return { ...parsed, ...diagnostics };
+function responseRequestDiagnostics(response: Response): Pick<ApiErrorPayload, "request_id" | "cf_ray_id"> {
+  const requestId =
+    response.headers.get("x-request-id") ||
+    response.headers.get("x-correlation-id") ||
+    response.headers.get("x-render-request-id") ||
+    undefined;
+  const cfRayId = response.headers.get("cf-ray") || undefined;
+  return {
+    ...(requestId ? { request_id: requestId } : {}),
+    ...(cfRayId ? { cf_ray_id: cfRayId } : {}),
+  };
 }
 
 function getApiBaseUrl() {
@@ -9028,7 +9012,14 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       }
 
       const rawText = await res.text();
-      const payload = parseApiErrorResponse(res, rawText);
+      const upstreamFailure = classifyUnexpectedApiResponse(res, rawText);
+      const parsedPayload = upstreamFailure ? null : parseApiErrorPayload(rawText);
+      const responseDiagnostics = responseRequestDiagnostics(res);
+      const payload = upstreamFailure ?? (
+        parsedPayload
+          ? { ...parsedPayload, ...responseDiagnostics }
+          : Object.keys(responseDiagnostics).length ? responseDiagnostics : null
+      );
 
       const message =
           payload?.message ||
@@ -9124,7 +9115,8 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       return parsed;
     } catch (parseError) {
       if (parseError instanceof ApiError) throw parseError;
-      const invalidPayload = parseApiErrorResponse(res, responseText);
+      const invalidPayload =
+        classifyUnexpectedApiResponse(res, responseText) ?? responseRequestDiagnostics(res);
       const invalidResponseMessage =
         invalidPayload?.message || "Invalid JSON response from server";
       if (isIISMutation) {
