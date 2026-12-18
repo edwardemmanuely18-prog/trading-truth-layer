@@ -35,12 +35,24 @@ BEGIN
        OR EXISTS (
             SELECT 1
             FROM (VALUES
+                ('ix_ttl_canonical_events_workspace_occurred'),
+                ('ix_ttl_canonical_events_workspace_type'),
+                ('ix_ttl_canonical_events_workspace_identity_state'),
                 ('uq_ttl_canonical_events_workspace_fingerprint'),
                 ('uq_ttl_canonical_events_workspace_source_native'),
+                ('ix_ttl_event_source_observations_event'),
+                ('ix_ttl_event_source_observations_source'),
+                ('ix_ttl_event_source_observations_identity'),
                 ('uq_ttl_event_source_observations_fingerprint'),
                 ('uq_ttl_event_source_observations_source_key'),
+                ('ix_ttl_event_relationships_event'),
+                ('ix_ttl_event_relationships_target'),
+                ('ix_ttl_event_relationships_related_event'),
                 ('uq_ttl_event_relationships_one_successor'),
                 ('uq_ttl_event_relationships_one_root'),
+                ('ix_ttl_event_adjudications_left'),
+                ('ix_ttl_event_adjudications_right'),
+                ('ix_ttl_event_adjudications_canonical'),
                 ('uq_ttl_event_adjudications_one_successor'),
                 ('uq_ttl_event_adjudications_one_root_pair')
             ) AS expected(name)
@@ -75,7 +87,9 @@ CREATE TABLE public.ttl_canonical_events_v2 (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz,
     CONSTRAINT pk_ttl_canonical_events_v2 PRIMARY KEY (workspace_id, event_id),
-    CONSTRAINT ck_ttl_canonical_events_type CHECK (length(btrim(event_type)) BETWEEN 2 AND 96),
+    CONSTRAINT ck_ttl_canonical_events_type CHECK (
+        length(btrim(event_type)) BETWEEN 2 AND 96 AND event_type=upper(btrim(event_type))
+    ),
     CONSTRAINT ck_ttl_canonical_events_title CHECK (length(btrim(title)) BETWEEN 1 AND 512),
     CONSTRAINT ck_ttl_canonical_events_status CHECK (occurrence_status IN ('OBSERVED','REPORTED','ASSERTED','INFERRED','UNRESOLVED')),
     CONSTRAINT ck_ttl_canonical_events_identity_basis CHECK (identity_basis = 'SOURCE_NATIVE_ID'),
@@ -171,7 +185,9 @@ CREATE TABLE public.ttl_event_source_observations_v2 (
         AND (source_identity_fingerprint IS NULL OR source_identity_fingerprint ~ '^sha256:[0-9a-f]{64}$')
     ),
     CONSTRAINT ck_ttl_event_source_observations_epistemic CHECK (
-        epistemic_status IN ('OBSERVED_IN_SOURCE','REPORTED_BY_SOURCE','CORROBORATED','CONFLICTED','NOT_ESTABLISHED')
+        length(btrim(event_type)) BETWEEN 2 AND 96
+        AND event_type=upper(btrim(event_type))
+        AND epistemic_status IN ('OBSERVED_IN_SOURCE','REPORTED_BY_SOURCE','CORROBORATED','CONFLICTED','NOT_ESTABLISHED')
     ),
     CONSTRAINT ck_ttl_event_source_observations_time_precision CHECK (
         (time_precision='INSTANT' AND source_event_time IS NOT NULL AND source_event_date IS NULL AND source_period_start IS NULL AND source_period_end IS NULL)
@@ -535,10 +551,6 @@ BEGIN
             RAISE EXCEPTION 'Event relationship predecessor already has a successor'
                 USING ERRCODE='23505';
         END IF;
-        IF NEW.created_at <= v_prior.created_at THEN
-            RAISE EXCEPTION 'Event relationship revision must be later than its predecessor'
-                USING ERRCODE='23514';
-        END IF;
         RETURN NEW;
     ELSIF TG_TABLE_NAME = 'ttl_event_identity_adjudications_v2' THEN
         IF NEW.supersedes_adjudication_id IS NULL THEN RETURN NEW; END IF;
@@ -563,10 +575,6 @@ BEGIN
         ) THEN
             RAISE EXCEPTION 'Event adjudication predecessor already has a successor'
                 USING ERRCODE='23505';
-        END IF;
-        IF NEW.created_at <= v_prior.created_at THEN
-            RAISE EXCEPTION 'Event adjudication revision must be later than its predecessor'
-                USING ERRCODE='23514';
         END IF;
         RETURN NEW;
     END IF;
