@@ -10,7 +10,6 @@ from app.api.authorization_v2_deps import (
 )
 from app.core.config import settings
 from app.core.db import get_db
-from app.core.rls_context import set_rls_workspace_context
 from app.services.entitlements_v2.contracts import EntitlementError
 from app.services.entitlements_v2.evaluator import get_effective_entitlement_projection
 from app.services.entitlements_v2.resource_mappings import (
@@ -320,10 +319,10 @@ def get_page_access_entitlement_decision(
 @router.post("/workspaces/{workspace_id}/reconcile")
 def reconcile_workspace_plan_entitlements(
     workspace_id: int,
-    access: V2WorkspaceAuthorization = Depends(require_v2_capability("workspace.settings.manage")),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability("billing.read")),
     db: Session = Depends(get_db),
 ):
-    """Owner-only, idempotent reconciliation of the workspace's current plan grants.
+    """Owner-baseline-only, idempotent reconciliation of the workspace's current plan grants.
 
     This is the recovery path for existing workspaces created before plan grants
     were materialized during provisioning. The database function revalidates
@@ -345,14 +344,13 @@ def reconcile_workspace_plan_entitlements(
             workspace_id=workspace_id,
             actor_user_id=access.user_id,
         )
-        db.commit()
-        # The materialization transaction has committed. Re-establish the
-        # verified workspace scope before reading the effective projection.
-        set_rls_workspace_context(db, access.user_id, workspace_id)
+        # Resolve the grants inside the same verified workspace transaction.
+        # Commit only after both materialization and projection succeed.
         projection = get_effective_entitlement_projection(
             db,
             workspace_id=workspace_id,
         )
+        db.commit()
         return {
             "workspace_id": workspace_id,
             "reconciliation": result,
