@@ -180,7 +180,6 @@ def test_create_event_derives_fingerprint_and_inserts_only_workspace_scoped_even
     assert params["identity_fingerprint"] == source_event_identity_fingerprint(
         workspace_id=41,
         source_reference=event.source_identity_reference,
-        event_type=event.event_type,
         source_event_id=event.source_event_id,
     )
     assert result["event_id"] == event.event_reference.canonical_id
@@ -210,7 +209,7 @@ def test_create_event_exact_retry_returns_existing_source_identity():
     assert len(db.calls) == 2
 
 
-def test_create_event_rejects_same_source_identity_with_a_different_event_id():
+def test_create_event_exact_source_retry_returns_established_canonical_event_id():
     event = _event()
     different_id = str(uuid4())
     db = _FakeDB(None, {
@@ -229,8 +228,8 @@ def test_create_event_rejects_same_source_identity_with_a_different_event_id():
             source_event_id=event.source_event_id,
         ),
     })
-    with pytest.raises(EventIntelligenceConflict, match="collided"):
-        EventIntelligenceRepository(db).create_event(workspace_id=41, event=event)
+    result = EventIntelligenceRepository(db).create_event(workspace_id=41, event=event)
+    assert result["event_id"] == different_id
 
 
 def test_create_event_rejects_workspace_mismatch_before_database_access():
@@ -258,7 +257,6 @@ def test_create_source_observation_derives_both_fingerprints():
     assert params["source_identity_fingerprint"] == source_event_identity_fingerprint(
         workspace_id=41,
         source_reference=observation.source_reference,
-        event_type=observation.event_type,
         source_event_id=observation.source_event_id,
     )
     assert result["observation_id"] == str(observation.observation_id)
