@@ -386,12 +386,16 @@ class EventIdentityAdjudication(EventContractModel):
                     raise ValueError
             except (TypeError, ValueError, AttributeError) as exc:
                 raise ValueError("Canonical adjudication result must use a canonical event UUID.") from exc
-        if self.decision_state == "APPROVED" and (self.decided_at is None or self.adjudicator_reference is None):
-            raise ValueError("Approved event identity adjudications require a timestamp and adjudicator reference.")
+        if self.decision_state in {"APPROVED", "REJECTED", "REVOKED"} and (
+            self.decided_at is None or self.adjudicator_reference is None
+        ):
+            raise ValueError("Final event identity adjudications require a timestamp and adjudicator reference.")
         if self.decision_state == "APPROVED" and self.decision == "SAME_OCCURRENCE" and self.canonical_event_reference is None:
             raise ValueError("Approved SAME_OCCURRENCE adjudications require an explicit canonical event reference.")
-        if self.decision != "SAME_OCCURRENCE" and self.canonical_event_reference is not None:
-            raise ValueError("Only SAME_OCCURRENCE adjudications may designate a canonical event reference.")
+        if self.canonical_event_reference is not None and not (
+            self.decision_state == "APPROVED" and self.decision == "SAME_OCCURRENCE"
+        ):
+            raise ValueError("Only approved SAME_OCCURRENCE adjudications may designate a canonical event reference.")
         if self.canonical_event_reference and self.canonical_event_reference.canonical_id not in {
             self.left_event_reference.canonical_id,
             self.right_event_reference.canonical_id,
