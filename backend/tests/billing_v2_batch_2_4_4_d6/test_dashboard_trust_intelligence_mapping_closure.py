@@ -361,7 +361,7 @@ def test_workspace_entitlement_reconciliation_route_is_rollout_gated_and_audited
     route_end = route_source.index('@router.get("/workspaces/{workspace_id}/effective")', route_start)
     route_block = route_source[route_start:route_end]
 
-    assert 'require_v2_capability("workspace.settings.manage")' in route_block
+    assert 'require_v2_capability("billing.read")' in route_block
     assert "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED" in route_block
     assert "materialize_workspace_entitlements(" in route_block
     assert "db.commit()" in route_block
@@ -428,7 +428,7 @@ def test_owner_reconciliation_uses_verified_v2_capability_and_transactional_proj
     end = route_source.index('@router.get("/workspaces/{workspace_id}/effective")', start)
     route = route_source[start:end]
 
-    assert 'Depends(require_v2_capability("workspace.settings.manage"))' in route
+    assert 'Depends(require_v2_capability("billing.read"))' in route
     assert "_authorized_workspace(workspace_id, access)" in route
     assert "access.user_id" in route
     assert "db.commit()" in route
