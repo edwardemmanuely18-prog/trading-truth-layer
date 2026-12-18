@@ -163,7 +163,7 @@ class EventIntelligenceRepository:
                 :occurred_at, :occurrence_date, :period_start, :period_end,
                 :source_timezone, :created_at, :updated_at
             )
-            ON CONFLICT (workspace_id, identity_fingerprint) DO NOTHING
+            ON CONFLICT DO NOTHING
             RETURNING *
             """,
             params,
@@ -174,9 +174,19 @@ class EventIntelligenceRepository:
         existing = self._fetchone(
             """
             SELECT * FROM ttl_canonical_events_v2
-            WHERE workspace_id=:workspace_id AND identity_fingerprint=:identity_fingerprint
+            WHERE workspace_id=:workspace_id
+              AND source_owner_domain=:source_owner_domain
+              AND source_object_type=:source_object_type
+              AND source_canonical_id=:source_canonical_id
+              AND source_event_id=:source_event_id
             """,
-            {"workspace_id": workspace_id, "identity_fingerprint": fingerprint},
+            {
+                "workspace_id": workspace_id,
+                "source_owner_domain": source_owner_domain,
+                "source_object_type": source_object_type,
+                "source_canonical_id": source_canonical_id,
+                "source_event_id": source_event_id,
+            },
         )
         if existing is None:
             raise EventIntelligenceConflict(
@@ -283,7 +293,7 @@ class EventIntelligenceRepository:
                 :source_vintage, :source_vintage_date, :acquired_at, :ingested_at, :source_hash,
                 CAST(:limitations AS text[])
             )
-            ON CONFLICT (workspace_id, observation_fingerprint) DO NOTHING
+            ON CONFLICT DO NOTHING
             RETURNING *
             """,
             params,
@@ -294,9 +304,19 @@ class EventIntelligenceRepository:
         existing = self._fetchone(
             """
             SELECT * FROM ttl_event_source_observations_v2
-            WHERE workspace_id=:workspace_id AND observation_fingerprint=:observation_fingerprint
+            WHERE workspace_id=:workspace_id
+              AND source_owner_domain=:source_owner_domain
+              AND source_object_type=:source_object_type
+              AND source_canonical_id=:source_canonical_id
+              AND observation_idempotency_key=:observation_idempotency_key
             """,
-            {"workspace_id": workspace_id, "observation_fingerprint": observation_fingerprint},
+            {
+                "workspace_id": workspace_id,
+                "source_owner_domain": source_owner_domain,
+                "source_object_type": source_object_type,
+                "source_canonical_id": source_canonical_id,
+                "observation_idempotency_key": observation_key,
+            },
         )
         if existing is None:
             raise EventIntelligenceConflict("Observation fingerprint conflict could not be resolved.")
