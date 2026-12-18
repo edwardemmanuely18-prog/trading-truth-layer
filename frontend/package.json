@@ -16,7 +16,8 @@
     "test:notifications-v2-transport": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-notifications-v2-transport-tests src/lib/notifications-v2-sse.ts tests/notificationsV2SseParser.regression.ts && node node_modules/.cache/ttl-notifications-v2-transport-tests/tests/notificationsV2SseParser.regression.js",
     "test:notifications-v2-runtime": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-notifications-v2-runtime-tests src/lib/notifications-v2-runtime-contracts.ts tests/notificationsV2Runtime.regression.ts && node node_modules/.cache/ttl-notifications-v2-runtime-tests/tests/notificationsV2Runtime.regression.js",
     "test:dashboard-v2-ohp": "node tests/dashboardV2OperationalHealthControlPosture.regression.mjs",
-    "test:source-adaptive-attributes": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-source-adaptive-tests src/components/claim-operations/sourceAdaptiveAttributes.ts tests/sourceAdaptiveAttributes.regression.ts && node node_modules/.cache/ttl-source-adaptive-tests/tests/sourceAdaptiveAttributes.regression.js"
+    "test:source-adaptive-attributes": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-source-adaptive-tests src/components/claim-operations/sourceAdaptiveAttributes.ts tests/sourceAdaptiveAttributes.regression.ts && node node_modules/.cache/ttl-source-adaptive-tests/tests/sourceAdaptiveAttributes.regression.js",
+    "test:api-response-diagnostics": "tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-api-response-diagnostics-tests src/lib/api-response-diagnostics.ts tests/apiResponseDiagnostics.regression.ts && node node_modules/.cache/ttl-api-response-diagnostics-tests/tests/apiResponseDiagnostics.regression.js"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",
