@@ -198,12 +198,17 @@ CREATE TABLE public.ttl_event_relationships_v2 (
             WHEN relationship_type IN ('INVOLVES_SUBJECT','AFFECTS_SUBJECT') THEN
                 ((upper(target_owner_domain)='PTL_SUBJECT_REGISTRY' AND upper(target_object_type) IN ('INSTITUTION','FUND','STRATEGY'))
                 OR (upper(target_owner_domain)='INSTITUTIONAL_SOURCE_TOPOLOGY' AND upper(target_object_type)='ACCOUNT'))
-            WHEN relationship_type IN ('CLAIM_ASSERTS_EVENT','CLAIM_REFERENCES_EVENT') THEN upper(target_object_type)='CLAIM'
-            WHEN relationship_type='CLASSIFIED_UNDER_PILLAR' THEN upper(target_object_type)='TRUST_PILLAR'
+            WHEN relationship_type IN ('CLAIM_ASSERTS_EVENT','CLAIM_REFERENCES_EVENT') THEN
+                upper(target_owner_domain)='CLAIM_OPERATIONS' AND upper(target_object_type)='CLAIM'
+            WHEN relationship_type='CLASSIFIED_UNDER_PILLAR' THEN
+                upper(target_owner_domain)='CLAIM_OPERATIONS' AND upper(target_object_type)='TRUST_PILLAR'
                 AND upper(target_canonical_id) IN ('IDENTITY','INFRASTRUCTURE','FINANCIAL','TRADING','RISK','GOVERNANCE','DUE_DILIGENCE','TRANSPARENCY','INTEGRITY','COMPLIANCE','REPUTATION')
-            WHEN relationship_type IN ('SUPPORTED_BY_EVIDENCE','CONTRADICTED_BY_EVIDENCE','CORROBORATED_BY_EVIDENCE') THEN upper(target_object_type)='CANONICAL_EVIDENCE'
-            WHEN relationship_type='EXAMINED_BY_IIS_CASE' THEN upper(target_object_type)='INVESTIGATION'
-            WHEN relationship_type='CONTEXTUALIZED_BY_MARKET' THEN upper(target_object_type)='MARKET_CONTEXT'
+            WHEN relationship_type IN ('SUPPORTED_BY_EVIDENCE','CONTRADICTED_BY_EVIDENCE','CORROBORATED_BY_EVIDENCE') THEN
+                upper(target_owner_domain)='EVIDENCE_REGISTRY' AND upper(target_object_type)='CANONICAL_EVIDENCE'
+            WHEN relationship_type='EXAMINED_BY_IIS_CASE' THEN
+                upper(target_owner_domain)='INVESTIGATION_CENTER' AND upper(target_object_type)='INVESTIGATION'
+            WHEN relationship_type='CONTEXTUALIZED_BY_MARKET' THEN
+                upper(target_owner_domain)='MARKET_ENVIRONMENT' AND upper(target_object_type)='MARKET_CONTEXT'
             WHEN relationship_type='RELATED_TO_EVENT' THEN upper(target_owner_domain)='EVENT_INTELLIGENCE' AND upper(target_object_type)='CANONICAL_EVENT'
             ELSE false
         END
