@@ -214,6 +214,19 @@ class AnalyticsData(ContractModel):
     ti_synthesis_state: dict[str, Any] | None = None
     summary: str | None = Field(default=None, max_length=4000)
 
+    @model_validator(mode="after")
+    def enforce_metric_ownership(self):
+        if self.mode == "TI_SYNTHESIS":
+            if self.source_reported_metrics or self.ttl_computed_metrics:
+                raise ValueError(
+                    "TI synthesis cannot claim source-reported metrics or independently computed metrics."
+                )
+            if self.ti_synthesis_state is None:
+                raise ValueError("TI synthesis analytics must carry the existing canonical synthesis state.")
+        elif self.ti_synthesis_state is not None:
+            raise ValueError("Domain analytics cannot carry the pillar-12 Trust Intelligence synthesis state.")
+        return self
+
 
 class MarketObservation(ContractModel):
     series_reference: CanonicalObjectReference
