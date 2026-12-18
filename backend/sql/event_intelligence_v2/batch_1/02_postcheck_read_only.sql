@@ -15,6 +15,7 @@ DECLARE
     v_revision_indexes integer;
     v_identity_indexes integer;
     v_revision_columns integer;
+    v_revision_constraints integer;
     v_runtime_select integer;
     v_runtime_insert integer;
     v_runtime_update integer;
@@ -141,6 +142,21 @@ BEGIN
         (table_name='ttl_event_identity_adjudications_v2' AND column_name='supersedes_adjudication_id')
       );
 
+    SELECT count(*) INTO v_revision_constraints
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid=c.conrelid
+    JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE n.nspname='public'
+      AND (
+        (t.relname='ttl_event_relationships_v2'
+            AND c.conname='ck_ttl_event_relationships_not_self_supersede'
+            AND c.contype='c')
+        OR
+        (t.relname='ttl_event_identity_adjudications_v2'
+            AND c.conname='ck_ttl_event_adjudications_not_self_supersede'
+            AND c.contype='c')
+      );
+
     SELECT has_function_privilege(
         'ttl_app_runtime',
         'public.ttl_event_intelligence_validate_revision_v2()',
@@ -227,7 +243,7 @@ BEGIN
 
     IF v_tables <> 4 OR v_rls <> 4 OR v_policies <> 4 OR v_triggers <> 4
        OR v_revision_triggers <> 2 OR v_revision_indexes <> 4 OR v_identity_indexes <> 4
-       OR v_revision_columns <> 2
+       OR v_revision_columns <> 2 OR v_revision_constraints <> 2
        OR v_runtime_select <> 4 OR v_runtime_insert <> 4
        OR v_runtime_update <> 0 OR v_runtime_delete <> 0
        OR v_public_table_acl <> 0 OR v_public_function_execute <> 0
@@ -241,8 +257,8 @@ BEGIN
        OR NOT (v_revision_function_config @> ARRAY['search_path=pg_catalog']::text[]) THEN
         RAISE EXCEPTION USING ERRCODE='P0001',
             MESSAGE='TTL_EVENT_INTELLIGENCE_POSTCHECK_FAILED',
-            DETAIL=format('tables=%s rls=%s policies=%s immutable_triggers=%s revision_triggers=%s revision_indexes=%s identity_indexes=%s revision_columns=%s select=%s insert=%s update=%s delete=%s public_table_acl=%s public_function_execute=%s runtime_revision_function_execute=%s runtime_mutation_function_execute=%s membership_select=%s mutation_fn_owner=%s mutation_fn_security_definer=%s revision_fn_owner=%s revision_fn_security_definer=%s',
-                v_tables,v_rls,v_policies,v_triggers,v_revision_triggers,v_revision_indexes,v_identity_indexes,v_revision_columns,
+            DETAIL=format('tables=%s rls=%s policies=%s immutable_triggers=%s revision_triggers=%s revision_indexes=%s identity_indexes=%s revision_columns=%s revision_constraints=%s select=%s insert=%s update=%s delete=%s public_table_acl=%s public_function_execute=%s runtime_revision_function_execute=%s runtime_mutation_function_execute=%s membership_select=%s mutation_fn_owner=%s mutation_fn_security_definer=%s revision_fn_owner=%s revision_fn_security_definer=%s',
+                v_tables,v_rls,v_policies,v_triggers,v_revision_triggers,v_revision_indexes,v_identity_indexes,v_revision_columns,v_revision_constraints,
                 v_runtime_select,v_runtime_insert,v_runtime_update,v_runtime_delete,v_public_table_acl,
                 v_public_function_execute,v_runtime_revision_function_execute,v_runtime_mutation_function_execute,
                 v_runtime_membership_select,v_mutation_function_owner,v_mutation_function_security_definer,
@@ -258,6 +274,7 @@ BEGIN
     RAISE NOTICE 'REVISION_INDEXES=%', v_revision_indexes;
     RAISE NOTICE 'IDENTITY_INDEXES=%', v_identity_indexes;
     RAISE NOTICE 'REVISION_COLUMNS=%', v_revision_columns;
+    RAISE NOTICE 'REVISION_CONSTRAINTS=%', v_revision_constraints;
     RAISE NOTICE 'MEMBERSHIP_SELECT=%', v_runtime_membership_select;
     RAISE NOTICE 'MUTATION_FUNCTION_OWNER=%', v_mutation_function_owner;
     RAISE NOTICE 'REVISION_FUNCTION_OWNER=%', v_revision_function_owner;
