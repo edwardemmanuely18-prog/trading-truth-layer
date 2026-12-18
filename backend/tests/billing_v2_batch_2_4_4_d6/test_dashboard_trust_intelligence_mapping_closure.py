@@ -302,3 +302,85 @@ def test_provider_engine_subpages_handle_entitlement_filtered_engines():
     assert "const financial = overview?.engines?.financial;" in financial_source
     assert "const gateway = overview?.engines?.gateway;" in gateway_source
     assert 'NonNullable<ProviderConnectionsOverview["engines"]>["gateway"]' in gateway_source
+
+
+
+def test_dashboard_analytics_pages_use_the_exact_existing_commercial_gates():
+    expected_pages = {
+        "app/workspace/[workspaceId]/dashboard/page.tsx": "feature.dashboard.analytics.core",
+        "app/workspace/[workspaceId]/dashboard/evidence-source-coverage/page.tsx": "feature.dashboard.analytics.core",
+        "app/workspace/[workspaceId]/dashboard/market-environment-context/page.tsx": "feature.dashboard.analytics.core",
+        "app/workspace/[workspaceId]/dashboard/trust-intelligence-assessment/page.tsx": "feature.dashboard.analytics.core",
+        "app/workspace/[workspaceId]/dashboard/claims-verification-oversight/page.tsx": "feature.dashboard.analytics.advanced",
+    }
+    for relative_path, entitlement_key in expected_pages.items():
+        source = (FRONTEND_ROOT / relative_path).read_text(encoding="utf-8")
+        assert "EntitlementPageGate" in source
+        assert f'entitlementKey="{entitlement_key}"' in source
+
+
+def test_dashboard_specialist_pages_keep_their_own_authorization_boundaries():
+    routes = (
+        BACKEND_ROOT / "app/api/routes/dashboard_v2.py"
+    ).read_text(encoding="utf-8")
+    investigation_start = routes.index('    "/investigation-action-oversight",')
+    operational_start = routes.index('    "/operational-health-control-posture",')
+    market_start = routes.index('    "/market-environment-context",')
+    investigation_block = routes[investigation_start:market_start]
+    operational_block = routes[operational_start:]
+
+    assert "Depends(_IIS_READ)" in investigation_block
+    assert "Depends(_DASHBOARD_READ)" in investigation_block
+    assert "_investigation_oversight_module_access" in investigation_block
+    assert "Depends(_DASHBOARD_READ)" in operational_block
+    assert "_DASHBOARD_ANALYTICS_CORE_ACCESS" not in operational_block
+
+    investigation_page = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/dashboard/investigation-action-oversight/page.tsx"
+    ).read_text(encoding="utf-8")
+    operational_page = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/dashboard/operational-health-control-posture/page.tsx"
+    ).read_text(encoding="utf-8")
+    assert "EntitlementPageGate" not in investigation_page
+    assert "EntitlementPageGate" not in operational_page
+
+
+def test_workspace_entitlement_reconciliation_route_is_rollout_gated_and_audited():
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/entitlements_v2.py"
+    ).read_text(encoding="utf-8")
+    service_source = (
+        BACKEND_ROOT / "app/services/billing_v2/workspace_entitlements.py"
+    ).read_text(encoding="utf-8")
+    migration_source = (
+        BACKEND_ROOT / "sql/billing_v2/batch_3_1/01_workspace_plan_entitlement_materialization.sql"
+    ).read_text(encoding="utf-8")
+
+    route_start = route_source.index('@router.post("/workspaces/{workspace_id}/reconcile")')
+    route_end = route_source.index('@router.get("/workspaces/{workspace_id}/effective")', route_start)
+    route_block = route_source[route_start:route_end]
+
+    assert 'require_v2_capability("billing.read")' in route_block
+    assert "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED" in route_block
+    assert "materialize_workspace_entitlements(" in route_block
+    assert "db.commit()" in route_block
+    assert "db.rollback()" in route_block
+    assert "ttl_materialize_workspace_plan_entitlements_v2" in service_source
+    assert "workspace_entitlements_materialized" in migration_source
+    assert "ADMINISTRATION" not in migration_source  # The SQL uses the canonical administration key.
+    assert "dg.domain_key='administration'" in migration_source
+    assert "dg.access_level='operating'" in migration_source
+
+
+def test_registration_and_workspace_creation_request_controlled_entitlement_materialization():
+    auth_source = (
+        BACKEND_ROOT / "app/api/routes/auth.py"
+    ).read_text(encoding="utf-8")
+    workspaces_source = (
+        BACKEND_ROOT / "app/api/routes/workspaces.py"
+    ).read_text(encoding="utf-8")
+
+    registration_call = auth_source.split("provision_workspace_with_owner(", 1)[1].split(")", 1)[0]
+    workspace_call = workspaces_source.split("provision_workspace_with_owner(", 1)[1].split(")", 1)[0]
+    assert "materialize_entitlements=True" in registration_call
+    assert "materialize_entitlements=True" in workspace_call
