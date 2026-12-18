@@ -103,10 +103,12 @@ jobs:
           node tests/publicTrustLayerInstitutionalCEIResponse.regression.cjs
           node tests/publicTrustLayerOwnershipStructureDisclosure.regression.mjs
 
-      - name: Lint remediation frontend files
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint remediation frontend components and diagnostics
         run: |
           npx eslint \
-            src/lib/api.ts \
             src/lib/api-response-diagnostics.ts \
             src/components/trust-intelligence-v2/TrustIntelligenceDataBoundary.tsx \
             src/components/trust-intelligence-v2/TrustIntelligenceOverview.tsx \
