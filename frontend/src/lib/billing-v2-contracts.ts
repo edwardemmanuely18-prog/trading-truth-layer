@@ -49,6 +49,33 @@ export type EffectiveEntitlementProjectionV2 = {
   calculation_version: string;
 };
 
+export type WorkspaceNavigationEntitlementsV2 = {
+  workspace_id: number;
+  enabled: boolean;
+  effective_at: string | null;
+  domain_access: Record<string, string>;
+  domains: Record<string, boolean>;
+  pages: Record<string, boolean>;
+  page_reasons: Record<string, string | null>;
+  operations: Record<string, boolean>;
+  quota_limits: Record<string, {
+    limit: string;
+    unit_label?: string | null;
+    window_type?: string | null;
+  }>;
+  quota_usage: Record<string, {
+    status: "available" | "disabled" | "unavailable";
+    reason?: string;
+    used?: string;
+    reserved?: string;
+    remaining?: string;
+    over_limit?: string;
+    window_start?: string | null;
+    window_end?: string | null;
+  }>;
+  projection_source?: string;
+};
+
 export type PageAccessDecisionV2 = {
   workspace_id: number;
   entitlement_key: string;
