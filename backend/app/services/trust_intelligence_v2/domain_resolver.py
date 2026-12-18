@@ -90,13 +90,27 @@ def load_workspace_claim_inventory(
     if normalized_workspace_id < 1:
         raise ValueError("workspace_id must be positive.")
 
-    inventory_loader = getattr(ucs, "list_claim_inventory", None)
-    if callable(inventory_loader):
-        inventory = inventory_loader(workspace_id=normalized_workspace_id)
-        if isinstance(inventory, (tuple, list)):
-            return tuple(inventory)
+    from app.services.trust_intelligence_v2.workspace_inventory_cache import (
+        WORKSPACE_CLAIM_INVENTORY_CACHE,
+    )
 
-    return tuple(ucs.list_claims(workspace_id=normalized_workspace_id))
+    inventory_loader = getattr(ucs, "list_claim_inventory", None)
+
+    def load_inventory() -> tuple[Any, ...]:
+        if callable(inventory_loader):
+            inventory = inventory_loader(workspace_id=normalized_workspace_id)
+            if isinstance(inventory, (tuple, list)):
+                return tuple(inventory)
+        return tuple(ucs.list_claims(workspace_id=normalized_workspace_id))
+
+    persistence = getattr(ucs, "persistence", None)
+    db = getattr(persistence, "db", None)
+    database_engine = WORKSPACE_CLAIM_INVENTORY_CACHE.database_engine(db)
+    return WORKSPACE_CLAIM_INVENTORY_CACHE.get_or_load(
+        database_engine=database_engine,
+        workspace_id=normalized_workspace_id,
+        loader=load_inventory,
+    )
 
 
 def _claim_type(claim: Any) -> str | None:
