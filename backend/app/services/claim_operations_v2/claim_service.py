@@ -1840,8 +1840,14 @@ class ClaimOperationsPersistencePort(Protocol):
         self,
         *,
         workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> tuple[Mapping[str, Any], ...]:
-        """Return a lightweight canonical inventory projection for TI lineage reads."""
+        """Return a lightweight canonical inventory projection for TI lineage reads.
+
+        Exact identity filters are used by the paginated Trust Intelligence
+        reader so it only hydrates the selected complete series, not the entire
+        workspace inventory.
+        """
         ...
 
     def list_claims(
@@ -2438,6 +2444,7 @@ class SQLAlchemyUCSApplicationPersistence:
         self,
         *,
         workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> tuple[Mapping[str, Any], ...]:
         """Read only the canonical identity/lifecycle fields needed by TI lineage.
 
@@ -2450,42 +2457,64 @@ class SQLAlchemyUCSApplicationPersistence:
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
 
+        normalized_claim_versions: tuple[tuple[int, int], ...] | None = None
+        if claim_versions is not None:
+            normalized = {
+                (int(claim_id), int(version_number))
+                for claim_id, version_number in claim_versions
+            }
+            if any(claim_id < 1 or version_number < 1 for claim_id, version_number in normalized):
+                raise ValueError("claim_versions identifiers must be positive.")
+            if len(normalized) > 100:
+                raise ValueError("A selected claim inventory read may contain at most 100 identities.")
+            normalized_claim_versions = tuple(sorted(normalized))
+            if not normalized_claim_versions:
+                return ()
+
+        def inventory_query():
+            query = self.db.query(
+                UCSClaim.id,
+                UCSClaim.claim_number,
+                UCSClaim.version_number,
+                UCSClaim.claim_type,
+                UCSClaim.name,
+                UCSClaim.purpose,
+                UCSClaim.institutional_question,
+                UCSClaim.root_claim_id,
+                UCSClaim.parent_claim_id,
+                UCSClaim.version_relationship,
+                UCSClaim.lifecycle,
+                UCSClaim.visibility,
+                UCSClaim.mutable,
+                UCSClaim.terminal,
+                UCSClaim.claim_hash,
+                UCSClaim.created_at,
+                UCSClaim.updated_at,
+                UCSClaim.verified_at,
+                UCSClaim.published_at,
+                UCSClaim.locked_at,
+                UCSClaim.canonical_json["effective_at"],
+                UCSClaim.canonical_json["specification"]["decision_context"],
+                UCSClaim.canonical_json["lineage"]["claim_hash"],
+                UCSClaim.canonical_json["lineage"]["root_claim_id"],
+                UCSClaim.canonical_json["lineage"]["parent_claim_id"],
+                UCSClaim.canonical_json["lineage"]["version_number"],
+                UCSClaim.canonical_json["specification"]["authority_model"]["status"],
+            ).filter(UCSClaim.workspace_id == int(workspace_id))
+            if normalized_claim_versions is not None:
+                query = query.filter(
+                    tuple_(UCSClaim.id, UCSClaim.version_number).in_(normalized_claim_versions)
+                )
+            return query.order_by(UCSClaim.id.asc(), UCSClaim.version_number.asc())
+
         started = perf_counter()
         rows = self._query_all_with_retry(
-            lambda: (
-                self.db.query(
-                    UCSClaim.id,
-                    UCSClaim.claim_number,
-                    UCSClaim.version_number,
-                    UCSClaim.claim_type,
-                    UCSClaim.name,
-                    UCSClaim.purpose,
-                    UCSClaim.institutional_question,
-                    UCSClaim.root_claim_id,
-                    UCSClaim.parent_claim_id,
-                    UCSClaim.version_relationship,
-                    UCSClaim.lifecycle,
-                    UCSClaim.visibility,
-                    UCSClaim.mutable,
-                    UCSClaim.terminal,
-                    UCSClaim.claim_hash,
-                    UCSClaim.created_at,
-                    UCSClaim.updated_at,
-                    UCSClaim.verified_at,
-                    UCSClaim.published_at,
-                    UCSClaim.locked_at,
-                    UCSClaim.canonical_json["effective_at"],
-                    UCSClaim.canonical_json["specification"]["decision_context"],
-                    UCSClaim.canonical_json["lineage"]["claim_hash"],
-                    UCSClaim.canonical_json["lineage"]["root_claim_id"],
-                    UCSClaim.canonical_json["lineage"]["parent_claim_id"],
-                    UCSClaim.canonical_json["lineage"]["version_number"],
-                    UCSClaim.canonical_json["specification"]["authority_model"]["status"],
-                )
-                .filter(UCSClaim.workspace_id == int(workspace_id))
-                .order_by(UCSClaim.id.asc(), UCSClaim.version_number.asc())
+            inventory_query,
+            label=(
+                "GET_SELECTED_WORKSPACE_CLAIM_INVENTORY"
+                if normalized_claim_versions is not None
+                else "GET_WORKSPACE_CLAIM_INVENTORY"
             ),
-            label="GET_WORKSPACE_CLAIM_INVENTORY",
         )
 
         result: list[Mapping[str, Any]] = []
@@ -2550,6 +2579,60 @@ class SQLAlchemyUCSApplicationPersistence:
                 flush=True,
             )
         return tuple(result)
+
+    def list_claim_inventory_directory(
+        self,
+        *,
+        workspace_id: int,
+    ) -> tuple[Mapping[str, Any], ...]:
+        """Read only stable identity and explicit lineage columns for pagination.
+
+        This intentionally avoids the 27-column inventory and every large
+        canonical JSONB subtree. Detailed metadata is fetched only for the
+        exact claim/version identities selected for a page.
+        """
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+        rows = self._query_all_with_retry(
+            lambda: (
+                self.db.query(
+                    UCSClaim.id,
+                    UCSClaim.version_number,
+                    UCSClaim.claim_type,
+                    UCSClaim.root_claim_id,
+                    UCSClaim.parent_claim_id,
+                    UCSClaim.version_relationship,
+                    UCSClaim.lifecycle,
+                    UCSClaim.canonical_json["lineage"]["root_claim_id"],
+                    UCSClaim.canonical_json["lineage"]["parent_claim_id"],
+                    UCSClaim.canonical_json["lineage"]["version_number"],
+                )
+                .filter(UCSClaim.workspace_id == int(workspace_id))
+                .order_by(UCSClaim.id.asc(), UCSClaim.version_number.asc())
+            ),
+            label="GET_WORKSPACE_CLAIM_SERIES_DIRECTORY",
+        )
+        return tuple(
+            {
+                "specification": {
+                    "identity": {
+                        "claim_id": row[0],
+                        "version_number": row[1],
+                        "root_claim_id": row[3],
+                        "parent_claim_id": row[4],
+                        "version_relationship": row[5],
+                    },
+                    "claim_type": row[2],
+                },
+                "lifecycle": {"lifecycle": row[6]},
+                "lineage": {
+                    "root_claim_id": row[7],
+                    "parent_claim_id": row[8],
+                    "version_number": row[9],
+                },
+            }
+            for row in rows
+        )
 
     def list_claims(
         self,
@@ -6551,6 +6634,7 @@ class ClaimOperationsService:
         self,
         *,
         workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> tuple[Any, ...]:
         """Return lightweight canonical inventory records for TI lineage readers.
 
@@ -6570,11 +6654,37 @@ class ClaimOperationsService:
             return tuple(self.list_claims(workspace_id=workspace_id))
 
         try:
-            records = tuple(loader(workspace_id=workspace_id))
+            records = tuple(
+                loader(workspace_id=workspace_id, claim_versions=claim_versions)
+                if claim_versions is not None
+                else loader(workspace_id=workspace_id)
+            )
             if any(not isinstance(record, Mapping) for record in records):
                 raise TypeError(
                     "The canonical claim inventory projection must return mapping records."
                 )
+            return records
+        finally:
+            self._release_read_connection()
+
+    def list_claim_inventory_directory(
+        self,
+        *,
+        workspace_id: int,
+    ) -> tuple[Any, ...]:
+        """Return only exact identity/lineage fields for paginated TI directory reads."""
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires a persistence port for TI directory reads."
+            )
+        loader = getattr(self.persistence, "list_claim_inventory_directory", None)
+        try:
+            if callable(loader):
+                records = tuple(loader(workspace_id=workspace_id))
+            else:
+                records = tuple(self.list_claim_inventory(workspace_id=workspace_id))
+            if any(not isinstance(record, Mapping) for record in records):
+                raise TypeError("The canonical TI directory projection must return mapping records.")
             return records
         finally:
             self._release_read_connection()
