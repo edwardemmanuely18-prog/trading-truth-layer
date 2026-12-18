@@ -102,26 +102,28 @@ def _record_failure(
 ) -> None:
     db = SessionLocal()
     try:
-        set_rls_context(db, workspace_id=int(workspace_id))
+        set_rls_context(
+            db,
+            workspace_id=int(workspace_id),
+            ti_workspace_projection_worker_id=_worker_id(),
+            ti_workspace_projection_lease_token=str(lease_token),
+        )
         db.execute(
             text(
                 """
-                UPDATE public.ucs_ti_workspace_projection_refresh_queue
-                SET status = CASE WHEN attempt_count >= 12 THEN 'FAILED' ELSE 'PENDING' END,
-                    lease_token = NULL,
-                    lease_owner = NULL,
-                    lease_expires_at = NULL,
-                    last_error_code = :error_code,
-                    next_attempt_at = now() + make_interval(secs => :retry_delay_seconds),
-                    updated_at = now()
-                WHERE workspace_id = :workspace_id
-                  AND status = 'RUNNING'
-                  AND lease_token = CAST(:lease_token AS uuid)
+                SELECT public.ttl_ti_workspace_projection_fail_v1(
+                    :workspace_id,
+                    CAST(:lease_token AS uuid),
+                    :worker_id,
+                    :error_code,
+                    :retry_delay_seconds
+                )
                 """
             ),
             {
                 "workspace_id": int(workspace_id),
                 "lease_token": str(lease_token),
+                "worker_id": _worker_id(),
                 "error_code": str(error_code)[:96],
                 "retry_delay_seconds": max(15, min(int(retry_delay_seconds), 3600)),
             },
@@ -140,7 +142,12 @@ def _process_claim(claim: dict[str, Any]) -> None:
     lease_token = str(claim["lease_token"])
     db = SessionLocal()
     try:
-        set_rls_context(db, workspace_id=workspace_id)
+        set_rls_context(
+            db,
+            workspace_id=workspace_id,
+            ti_workspace_projection_worker_id=_worker_id(),
+            ti_workspace_projection_lease_token=lease_token,
+        )
         ucs = get_ucs_service(db)
         payload = build_workspace_projection_payload(workspace_id=workspace_id, ucs=ucs)
         publish_workspace_projection(
