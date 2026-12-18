@@ -298,7 +298,10 @@ def test_lower_pillar_cannot_receive_ti_synthesis_analytics():
         metadata=SectionMetadata(
             availability=SectionAvailability(state="AVAILABLE"),
         ),
-        data=AnalyticsData(mode="TI_SYNTHESIS"),
+        data=AnalyticsData(
+            mode="TI_SYNTHESIS",
+            ti_synthesis_state={"current_state": "ESTABLISHED"},
+        ),
     )
 
     with pytest.raises(ValidationError, match="Only pillar 12"):
