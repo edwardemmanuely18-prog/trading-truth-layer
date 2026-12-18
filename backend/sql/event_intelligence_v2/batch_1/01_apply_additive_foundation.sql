@@ -146,9 +146,9 @@ CREATE TABLE public.ttl_event_source_observations_v2 (
     CONSTRAINT fk_ttl_event_source_observations_event FOREIGN KEY (workspace_id, event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT uq_ttl_event_source_observations_fingerprint UNIQUE (workspace_id, observation_fingerprint),
-    CONSTRAINT uq_ttl_event_source_observations_source_key UNIQUE (
+    CONSTRAINT uq_ttl_event_source_observations_source_key UNIQUE NULLS NOT DISTINCT (
         workspace_id, source_owner_domain, source_object_type, source_canonical_id,
-        observation_idempotency_key
+        source_version, source_snapshot_id, observation_idempotency_key
     ),
     CONSTRAINT ck_ttl_event_source_observations_source_ref CHECK (
         length(btrim(source_owner_domain)) BETWEEN 2 AND 96
@@ -157,6 +157,8 @@ CREATE TABLE public.ttl_event_source_observations_v2 (
         AND source_owner_domain = upper(btrim(source_owner_domain))
         AND source_object_type = upper(btrim(source_object_type))
         AND source_canonical_id = btrim(source_canonical_id)
+        AND source_version IS NOT DISTINCT FROM NULLIF(btrim(source_version), '')
+        AND source_snapshot_id IS NOT DISTINCT FROM NULLIF(btrim(source_snapshot_id), '')
         AND source_domain = upper(btrim(source_domain))
         AND source_event_id IS NOT DISTINCT FROM NULLIF(btrim(source_event_id), '')
         AND observation_idempotency_key = btrim(observation_idempotency_key)
@@ -232,6 +234,8 @@ CREATE TABLE public.ttl_event_relationships_v2 (
         AND target_owner_domain = upper(btrim(target_owner_domain))
         AND target_object_type = upper(btrim(target_object_type))
         AND target_canonical_id = btrim(target_canonical_id)
+        AND target_version IS NOT DISTINCT FROM NULLIF(btrim(target_version), '')
+        AND target_snapshot_id IS NOT DISTINCT FROM NULLIF(btrim(target_snapshot_id), '')
         AND CASE
             WHEN relationship_type IN ('INVOLVES_SUBJECT','AFFECTS_SUBJECT') THEN
                 ((target_owner_domain='PTL_SUBJECT_REGISTRY' AND target_object_type IN ('FUND','STRATEGY'))
@@ -273,6 +277,8 @@ CREATE TABLE public.ttl_event_relationships_v2 (
             AND source_owner_domain = upper(btrim(source_owner_domain))
             AND source_object_type = upper(btrim(source_object_type))
             AND source_canonical_id = btrim(source_canonical_id)
+            AND source_version IS NOT DISTINCT FROM NULLIF(btrim(source_version), '')
+            AND source_snapshot_id IS NOT DISTINCT FROM NULLIF(btrim(source_snapshot_id), '')
         )
     )
 );
@@ -328,7 +334,14 @@ CREATE TABLE public.ttl_event_identity_adjudications_v2 (
     CONSTRAINT ck_ttl_event_adjudication_rationale CHECK (length(btrim(rationale)) BETWEEN 12 AND 4000),
     CONSTRAINT ck_ttl_event_adjudication_actor CHECK (
         (adjudicator_owner_domain IS NULL AND adjudicator_object_type IS NULL AND adjudicator_canonical_id IS NULL)
-        OR (length(btrim(adjudicator_owner_domain)) BETWEEN 2 AND 96 AND length(btrim(adjudicator_object_type)) BETWEEN 2 AND 64 AND length(btrim(adjudicator_canonical_id)) BETWEEN 1 AND 512)
+        OR (
+            length(btrim(adjudicator_owner_domain)) BETWEEN 2 AND 96
+            AND length(btrim(adjudicator_object_type)) BETWEEN 2 AND 64
+            AND length(btrim(adjudicator_canonical_id)) BETWEEN 1 AND 512
+            AND adjudicator_owner_domain = upper(btrim(adjudicator_owner_domain))
+            AND adjudicator_object_type = upper(btrim(adjudicator_object_type))
+            AND adjudicator_canonical_id = btrim(adjudicator_canonical_id)
+        )
     ),
     CONSTRAINT ck_ttl_event_adjudication_approval CHECK (
         (decision_state IN ('APPROVED','REJECTED','REVOKED')
