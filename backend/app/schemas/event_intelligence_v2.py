@@ -99,6 +99,11 @@ class CanonicalEventIdentity(EventContractModel):
             raise ValueError("Canonical event reference must be owned by EVENT_INTELLIGENCE.")
         if self.event_reference.object_type.upper() != "CANONICAL_EVENT":
             raise ValueError("Canonical event reference object_type must be CANONICAL_EVENT.")
+        try:
+            if str(UUID(self.event_reference.canonical_id)) != self.event_reference.canonical_id.lower():
+                raise ValueError
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("Canonical event reference canonical_id must be a UUID.") from exc
 
         if self.time_precision == "INSTANT":
             if self.occurred_at is None or self.occurrence_date is not None or self.period_start is not None or self.period_end is not None:
@@ -287,6 +292,11 @@ class EventRelationship(EventContractModel):
         if self.relationship_type == "RELATED_TO_EVENT":
             if self.target_reference.owner_domain.upper() != "EVENT_INTELLIGENCE":
                 raise ValueError("RELATED_TO_EVENT target must be owned by EVENT_INTELLIGENCE.")
+            try:
+                if str(UUID(self.target_reference.canonical_id)) != self.target_reference.canonical_id.lower():
+                    raise ValueError
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise ValueError("RELATED_TO_EVENT target canonical_id must be a UUID.") from exc
             if self.target_reference.canonical_id == self.event_reference.canonical_id:
                 raise ValueError("A canonical event cannot be related to itself.")
         if self.source_reference and self.source_reference.workspace_id != self.workspace_id:
@@ -331,6 +341,11 @@ class EventIdentityAdjudication(EventContractModel):
                 raise ValueError("Both event identity references must belong to the adjudication workspace.")
             if reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or reference.object_type.upper() != "CANONICAL_EVENT":
                 raise ValueError("Event identity adjudication accepts canonical event references only.")
+            try:
+                if str(UUID(reference.canonical_id)) != reference.canonical_id.lower():
+                    raise ValueError
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise ValueError("Event identity references must use canonical UUIDs.") from exc
         if self.left_event_reference.canonical_id == self.right_event_reference.canonical_id:
             raise ValueError("An event identity adjudication requires two distinct event identities.")
         if self.adjudicator_reference and self.adjudicator_reference.workspace_id != self.workspace_id:
@@ -340,6 +355,11 @@ class EventIdentityAdjudication(EventContractModel):
                 raise ValueError("Canonical event reference must belong to the adjudication workspace.")
             if self.canonical_event_reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or self.canonical_event_reference.object_type.upper() != "CANONICAL_EVENT":
                 raise ValueError("Canonical adjudication result must reference an EVENT_INTELLIGENCE canonical event.")
+            try:
+                if str(UUID(self.canonical_event_reference.canonical_id)) != self.canonical_event_reference.canonical_id.lower():
+                    raise ValueError
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise ValueError("Canonical adjudication result must use a canonical event UUID.") from exc
         if self.decision_state == "APPROVED" and (self.decided_at is None or self.adjudicator_reference is None):
             raise ValueError("Approved event identity adjudications require a timestamp and adjudicator reference.")
         if self.decision_state == "APPROVED" and self.decision == "SAME_OCCURRENCE" and self.canonical_event_reference is None:
