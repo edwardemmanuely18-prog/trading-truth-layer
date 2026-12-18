@@ -377,9 +377,27 @@ def get_workspace_navigation_entitlements_v2(
         if pages.get(entitlement_key) is True:
             domains[required_domain] = True
 
+    known_mapping_rows = [
+        {
+            "entitlement_key": key,
+            "resource_type": mapping[0],
+            "resource_key": mapping[1],
+        }
+        for key, mapping in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS.items()
+    ]
+    validated_known_keys: set[str] = set()
+    if known_mapping_rows:
+        known_rows = db.execute(
+            _NAVIGATION_EXACT_MAPPINGS_SQL,
+            {"mapping_rows": json.dumps(known_mapping_rows, separators=(",", ":"))},
+        ).mappings().all()
+        validated_known_keys = {
+            str(row["entitlement_key"]) for row in known_rows
+        }
+
     operations: dict[str, bool] = {}
     for key, row in projection["entitlements"].items():
-        if key not in validated_mapping_keys:
+        if key not in validated_known_keys:
             continue
         if (
             row.get("entitlement_type") == "feature"
