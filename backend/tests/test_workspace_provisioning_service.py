@@ -283,3 +283,90 @@ def test_provisioner_rejects_boolean_user_identity_before_database_access(monkey
         )
     assert error.value.status_code == 422
     assert database_calls == []
+
+
+
+def test_provisioner_materializes_entitlements_only_when_flag_and_call_opt_in_are_enabled(monkeypatch):
+    workspace, membership = _valid_rows()
+    db = _DB(workspace=workspace, membership=membership)
+    events = []
+    calls = []
+
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "settings",
+        SimpleNamespace(TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED=True),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "set_rls_user_context",
+        lambda _db, user_id: events.append(("user_scope", user_id)),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "set_rls_workspace_context",
+        lambda _db, user_id, workspace_id: events.append(("workspace_scope", user_id, workspace_id)),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "ensure_initial_membership_assignment",
+        lambda _db, **_kwargs: SimpleNamespace(
+            baseline_code=CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE
+        ),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "materialize_workspace_entitlements",
+        lambda _db, **kwargs: calls.append(dict(kwargs)) or {
+            "workspace_id": kwargs["workspace_id"],
+            "materialized_grants": 157,
+        },
+    )
+
+    workspace_provisioning.provision_workspace_with_owner(
+        db,
+        user_id=12003,
+        workspace_name="Provisioned Workspace",
+        materialize_entitlements=True,
+    )
+
+    assert events == [
+        ("user_scope", 12003),
+        ("workspace_scope", 12003, 12001),
+    ]
+    assert calls == [
+        {"workspace_id": 12001, "actor_user_id": 12003},
+    ]
+    assert db.events[-1] == "flush"
+
+
+def test_provisioner_does_not_materialize_when_rollout_flag_is_disabled(monkeypatch):
+    workspace, membership = _valid_rows()
+    db = _DB(workspace=workspace, membership=membership)
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "settings",
+        SimpleNamespace(TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED=False),
+    )
+    monkeypatch.setattr(workspace_provisioning, "set_rls_user_context", lambda *_: None)
+    monkeypatch.setattr(workspace_provisioning, "set_rls_workspace_context", lambda *_: None)
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "ensure_initial_membership_assignment",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            baseline_code=CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE
+        ),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "materialize_workspace_entitlements",
+        lambda *_args, **_kwargs: pytest.fail("Disabled rollout must not materialize grants."),
+    )
+
+    workspace_provisioning.provision_workspace_with_owner(
+        db,
+        user_id=12003,
+        workspace_name="Provisioned Workspace",
+        materialize_entitlements=True,
+    )
+    assert db.flush_count == 1
