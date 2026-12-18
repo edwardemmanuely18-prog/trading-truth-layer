@@ -126,7 +126,7 @@ class EventIntelligenceRepository:
         params = {
             "event_id": event_id,
             "workspace_id": workspace_id,
-            "event_type": event.event_type,
+            "event_type": str(event.event_type).strip().upper(),
             "title": event.title,
             "description": event.description,
             "occurrence_status": event.occurrence_status,
@@ -257,7 +257,7 @@ class EventIntelligenceRepository:
             "observation_idempotency_key": observation_key,
             "observation_fingerprint": observation_fingerprint,
             "source_identity_fingerprint": source_identity_fingerprint,
-            "event_type": observation.event_type,
+            "event_type": str(observation.event_type).strip().upper(),
             "epistemic_status": observation.epistemic_status,
             "time_precision": observation.time_precision,
             "source_event_time": observation.source_event_time,
