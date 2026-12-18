@@ -304,19 +304,68 @@ BEGIN
     v_grant_source := 'plan_subscription';
     v_source_reference := v_paddle_subscription_id;
 
-    -- Keep Sandbox effective until a scheduled paid subscription starts.
-    -- If the paid period has already started, expire Sandbox at this transaction's time.
-    UPDATE public.ttl_entitlement_grants_v2
-       SET grant_status='active',
-           effective_until=CASE
-             WHEN v_effective_from>v_now THEN v_effective_from
-             ELSE v_now
-           END
-     WHERE workspace_id=p_workspace_id
-       AND billing_account_id=v_billing_account_id
-       AND grant_source='contract'
-       AND source_reference LIKE 'ttl-sandbox-v2:%'
-       AND grant_status IN ('active','scheduled');
+    -- Identify the published Sandbox version once. When the paid period is
+    -- future-dated, keep only this version effective until the paid start and
+    -- end any stale Sandbox-version grants now to avoid duplicate entitlements.
+    IF v_use_future_subscription THEN
+      SELECT p.plan_version_id
+        INTO v_sandbox_plan_version_id
+      FROM public.ttl_plan_versions_v2 p
+      JOIN public.ttl_products_v2 product
+        ON product.product_key=p.product_key
+       AND product.lifecycle_status='published'
+      WHERE p.product_key='ttl_platform'
+        AND p.plan_key='sandbox'
+        AND p.lifecycle_status='published'
+        AND (p.effective_from IS NULL OR p.effective_from<=v_now)
+        AND (p.effective_until IS NULL OR p.effective_until>v_now)
+        AND EXISTS (
+          SELECT 1
+          FROM public.ttl_price_versions_v2 price
+          WHERE price.plan_version_id=p.plan_version_id
+            AND price.lifecycle_status='published'
+            AND price.amount_minor=0
+            AND price.currency='USD'
+        )
+      ORDER BY p.version_number DESC,p.created_at DESC
+      LIMIT 1;
+
+      IF v_sandbox_plan_version_id IS NULL THEN
+        RAISE EXCEPTION 'published_zero_price_sandbox_plan_not_found'
+          USING ERRCODE='23514';
+      END IF;
+
+      UPDATE public.ttl_entitlement_grants_v2
+         SET grant_status='revoked',
+             effective_until=CASE
+               WHEN effective_from<v_now THEN v_now
+               ELSE effective_from+interval '1 microsecond'
+             END
+       WHERE workspace_id=p_workspace_id
+         AND billing_account_id=v_billing_account_id
+         AND grant_source='contract'
+         AND source_reference LIKE 'ttl-sandbox-v2:%'
+         AND source_reference<>'ttl-sandbox-v2:'||v_sandbox_plan_version_id::text
+         AND grant_status IN ('active','scheduled');
+
+      UPDATE public.ttl_entitlement_grants_v2
+         SET grant_status='active',
+             effective_until=v_effective_from
+       WHERE workspace_id=p_workspace_id
+         AND billing_account_id=v_billing_account_id
+         AND grant_source='contract'
+         AND source_reference='ttl-sandbox-v2:'||v_sandbox_plan_version_id::text
+         AND grant_status IN ('active','scheduled');
+    ELSE
+      UPDATE public.ttl_entitlement_grants_v2
+         SET grant_status='active',
+             effective_until=v_now
+       WHERE workspace_id=p_workspace_id
+         AND billing_account_id=v_billing_account_id
+         AND grant_source='contract'
+         AND source_reference LIKE 'ttl-sandbox-v2:%'
+         AND grant_status IN ('active','scheduled');
+    END IF;
 
     GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
 
@@ -412,7 +461,7 @@ BEGIN
     )
     SELECT p_workspace_id,v_billing_account_id,d.entitlement_key,pev.entitlement_value,
            'plan_subscription',v_source_reference,
-           CASE WHEN v_effective_from>v_now THEN 'scheduled' ELSE 'active' END,
+           'active',
            v_effective_from,v_effective_until,'ttl_workspace_entitlements_v2'
     FROM public.ttl_plan_entitlement_values_v2 pev
     JOIN public.ttl_entitlement_definitions_v2 d ON d.entitlement_id=pev.entitlement_id
@@ -450,35 +499,12 @@ BEGIN
     -- If this workspace has not yet received Sandbox grants, provision the
     -- approved Sandbox values now and end them exactly at the paid start.
     IF v_use_future_subscription THEN
-      SELECT p.plan_version_id
-        INTO v_sandbox_plan_version_id
-      FROM public.ttl_plan_versions_v2 p
-      JOIN public.ttl_products_v2 product
-        ON product.product_key=p.product_key
-       AND product.lifecycle_status='published'
-      WHERE p.product_key='ttl_platform'
-        AND p.plan_key='sandbox'
-        AND p.lifecycle_status='published'
-        AND (p.effective_from IS NULL OR p.effective_from<=v_now)
-        AND (p.effective_until IS NULL OR p.effective_until>v_now)
-        AND EXISTS (
-          SELECT 1
-          FROM public.ttl_price_versions_v2 price
-          WHERE price.plan_version_id=p.plan_version_id
-            AND price.lifecycle_status='published'
-            AND price.amount_minor=0
-            AND price.currency='USD'
-        )
-      ORDER BY p.version_number DESC,p.created_at DESC
-      LIMIT 1;
-
       IF v_sandbox_plan_version_id IS NULL THEN
         RAISE EXCEPTION 'published_zero_price_sandbox_plan_not_found'
           USING ERRCODE='23514';
       END IF;
 
       v_revoked_count := 0;
-
       INSERT INTO public.ttl_entitlement_grants_v2 (
         workspace_id,billing_account_id,entitlement_key,entitlement_value,
         grant_source,source_reference,grant_status,effective_from,effective_until,created_by
