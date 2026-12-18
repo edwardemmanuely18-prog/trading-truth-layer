@@ -4035,7 +4035,9 @@ class SQLAlchemyUCSApplicationPersistence:
                 projection.c.version_number == claim.c.version_number,
                 projection.c.composite_snapshot_id == latest_revision.c.composite_snapshot_id,
                 projection.c.snapshot_revision_id == latest_revision.c.snapshot_revision_id,
+                projection.c.source_claim_hash == latest_revision.c.source_claim_hash,
                 projection.c.source_kind == "IMMUTABLE_REVISION",
+                projection.c.source_hash_verified.is_(True),
                 projection.c.projection_schema_version == 2,
             ),
         )
@@ -4075,7 +4077,9 @@ class SQLAlchemyUCSApplicationPersistence:
                 projection.c.version_number == legacy.c.version_number,
                 projection.c.composite_snapshot_id == legacy.c.composite_snapshot_id,
                 projection.c.snapshot_revision_id.is_(None),
+                projection.c.source_claim_hash.is_(None),
                 projection.c.source_kind == "LEGACY_SNAPSHOT",
+                projection.c.source_hash_verified.is_(False),
                 projection.c.projection_schema_version == 2,
             ),
         )
