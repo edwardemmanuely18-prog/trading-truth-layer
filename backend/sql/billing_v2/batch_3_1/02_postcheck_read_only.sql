@@ -37,16 +37,16 @@ SELECT
   has_table_privilege('ttl_billing_processor_worker','public.ttl_entitlement_grants_v2','UPDATE') AS processor_can_update_grants;
 
 SELECT m.workspace_id,w.plan_code,w.is_internal_workspace,
-       count(g.entitlement_grant_id) FILTER(
+       count(DISTINCT g.entitlement_grant_id) FILTER(
          WHERE g.grant_source='contract'
            AND g.source_reference LIKE 'ttl-sandbox-v2:%'
            AND g.grant_status='active'
        ) AS active_sandbox_contract_grants,
-       count(g.entitlement_grant_id) FILTER(
+       count(DISTINCT g.entitlement_grant_id) FILTER(
          WHERE g.grant_source='plan_subscription'
            AND g.grant_status='active'
        ) AS active_paid_subscription_grants,
-       count(g.entitlement_grant_id) FILTER(
+       count(DISTINCT g.entitlement_grant_id) FILTER(
          WHERE g.entitlement_key='feature.dashboard.access'
            AND g.grant_status='active'
            AND g.effective_from<=now()
