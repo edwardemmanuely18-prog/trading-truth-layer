@@ -389,8 +389,7 @@ def test_pillar_twelve_accepts_existing_ti_synthesis_without_raw_metrics():
 
 
 def test_profile_contract_has_exactly_seven_required_sections():
-    profile = _profile()
-    assert set(profile.model_fields) >= {
+    assert set(SubjectPillarProfileV2.model_fields) >= {
         "profile_introduction",
         "supporting_evidence",
         "analytics",
