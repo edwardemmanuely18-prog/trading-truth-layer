@@ -109,10 +109,19 @@ class EventIntelligenceRepository:
 
         event_id = _uuid(event.event_reference.canonical_id, "event_reference.canonical_id")
         source_ref = event.source_identity_reference
+        source_event_id = str(event.source_event_id).strip()
+        source_owner_domain = str(source_ref.owner_domain).strip().upper()
+        source_object_type = str(source_ref.object_type).strip().upper()
+        source_canonical_id = str(source_ref.canonical_id).strip()
         fingerprint = source_event_identity_fingerprint(
             workspace_id=workspace_id,
-            source_reference=source_ref,
-            source_event_id=event.source_event_id,
+            source_reference={
+                "workspace_id": workspace_id,
+                "owner_domain": source_owner_domain,
+                "object_type": source_object_type,
+                "canonical_id": source_canonical_id,
+            },
+            source_event_id=source_event_id,
         )
         params = {
             "event_id": event_id,
@@ -123,10 +132,10 @@ class EventIntelligenceRepository:
             "occurrence_status": event.occurrence_status,
             "identity_basis": event.identity_basis,
             "identity_state": event.identity_state,
-            "source_owner_domain": source_ref.owner_domain,
-            "source_object_type": source_ref.object_type,
-            "source_canonical_id": source_ref.canonical_id,
-            "source_event_id": event.source_event_id,
+            "source_owner_domain": source_owner_domain,
+            "source_object_type": source_object_type,
+            "source_canonical_id": source_canonical_id,
+            "source_event_id": source_event_id,
             "identity_fingerprint": fingerprint,
             "time_precision": event.time_precision,
             "occurred_at": event.occurred_at,
@@ -196,31 +205,42 @@ class EventIntelligenceRepository:
         event_id = _uuid(observation.event_reference.canonical_id, "event_reference.canonical_id")
         observation_id = str(observation.observation_id)
         source_ref = observation.source_reference
+        source_owner_domain = str(source_ref.owner_domain).strip().upper()
+        source_object_type = str(source_ref.object_type).strip().upper()
+        source_canonical_id = str(source_ref.canonical_id).strip()
+        source_event_id = str(observation.source_event_id).strip() if observation.source_event_id else None
+        observation_key = str(observation.observation_idempotency_key).strip()
+        source_fingerprint_reference = {
+            "workspace_id": workspace_id,
+            "owner_domain": source_owner_domain,
+            "object_type": source_object_type,
+            "canonical_id": source_canonical_id,
+        }
         observation_fingerprint = source_observation_fingerprint(
             workspace_id=workspace_id,
-            source_reference=source_ref,
-            observation_idempotency_key=observation.observation_idempotency_key,
+            source_reference=source_fingerprint_reference,
+            observation_idempotency_key=observation_key,
         )
         source_identity_fingerprint = (
             source_event_identity_fingerprint(
                 workspace_id=workspace_id,
-                source_reference=source_ref,
-                source_event_id=observation.source_event_id,
+                source_reference=source_fingerprint_reference,
+                source_event_id=source_event_id,
             )
-            if observation.source_event_id else None
+            if source_event_id else None
         )
         params = {
             "observation_id": observation_id,
             "workspace_id": workspace_id,
             "event_id": event_id,
-            "source_owner_domain": source_ref.owner_domain,
-            "source_object_type": source_ref.object_type,
-            "source_canonical_id": source_ref.canonical_id,
+            "source_owner_domain": source_owner_domain,
+            "source_object_type": source_object_type,
+            "source_canonical_id": source_canonical_id,
             "source_version": source_ref.version,
             "source_snapshot_id": source_ref.snapshot_id,
-            "source_domain": observation.source_domain,
-            "source_event_id": observation.source_event_id,
-            "observation_idempotency_key": observation.observation_idempotency_key,
+            "source_domain": str(observation.source_domain).strip().upper(),
+            "source_event_id": source_event_id,
+            "observation_idempotency_key": observation_key,
             "observation_fingerprint": observation_fingerprint,
             "source_identity_fingerprint": source_identity_fingerprint,
             "event_type": observation.event_type,
@@ -300,11 +320,17 @@ class EventIntelligenceRepository:
             raise ValueError("Relationship workspace does not match repository workspace.")
         event_id = _uuid(relationship.event_reference.canonical_id, "event_reference.canonical_id")
         target = relationship.target_reference
+        target_owner_domain = str(target.owner_domain).strip().upper()
+        target_object_type = str(target.object_type).strip().upper()
+        target_canonical_id = str(target.canonical_id).strip()
         related_event_id = (
-            _uuid(target.canonical_id, "related event canonical_id")
+            _uuid(target_canonical_id, "related event canonical_id")
             if relationship.relationship_type == "RELATED_TO_EVENT" else None
         )
         source = relationship.source_reference
+        source_owner_domain = str(source.owner_domain).strip().upper() if source else None
+        source_object_type = str(source.object_type).strip().upper() if source else None
+        source_canonical_id = str(source.canonical_id).strip() if source else None
         params = {
             "relationship_id": str(relationship.relationship_id),
             "supersedes_relationship_id": (
@@ -314,19 +340,19 @@ class EventIntelligenceRepository:
             "workspace_id": workspace_id,
             "event_id": event_id,
             "relationship_type": relationship.relationship_type,
-            "target_owner_domain": target.owner_domain,
-            "target_object_type": target.object_type,
-            "target_canonical_id": target.canonical_id,
+            "target_owner_domain": target_owner_domain,
+            "target_object_type": target_object_type,
+            "target_canonical_id": target_canonical_id,
             "target_version": target.version,
             "target_snapshot_id": target.snapshot_id,
             "related_event_id": related_event_id,
             "relationship_state": relationship.relationship_state,
             "effective_from": relationship.effective_from,
             "effective_to": relationship.effective_to,
-            "basis": relationship.basis,
-            "source_owner_domain": source.owner_domain if source else None,
-            "source_object_type": source.object_type if source else None,
-            "source_canonical_id": source.canonical_id if source else None,
+            "basis": str(relationship.basis).strip().upper(),
+            "source_owner_domain": source_owner_domain,
+            "source_object_type": source_object_type,
+            "source_canonical_id": source_canonical_id,
             "source_version": source.version if source else None,
             "source_snapshot_id": source.snapshot_id if source else None,
             "limitations": list(relationship.limitations),
