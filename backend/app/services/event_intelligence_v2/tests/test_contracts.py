@@ -307,7 +307,6 @@ def test_source_event_fingerprint_isolated_by_workspace():
         source_event_identity_fingerprint(
             workspace_id=42,
             source_reference=reference,
-            event_type="TRADING_DRAWDOWN",
             source_event_id="native-123",
         )
 
