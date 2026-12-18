@@ -8,6 +8,7 @@ TTL's existing owning domains and leaves unsupported/unavailable types PENDING.
 
 from datetime import datetime, timezone
 from typing import Any, Mapping
+from uuid import UUID
 
 from sqlalchemy import text
 
@@ -15,6 +16,10 @@ from sqlalchemy import text
 class CanonicalSubjectResolutionError(ValueError):
     """A supplied canonical subject or linked claim could not be verified."""
 
+
+_SUBJECT_TYPE_ALIASES = {
+    "MANDATE": "INVESTMENT_MANDATE",
+}
 
 _SUPPORTED_SUBJECT_TYPES = {
     "ACCOUNT",
@@ -24,16 +29,19 @@ _SUPPORTED_SUBJECT_TYPES = {
     "FUND",
     "STRATEGY",
     "PORTFOLIO",
+    "INVESTMENT_MANDATE",
     "PROVIDER",
     "MARKET",
     "OTHER",
 }
 
 _UNRESOLVED_OWNERS = {
+    "PORTFOLIO": "The authoritative portfolio lookup is not exposed by a registered TTL owner domain.",
+    "INVESTMENT_MANDATE": (
+        "The investment-mandate owner contract is not registered. A strategy identity "
+        "or an IIS case mandate must not be substituted for an investment mandate."
+    ),
     "MANAGER": "The authoritative manager lookup is not exposed by the registered source adapters.",
-    "FUND": "The authoritative fund/vehicle lookup is not exposed by the registered source adapters.",
-    "STRATEGY": "The authoritative strategy lookup is not exposed by the registered source adapters.",
-    "PORTFOLIO": "The authoritative portfolio lookup is not exposed by the registered source adapters.",
     "PROVIDER": "A canonical provider-entity lookup is not exposed; provider connection identity is not a provider entity identity.",
     "MARKET": "The canonical market/instrument lookup is not exposed by the current Market Environment resolver contract.",
     "OTHER": "An explicit owner-domain resolver has not been registered for this subject type.",
@@ -49,6 +57,151 @@ def _clean_id(value: Any) -> str | None:
         return None
     rendered = str(value).strip()
     return rendered or None
+
+
+def _canonical_reference(
+    *,
+    domain: str,
+    object_type: str,
+    canonical_id: str,
+    version: str | int | None = None,
+    snapshot_id: str | None = None,
+) -> dict[str, str | None]:
+    """Build the common owner reference used across all resolved IIS subjects."""
+    return {
+        "domain": str(domain),
+        "object_type": str(object_type).upper(),
+        "canonical_id": str(canonical_id),
+        "version": str(version) if version is not None else None,
+        "snapshot_id": str(snapshot_id) if snapshot_id is not None else None,
+    }
+
+
+def _resolve_ptl_subject_reference(
+    db,
+    *,
+    workspace_id: int,
+    subject_type: str,
+    candidate_id: str | None,
+    reported_label: str,
+    now: str,
+) -> tuple[dict[str, Any], str]:
+    """Resolve a fund/strategy identity from the existing PTL Subject Registry.
+
+    Only an exact, workspace-scoped ACTIVE subject can resolve for IIS intake.
+    Draft/archived subjects and malformed or unavailable references remain
+    candidate-only; no identity is created or inferred here.
+    """
+    base = {"type": subject_type, "reported_label": reported_label}
+    if not candidate_id:
+        return {
+            **base,
+            "resolution": {
+                "status": "PENDING",
+                "owner_domain": "PTL_SUBJECT_REGISTRY",
+                "reason": f"Select an existing ACTIVE PTL {subject_type.lower()} subject.",
+            },
+        }, "PENDING"
+
+    try:
+        normalized_id = str(UUID(candidate_id))
+    except (TypeError, ValueError, AttributeError):
+        return {
+            **base,
+            "candidate_id": candidate_id,
+            "resolution": {
+                "status": "PENDING",
+                "owner_domain": "PTL_SUBJECT_REGISTRY",
+                "reason": "The supplied PTL subject candidate is not a valid canonical UUID.",
+                "checked_at": now,
+            },
+        }, "PENDING"
+
+    try:
+        row = db.execute(
+            text("""
+                SELECT subject_id::text AS subject_id, subject_type, subject_code,
+                       display_name, profile_status, version
+                FROM ttl_ptl_subjects_v2
+                WHERE workspace_id=:workspace_id
+                  AND subject_id=CAST(:subject_id AS uuid)
+                  AND subject_type=:subject_type
+                LIMIT 1
+            """),
+            {
+                "workspace_id": int(workspace_id),
+                "subject_id": normalized_id,
+                "subject_type": subject_type,
+            },
+        ).mappings().first()
+    except Exception:
+        return {
+            **base,
+            "candidate_id": normalized_id,
+            "resolution": {
+                "status": "PENDING",
+                "outcome": "SOURCE_UNAVAILABLE",
+                "owner_domain": "PTL_SUBJECT_REGISTRY",
+                "reason": "The PTL Subject Registry could not verify this reference. The intake remains pending; retry after the owning registry is available.",
+                "checked_at": now,
+            },
+        }, "PENDING"
+
+    if row is None:
+        return {
+            **base,
+            "candidate_id": normalized_id,
+            "resolution": {
+                "status": "PENDING",
+                "owner_domain": "PTL_SUBJECT_REGISTRY",
+                "reason": (
+                    f"No {subject_type.lower()} subject with this identifier exists "
+                    "in the requested workspace."
+                ),
+                "checked_at": now,
+            },
+        }, "PENDING"
+
+    profile_status = str(row.get("profile_status") or "UNKNOWN").strip().upper()
+    if profile_status != "ACTIVE":
+        return {
+            **base,
+            "candidate_id": str(row["subject_id"]),
+            "resolution": {
+                "status": "PENDING",
+                "owner_domain": "PTL_SUBJECT_REGISTRY",
+                "reason": (
+                    f"The PTL {subject_type.lower()} subject is {profile_status}; "
+                    "only ACTIVE subjects can resolve for IIS intake."
+                ),
+                "profile_status": profile_status,
+                "subject_version": int(row["version"]),
+                "checked_at": now,
+            },
+        }, "PENDING"
+
+    canonical_id = str(row["subject_id"])
+    subject_version = int(row["version"])
+    return {
+        "type": subject_type,
+        "id": canonical_id,
+        "reported_label": reported_label,
+        "resolution": {
+            "status": "RESOLVED",
+            "owner_domain": "PTL_SUBJECT_REGISTRY",
+            "canonical_reference": _canonical_reference(
+                domain="PTL_SUBJECT_REGISTRY",
+                object_type=subject_type,
+                canonical_id=canonical_id,
+                version=subject_version,
+            ),
+            "resolved_at": now,
+            "canonical_label": str(row["display_name"]),
+            "subject_code": str(row["subject_code"]),
+            "profile_status": profile_status,
+            "subject_version": subject_version,
+        },
+    }, "RESOLVED"
 
 
 def _verify_exact_claim(
@@ -157,7 +310,8 @@ def resolve_intake_subject_reference(
     """
     if not isinstance(subject_reference, Mapping):
         raise CanonicalSubjectResolutionError("subject_reference must be an object")
-    subject_type = str(subject_reference.get("type") or "").strip().upper()
+    supplied_subject_type = str(subject_reference.get("type") or "").strip().upper()
+    subject_type = _SUBJECT_TYPE_ALIASES.get(supplied_subject_type, supplied_subject_type)
     if subject_type not in _SUPPORTED_SUBJECT_TYPES:
         raise CanonicalSubjectResolutionError("Unsupported canonical subject type")
 
@@ -186,6 +340,16 @@ def resolve_intake_subject_reference(
         verified_linked_claim = _verify_exact_claim(
             db, workspace_id=workspace_id, claim_id=int(claim_id),
             claim_version=int(claim_version), composite_snapshot_id=str(composite_snapshot_id),
+        )
+
+    if subject_type in {"FUND", "STRATEGY"}:
+        return _resolve_ptl_subject_reference(
+            db,
+            workspace_id=int(workspace_id),
+            subject_type=subject_type,
+            candidate_id=candidate_id,
+            reported_label=reported_label,
+            now=now,
         )
 
     if subject_type == "ACCOUNT":
@@ -250,6 +414,11 @@ def resolve_intake_subject_reference(
                 "resolution": {
                     "status": "RESOLVED",
                     "owner_domain": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+                    "canonical_reference": _canonical_reference(
+                        domain="INSTITUTIONAL_SOURCE_TOPOLOGY",
+                        object_type="ACCOUNT",
+                        canonical_id=str(account.workspace_account_id),
+                    ),
                     "resolved_at": now,
                     "identity_state": _value(account.identity_state),
                     "source_bindings": [
@@ -304,6 +473,13 @@ def resolve_intake_subject_reference(
                 "status": "RESOLVED",
                 "owner_domain": "CLAIM_OPERATIONS",
                 "resolver": "CLAIM_LIBRARY_UCS",
+                "canonical_reference": _canonical_reference(
+                    domain="CLAIM_OPERATIONS",
+                    object_type="CLAIM",
+                    canonical_id=str(parsed_claim_id),
+                    version=int(verified_claim["claim_version"]),
+                    snapshot_id=str(verified_claim["composite_snapshot_id"]),
+                ),
                 "resolved_at": now,
                 **verified_claim,
             },
@@ -347,6 +523,11 @@ def resolve_intake_subject_reference(
             "resolution": {
                 "status": "RESOLVED",
                 "owner_domain": "IEC_INSTITUTIONAL_PROFILE",
+                "canonical_reference": _canonical_reference(
+                    domain="IEC_INSTITUTIONAL_PROFILE",
+                    object_type="INSTITUTION",
+                    canonical_id=str(profile["institutional_profile_id"]),
+                ),
                 "resolved_at": now,
                 "canonical_label": str(profile["legal_name"]),
                 "institution_type": str(profile["institution_type"]),
