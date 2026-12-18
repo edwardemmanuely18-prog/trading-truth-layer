@@ -43,7 +43,7 @@ def _metadata(state="PENDING", reason="Source linkage has not yet been materiali
     )
 
 
-def _profile(*, workspace_id=41, pillar_number=1, analytics=None, evidence=None):
+def _profile(*, workspace_id=41, pillar_number=1, analytics=None, evidence=None, market=None):
     descriptor = get_subject_pillar_descriptor(pillar_number)
     subject = SubjectIdentity(
         subject_type="FUND",
@@ -60,7 +60,7 @@ def _profile(*, workspace_id=41, pillar_number=1, analytics=None, evidence=None)
         profile_introduction=pending(),
         supporting_evidence=evidence or pending(),
         analytics=analytics or pending(),
-        market_conditions=pending(),
+        market_conditions=market or pending(),
         event_timeline=pending(),
         relationship_dependencies=pending(),
         iis_cases=pending(),
@@ -265,6 +265,34 @@ def test_pillar_twelve_requires_ti_synthesis_analytics_without_source_reported_m
         _profile(pillar_number=12, analytics=analytics)
 
 
+def test_pillar_twelve_ti_analytics_rejects_independent_ttl_computation():
+    from app.schemas.subject_pillar_profile_v2 import TTLComputedMetric
+
+    computed = TTLComputedMetric(
+        metric_code="trust-index",
+        label="Trust index",
+        computed_value=0.82,
+        unit="ratio",
+        calculation_owner="TRUST_INTELLIGENCE",
+        methodology="Independent score",
+        methodology_version="1.0",
+        input_references=(_reference(),),
+    )
+    analytics = PillarProfileSection(
+        metadata=SectionMetadata(
+            availability=SectionAvailability(state="AVAILABLE"),
+        ),
+        data=AnalyticsData(
+            mode="TI_SYNTHESIS",
+            ttl_computed_metrics=(computed,),
+            ti_synthesis_state={"current_state": "DEVELOPING"},
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="cannot claim source-reported metrics or independently computed metrics"):
+        _profile(pillar_number=12, analytics=analytics)
+
+
 def test_lower_pillar_cannot_receive_ti_synthesis_analytics():
     analytics = PillarProfileSection(
         metadata=SectionMetadata(
@@ -288,7 +316,7 @@ def test_pillar_twelve_cannot_claim_direct_market_scope():
     )
 
     with pytest.raises(ValidationError, match="must be derived from lower pillars"):
-        _profile(pillar_number=12, evidence=None, analytics=None)
+        _profile(pillar_number=12, market=section)
 
 
 def test_iis_case_summary_contract_rejects_internal_case_payload_fields():
@@ -342,3 +370,110 @@ def test_canonical_claim_and_evidence_references_preserve_workspace_and_version(
 
     assert introduction.claim_references[0].version_number == 4
     assert supporting.items[0].evidence_version == 2
+
+def test_pillar_twelve_accepts_existing_ti_synthesis_without_raw_metrics():
+    analytics = PillarProfileSection(
+        metadata=SectionMetadata(
+            availability=SectionAvailability(state="AVAILABLE"),
+            owner_domains=("TRUST_INTELLIGENCE",),
+        ),
+        data=AnalyticsData(
+            mode="TI_SYNTHESIS",
+            ti_synthesis_state={
+                "state_id": "ti-state:subject-001",
+                "current_state": "DEVELOPING",
+                "confidence": "MODERATE",
+                "readiness": "CONDITIONAL",
+            },
+        ),
+    )
+
+    profile = _profile(pillar_number=12, analytics=analytics)
+    assert profile.analytics.data.mode == "TI_SYNTHESIS"
+
+
+def test_profile_contract_has_exactly_seven_required_sections():
+    profile = _profile()
+    assert set(profile.model_fields) >= {
+        "profile_introduction",
+        "supporting_evidence",
+        "analytics",
+        "market_conditions",
+        "event_timeline",
+        "relationship_dependencies",
+        "iis_cases",
+    }
+
+
+def test_profile_rejects_cross_workspace_evidence_reference():
+    from app.schemas.subject_pillar_profile_v2 import (
+        EvidenceReference,
+        SupportingEvidenceData,
+    )
+
+    item = EvidenceReference(
+        evidence_reference=_reference(
+            workspace_id=42,
+            owner_domain="EVIDENCE_REGISTRY",
+            object_type="CANONICAL_EVIDENCE",
+            canonical_id="evidence-cross-workspace",
+        ),
+        evidence_type="TRADE_HISTORY",
+        evidence_version=1,
+    )
+    evidence = PillarProfileSection(
+        metadata=SectionMetadata(
+            availability=SectionAvailability(state="AVAILABLE"),
+        ),
+        data=SupportingEvidenceData(
+            mode="CANONICAL_REFERENCES",
+            items=(item,),
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="canonical object reference must belong"):
+        _profile(evidence=evidence)
+
+
+def test_profile_rejects_cross_workspace_market_series_reference():
+    from app.schemas.subject_pillar_profile_v2 import MarketConditionsData, MarketObservation
+
+    observation = MarketObservation(
+        series_reference=_reference(
+            workspace_id=42,
+            owner_domain="MARKET_ENVIRONMENT",
+            object_type="SERIES",
+            canonical_id="series-001",
+        ),
+        dimension_code="VOLATILITY",
+        native_value=18.4,
+        native_unit="INDEX_POINTS",
+        historical_admissibility="ELIGIBLE",
+    )
+    market = PillarProfileSection(
+        metadata=SectionMetadata(
+            availability=SectionAvailability(state="AVAILABLE"),
+        ),
+        data=MarketConditionsData(
+            context_mode="LOWER_PILLAR_DERIVED",
+            observations=(observation,),
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="canonical object reference must belong"):
+        _profile(market=market)
+
+
+def test_domain_analytics_reject_ti_synthesis_state():
+    analytics = PillarProfileSection(
+        metadata=SectionMetadata(
+            availability=SectionAvailability(state="AVAILABLE"),
+        ),
+        data=AnalyticsData(
+            mode="DOMAIN_ANALYTICS",
+            ti_synthesis_state={"current_state": "ESTABLISHED"},
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="cannot carry the pillar-12"):
+        _profile(pillar_number=1, analytics=analytics)
