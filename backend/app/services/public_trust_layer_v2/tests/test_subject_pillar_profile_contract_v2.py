@@ -278,19 +278,12 @@ def test_pillar_twelve_ti_analytics_rejects_independent_ttl_computation():
         methodology_version="1.0",
         input_references=(_reference(),),
     )
-    analytics = PillarProfileSection(
-        metadata=SectionMetadata(
-            availability=SectionAvailability(state="AVAILABLE"),
-        ),
-        data=AnalyticsData(
+    with pytest.raises(ValidationError, match="cannot claim source-reported metrics or independently computed metrics"):
+        AnalyticsData(
             mode="TI_SYNTHESIS",
             ttl_computed_metrics=(computed,),
             ti_synthesis_state={"current_state": "DEVELOPING"},
-        ),
-    )
-
-    with pytest.raises(ValidationError, match="cannot claim source-reported metrics or independently computed metrics"):
-        _profile(pillar_number=12, analytics=analytics)
+        )
 
 
 def test_lower_pillar_cannot_receive_ti_synthesis_analytics():
@@ -468,15 +461,8 @@ def test_profile_rejects_cross_workspace_market_series_reference():
 
 
 def test_domain_analytics_reject_ti_synthesis_state():
-    analytics = PillarProfileSection(
-        metadata=SectionMetadata(
-            availability=SectionAvailability(state="AVAILABLE"),
-        ),
-        data=AnalyticsData(
+    with pytest.raises(ValidationError, match="cannot carry the pillar-12"):
+        AnalyticsData(
             mode="DOMAIN_ANALYTICS",
             ti_synthesis_state={"current_state": "ESTABLISHED"},
-        ),
-    )
-
-    with pytest.raises(ValidationError, match="cannot carry the pillar-12"):
-        _profile(pillar_number=1, analytics=analytics)
+        )
