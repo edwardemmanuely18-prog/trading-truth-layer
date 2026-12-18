@@ -174,7 +174,7 @@ class EventIntelligenceRepository:
                 "Event fingerprint conflict could not be resolved inside the workspace."
             )
         identity_fields = (
-            "workspace_id", "event_type", "identity_basis", "source_owner_domain",
+            "workspace_id", "identity_basis", "source_owner_domain",
             "source_object_type", "source_canonical_id", "source_event_id",
             "identity_fingerprint",
         )
