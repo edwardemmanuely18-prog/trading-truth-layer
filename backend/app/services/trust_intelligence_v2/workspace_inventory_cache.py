@@ -140,12 +140,20 @@ WORKSPACE_CLAIM_INVENTORY_CACHE = WorkspaceClaimInventoryCache(
     max_entries=16,
     ttl_seconds=30.0,
 )
+WORKSPACE_CLAIM_DIRECTORY_CACHE = WorkspaceClaimInventoryCache(
+    max_entries=16,
+    ttl_seconds=30.0,
+)
 
 
 def invalidate_workspace_claim_inventory(db: Any, workspace_id: int) -> None:
     database_engine = WORKSPACE_CLAIM_INVENTORY_CACHE.database_engine(db)
     if database_engine is not None:
         WORKSPACE_CLAIM_INVENTORY_CACHE.invalidate(
+            database_engine=database_engine,
+            workspace_id=int(workspace_id),
+        )
+        WORKSPACE_CLAIM_DIRECTORY_CACHE.invalidate(
             database_engine=database_engine,
             workspace_id=int(workspace_id),
         )
