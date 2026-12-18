@@ -324,11 +324,14 @@ def test_dashboard_specialist_pages_keep_their_own_authorization_boundaries():
     routes = (
         BACKEND_ROOT / "app/api/routes/dashboard_v2.py"
     ).read_text(encoding="utf-8")
-    investigation_start = routes.index('    "/investigation-action-oversight",')
-    operational_start = routes.index('    "/operational-health-control-posture",')
-    market_start = routes.index('    "/market-environment-context",')
-    investigation_block = routes[investigation_start:market_start]
-    operational_block = routes[operational_start:]
+    route_tree = ast.parse(routes)
+    functions = {
+        node.name: ast.get_source_segment(routes, node)
+        for node in ast.walk(route_tree)
+        if isinstance(node, ast.FunctionDef)
+    }
+    investigation_block = functions["get_investigation_action_oversight_v2"]
+    operational_block = functions["get_operational_health_control_posture_v2"]
 
     assert "Depends(_IIS_READ)" in investigation_block
     assert "Depends(_DASHBOARD_READ)" in investigation_block
