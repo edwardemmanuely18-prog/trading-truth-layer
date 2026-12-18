@@ -22,9 +22,9 @@ const checks = [
   ],
   [
     "Ownership disclosure is restricted to institutional subjects",
-    normalized.includes(
-      'isInstitution && includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")'
-    ),
+    normalized.indexOf('{isInstitution ? <InstitutionalProfileSectionCoverage') >= 0 &&
+      normalized.indexOf('ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")') >
+        normalized.indexOf('{isInstitution ? <InstitutionalProfileSectionCoverage'),
   ],
   [
     "Ownership panel has a stable test identifier",
