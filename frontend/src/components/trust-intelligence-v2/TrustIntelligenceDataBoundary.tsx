@@ -496,7 +496,7 @@ export function useTrustIntelligenceWorkspaceClaims(workspaceId: number) {
     setHasMore(false);
     setLoaded(false);
     await fetchPage();
-  }, [fetchPage]);
+  }, [fetchPage, workspaceId]);
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || !hasMore || loading || requestInFlight.current) return;
