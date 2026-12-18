@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ttl-permanent-remediation-20261218
+      - ttl-ti-overview-auto-pagination-20261218
   pull_request:
     branches:
       - main
@@ -96,6 +97,9 @@ jobs:
 
       - name: Test source-adaptive attributes
         run: npm run test:source-adaptive-attributes
+
+      - name: Test restored Trust Intelligence automatic overview
+        run: npm run test:ti-overview-automatic-history
 
       - name: Run PTL presentation regressions
         run: |
