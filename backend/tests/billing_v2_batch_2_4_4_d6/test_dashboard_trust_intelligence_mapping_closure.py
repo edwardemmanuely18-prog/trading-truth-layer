@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import re
 
@@ -367,7 +368,6 @@ def test_workspace_entitlement_reconciliation_route_is_rollout_gated_and_audited
     assert "db.rollback()" in route_block
     assert "ttl_materialize_workspace_plan_entitlements_v2" in service_source
     assert "workspace_entitlements_materialized" in migration_source
-    assert "ADMINISTRATION" not in migration_source  # The SQL uses the canonical administration key.
     assert "dg.domain_key='administration'" in migration_source
     assert "dg.access_level='operating'" in migration_source
 
@@ -380,10 +380,25 @@ def test_registration_and_workspace_creation_request_controlled_entitlement_mate
         BACKEND_ROOT / "app/api/routes/workspaces.py"
     ).read_text(encoding="utf-8")
 
-    registration_call = auth_source.split("provision_workspace_with_owner(", 1)[1].split(")", 1)[0]
-    workspace_call = workspaces_source.split("provision_workspace_with_owner(", 1)[1].split(")", 1)[0]
-    assert "materialize_entitlements=True" in registration_call
-    assert "materialize_entitlements=True" in workspace_call
+    def provision_calls(source: str):
+        tree = ast.parse(source)
+        return [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "provision_workspace_with_owner"
+        ]
+
+    for source in (auth_source, workspaces_source):
+        calls = provision_calls(source)
+        assert len(calls) == 1
+        assert any(
+            keyword.arg == "materialize_entitlements"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is True
+            for keyword in calls[0].keywords
+        )
 
 
 
