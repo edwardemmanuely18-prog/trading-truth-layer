@@ -353,6 +353,9 @@ def reconcile_workspace_plan_entitlements(
             actor_user_id=access.user_id,
         )
         db.commit()
+        # The materialization transaction has committed. Re-establish the
+        # verified workspace scope before reading the effective projection.
+        set_rls_workspace_context(db, access.user_id, workspace_id)
         projection = get_effective_entitlement_projection(
             db,
             workspace_id=workspace_id,
