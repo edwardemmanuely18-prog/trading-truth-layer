@@ -43,8 +43,8 @@ def _reference_identity(reference: CanonicalObjectReference | Mapping[str, Any])
         raise ValueError("source_reference fields must remain non-empty and within canonical limits after normalization.")
     version = value.get("version")
     snapshot_id = value.get("snapshot_id")
-    normalized["version"] = str(version).strip() if version not in (None, "") else None
-    normalized["snapshot_id"] = str(snapshot_id).strip() if snapshot_id not in (None, "") else None
+    normalized["version"] = (str(version).strip() or None) if version is not None else None
+    normalized["snapshot_id"] = (str(snapshot_id).strip() or None) if snapshot_id is not None else None
     if normalized["version"] is not None and len(normalized["version"]) > 128:
         raise ValueError("source_reference version exceeds 128 characters.")
     if normalized["snapshot_id"] is not None and len(normalized["snapshot_id"]) > 512:
@@ -90,7 +90,7 @@ def source_observation_fingerprint(
     source_reference: CanonicalObjectReference | Mapping[str, Any],
     observation_idempotency_key: str,
 ) -> str:
-    """Return a stable observation key where the source has no native event ID."""
+    """Return a stable idempotency fingerprint for one observation in a source vintage."""
     if isinstance(workspace_id, bool) or int(workspace_id) < 1:
         raise ValueError("workspace_id must be positive.")
     reference = _reference_identity(source_reference)
