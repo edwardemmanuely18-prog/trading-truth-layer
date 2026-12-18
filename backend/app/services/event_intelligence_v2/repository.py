@@ -536,12 +536,17 @@ class EventIntelligenceRepository:
         ))
         return self._fetchone(
             """
-            SELECT * FROM ttl_event_identity_adjudications_v2
-            WHERE workspace_id=:workspace_id
-              AND left_event_id=:left_event_id AND right_event_id=:right_event_id
-              AND decision='SAME_OCCURRENCE' AND decision_state='APPROVED'
-            ORDER BY decided_at DESC, created_at DESC
-            LIMIT 1
+            SELECT latest.*
+            FROM (
+                SELECT *
+                FROM ttl_event_identity_adjudications_v2
+                WHERE workspace_id=:workspace_id
+                  AND left_event_id=:left_event_id AND right_event_id=:right_event_id
+                ORDER BY created_at DESC, adjudication_id DESC
+                LIMIT 1
+            ) AS latest
+            WHERE latest.decision='SAME_OCCURRENCE'
+              AND latest.decision_state='APPROVED'
             """,
             {"workspace_id": workspace_id, "left_event_id": left_id, "right_event_id": right_id},
         )
