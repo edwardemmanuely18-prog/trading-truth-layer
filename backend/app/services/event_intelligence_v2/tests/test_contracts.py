@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 from pydantic import ValidationError
@@ -26,6 +26,11 @@ def _ref(
     object_type="CANONICAL_EVENT",
     canonical_id="event-001",
 ):
+    if owner_domain.upper() == "EVENT_INTELLIGENCE" and object_type.upper() == "CANONICAL_EVENT":
+        try:
+            canonical_id = str(UUID(str(canonical_id)))
+        except (TypeError, ValueError):
+            canonical_id = str(uuid5(NAMESPACE_URL, f"ttl-test-event:{workspace_id}:{canonical_id}"))
     return CanonicalObjectReference(
         workspace_id=workspace_id,
         owner_domain=owner_domain,
@@ -42,7 +47,12 @@ def _event(**overrides):
         "title": "Material drawdown event",
         "occurrence_status": "OBSERVED",
         "identity_basis": "SOURCE_NATIVE_ID",
-        "identity_fingerprint": "sha256:" + "a" * 64,
+        "source_identity_reference": _ref(
+            owner_domain="BROKER_ADAPTER",
+            object_type="SOURCE_RECORD",
+            canonical_id="record-001",
+        ),
+        "source_event_id": "broker-event-001",
         "time_precision": "INSTANT",
         "occurred_at": datetime(2026, 12, 18, 8, tzinfo=timezone.utc),
         "created_at": datetime(2026, 12, 18, 9, tzinfo=timezone.utc),
@@ -113,43 +123,28 @@ def test_canonical_event_rejects_wrong_owner_domain():
         CanonicalEventIdentity.model_validate(_event(event_reference=_ref(owner_domain="IIS")))
 
 
-def test_source_native_event_requires_exact_source_fingerprint():
-    with pytest.raises(ValidationError, match="require an exact-source identity fingerprint"):
-        CanonicalEventIdentity.model_validate(_event(identity_fingerprint=None))
+def test_canonical_event_requires_exact_source_native_identity():
+    event = CanonicalEventIdentity.model_validate(_event())
+    assert event.identity_basis == "SOURCE_NATIVE_ID"
+    assert event.source_event_id == "broker-event-001"
+    assert event.source_identity_reference.owner_domain == "BROKER_ADAPTER"
 
 
-def test_cross_source_event_identity_requires_adjudication_reference():
-    with pytest.raises(ValidationError, match="require an explicit identity adjudication reference"):
+def test_canonical_event_rejects_cross_workspace_source_identity():
+    with pytest.raises(ValidationError, match="source identity reference must belong"):
         CanonicalEventIdentity.model_validate(_event(
-            identity_basis="GOVERNED_CROSS_SOURCE_MATCH",
-            identity_fingerprint=None,
+            source_identity_reference=_ref(
+                workspace_id=42,
+                owner_domain="BROKER_ADAPTER",
+                object_type="SOURCE_RECORD",
+                canonical_id="record-001",
+            )
         ))
 
 
-def test_cross_source_event_identity_requires_event_adjudication_owner():
-    with pytest.raises(ValidationError, match="must identify an EVENT_INTELLIGENCE adjudication"):
-        CanonicalEventIdentity.model_validate(_event(
-            identity_basis="GOVERNED_CROSS_SOURCE_MATCH",
-            identity_fingerprint=None,
-            identity_adjudication_reference=_ref(
-                owner_domain="IIS",
-                object_type="EVENT_IDENTITY_ADJUDICATION",
-                canonical_id="adjudication-001",
-            ),
-        ))
-
-
-def test_cross_source_event_identity_accepts_exact_adjudication_reference():
-    event = CanonicalEventIdentity.model_validate(_event(
-        identity_basis="GOVERNED_CROSS_SOURCE_MATCH",
-        identity_fingerprint=None,
-        identity_adjudication_reference=_ref(
-            owner_domain="EVENT_INTELLIGENCE",
-            object_type="EVENT_IDENTITY_ADJUDICATION",
-            canonical_id="adjudication-001",
-        ),
-    ))
-    assert event.identity_basis == "GOVERNED_CROSS_SOURCE_MATCH"
+def test_canonical_event_rejects_non_native_identity_basis():
+    with pytest.raises(ValidationError, match="Input should be 'SOURCE_NATIVE_ID'"):
+        CanonicalEventIdentity.model_validate(_event(identity_basis="GOVERNED_CROSS_SOURCE_MATCH"))
 
 
 def test_instant_event_requires_timezone_aware_occurrence_time():
