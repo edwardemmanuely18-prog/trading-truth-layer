@@ -490,7 +490,7 @@ def build_workspace_claim_series_directory(
         claim_type = str(metadata.get("claim_type") or "UNKNOWN").strip().upper()
         claim_id = metadata.get("claim_id")
         version = metadata.get("version_number")
-        if claim_type == ClaimType.TRUST_INTELLIGENCE.value:
+        if claim_type == "TRUST_INTELLIGENCE":
             continue
         if claim_type not in CLAIM_TYPE_TO_PILLAR:
             unmapped_count += 1
@@ -533,14 +533,47 @@ def build_workspace_claim_series_directory(
         }
         for pillar in TRUST_INTELLIGENCE_PILLARS
     }
-    for (pillar, _series_id), rows in series_rows.items():
+    lineage_members: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for metadata in metadata_rows:
+        claim_type = str(metadata.get("claim_type") or "UNKNOWN").strip().upper()
+        pillar = CLAIM_TYPE_TO_PILLAR.get(claim_type)
+        if pillar is None:
+            continue
+        try:
+            claim_id_i = int(metadata.get("claim_id"))
+            version_i = int(metadata.get("version_number"))
+        except (TypeError, ValueError):
+            continue
+        root = metadata.get("root_claim_id")
+        try:
+            root_id = int(root) if root is not None else claim_id_i
+        except (TypeError, ValueError):
+            root_id = claim_id_i
+        identity = (claim_type, root_id)
+        lineage_members.setdefault(identity, []).append({
+            "claim_id": claim_id_i,
+            "version_number": version_i,
+            "lineage_established": identity in valid_lineages,
+        })
+
+    for (claim_type, _root_id), members in lineage_members.items():
+        pillar = CLAIM_TYPE_TO_PILLAR[claim_type]
         stats = per_pillar[pillar]
-        stats["claim_series_count"] += 1
-        if rows and rows[0].get("canonical_lineage_established") is True:
+        if members and members[0]["lineage_established"]:
+            stats["claim_series_count"] += 1
             stats["linked_succession_series_count"] += 1
-            stats["historical_version_count"] += max(0, len(rows) - 1)
+            stats["historical_version_count"] += max(0, len(members) - 1)
         else:
-            stats["independent_series_count"] += 1
+            # Without canonical root/revision continuity, each claim identity
+            # remains an independent series. Multiple versions of one claim
+            # still retain chronology, but do not establish succession.
+            by_claim: dict[int, list[int]] = {}
+            for member in members:
+                by_claim.setdefault(member["claim_id"], []).append(member["version_number"])
+            for versions in by_claim.values():
+                stats["claim_series_count"] += 1
+                stats["independent_series_count"] += 1
+                stats["historical_version_count"] += max(0, len(versions) - 1)
 
     monitoring = {
         "total_workspace_claims": len(metadata_rows),
