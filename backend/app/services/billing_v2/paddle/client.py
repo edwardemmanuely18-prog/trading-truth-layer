@@ -130,6 +130,51 @@ class PaddleV2Client:
             raise PaddleV2APIError(response.status_code, "invalid_provider_response")
         return body
 
+    @staticmethod
+    def _validate_price_id(paddle_price_id: str) -> str:
+        value = str(paddle_price_id or "").strip()
+        if not re.fullmatch(r"pri_[a-z0-9]{26}", value):
+            raise ValueError("A canonical Paddle price ID is required.")
+        return value
+
+    def get_price(self, paddle_price_id: str) -> dict:
+        """Retrieve one exact Paddle price for controlled catalogue verification."""
+        price_id = self._validate_price_id(paddle_price_id)
+        return self._request("GET", f"/prices/{price_id}")
+
+    def update_price_trial(
+        self,
+        *,
+        paddle_price_id: str,
+        interval: str = "day",
+        frequency: int = 30,
+    ) -> dict:
+        """Set a free, payment-method-required trial on one existing Paddle price.
+
+        This mutates the provider price but never changes its recurring amount,
+        currency, billing cycle, product, or Paddle ID. The caller must separately
+        verify the returned provider price before declaring trial readiness.
+        """
+        price_id = self._validate_price_id(paddle_price_id)
+        normalized_interval = str(interval or "").strip().lower()
+        if normalized_interval not in {"day", "week", "month", "year"}:
+            raise ValueError("Paddle trial interval must be day, week, month or year.")
+        safe_frequency = int(frequency)
+        if safe_frequency < 1 or safe_frequency > 365:
+            raise ValueError("Paddle trial frequency must be between 1 and 365.")
+        return self._request(
+            "PATCH",
+            f"/prices/{price_id}",
+            {
+                "trial_period": {
+                    "interval": normalized_interval,
+                    "frequency": safe_frequency,
+                    "requires_payment_method": True,
+                    "unit_price": None,
+                }
+            },
+        )
+
     def create_customer(self, *, email: str, name: str | None, billing_account_ref: str) -> dict:
         email = str(email or "").strip()
         if not email or len(email) > 320:
