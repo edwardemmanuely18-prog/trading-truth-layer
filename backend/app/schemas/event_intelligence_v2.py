@@ -233,6 +233,7 @@ _LOWER_PILLARS = frozenset({
 
 class EventRelationship(EventContractModel):
     relationship_id: UUID
+    supersedes_relationship_id: UUID | None = None
     workspace_id: int = Field(ge=1)
     event_reference: CanonicalObjectReference
     relationship_type: Literal[
@@ -263,6 +264,8 @@ class EventRelationship(EventContractModel):
 
     @model_validator(mode="after")
     def validate_relationship_contract(self):
+        if self.supersedes_relationship_id == self.relationship_id:
+            raise ValueError("A relationship revision cannot supersede itself.")
         if self.event_reference.workspace_id != self.workspace_id:
             raise ValueError("Event relationship event reference must belong to its workspace.")
         if self.target_reference.workspace_id != self.workspace_id:
@@ -331,6 +334,7 @@ class EventRelationship(EventContractModel):
 
 class EventIdentityAdjudication(EventContractModel):
     adjudication_id: UUID
+    supersedes_adjudication_id: UUID | None = None
     workspace_id: int = Field(ge=1)
     left_event_reference: CanonicalObjectReference
     right_event_reference: CanonicalObjectReference
@@ -354,6 +358,8 @@ class EventIdentityAdjudication(EventContractModel):
 
     @model_validator(mode="after")
     def validate_adjudication_contract(self):
+        if self.supersedes_adjudication_id == self.adjudication_id:
+            raise ValueError("An adjudication revision cannot supersede itself.")
         for reference in (self.left_event_reference, self.right_event_reference):
             if reference.workspace_id != self.workspace_id:
                 raise ValueError("Both event identity references must belong to the adjudication workspace.")
