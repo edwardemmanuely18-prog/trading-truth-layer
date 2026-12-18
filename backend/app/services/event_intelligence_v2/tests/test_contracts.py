@@ -278,7 +278,6 @@ def test_source_event_fingerprint_is_deterministic_and_uses_exact_source_identit
             object_type="SOURCE_RECORD",
             canonical_id="record-001",
         ),
-        "event_type": "TRADING_DRAWDOWN",
         "source_event_id": "native-123",
     }
     first = source_event_identity_fingerprint(**kwargs)
@@ -294,6 +293,7 @@ def test_source_event_fingerprint_excludes_event_title_and_time_by_contract():
 
     parameters = set(inspect.signature(source_event_identity_fingerprint).parameters)
     assert "title" not in parameters
+    assert "event_type" not in parameters
     assert "occurred_at" not in parameters
 
 
@@ -321,13 +321,11 @@ def test_source_event_fingerprint_changes_for_different_native_event_ids():
     first = source_event_identity_fingerprint(
         workspace_id=41,
         source_reference=reference,
-        event_type="TRADING_DRAWDOWN",
         source_event_id="native-123",
     )
     second = source_event_identity_fingerprint(
         workspace_id=41,
         source_reference=reference,
-        event_type="TRADING_DRAWDOWN",
         source_event_id="native-124",
     )
     assert first != second
@@ -563,3 +561,21 @@ def test_distinct_occurrence_decision_cannot_select_canonical_event():
                 canonical_id="actor-001",
             ),
         })
+
+def test_source_event_fingerprint_is_stable_when_event_type_classification_changes():
+    reference = _ref(
+        owner_domain="BROKER_ADAPTER",
+        object_type="SOURCE_RECORD",
+        canonical_id="record-001",
+    )
+    first = source_event_identity_fingerprint(
+        workspace_id=41,
+        source_reference=reference,
+        source_event_id="native-123",
+    )
+    second = source_event_identity_fingerprint(
+        workspace_id=41,
+        source_reference=reference,
+        source_event_id="native-123",
+    )
+    assert first == second
