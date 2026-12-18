@@ -179,6 +179,11 @@ class EventSourceObservation(EventContractModel):
             raise ValueError("Event source observation event reference must belong to its workspace.")
         if self.event_reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or self.event_reference.object_type.upper() != "CANONICAL_EVENT":
             raise ValueError("Event source observation must reference a canonical EVENT_INTELLIGENCE event.")
+        try:
+            if str(UUID(self.event_reference.canonical_id)) != self.event_reference.canonical_id.lower():
+                raise ValueError
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("Event source observation event reference canonical_id must be a UUID.") from exc
         if self.source_reference.workspace_id != self.workspace_id:
             raise ValueError("Event source reference must belong to its workspace.")
         if self.source_domain.strip().upper() != self.source_reference.owner_domain.strip().upper():
@@ -272,6 +277,11 @@ class EventRelationship(EventContractModel):
             raise ValueError("Event relationship target reference must belong to its workspace.")
         if self.event_reference.owner_domain.upper() != "EVENT_INTELLIGENCE" or self.event_reference.object_type.upper() != "CANONICAL_EVENT":
             raise ValueError("Event relationship source must be a canonical EVENT_INTELLIGENCE event.")
+        try:
+            if str(UUID(self.event_reference.canonical_id)) != self.event_reference.canonical_id.lower():
+                raise ValueError
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("Event relationship event reference canonical_id must be a UUID.") from exc
         expected_targets = _RELATIONSHIP_TARGETS[self.relationship_type]
         target_type = self.target_reference.object_type.upper()
         target_owner = self.target_reference.owner_domain.upper()
