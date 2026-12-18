@@ -1,0 +1,113 @@
+name: TTL permanent remediation regression
+
+on:
+  push:
+    branches:
+      - ttl-permanent-remediation-20261218
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/trust_intelligence_v2.py"
+      - "backend/app/services/claim_operations_v2/claim_service.py"
+      - "backend/app/services/trust_intelligence_v2/**"
+      - "backend/scripts/backfill_ti_history_projections.py"
+      - "backend/tests/test_ti_*"
+      - "backend/tests/test_ti_workspace_*"
+      - "frontend/src/components/trust-intelligence-v2/**"
+      - "frontend/src/lib/api.ts"
+      - "frontend/src/lib/api-response-diagnostics.ts"
+      - "frontend/tests/apiResponseDiagnostics.regression.ts"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/ttl-permanent-remediation-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-ti-regressions:
+    name: TI backend projection and cache regressions
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./ttl-ti-remediation-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-ti-remediation-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Run focused TI regression suite
+        run: |
+          python -m pytest -q \
+            tests/test_ti_workspace_inventory_cache.py \
+            tests/test_ti_workspace_claim_series_directory.py \
+            tests/test_ti_workspace_claim_page_bounded_reads.py \
+            tests/test_ti_history_projection_v2_contract.py \
+            tests/test_ti_history_projection_v2_model_compatibility.py \
+            tests/test_ti_history_projection_v2_reader_contract.py \
+            tests/test_ti_materialized_state_projection.py \
+            tests/test_ti_materialized_state_projection_model_compatibility.py \
+            tests/test_ti_materialized_state_projection_read_contract.py \
+            tests/test_ti_materialized_state_writer_contract.py \
+            tests/test_ti_materialized_state_writer_transaction.py \
+            tests/test_ti_performance_batch_d21.py
+
+  frontend-api-and-ptl-regressions:
+    name: Frontend API resilience and PTL regressions
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test API challenge and HTML response classification
+        run: npm run test:api-response-diagnostics
+
+      - name: Test source-adaptive attributes
+        run: npm run test:source-adaptive-attributes
+
+      - name: Run PTL presentation regressions
+        run: |
+          node tests/publicTrustLayerInstitutionalCEIDossier.regression.cjs
+          node tests/publicTrustLayerInstitutionalCEIResponse.regression.cjs
+          node tests/publicTrustLayerOwnershipStructureDisclosure.regression.mjs
+
+      - name: Lint remediation frontend files
+        run: |
+          npx eslint \
+            src/lib/api.ts \
+            src/lib/api-response-diagnostics.ts \
+            src/components/trust-intelligence-v2/TrustIntelligenceDataBoundary.tsx \
+            src/components/trust-intelligence-v2/TrustIntelligenceOverview.tsx \
+            src/components/trust-intelligence-v2/TrustIntelligenceWorkspaceClaimMonitoring.tsx
