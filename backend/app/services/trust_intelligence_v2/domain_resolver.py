@@ -973,9 +973,25 @@ def resolve_trust_intelligence_workspace_claim_page(
         raise ValueError("cursor_series_id must be positive.")
 
     workspace_claims = load_workspace_claim_inventory(workspace_id=int(workspace_id), ucs=ucs)
-    indexed_profiles, indexed_monitoring = build_workspace_pillar_claim_history(
-        claims=workspace_claims,
-        projections={},
+
+    from app.services.trust_intelligence_v2.workspace_inventory_cache import (
+        WORKSPACE_CLAIM_DIRECTORY_CACHE,
+    )
+
+    persistence = getattr(ucs, "persistence", None)
+    db = getattr(persistence, "db", None)
+    database_engine = WORKSPACE_CLAIM_DIRECTORY_CACHE.database_engine(db)
+
+    def build_workspace_directory():
+        return build_workspace_pillar_claim_history(
+            claims=workspace_claims,
+            projections={},
+        )
+
+    indexed_profiles, indexed_monitoring = WORKSPACE_CLAIM_DIRECTORY_CACHE.get_or_load(
+        database_engine=database_engine,
+        workspace_id=int(workspace_id),
+        loader=build_workspace_directory,
     )
     indexed_profiles = indexed_profiles if isinstance(indexed_profiles, Mapping) else {}
     indexed_monitoring = indexed_monitoring if isinstance(indexed_monitoring, Mapping) else {}
