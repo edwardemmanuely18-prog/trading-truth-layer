@@ -18,6 +18,7 @@ function RegisterPageInner() {
   const { user, workspaces, loading: authLoading, isAuthenticated } = useAuth();
   const inviteToken = useMemo(() => searchParams.get("token") || searchParams.get("invite_token") || "", [searchParams]);
   const prefilledEmail = useMemo(() => searchParams.get("email") || "", [searchParams]);
+  const requestedRedirect = useMemo(() => searchParams.get("redirect") || null, [searchParams]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
@@ -70,12 +71,15 @@ function RegisterPageInner() {
   useEffect(() => {
     if (authLoading || !isAuthenticated || !user) return;
     const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
+    const billingOnboarding = window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
     const destination = resolvePostAuthenticationDestination(workspaces, {
       pendingInvite: Boolean(pendingInvite),
+      billingOnboarding,
     });
     if (destination.workspaceId !== null) {
       setStoredActiveWorkspaceId(destination.workspaceId);
     }
+    if (destination.reason === "billing_onboarding") window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
     router.replace(destination.href);
   }, [authLoading, isAuthenticated, user, workspaces, router]);
 
@@ -95,6 +99,7 @@ function RegisterPageInner() {
     }
     try {
       setLoading(true); setError(null);
+      if (!inviteToken) window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true");
       await api.register({
         name: name.trim(),
         email: email.trim(),
@@ -108,7 +113,8 @@ function RegisterPageInner() {
           accepted: true,
         },
       });
-      router.push(`/login?email=${encodeURIComponent(email.trim())}&registered=true`);
+      const onboardingQuery = inviteToken ? "" : "&onboarding=billing";
+      router.push(`/login?email=${encodeURIComponent(email.trim())}&registered=true${onboardingQuery}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed. Please check your details and try again.");
     } finally { setLoading(false); }
@@ -119,7 +125,7 @@ function RegisterPageInner() {
   return (
     <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-900">
       <div className="mx-auto max-w-md rounded-2xl border bg-white p-8 shadow-sm">
-        <div className="mb-6"><div className="text-sm text-slate-500">Trading Truth Layer</div><h1 className="mt-2 text-3xl font-bold">Create Account</h1><p className="mt-2 text-sm text-slate-600">Create your account and continue into your workspace or invitation flow.</p></div>
+        <div className="mb-6"><div className="text-sm text-slate-500">Trading Truth Layer</div><h1 className="mt-2 text-3xl font-bold">Create Account</h1><p className="mt-2 text-sm text-slate-600">Create your account, verify your email, then choose Sandbox or a paid plan for your new workspace.</p></div>
         {inviteToken ? <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">Use the email address the invitation was sent to. The invitation will not be accepted until you explicitly confirm it after verification and sign-in.</div> : null}
 
         {requirementsLoading ? (
