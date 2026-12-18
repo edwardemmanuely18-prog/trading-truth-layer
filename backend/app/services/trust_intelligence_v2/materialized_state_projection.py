@@ -139,7 +139,20 @@ class TIBoundedRawPayloadCache:
             }
 
 
-TI_MATERIALIZED_STATE_PAYLOAD_CACHE = TIBoundedRawPayloadCache()
+# The production backend currently runs with a 512 MiB memory ceiling.
+# Keep process-local retention bounded; one large compressed projection may still
+# be parsed per request, but cached raw JSON cannot consume the full worker budget.
+TI_MATERIALIZED_STATE_CACHE_MAX_ENTRIES = 32
+TI_MATERIALIZED_STATE_CACHE_MAX_BYTES = 16 * 1024 * 1024
+TI_MATERIALIZED_STATE_CACHE_MAX_ENTRY_BYTES = 8 * 1024 * 1024
+TI_MATERIALIZED_STATE_CACHE_TTL_SECONDS = 45.0
+
+TI_MATERIALIZED_STATE_PAYLOAD_CACHE = TIBoundedRawPayloadCache(
+    max_entries=TI_MATERIALIZED_STATE_CACHE_MAX_ENTRIES,
+    max_bytes=TI_MATERIALIZED_STATE_CACHE_MAX_BYTES,
+    max_entry_bytes=TI_MATERIALIZED_STATE_CACHE_MAX_ENTRY_BYTES,
+    ttl_seconds=TI_MATERIALIZED_STATE_CACHE_TTL_SECONDS,
+)
 
 OVERVIEW_FIELDS = (
     "materialization_status", "state", "current_trust_state", "historical_trust_state",
