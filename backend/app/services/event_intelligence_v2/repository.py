@@ -175,7 +175,7 @@ class EventIntelligenceRepository:
                 "Event fingerprint conflict could not be resolved inside the workspace."
             )
         identity_fields = (
-            "workspace_id", "event_type", "identity_basis", "source_owner_domain",
+            "workspace_id", "event_id", "event_type", "identity_basis", "source_owner_domain",
             "source_object_type", "source_canonical_id", "source_event_id",
             "identity_fingerprint",
         )
@@ -282,10 +282,9 @@ class EventIntelligenceRepository:
         )
         if existing is None:
             raise EventIntelligenceConflict("Observation fingerprint conflict could not be resolved.")
-        identity_fields = (
-            "workspace_id", "event_id", "source_owner_domain", "source_object_type",
-            "source_canonical_id", "source_event_id", "observation_idempotency_key",
-            "observation_fingerprint", "event_type",
+        identity_fields = tuple(
+            field for field in params
+            if field not in {"observation_id", "ingested_at"}
         )
         for field in identity_fields:
             if not _same(existing.get(field), params[field]):
