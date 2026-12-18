@@ -18,7 +18,6 @@ function RegisterPageInner() {
   const { user, workspaces, loading: authLoading, isAuthenticated } = useAuth();
   const inviteToken = useMemo(() => searchParams.get("token") || searchParams.get("invite_token") || "", [searchParams]);
   const prefilledEmail = useMemo(() => searchParams.get("email") || "", [searchParams]);
-  const requestedRedirect = useMemo(() => searchParams.get("redirect") || null, [searchParams]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
@@ -99,7 +98,6 @@ function RegisterPageInner() {
     }
     try {
       setLoading(true); setError(null);
-      if (!inviteToken) window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true");
       await api.register({
         name: name.trim(),
         email: email.trim(),
@@ -113,6 +111,7 @@ function RegisterPageInner() {
           accepted: true,
         },
       });
+      if (!inviteToken) window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true");
       const onboardingQuery = inviteToken ? "" : "&onboarding=billing";
       router.push(`/login?email=${encodeURIComponent(email.trim())}&registered=true${onboardingQuery}`);
     } catch (err) {
