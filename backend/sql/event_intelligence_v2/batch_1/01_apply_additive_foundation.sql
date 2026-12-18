@@ -248,6 +248,8 @@ CREATE TABLE public.ttl_event_relationships_v2 (
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_event_relationships_supersedes FOREIGN KEY (workspace_id, supersedes_relationship_id)
         REFERENCES public.ttl_event_relationships_v2(workspace_id, relationship_id) ON DELETE RESTRICT,
+    CONSTRAINT ck_ttl_event_relationships_not_self_supersede
+        CHECK (supersedes_relationship_id IS NULL OR supersedes_relationship_id <> relationship_id),
     CONSTRAINT fk_ttl_event_relationships_related_event FOREIGN KEY (workspace_id, related_event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT ck_ttl_event_relationships_type CHECK (relationship_type IN (
@@ -348,6 +350,8 @@ CREATE TABLE public.ttl_event_identity_adjudications_v2 (
     CONSTRAINT pk_ttl_event_identity_adjudications_v2 PRIMARY KEY (workspace_id, adjudication_id),
     CONSTRAINT fk_ttl_event_adjudication_supersedes FOREIGN KEY (workspace_id, supersedes_adjudication_id)
         REFERENCES public.ttl_event_identity_adjudications_v2(workspace_id, adjudication_id) ON DELETE RESTRICT,
+    CONSTRAINT ck_ttl_event_adjudications_not_self_supersede
+        CHECK (supersedes_adjudication_id IS NULL OR supersedes_adjudication_id <> adjudication_id),
     CONSTRAINT fk_ttl_event_adjudication_left FOREIGN KEY (workspace_id, left_event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_event_adjudication_right FOREIGN KEY (workspace_id, right_event_id)
