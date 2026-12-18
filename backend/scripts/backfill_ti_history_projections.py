@@ -165,9 +165,81 @@ def _compact_source_payload_expressions(source: Any) -> tuple[Any, Any]:
     return compact_bundle, compact_manifest
 
 
+def _source_projection_match(source: Any, projection: Any) -> Any:
+    """Match a v2 sidecar to the exact available source and its provenance."""
+    expected_source_kind = case(
+        (source.source_relation == "REVISION", literal("IMMUTABLE_REVISION")),
+        else_=literal("LEGACY_SNAPSHOT"),
+    )
+    expected_hash_verified = case(
+        (source.source_relation == "REVISION", literal(True)),
+        else_=literal(False),
+    )
+    return and_(
+        projection.workspace_id == source.workspace_id,
+        projection.claim_id == source.claim_id,
+        projection.version_number == source.version_number,
+        projection.composite_snapshot_id == source.composite_snapshot_id,
+        projection.snapshot_revision_id.is_not_distinct_from(source.snapshot_revision_id),
+        projection.source_claim_hash.is_not_distinct_from(source.source_claim_hash),
+        projection.source_kind == expected_source_kind,
+        projection.source_hash_verified == expected_hash_verified,
+        projection.projection_schema_version == 2,
+    )
+
+
+def _source_projection_key_match(source: Any, projection: Any) -> Any:
+    """Match the PK identity independently to detect conflicting provenance."""
+    return and_(
+        projection.workspace_id == source.workspace_id,
+        projection.claim_id == source.claim_id,
+        projection.version_number == source.version_number,
+        projection.composite_snapshot_id == source.composite_snapshot_id,
+        projection.projection_schema_version == 2,
+    )
+
+
 def _next_unprojected(db: Any, workspace_id: int):
     source, projection = UCSClaimSnapshotAvailable, UCSClaimTIHistoryProjection
     compact_bundle, compact_manifest = _compact_source_payload_expressions(source)
+
+    # A PK collision with different source provenance must stop the backfill.
+    # Otherwise ON CONFLICT DO NOTHING could silently leave an unusable row and
+    # the same identity would be retried on every invocation.
+    key_match = _source_projection_key_match(source, projection)
+    exact_match = _source_projection_match(source, projection)
+    conflict = (
+        db.query(
+            source.claim_id.label("claim_id"),
+            projection.source_kind.label("stored_source_kind"),
+            projection.source_claim_hash.label("stored_source_claim_hash"),
+            projection.snapshot_revision_id.label("stored_snapshot_revision_id"),
+            source.source_relation.label("source_relation"),
+        )
+        .join(UCSClaim, and_(
+            UCSClaim.workspace_id == source.workspace_id,
+            UCSClaim.id == source.claim_id,
+            UCSClaim.version_number == source.version_number,
+        ))
+        .join(projection, key_match)
+        .filter(
+            source.workspace_id == workspace_id,
+            UCSClaim.claim_type != "TRUST_INTELLIGENCE",
+            ~exact_match,
+        )
+        .order_by(source.claim_id.asc(), source.version_number.asc())
+        .limit(1)
+        .one_or_none()
+    )
+    if conflict is not None:
+        raise RuntimeError(
+            "TI_HISTORY_PROJECTION_PROVENANCE_CONFLICT: "
+            f"workspace_id={workspace_id}; claim_id={conflict.claim_id}; "
+            f"source_relation={conflict.source_relation}; "
+            f"stored_source_kind={conflict.stored_source_kind}; "
+            f"stored_source_claim_hash_present={bool(conflict.stored_source_claim_hash)}; "
+            f"stored_snapshot_revision_id_present={bool(conflict.stored_snapshot_revision_id)}."
+        )
 
     # Select scalar identity/provenance fields and compact JSON expressions only. Do not
     # query the mapped source entity: that would transfer all snapshot JSONB columns.
@@ -189,13 +261,7 @@ def _next_unprojected(db: Any, workspace_id: int):
             UCSClaim.id == source.claim_id,
             UCSClaim.version_number == source.version_number,
         ))
-        .outerjoin(projection, and_(
-            projection.workspace_id == source.workspace_id,
-            projection.claim_id == source.claim_id,
-            projection.version_number == source.version_number,
-            projection.composite_snapshot_id == source.composite_snapshot_id,
-            projection.projection_schema_version == 2,
-        ))
+        .outerjoin(projection, exact_match)
         .filter(
             source.workspace_id == workspace_id,
             UCSClaim.claim_type != "TRUST_INTELLIGENCE",
@@ -208,37 +274,48 @@ def _next_unprojected(db: Any, workspace_id: int):
     return SimpleNamespace(**result._mapping) if result is not None else None
 
 
-def _counts(db: Any, workspace_id: int) -> tuple[int, int, int, int]:
+def _counts(db: Any, workspace_id: int) -> tuple[int, int, int, int, int]:
     source, projection, claim = (
         UCSClaimSnapshotAvailable.__table__,
         UCSClaimTIHistoryProjection.__table__,
         UCSClaim.__table__,
     )
-    joined = source.join(claim, and_(
+    source_claim_join = source.join(claim, and_(
         claim.c.workspace_id == source.c.workspace_id,
         claim.c.id == source.c.claim_id,
         claim.c.version_number == source.c.version_number,
-    )).outerjoin(projection, and_(
-        projection.c.workspace_id == source.c.workspace_id,
-        projection.c.claim_id == source.c.claim_id,
-        projection.c.version_number == source.c.version_number,
-        projection.c.composite_snapshot_id == source.c.composite_snapshot_id,
-        projection.c.projection_schema_version == 2,
     ))
-    base = (source.c.workspace_id == workspace_id, claim.c.claim_type != "TRUST_INTELLIGENCE")
-    expected = db.query(func.count()).select_from(joined).filter(*base).scalar() or 0
-    covered = db.query(func.count()).select_from(joined).filter(*base, projection.c.workspace_id.is_not(None)).scalar() or 0
-    missing = db.query(func.count()).select_from(joined).filter(*base, projection.c.workspace_id.is_(None)).scalar() or 0
-    partial = (
-        db.query(func.count()).select_from(projection)
-        .filter(
-            projection.c.workspace_id == workspace_id,
-            projection.c.projection_schema_version == 2,
-            projection.c.projection_status == "PARTIAL",
-        )
-        .scalar() or 0
+    exact_join = source_claim_join.outerjoin(
+        projection,
+        _source_projection_match(source, projection),
     )
-    return int(expected), int(covered), int(missing), int(partial)
+    key_join = source_claim_join.outerjoin(
+        projection,
+        _source_projection_key_match(source, projection),
+    )
+    base = (source.c.workspace_id == workspace_id, claim.c.claim_type != "TRUST_INTELLIGENCE")
+    expected = (
+        db.query(func.count()).select_from(source_claim_join).filter(*base).scalar() or 0
+    )
+    covered = (
+        db.query(func.count()).select_from(exact_join)
+        .filter(*base, projection.c.workspace_id.is_not(None)).scalar() or 0
+    )
+    missing = (
+        db.query(func.count()).select_from(exact_join)
+        .filter(*base, projection.c.workspace_id.is_(None)).scalar() or 0
+    )
+    conflicts = (
+        db.query(func.count()).select_from(key_join)
+        .filter(*base, projection.c.workspace_id.is_not(None),
+                ~_source_projection_match(source, projection)).scalar() or 0
+    )
+    partial = (
+        db.query(func.count()).select_from(exact_join)
+        .filter(*base, projection.c.workspace_id.is_not(None),
+                projection.c.projection_status == "PARTIAL").scalar() or 0
+    )
+    return int(expected), int(covered), int(missing), int(partial), int(conflicts)
 
 
 def _project_one(workspace_id: int) -> tuple[str, int, str, str] | None:
@@ -333,7 +410,7 @@ def main() -> int:
             text("SELECT set_config('ttl.workspace_id', :workspace_id, true)"),
             {"workspace_id": str(args.workspace_id)},
         )
-        expected, covered, missing, partial = _counts(verify, args.workspace_id)
+        expected, covered, missing, partial, conflicts = _counts(verify, args.workspace_id)
         verify.commit()
     finally:
         verify.close()
@@ -343,9 +420,10 @@ def main() -> int:
         f"workspace_id={args.workspace_id} inserted={inserted} duplicate_races={duplicate_races} "
         f"eligible_source_rows={expected} covered_source_rows={covered} "
         f"missing_source_rows={missing} partial_projection_rows={partial} "
+        f"provenance_conflicts={conflicts} "
         f"transient_retries={transient_retries} max_rows={args.max_rows}"
     )
-    return 2 if missing else 0
+    return 2 if missing or conflicts else 0
 
 
 if __name__ == "__main__":
