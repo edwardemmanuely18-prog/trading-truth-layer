@@ -90,6 +90,7 @@ def test_active_ptl_subject_resolves_with_exact_owner_reference(subject_type):
     assert resolution["subject_code"] == row["subject_code"]
     assert resolution["subject_version"] == 3
     assert resolution["canonical_reference"] == {
+        "workspace_id": 41,
         "domain": "PTL_SUBJECT_REGISTRY",
         "object_type": subject_type,
         "canonical_id": row["subject_id"],
