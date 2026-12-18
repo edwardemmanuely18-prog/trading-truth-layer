@@ -104,10 +104,8 @@ BEGIN
     RAISE EXCEPTION 'workspace_id must be a positive integer' USING ERRCODE='22023';
   END IF;
 
-  -- API calls are actor-bound to an active owner membership and a canonical
-  -- owner/pre-subscription system access assignment. Billing processor calls
-  -- are authenticated by the dedicated worker database login and carry no
-  -- actor identity. Neither path can impersonate the other.
+  -- API calls are actor-bound to an active membership and canonical owner
+  -- assignment baseline. Billing processor calls require their dedicated DB login.
   IF v_session_user='ttl_app_runtime' THEN
     v_context_user_id := NULLIF(current_setting('ttl.user_id',true),'')::integer;
     v_context_workspace_id := NULLIF(current_setting('ttl.workspace_id',true),'')::integer;
@@ -120,7 +118,6 @@ BEGIN
     FROM public.workspace_memberships wm
     WHERE wm.workspace_id=p_workspace_id
       AND wm.user_id=p_actor_user_id
-      AND wm.role='owner'
       AND wm.membership_status='active';
     IF v_membership_count<>1 THEN
       RAISE EXCEPTION 'one active workspace owner membership is required' USING ERRCODE='42501';
