@@ -78,20 +78,38 @@ def _latest_market_context_references(
     workspace_id: int,
 ) -> dict[str, Any]:
     """Return compact exact snapshot references, never raw market observations."""
-    rows = db.execute(
+    latest_versions = (
+        select(
+            MarketEnvironmentClaimContextSnapshot.workspace_id.label("workspace_id"),
+            MarketEnvironmentClaimContextSnapshot.claim_id.label("claim_id"),
+            MarketEnvironmentClaimContextSnapshot.version_number.label("version_number"),
+            # Per exact claim version, select only the newest immutable context
+            # snapshot rather than hydrating every historical snapshot.
+            text("max(snapshot_version)").label("snapshot_version"),
+        )
+        .where(MarketEnvironmentClaimContextSnapshot.workspace_id == int(workspace_id))
+        .group_by(
+            MarketEnvironmentClaimContextSnapshot.workspace_id,
+            MarketEnvironmentClaimContextSnapshot.claim_id,
+            MarketEnvironmentClaimContextSnapshot.version_number,
+        )
+        .subquery()
+    )
+    latest_rows = db.execute(
         select(MarketEnvironmentClaimContextSnapshot)
+        .join(
+            latest_versions,
+            (MarketEnvironmentClaimContextSnapshot.workspace_id == latest_versions.c.workspace_id)
+            & (MarketEnvironmentClaimContextSnapshot.claim_id == latest_versions.c.claim_id)
+            & (MarketEnvironmentClaimContextSnapshot.version_number == latest_versions.c.version_number)
+            & (MarketEnvironmentClaimContextSnapshot.snapshot_version == latest_versions.c.snapshot_version),
+        )
         .where(MarketEnvironmentClaimContextSnapshot.workspace_id == int(workspace_id))
         .order_by(
             MarketEnvironmentClaimContextSnapshot.claim_id.asc(),
             MarketEnvironmentClaimContextSnapshot.version_number.asc(),
-            MarketEnvironmentClaimContextSnapshot.snapshot_version.desc(),
         )
     ).scalars().all()
-
-    latest: dict[tuple[int, int], Any] = {}
-    for row in rows:
-        key = (int(row.claim_id), int(row.version_number))
-        latest.setdefault(key, row)
 
     status_counts: dict[str, int] = {}
     snapshot_refs: list[dict[str, Any]] = []
