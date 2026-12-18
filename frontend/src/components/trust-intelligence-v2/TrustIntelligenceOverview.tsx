@@ -465,7 +465,7 @@ export default function TrustIntelligenceOverview({
   const provenance = asRecord(overviewData.provenance);
   const metadata = asRecord(overviewData.metadata);
   const trustIntelligence = asRecord(overviewData.trust_intelligence);
-  const eliteAnalytics = asRecord(data.elite_analytics);
+  const eliteAnalytics = asRecord(overviewData.elite_analytics);
   const nestedEliteGraphs = asRecord(trustIntelligence.elite_analytics);
   const graphs = {
     ...asRecord(overviewData.graphs),
@@ -489,9 +489,9 @@ export default function TrustIntelligenceOverview({
   }, [workspaceHistoryComplete, workspaceClaimMonitoring, overviewData.pillar_intelligence]);
   const crossPillarData = resolveCrossPillarData(
     subdomains,
-    data,
+    overviewData,
   );
-  const pillars = resolvePillarRows(data);
+  const pillars = resolvePillarRows(overviewData);
   const readiness = asRecord(
     state.readiness ??
       canonicalState.readiness,
@@ -512,12 +512,12 @@ export default function TrustIntelligenceOverview({
     metadata.reliance_boundary,
   );
   const limitations = normalizeLimitations(
-    data.limitations,
+    overviewData.limitations,
   );
   const analyticalIntelligence = asRecord(
-    data.analytical_intelligence ??
+    overviewData.analytical_intelligence ??
       eliteAnalytics.analytical_intelligence ??
-      asRecord(data.trust_intelligence).analytical_intelligence,
+      asRecord(overviewData.trust_intelligence).analytical_intelligence,
   );
   const pillarCounts = useMemo(() => {
     const represented = new Set(
@@ -638,7 +638,7 @@ export default function TrustIntelligenceOverview({
       </section>
       <section id="overview-analytical" className="scroll-mt-24">
         {workspaceHistoryComplete ? (
-          <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={data} />
+          <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={overviewData} />
         ) : (
           <SectionCard
             title="Workspace analytical intelligence"
@@ -655,7 +655,7 @@ export default function TrustIntelligenceOverview({
         graphs={graphs}
         workspaceClaimMonitoring={workspaceClaimMonitoringForGraphs}
         analytical={workspaceHistoryComplete && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
-        data={data}
+        data={overviewData}
         overviewMode
         title="Institutional monitoring"
       />
