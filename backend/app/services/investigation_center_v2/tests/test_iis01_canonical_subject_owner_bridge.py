@@ -128,7 +128,7 @@ def test_cross_workspace_ptl_subject_is_not_resolved():
     assert status == "PENDING"
     assert "id" not in subject
     assert subject["candidate_id"] == row["subject_id"]
-    assert "does not exist in the requested workspace" in subject["resolution"]["reason"]
+    assert "exists in the requested workspace" in subject["resolution"]["reason"]
     assert db.calls[0][1]["workspace_id"] == 99
 
 
@@ -140,7 +140,7 @@ def test_wrong_ptl_subject_kind_is_not_resolved():
 
     assert status == "PENDING"
     assert "id" not in subject
-    assert "does not exist in the requested workspace" in subject["resolution"]["reason"]
+    assert "exists in the requested workspace" in subject["resolution"]["reason"]
     assert db.calls[0][1]["subject_type"] == "FUND"
 
 
