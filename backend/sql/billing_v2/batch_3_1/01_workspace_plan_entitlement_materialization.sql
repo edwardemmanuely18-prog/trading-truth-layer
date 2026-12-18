@@ -132,12 +132,36 @@ AND wm.user_id=p_actor_user_id
 AND assignment.status='active'
 AND (assignment.starts_at IS NULL OR assignment.starts_at<=v_now)
 AND (assignment.expires_at IS NULL OR assignment.expires_at>v_now)
-AND assignment.assignment_source='profile'
-AND assignment.profile_version_id IS NOT NULL
-AND assignment.baseline_code IN (
-'workspace_owner_v1',
-'workspace_owner_v2',
-'customer_pre_subscription_v2'
+AND (
+  (
+    assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2')
+    AND assignment.assignment_source='profile'
+    AND assignment.profile_version_id IS NOT NULL
+  )
+  OR
+  (
+    assignment.baseline_code='customer_pre_subscription_v2'
+    AND assignment.assignment_source='manual'
+    AND assignment.profile_version_id IS NULL
+  )
+)
+AND EXISTS (
+  SELECT 1
+  FROM public.workspace_domain_access_grants dg
+  JOIN public.workspace_access_scope_assignments sc
+    ON sc.id=dg.scope_assignment_id
+   AND sc.assignment_id=assignment.id
+   AND sc.workspace_id=p_workspace_id
+  WHERE dg.assignment_id=assignment.id
+    AND dg.workspace_id=p_workspace_id
+    AND dg.domain_key='administration'
+    AND dg.access_level='operating'
+    AND dg.status='active'
+    AND (dg.expires_at IS NULL OR dg.expires_at>v_now)
+    AND sc.scope_kind='workspace'
+    AND sc.domain_key='administration'
+    AND (sc.effective_at IS NULL OR sc.effective_at<=v_now)
+    AND (sc.expires_at IS NULL OR sc.expires_at>v_now)
 );
 IF v_owner_assignment_count<>1 THEN
 RAISE EXCEPTION 'one active canonical owner baseline is required' USING ERRCODE='42501';
