@@ -13,7 +13,7 @@ from app.api.authorization_v2_deps import (
 )
 from app.core.config import settings
 from app.core.db import get_db
-from app.services.entitlements_v2.contracts import EntitlementError
+from app.services.entitlements_v2.contracts import EntitlementError, iso_utc
 from app.services.entitlements_v2.evaluator import get_effective_entitlement_projection
 from app.services.entitlements_v2.resource_mappings import (
     ADMINISTRATION_ENTITLEMENT_RESOURCE_MAPPINGS,
@@ -22,6 +22,7 @@ from app.services.entitlements_v2.resource_mappings import (
     TRUST_INTELLIGENCE_ENTITLEMENT_RESOURCE_MAPPINGS,
     PTL_ENTITLEMENT_RESOURCE_MAPPINGS,
     KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS,
+    QUOTA_ENTITLEMENT_RESOURCE_MAPPINGS,
     require_validated_resource_mapping,
 )
 from app.services.entitlements_v2.usage import get_quota_projection
@@ -269,6 +270,7 @@ def get_workspace_navigation_entitlements_v2(
             "page_reasons": {},
             "operations": {},
             "quota_limits": {},
+            "quota_usage": {},
         }
 
     try:
@@ -376,7 +378,6 @@ def get_workspace_navigation_entitlements_v2(
             domains[required_domain] = True
 
     operations: dict[str, bool] = {}
-    quota_limits: dict[str, dict[str, object]] = {}
     for key, row in projection["entitlements"].items():
         if key not in validated_mapping_keys:
             continue
@@ -387,16 +388,72 @@ def get_workspace_navigation_entitlements_v2(
             and isinstance(row.get("value"), bool)
         ):
             operations[key] = row["value"] is True
-        elif (
-            row.get("entitlement_type") == "quota"
-            and row.get("enforcement_class") == "quota"
-            and row.get("value_type") in {"integer", "numeric"}
+
+    quota_mapping_rows = [
+        {
+            "entitlement_key": key,
+            "resource_type": mapping[0],
+            "resource_key": mapping[1],
+        }
+        for key, mapping in QUOTA_ENTITLEMENT_RESOURCE_MAPPINGS.items()
+    ]
+    validated_quota_keys: set[str] = set()
+    if quota_mapping_rows:
+        quota_rows = db.execute(
+            _NAVIGATION_EXACT_MAPPINGS_SQL,
+            {"mapping_rows": json.dumps(quota_mapping_rows, separators=(",", ":"))},
+        ).mappings().all()
+        validated_quota_keys = {
+            str(row["entitlement_key"]) for row in quota_rows
+        }
+
+    quota_limits: dict[str, dict[str, object]] = {}
+    quota_usage: dict[str, dict[str, object]] = {}
+    usage_enabled = bool(getattr(settings, "TTL_USAGE_METERING_V2_ENABLED", False))
+    for key, row in projection["entitlements"].items():
+        if (
+            row.get("entitlement_type") != "quota"
+            or row.get("enforcement_class") != "quota"
+            or row.get("value_type") not in {"integer", "numeric"}
         ):
-            quota_limits[key] = {
-                "limit": row.get("value"),
-                "unit_label": row.get("unit_label"),
-                "window_type": row.get("quota_window"),
+            continue
+        if key not in validated_quota_keys:
+            quota_usage[key] = {
+                "status": "unavailable",
+                "reason": "resource_mapping_not_exactly_validated",
             }
+            continue
+
+        quota_limits[key] = {
+            "limit": str(row.get("value")),
+            "unit_label": row.get("unit_label"),
+            "window_type": row.get("quota_window"),
+        }
+        if not usage_enabled:
+            quota_usage[key] = {"status": "disabled", "reason": "usage_metering_v2_disabled"}
+            continue
+        try:
+            measured = get_quota_projection(
+                db,
+                workspace_id=workspace_id,
+                quota_key=key,
+                effective_at=projection["effective_at"],
+            )
+        except EntitlementError as exc:
+            quota_usage[key] = {
+                "status": "unavailable",
+                "reason": getattr(exc, "code", "quota_projection_unavailable"),
+            }
+            continue
+        quota_usage[key] = {
+            "status": "available",
+            "used": str(measured.used),
+            "reserved": str(measured.reserved),
+            "remaining": str(measured.remaining),
+            "over_limit": str(measured.over_limit),
+            "window_start": iso_utc(measured.window_start),
+            "window_end": iso_utc(measured.window_end),
+        }
 
     return {
         "workspace_id": workspace_id,
@@ -408,6 +465,7 @@ def get_workspace_navigation_entitlements_v2(
         "page_reasons": page_reasons,
         "operations": operations,
         "quota_limits": quota_limits,
+        "quota_usage": quota_usage,
         "projection_source": projection["projection_source"],
     }
 
