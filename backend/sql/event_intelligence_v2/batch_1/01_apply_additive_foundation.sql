@@ -160,6 +160,7 @@ CREATE INDEX ix_ttl_event_source_observations_identity
 
 CREATE TABLE public.ttl_event_relationships_v2 (
     relationship_id uuid NOT NULL,
+    supersedes_relationship_id uuid,
     workspace_id integer NOT NULL REFERENCES public.workspaces(id) ON DELETE RESTRICT,
     event_id uuid NOT NULL,
     relationship_type varchar(32) NOT NULL,
@@ -183,6 +184,8 @@ CREATE TABLE public.ttl_event_relationships_v2 (
     CONSTRAINT pk_ttl_event_relationships_v2 PRIMARY KEY (workspace_id, relationship_id),
     CONSTRAINT fk_ttl_event_relationships_event FOREIGN KEY (workspace_id, event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ttl_event_relationships_supersedes FOREIGN KEY (workspace_id, supersedes_relationship_id)
+        REFERENCES public.ttl_event_relationships_v2(workspace_id, relationship_id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_event_relationships_related_event FOREIGN KEY (workspace_id, related_event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT ck_ttl_event_relationships_type CHECK (relationship_type IN (
@@ -236,9 +239,19 @@ CREATE INDEX ix_ttl_event_relationships_target
     ON public.ttl_event_relationships_v2 (workspace_id, target_owner_domain, target_object_type, target_canonical_id, effective_from DESC);
 CREATE INDEX ix_ttl_event_relationships_related_event
     ON public.ttl_event_relationships_v2 (workspace_id, related_event_id) WHERE related_event_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_ttl_event_relationships_one_successor
+    ON public.ttl_event_relationships_v2 (workspace_id, supersedes_relationship_id)
+    WHERE supersedes_relationship_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_ttl_event_relationships_one_root
+    ON public.ttl_event_relationships_v2 (
+        workspace_id, event_id, relationship_type, target_owner_domain,
+        target_object_type, target_canonical_id, effective_from, basis
+    )
+    WHERE supersedes_relationship_id IS NULL;
 
 CREATE TABLE public.ttl_event_identity_adjudications_v2 (
     adjudication_id uuid NOT NULL,
+    supersedes_adjudication_id uuid,
     workspace_id integer NOT NULL REFERENCES public.workspaces(id) ON DELETE RESTRICT,
     left_event_id uuid NOT NULL,
     right_event_id uuid NOT NULL,
@@ -253,6 +266,8 @@ CREATE TABLE public.ttl_event_identity_adjudications_v2 (
     adjudicator_canonical_id varchar(512),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT pk_ttl_event_identity_adjudications_v2 PRIMARY KEY (workspace_id, adjudication_id),
+    CONSTRAINT fk_ttl_event_adjudication_supersedes FOREIGN KEY (workspace_id, supersedes_adjudication_id)
+        REFERENCES public.ttl_event_identity_adjudications_v2(workspace_id, adjudication_id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_event_adjudication_left FOREIGN KEY (workspace_id, left_event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_event_adjudication_right FOREIGN KEY (workspace_id, right_event_id)
@@ -282,6 +297,12 @@ CREATE TABLE public.ttl_event_identity_adjudications_v2 (
 CREATE INDEX ix_ttl_event_adjudications_left ON public.ttl_event_identity_adjudications_v2 (workspace_id, left_event_id, created_at DESC);
 CREATE INDEX ix_ttl_event_adjudications_right ON public.ttl_event_identity_adjudications_v2 (workspace_id, right_event_id, created_at DESC);
 CREATE INDEX ix_ttl_event_adjudications_canonical ON public.ttl_event_identity_adjudications_v2 (workspace_id, canonical_event_id) WHERE canonical_event_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_ttl_event_adjudications_one_successor
+    ON public.ttl_event_identity_adjudications_v2 (workspace_id, supersedes_adjudication_id)
+    WHERE supersedes_adjudication_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_ttl_event_adjudications_one_root_pair
+    ON public.ttl_event_identity_adjudications_v2 (workspace_id, left_event_id, right_event_id)
+    WHERE supersedes_adjudication_id IS NULL;
 
 
 
@@ -403,6 +424,92 @@ WITH CHECK (
 CREATE TRIGGER trg_ttl_event_identity_adjudications_immutable_v2
     BEFORE UPDATE OR DELETE ON public.ttl_event_identity_adjudications_v2
     FOR EACH ROW EXECUTE FUNCTION public.ttl_event_intelligence_reject_mutation_v2();
+
+CREATE FUNCTION public.ttl_event_intelligence_validate_revision_v2()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO 'pg_catalog','public'
+AS $function$
+DECLARE
+    v_prior record;
+BEGIN
+    IF TG_TABLE_NAME = 'ttl_event_relationships_v2' THEN
+        IF NEW.supersedes_relationship_id IS NULL THEN RETURN NEW; END IF;
+        SELECT * INTO v_prior
+        FROM public.ttl_event_relationships_v2
+        WHERE workspace_id=NEW.workspace_id
+          AND relationship_id=NEW.supersedes_relationship_id
+        FOR KEY SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Event relationship predecessor was not found in this workspace'
+                USING ERRCODE='23503';
+        END IF;
+        IF v_prior.event_id <> NEW.event_id
+           OR v_prior.relationship_type <> NEW.relationship_type
+           OR v_prior.target_owner_domain <> NEW.target_owner_domain
+           OR v_prior.target_object_type <> NEW.target_object_type
+           OR v_prior.target_canonical_id <> NEW.target_canonical_id
+           OR v_prior.basis <> NEW.basis
+           OR v_prior.effective_from <> NEW.effective_from THEN
+            RAISE EXCEPTION 'Event relationship revision must preserve predecessor semantic identity'
+                USING ERRCODE='23514';
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM public.ttl_event_relationships_v2
+            WHERE workspace_id=NEW.workspace_id
+              AND supersedes_relationship_id=NEW.supersedes_relationship_id
+        ) THEN
+            RAISE EXCEPTION 'Event relationship predecessor already has a successor'
+                USING ERRCODE='23505';
+        END IF;
+        IF NEW.created_at <= v_prior.created_at THEN
+            RAISE EXCEPTION 'Event relationship revision must be later than its predecessor'
+                USING ERRCODE='23514';
+        END IF;
+        RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'ttl_event_identity_adjudications_v2' THEN
+        IF NEW.supersedes_adjudication_id IS NULL THEN RETURN NEW; END IF;
+        SELECT * INTO v_prior
+        FROM public.ttl_event_identity_adjudications_v2
+        WHERE workspace_id=NEW.workspace_id
+          AND adjudication_id=NEW.supersedes_adjudication_id
+        FOR KEY SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Event adjudication predecessor was not found in this workspace'
+                USING ERRCODE='23503';
+        END IF;
+        IF v_prior.left_event_id <> NEW.left_event_id
+           OR v_prior.right_event_id <> NEW.right_event_id THEN
+            RAISE EXCEPTION 'Event adjudication revision must preserve predecessor event pair'
+                USING ERRCODE='23514';
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM public.ttl_event_identity_adjudications_v2
+            WHERE workspace_id=NEW.workspace_id
+              AND supersedes_adjudication_id=NEW.supersedes_adjudication_id
+        ) THEN
+            RAISE EXCEPTION 'Event adjudication predecessor already has a successor'
+                USING ERRCODE='23505';
+        END IF;
+        IF NEW.created_at <= v_prior.created_at THEN
+            RAISE EXCEPTION 'Event adjudication revision must be later than its predecessor'
+                USING ERRCODE='23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'Unsupported event revision table: %', TG_TABLE_NAME
+        USING ERRCODE='0A000';
+END;
+$function$;
+
+CREATE TRIGGER trg_ttl_event_relationships_validate_revision_v2
+    BEFORE INSERT ON public.ttl_event_relationships_v2
+    FOR EACH ROW EXECUTE FUNCTION public.ttl_event_intelligence_validate_revision_v2();
+CREATE TRIGGER trg_ttl_event_adjudications_validate_revision_v2
+    BEFORE INSERT ON public.ttl_event_identity_adjudications_v2
+    FOR EACH ROW EXECUTE FUNCTION public.ttl_event_intelligence_validate_revision_v2();
+
+REVOKE ALL ON FUNCTION public.ttl_event_intelligence_validate_revision_v2() FROM PUBLIC, ttl_app_runtime;
 
 
 
