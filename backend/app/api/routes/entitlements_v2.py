@@ -10,6 +10,7 @@ from app.api.authorization_v2_deps import (
 )
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.rls_context import set_rls_workspace_context
 from app.services.entitlements_v2.contracts import EntitlementError
 from app.services.entitlements_v2.evaluator import get_effective_entitlement_projection
 from app.services.entitlements_v2.resource_mappings import (
