@@ -98,8 +98,6 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
   historyHasMore = false,
   historyComplete = false,
   historyPageSeriesCount = 0,
-  onLoadHistory,
-  onLoadMoreHistory,
 }: {
   data: DomainPayload;
   historyLoading?: boolean;
@@ -108,8 +106,6 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
   historyHasMore?: boolean;
   historyComplete?: boolean;
   historyPageSeriesCount?: number;
-  onLoadHistory?: () => void;
-  onLoadMoreHistory?: () => void;
 }) {
   const presentation = useTIWorkspacePresentation();
   const profiles = profileMap(data);
@@ -154,17 +150,23 @@ export default function TrustIntelligenceWorkspaceClaimMonitoring({
         <div className="rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3">
           <div className="text-[11px] font-semibold uppercase tracking-[0.13em] text-blue-800">Workspace history population</div>
           {!historyLoaded ? (
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs leading-5 text-blue-950">{historyError ? "The live canonical workspace population could not be confirmed. The hierarchy will not present partial claim or version history as complete." : "The Overview is resolving the complete canonical workspace population from the Claim Operations read model. Partial populations are never presented as complete."}</p>
-              {onLoadHistory ? <button type="button" onClick={onLoadHistory} disabled={historyLoading} className="rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{historyLoading ? "Loading first page…" : "Load workspace claim history"}</button> : null}
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-cyan-600" />
+              <p className="text-xs leading-5 text-blue-950">
+                {historyError
+                  ? "The live canonical workspace population could not be confirmed. The hierarchy will not present partial claim or version history as complete."
+                  : "The complete canonical workspace history is loading automatically from Claim Operations."}
+              </p>
             </div>
           ) : (
             <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs leading-5 text-blue-950">Loaded {formatValue(historyPageSeriesCount, "0")} canonical claim series of {formatValue(asRecord(data.workspace_claim_monitoring).claim_series_count, "not supplied")}. Each series preserves its complete canonical version lineage; independent roots are never joined.</p>
-              {historyHasMore ? <button type="button" onClick={onLoadMoreHistory} disabled={historyLoading || !onLoadMoreHistory} className="rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{historyLoading ? "Loading next page…" : "Load next page"}</button> : historyComplete ? <span className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">All canonical series loaded</span> : null}
+              <p className="text-xs leading-5 text-blue-950">
+                Loaded {formatValue(historyPageSeriesCount, "0")} canonical claim series of {formatValue(asRecord(data.workspace_claim_monitoring).claim_series_count, "not supplied")}. Complete version lineage is preserved for every loaded series; remaining pages are fetched automatically.
+              </p>
+              {historyComplete ? <span className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">All canonical series loaded</span> : historyLoading ? <span className="text-[11px] font-medium text-cyan-800" role="status" aria-live="polite">Loading remaining history…</span> : null}
             </div>
           )}
-          {historyError ? <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800" role="alert"><span>{historyError}</span>{historyLoaded ? (onLoadMoreHistory ? <button type="button" onClick={onLoadMoreHistory} disabled={historyLoading} className="font-semibold underline disabled:opacity-50">Retry</button> : null) : (onLoadHistory ? <button type="button" onClick={onLoadHistory} disabled={historyLoading} className="font-semibold underline disabled:opacity-50">Retry</button> : null)}</div> : null}
+          {historyError ? <div className="mt-2 text-xs text-rose-800" role="alert">{historyError}</div> : null}
         </div>
         <div className="grid gap-3 xl:grid-cols-[1.15fr_0.85fr]">
           <div className="rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white shadow-[0_18px_45px_-30px_rgba(15,23,42,0.8)]">
