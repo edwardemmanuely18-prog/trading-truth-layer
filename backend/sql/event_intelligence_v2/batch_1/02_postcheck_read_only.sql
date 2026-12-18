@@ -13,6 +13,7 @@ DECLARE
     v_triggers integer;
     v_revision_triggers integer;
     v_revision_indexes integer;
+    v_identity_indexes integer;
     v_revision_columns integer;
     v_runtime_select integer;
     v_runtime_insert integer;
@@ -21,6 +22,7 @@ DECLARE
     v_public_table_acl integer;
     v_public_function_execute integer;
     v_runtime_revision_function_execute boolean;
+    v_runtime_mutation_function_execute boolean;
     v_rows bigint;
 BEGIN
     IF current_database() <> 'neondb' THEN
@@ -93,6 +95,17 @@ BEGIN
         'uq_ttl_event_adjudications_one_root_pair'
       );
 
+    SELECT count(*) INTO v_identity_indexes
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relkind='i'
+      AND c.relname IN (
+        'uq_ttl_canonical_events_workspace_fingerprint',
+        'uq_ttl_canonical_events_workspace_source_native',
+        'uq_ttl_event_source_observations_fingerprint',
+        'uq_ttl_event_source_observations_source_key'
+      );
+
     SELECT count(*) INTO v_revision_columns
     FROM information_schema.columns
     WHERE table_schema='public'
@@ -107,6 +120,12 @@ BEGIN
         'public.ttl_event_intelligence_validate_revision_v2()',
         'EXECUTE'
     ) INTO v_runtime_revision_function_execute;
+
+    SELECT has_function_privilege(
+        'ttl_app_runtime',
+        'public.ttl_event_intelligence_reject_mutation_v2()',
+        'EXECUTE'
+    ) INTO v_runtime_mutation_function_execute;
 
     SELECT count(*) FILTER (WHERE has_table_privilege('ttl_app_runtime', c.oid, 'SELECT')),
            count(*) FILTER (WHERE has_table_privilege('ttl_app_runtime', c.oid, 'INSERT')),
@@ -155,17 +174,18 @@ BEGIN
       INTO v_rows;
 
     IF v_tables <> 4 OR v_rls <> 4 OR v_policies <> 4 OR v_triggers <> 4
-       OR v_revision_triggers <> 2 OR v_revision_indexes <> 4 OR v_revision_columns <> 2
+       OR v_revision_triggers <> 2 OR v_revision_indexes <> 4 OR v_identity_indexes <> 4
+       OR v_revision_columns <> 2
        OR v_runtime_select <> 4 OR v_runtime_insert <> 4
        OR v_runtime_update <> 0 OR v_runtime_delete <> 0
        OR v_public_table_acl <> 0 OR v_public_function_execute <> 0
-       OR v_runtime_revision_function_execute THEN
+       OR v_runtime_revision_function_execute OR v_runtime_mutation_function_execute THEN
         RAISE EXCEPTION USING ERRCODE='P0001',
             MESSAGE='TTL_EVENT_INTELLIGENCE_POSTCHECK_FAILED',
-            DETAIL=format('tables=%s rls=%s policies=%s immutable_triggers=%s revision_triggers=%s revision_indexes=%s revision_columns=%s select=%s insert=%s update=%s delete=%s public_table_acl=%s public_function_execute=%s runtime_revision_function_execute=%s',
-                v_tables,v_rls,v_policies,v_triggers,v_revision_triggers,v_revision_indexes,v_revision_columns,
+            DETAIL=format('tables=%s rls=%s policies=%s immutable_triggers=%s revision_triggers=%s revision_indexes=%s identity_indexes=%s revision_columns=%s select=%s insert=%s update=%s delete=%s public_table_acl=%s public_function_execute=%s runtime_revision_function_execute=%s runtime_mutation_function_execute=%s',
+                v_tables,v_rls,v_policies,v_triggers,v_revision_triggers,v_revision_indexes,v_identity_indexes,v_revision_columns,
                 v_runtime_select,v_runtime_insert,v_runtime_update,v_runtime_delete,v_public_table_acl,
-                v_public_function_execute,v_runtime_revision_function_execute);
+                v_public_function_execute,v_runtime_revision_function_execute,v_runtime_mutation_function_execute);
     END IF;
 
     RAISE NOTICE 'TTL_EVENT_INTELLIGENCE_POSTCHECK=PASS';
@@ -175,6 +195,7 @@ BEGIN
     RAISE NOTICE 'APPEND_ONLY_TRIGGERS=%', v_triggers;
     RAISE NOTICE 'REVISION_TRIGGERS=%', v_revision_triggers;
     RAISE NOTICE 'REVISION_INDEXES=%', v_revision_indexes;
+    RAISE NOTICE 'IDENTITY_INDEXES=%', v_identity_indexes;
     RAISE NOTICE 'REVISION_COLUMNS=%', v_revision_columns;
     RAISE NOTICE 'INITIAL_EVENT_ROWS=%', v_rows;
 END;
