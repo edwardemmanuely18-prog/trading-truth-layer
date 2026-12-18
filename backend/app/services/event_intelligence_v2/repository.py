@@ -220,11 +220,15 @@ class EventIntelligenceRepository:
         source_canonical_id = str(source_ref.canonical_id).strip()
         source_event_id = str(observation.source_event_id).strip() if observation.source_event_id else None
         observation_key = str(observation.observation_idempotency_key).strip()
+        source_version = str(source_ref.version).strip() if source_ref.version else None
+        source_snapshot_id = str(source_ref.snapshot_id).strip() if source_ref.snapshot_id else None
         source_fingerprint_reference = {
             "workspace_id": workspace_id,
             "owner_domain": source_owner_domain,
             "object_type": source_object_type,
             "canonical_id": source_canonical_id,
+            "version": source_version,
+            "snapshot_id": source_snapshot_id,
         }
         observation_fingerprint = source_observation_fingerprint(
             workspace_id=workspace_id,
@@ -246,8 +250,8 @@ class EventIntelligenceRepository:
             "source_owner_domain": source_owner_domain,
             "source_object_type": source_object_type,
             "source_canonical_id": source_canonical_id,
-            "source_version": source_ref.version,
-            "source_snapshot_id": source_ref.snapshot_id,
+            "source_version": source_version,
+            "source_snapshot_id": source_snapshot_id,
             "source_domain": str(observation.source_domain).strip().upper(),
             "source_event_id": source_event_id,
             "observation_idempotency_key": observation_key,
@@ -317,8 +321,8 @@ class EventIntelligenceRepository:
                 "source_owner_domain": source_owner_domain,
                 "source_object_type": source_object_type,
                 "source_canonical_id": source_canonical_id,
-                "source_version": source_ref.version,
-                "source_snapshot_id": source_ref.snapshot_id,
+                "source_version": source_version,
+                "source_snapshot_id": source_snapshot_id,
                 "observation_idempotency_key": observation_key,
             },
         )
@@ -463,6 +467,9 @@ class EventIntelligenceRepository:
             if adjudication.canonical_event_reference else None
         )
         actor = adjudication.adjudicator_reference
+        actor_owner_domain = str(actor.owner_domain).strip().upper() if actor else None
+        actor_object_type = str(actor.object_type).strip().upper() if actor else None
+        actor_canonical_id = str(actor.canonical_id).strip() if actor else None
         params = {
             "adjudication_id": str(adjudication.adjudication_id),
             "supersedes_adjudication_id": (
@@ -478,9 +485,9 @@ class EventIntelligenceRepository:
             "basis": adjudication.basis,
             "rationale": adjudication.rationale,
             "decided_at": adjudication.decided_at,
-            "adjudicator_owner_domain": actor.owner_domain if actor else None,
-            "adjudicator_object_type": actor.object_type if actor else None,
-            "adjudicator_canonical_id": actor.canonical_id if actor else None,
+            "adjudicator_owner_domain": actor_owner_domain,
+            "adjudicator_object_type": actor_object_type,
+            "adjudicator_canonical_id": actor_canonical_id,
         }
         inserted = self._fetchone(
             """
