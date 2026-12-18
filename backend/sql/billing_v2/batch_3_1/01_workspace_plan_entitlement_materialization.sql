@@ -432,8 +432,8 @@ FROM public.ttl_entitlement_grants_v2 existing
 WHERE existing.workspace_id=p_workspace_id
 AND existing.entitlement_key=d.entitlement_key
 AND existing.grant_status='active'
-AND existing.effective_from<=v_now
-AND (existing.effective_until IS NULL OR existing.effective_until>v_now)
+AND existing.effective_from<COALESCE(v_effective_until,'infinity'::timestamptz)
+AND COALESCE(existing.effective_until,'infinity'::timestamptz)>v_effective_from
 AND NOT (
 existing.grant_source='plan_subscription'
 AND existing.source_reference=v_source_reference
@@ -506,7 +506,7 @@ workspace_id,billing_account_id,entitlement_key,entitlement_value,
 grant_source,source_reference,grant_status,effective_from,effective_until,created_by
 )
 SELECT p_workspace_id,v_billing_account_id,d.entitlement_key,pev.entitlement_value,
-'contract',v_sandbox_source_reference,'active',v_now,v_effective_until,'ttl_workspace_entitlements_v2'
+'contract',v_sandbox_source_reference,'active',v_now,v_effective_from,'ttl_workspace_entitlements_v2'
 FROM public.ttl_plan_entitlement_values_v2 pev
 JOIN public.ttl_entitlement_definitions_v2 d ON d.entitlement_id=pev.entitlement_id
 WHERE pev.plan_version_id=v_sandbox_plan_version_id
