@@ -171,17 +171,28 @@ def get_billing_summary(
         _raise_billing_error(exc)
     subscription = get_latest_subscription(db, account["billing_account_id"])
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-    plan_key = str(getattr(workspace, "plan_code", "") or "").strip().lower() or None
+    # The active Billing V2 subscription is authoritative for paid plans.
+    # workspace.plan_code is the pre-subscription Sandbox/legacy baseline only.
+    plan_key = (
+        str(subscription.get("plan_key") or "").strip().lower()
+        if subscription
+        else str(getattr(workspace, "plan_code", "") or "").strip().lower() or None
+    )
     plan_labels = {
         "sandbox": "Sandbox",
         "professional": "Professional",
         "firm": "Firm",
         "institutional": "Institutional",
     }
+    plan_label = (
+        str(subscription.get("plan_label") or plan_labels.get(plan_key) or plan_key)
+        if subscription
+        else plan_labels.get(plan_key, plan_key.replace("_", " ").title() if plan_key else None)
+    )
     return {
         "workspace_id": workspace_id,
         "workspace_plan_key": plan_key,
-        "workspace_plan_label": plan_labels.get(plan_key, plan_key.replace("_", " ").title() if plan_key else None),
+        "workspace_plan_label": plan_label,
         "billing_account_type": account["account_type"],
         "billing_account_status": account["account_status"],
         "subscription": subscription,
