@@ -161,6 +161,9 @@ CREATE INDEX ix_ttl_event_source_observations_event
     ON public.ttl_event_source_observations_v2 (workspace_id, event_id, ingested_at DESC);
 CREATE INDEX ix_ttl_event_source_observations_source
     ON public.ttl_event_source_observations_v2 (workspace_id, source_owner_domain, source_object_type, source_canonical_id, ingested_at DESC);
+CREATE UNIQUE INDEX uq_ttl_event_source_observations_source_identity
+    ON public.ttl_event_source_observations_v2 (workspace_id, source_identity_fingerprint)
+    WHERE source_identity_fingerprint IS NOT NULL;
 CREATE INDEX ix_ttl_event_source_observations_identity
     ON public.ttl_event_source_observations_v2 (workspace_id, source_identity_fingerprint)
     WHERE source_identity_fingerprint IS NOT NULL;
@@ -229,6 +232,11 @@ CREATE TABLE public.ttl_event_relationships_v2 (
     CONSTRAINT ck_ttl_event_relationships_state CHECK (relationship_state IN ('ACTIVE','ENDED','REVOKED','SUPERSEDED')),
     CONSTRAINT ck_ttl_event_relationships_effective CHECK (effective_to IS NULL OR effective_to > effective_from),
     CONSTRAINT ck_ttl_event_relationships_ended CHECK (relationship_state<>'ENDED' OR effective_to IS NOT NULL),
+    CONSTRAINT uq_ttl_event_relationships_identity UNIQUE (
+        workspace_id, event_id, relationship_type,
+        target_owner_domain, target_object_type, target_canonical_id,
+        effective_from, basis
+    ),
     CONSTRAINT ck_ttl_event_relationships_basis CHECK (basis IN (
         'EXACT_CANONICAL_REFERENCE','EXACT_CLAIM_SCOPE','EXACT_SOURCE_LINEAGE',
         'GOVERNED_ADJUDICATION','HUMAN_REVIEW','SOURCE_REPORTED_LINK'
@@ -273,6 +281,10 @@ CREATE TABLE public.ttl_event_identity_adjudications_v2 (
     CONSTRAINT fk_ttl_event_adjudication_canonical FOREIGN KEY (workspace_id, canonical_event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT ck_ttl_event_adjudication_distinct CHECK (left_event_id <> right_event_id),
+    CONSTRAINT ck_ttl_event_adjudication_order CHECK (left_event_id < right_event_id),
+    CONSTRAINT uq_ttl_event_identity_adjudication_decision UNIQUE (
+        workspace_id, left_event_id, right_event_id, decision, basis
+    ),
     CONSTRAINT ck_ttl_event_adjudication_decision CHECK (decision IN ('SAME_OCCURRENCE','DISTINCT_OCCURRENCES','UNRESOLVED')),
     CONSTRAINT ck_ttl_event_adjudication_state CHECK (decision_state IN ('PROPOSED','APPROVED','REJECTED','REVOKED')),
     CONSTRAINT ck_ttl_event_adjudication_basis CHECK (basis IN ('SOURCE_CROSSWALK','AUTHORITATIVE_REFERENCE','HUMAN_REVIEW','INDEPENDENT_CORROBORATION')),
@@ -306,6 +318,15 @@ CREATE INDEX ix_ttl_event_adjudications_right
 CREATE INDEX ix_ttl_event_adjudications_canonical
     ON public.ttl_event_identity_adjudications_v2 (workspace_id, canonical_event_id)
     WHERE canonical_event_id IS NOT NULL;
+
+-- The deferred composite FK allows one transaction to insert a selected event
+-- and its adjudication without mutating an already-persisted canonical event.
+ALTER TABLE public.ttl_canonical_events_v2
+    ADD CONSTRAINT fk_ttl_canonical_events_identity_adjudication
+    FOREIGN KEY (workspace_id, identity_adjudication_id)
+    REFERENCES public.ttl_event_identity_adjudications_v2 (workspace_id, adjudication_id)
+    ON DELETE RESTRICT
+    DEFERRABLE INITIALLY DEFERRED;
 
 -- Event identities, source observations, relationships and adjudications are immutable.
 CREATE FUNCTION public.ttl_event_intelligence_reject_mutation_v2()
