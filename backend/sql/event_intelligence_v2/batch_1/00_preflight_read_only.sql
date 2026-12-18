@@ -71,8 +71,13 @@ BEGIN
             DETAIL=array_to_string(v_existing, ', ');
     END IF;
 
-    IF to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()') IS NOT NULL THEN
+    IF to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()') IS NOT NULL
+       OR to_regprocedure('public.ttl_event_intelligence_validate_revision_v2()') IS NOT NULL THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_TRIGGER_FUNCTION_ALREADY_EXISTS';
+    END IF;
+    IF to_regclass('public.uq_ttl_event_relationships_one_successor') IS NOT NULL
+       OR to_regclass('public.uq_ttl_event_adjudications_one_successor') IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_REVISION_INDEX_ALREADY_EXISTS';
     END IF;
 END;
 $preflight$;
