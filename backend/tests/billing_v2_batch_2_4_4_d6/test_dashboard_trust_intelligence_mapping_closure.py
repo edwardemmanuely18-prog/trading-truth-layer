@@ -94,7 +94,7 @@ def test_dashboard_analytics_page_decisions_use_exact_operation_mappings():
         ),
     }
     class_start = route_source.index("SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES = {")
-    class_end = route_source.index("\\n}\\n", class_start)
+    class_end = route_source.index("\n}\n", class_start)
     class_block = route_source[class_start:class_end]
 
     for key, (domain, mapping) in expected.items():
