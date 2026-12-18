@@ -161,7 +161,9 @@ CREATE TABLE public.ttl_event_source_observations_v2 (
         AND source_snapshot_id IS NOT DISTINCT FROM NULLIF(btrim(source_snapshot_id), '')
         AND source_domain = upper(btrim(source_domain))
         AND source_event_id IS NOT DISTINCT FROM NULLIF(btrim(source_event_id), '')
+        AND length(btrim(observation_idempotency_key)) BETWEEN 8 AND 256
         AND observation_idempotency_key = btrim(observation_idempotency_key)
+        AND length(btrim(event_type)) BETWEEN 2 AND 96
         AND upper(btrim(source_domain)) = upper(btrim(source_owner_domain))
     ),
     CONSTRAINT ck_ttl_event_source_observations_fingerprints CHECK (
