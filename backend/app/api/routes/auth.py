@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Literal, Optional
 import hashlib
 import ipaddress
 import logging
@@ -114,6 +114,11 @@ class RegisterPayload(BaseModel):
     password: str = Field(min_length=12, max_length=200)
     age_confirmed: StrictBool
     workspace_name: Optional[str] = Field(default=None, min_length=3, max_length=200)
+    # These fields preserve the visitor's public-pricing selection through signup.
+    # They only influence the next Billing-page selection; they never activate or
+    # grant a paid subscription.
+    billing_plan_key: Optional[Literal["professional", "firm", "institutional"]] = None
+    billing_interval: Optional[Literal["month", "year"]] = None
     terms_acceptance: Optional[RegistrationTermsAcceptancePayload] = None
 
 
@@ -330,7 +335,13 @@ def register(
         },
     )
 
-    onboarding_query = "?onboarding=billing" if workspace_name else ""
+    onboarding_query = ""
+    if workspace_name:
+        query = ["onboarding=billing"]
+        if payload.billing_plan_key and payload.billing_interval:
+            query.append(f"plan={payload.billing_plan_key}")
+            query.append(f"interval={payload.billing_interval}")
+        onboarding_query = "?" + "&".join(query)
     verification_url = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/verify-email{onboarding_query}#token={raw_token}"
     send_verification_email(user.email, user.name, verification_url)
     return _generic_registration_response()
