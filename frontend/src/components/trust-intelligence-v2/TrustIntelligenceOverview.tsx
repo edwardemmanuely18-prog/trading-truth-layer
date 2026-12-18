@@ -398,6 +398,28 @@ export default function TrustIntelligenceOverview({
     if (!inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
   }, [inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
 
+  // Continue through the bounded cursor pages in the background. Every page
+  // contributes to the same canonical workspace population; users never have
+  // to trigger pagination to restore the complete Overview.
+  useEffect(() => {
+    if (
+      !inlineHistoryComplete &&
+      workspaceHistory.loaded &&
+      workspaceHistory.hasMore &&
+      !workspaceHistory.loading &&
+      !workspaceHistory.error
+    ) {
+      void workspaceHistory.loadMore();
+    }
+  }, [
+    inlineHistoryComplete,
+    workspaceHistory.loaded,
+    workspaceHistory.hasMore,
+    workspaceHistory.loading,
+    workspaceHistory.error,
+    workspaceHistory.loadMore,
+  ]);
+
   const workspaceHistoryLoaded = inlineHistoryComplete || workspaceHistory.loaded;
   const workspaceHistoryHasMore = inlineHistoryComplete ? false : workspaceHistory.hasMore;
   const workspacePagesComplete = inlineHistoryComplete || workspaceHistory.complete;
@@ -642,11 +664,16 @@ export default function TrustIntelligenceOverview({
         ) : (
           <SectionCard
             title="Workspace analytical intelligence"
-            description="Workspace-wide analytical and verification coverage requires a complete live canonical claim-series population."
+            description="The complete workspace analytical population is assembled automatically from bounded canonical history reads."
           >
-            <p className="text-xs leading-5 text-slate-600">
-              {stringValue(workspaceClaimMonitoring.error, "The complete workspace population is not currently available. No partial history is presented as complete.")}
-            </p>
+            <div className="flex items-center gap-2 text-xs leading-5 text-slate-600" role="status" aria-live="polite">
+              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-cyan-600" />
+              {workspaceHistory.error
+                ? stringValue(workspaceHistory.error, "Workspace analytical history is temporarily unavailable. Refresh the page to retry.")
+                : workspaceHistory.loading || workspaceHistory.hasMore
+                  ? `Preparing complete analytical coverage automatically · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`
+                  : stringValue(workspaceClaimMonitoring.error, "Complete canonical analytical coverage is not currently available.")}
+            </div>
           </SectionCard>
         )}
       </section>
@@ -947,7 +974,20 @@ export default function TrustIntelligenceOverview({
           <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2.5 text-[12px] font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">Expand dependency-health evidence and exceptions</summary><div className="border-t border-slate-100 p-3"><KeyValueTable value={dependencyHealth} /></div></details>
         </SectionCard>
       </div>
-      {workspaceHistoryComplete ? <TrustIntelligencePillarIntelligence data={overviewData} /> : null}
+      {workspaceHistoryComplete ? (
+        <TrustIntelligencePillarIntelligence data={overviewData} />
+      ) : (
+        <SectionCard
+          title="Pillar intelligence"
+          description="The complete pillar diagnostic population is being assembled automatically from canonical claim histories."
+        >
+          <p className="text-xs leading-5 text-slate-600" role="status" aria-live="polite">
+            {workspaceHistory.error
+              ? stringValue(workspaceHistory.error, "Pillar diagnostics are temporarily unavailable. Refresh the page to retry.")
+              : `Loading all eleven pillar populations automatically · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`}
+          </p>
+        </SectionCard>
+      )}
       <TrustIntelligenceWorkspaceClaimMonitoring
         data={overviewData}
         historyLoading={workspaceHistory.loading}
@@ -956,8 +996,6 @@ export default function TrustIntelligenceOverview({
         historyHasMore={workspaceHistoryHasMore}
         historyPageSeriesCount={loadedSeriesCount}
         historyError={workspaceHistory.error}
-        onLoadHistory={workspaceHistory.loadFirstPage}
-        onLoadMoreHistory={workspaceHistory.loadMore}
       />
 
       </section>
