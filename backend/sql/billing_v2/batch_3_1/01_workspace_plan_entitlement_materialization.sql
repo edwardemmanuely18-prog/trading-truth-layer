@@ -308,14 +308,15 @@ END IF;
 v_grant_source := 'plan_subscription';
 v_source_reference := v_paddle_subscription_id;
 UPDATE public.ttl_entitlement_grants_v2
-SET grant_status='active',
-effective_until=v_effective_from
+SET grant_status='revoked',
+effective_until=GREATEST(effective_from+interval '1 microsecond',v_now)
 WHERE workspace_id=p_workspace_id
 AND billing_account_id=v_billing_account_id
 AND grant_source='contract'
 AND source_reference LIKE 'ttl-sandbox-v2:%'
 AND grant_status IN ('active','scheduled')
-AND (grant_status,effective_until) IS DISTINCT FROM ('active'::text,v_effective_from);
+AND (grant_status,effective_until) IS DISTINCT FROM
+    ('revoked'::text,GREATEST(effective_from+interval '1 microsecond',v_now));
 GET DIAGNOSTICS v_fallback_count = ROW_COUNT;
 UPDATE public.ttl_entitlement_grants_v2 g
 SET grant_status='revoked',
