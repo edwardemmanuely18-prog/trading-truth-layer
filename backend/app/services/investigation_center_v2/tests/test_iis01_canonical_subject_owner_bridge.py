@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -215,3 +217,185 @@ def test_investment_mandate_is_not_confused_with_strategy_or_iis_case_mandate():
     assert subject["resolution"]["owner_domain"] == "UNRESOLVED_OWNER"
     assert "IIS case mandate" in subject["resolution"]["reason"]
     assert db.calls == []
+
+
+
+class _FixedRowDB:
+    def __init__(self, row):
+        self.row = row
+        self.calls = []
+
+    def execute(self, statement, params):
+        self.calls.append((str(statement), dict(params)))
+        return _Result(self.row)
+
+
+def test_account_subject_resolves_only_from_verified_workspace_account_with_active_source_binding(monkeypatch):
+    from app.services.institutional_source_topology import persistence as account_persistence
+    from app.services.institutional_source_topology.models import (
+        AccountBindingState,
+        AccountIdentityState,
+        AccountSourceType,
+    )
+
+    account_id = "workspace-account-41-001"
+    account = SimpleNamespace(
+        workspace_account_id=account_id,
+        identity_state=AccountIdentityState.VERIFIED,
+    )
+    binding = SimpleNamespace(
+        binding_id="binding-41-001",
+        state=AccountBindingState.ACTIVE,
+        source_type=AccountSourceType.PROVIDER_CONNECTION,
+        source_id="provider-connection-001",
+        provider_connection_id="provider-connection-001",
+        psc_id=None,
+    )
+    repository = account_persistence.workspace_account_repository
+    monkeypatch.setattr(repository, "list_workspace_accounts", lambda workspace_id: [account])
+    monkeypatch.setattr(repository, "list_bindings", lambda workspace_id, workspace_account_id: [binding])
+
+    subject, status = resolve_intake_subject_reference(
+        object(),
+        workspace_id=41,
+        subject_reference={
+            "type": "ACCOUNT",
+            "candidate_id": account_id,
+            "reported_label": "Broker account 001",
+        },
+    )
+
+    assert status == "RESOLVED"
+    assert subject["id"] == account_id
+    assert subject["resolution"]["owner_domain"] == "INSTITUTIONAL_SOURCE_TOPOLOGY"
+    assert subject["resolution"]["canonical_reference"] == {
+        "workspace_id": 41,
+        "domain": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+        "object_type": "ACCOUNT",
+        "canonical_id": account_id,
+        "version": None,
+        "snapshot_id": None,
+    }
+    assert subject["resolution"]["source_bindings"][0]["binding_id"] == binding.binding_id
+
+
+def test_account_subject_without_verified_identity_remains_pending(monkeypatch):
+    from app.services.institutional_source_topology import persistence as account_persistence
+    from app.services.institutional_source_topology.models import AccountIdentityState
+
+    account_id = "workspace-account-41-discovered"
+    account = SimpleNamespace(
+        workspace_account_id=account_id,
+        identity_state=AccountIdentityState.DISCOVERED,
+    )
+    repository = account_persistence.workspace_account_repository
+    monkeypatch.setattr(repository, "list_workspace_accounts", lambda workspace_id: [account])
+    monkeypatch.setattr(
+        repository,
+        "list_bindings",
+        lambda workspace_id, workspace_account_id: pytest.fail("unverified identity must not load bindings"),
+    )
+
+    subject, status = resolve_intake_subject_reference(
+        object(),
+        workspace_id=41,
+        subject_reference={
+            "type": "ACCOUNT",
+            "id": account_id,
+            "reported_label": "Discovered broker account",
+        },
+    )
+
+    assert status == "PENDING"
+    assert "id" not in subject
+    assert subject["candidate_id"] == account_id
+    assert "not VERIFIED" in subject["resolution"]["reason"]
+
+
+def test_institution_subject_resolves_with_workspace_bound_iec_reference():
+    profile_id = "iec-profile-41-001"
+    db = _FixedRowDB({
+        "institutional_profile_id": profile_id,
+        "legal_name": "Canonical Institutional Profile",
+        "institution_type": "ASSET_MANAGER",
+        "jurisdiction": "TZ",
+        "operating_model": "DISCRETIONARY",
+    })
+
+    subject, status = resolve_intake_subject_reference(
+        db,
+        workspace_id=41,
+        subject_reference={
+            "type": "INSTITUTION",
+            "id": profile_id,
+            "reported_label": "Reported institution",
+        },
+    )
+
+    assert status == "RESOLVED"
+    assert subject["id"] == profile_id
+    assert subject["resolution"]["owner_domain"] == "IEC_INSTITUTIONAL_PROFILE"
+    assert subject["resolution"]["canonical_reference"] == {
+        "workspace_id": 41,
+        "domain": "IEC_INSTITUTIONAL_PROFILE",
+        "object_type": "INSTITUTION",
+        "canonical_id": profile_id,
+        "version": None,
+        "snapshot_id": None,
+    }
+    assert db.calls[0][1] == {"workspace_id": 41, "profile_id": profile_id}
+
+
+def test_claim_subject_resolves_exact_claim_version_and_snapshot_with_workspace_reference():
+    generated_at = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
+    claim_id = 501
+    claim_version = 4
+    snapshot_id = "ucs-composite-snapshot-501-v4"
+    db = _FixedRowDB({
+        "claim_id": claim_id,
+        "workspace_id": 41,
+        "version_number": claim_version,
+        "claim_type": "PERFORMANCE",
+        "name": "Audited performance claim",
+        "lifecycle": "ACTIVE",
+        "claim_hash": "a" * 64,
+        "composite_snapshot_id": snapshot_id,
+        "generated_at": generated_at,
+        "snapshot_revision_id": "snapshot-revision-501",
+        "revision_number": 2,
+        "source_claim_hash": "b" * 64,
+        "snapshot_storage_kind": "REVISION",
+        "exact_match_count": 1,
+    })
+
+    subject, status = resolve_intake_subject_reference(
+        db,
+        workspace_id=41,
+        subject_reference={
+            "type": "CLAIM",
+            "id": str(claim_id),
+            "reported_label": "Reported performance claim",
+        },
+        claim_id=claim_id,
+        claim_version=claim_version,
+        composite_snapshot_id=snapshot_id,
+    )
+
+    assert status == "RESOLVED"
+    assert subject["id"] == str(claim_id)
+    assert subject["resolution"]["owner_domain"] == "CLAIM_OPERATIONS"
+    assert subject["resolution"]["canonical_reference"] == {
+        "workspace_id": 41,
+        "domain": "CLAIM_OPERATIONS",
+        "object_type": "CLAIM",
+        "canonical_id": str(claim_id),
+        "version": str(claim_version),
+        "snapshot_id": snapshot_id,
+    }
+    assert subject["resolution"]["snapshot_revision_id"] == "snapshot-revision-501"
+    assert db.calls[0][1] == {
+        "workspace_id": 41,
+        "claim_id": claim_id,
+        "claim_version": claim_version,
+        "snapshot_id": snapshot_id,
+    }
