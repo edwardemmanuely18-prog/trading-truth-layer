@@ -118,6 +118,8 @@ export type BillingSubscriptionV2 = {
 
 export type BillingSummaryV2 = {
   workspace_id: number;
+  workspace_plan_key?: string | null;
+  workspace_plan_label?: string | null;
   billing_account_type: string;
   billing_account_status: string;
   subscription: BillingSubscriptionV2 | null;
