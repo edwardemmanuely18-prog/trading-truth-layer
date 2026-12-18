@@ -22,6 +22,7 @@ _SERVICE_ROLES = {
     # Database LOGIN provisioning is a separate, explicitly authorized gate.
     "notifications_source_projector": ("ttl_notifications_source_projector_worker", 1, 0),
     "billing_processor": ("ttl_billing_processor_worker", 1, 2),
+    "trust_intelligence_projection_worker": ("ttl_ti_workspace_projection_worker_login", 1, 0),
 }
 
 
@@ -54,7 +55,7 @@ def _configured_service() -> tuple[str, str, int, int]:
     service = str(getattr(settings, "TTL_DATABASE_SERVICE", "api") or "api").strip().lower()
     if service not in _SERVICE_ROLES:
         raise RuntimeError(
-            "TTL_DATABASE_SERVICE_INVALID: expected api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, or notifications_source_projector"
+            "TTL_DATABASE_SERVICE_INVALID: expected api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker"
         )
     role, pool_size, max_overflow = _SERVICE_ROLES[service]
     return service, role, pool_size, max_overflow
