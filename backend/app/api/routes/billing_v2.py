@@ -10,6 +10,7 @@ from app.api.authorization_v2_deps import (
 )
 from app.core.db import get_db
 from app.core.config import settings
+from app.models.workspace import Workspace
 from app.services.billing_v2.billing_account_service import get_active_billing_account
 from app.services.billing_v2.catalogue_service import (
     list_public_catalogue_prices,
@@ -169,8 +170,18 @@ def get_billing_summary(
     except BillingV2Error as exc:
         _raise_billing_error(exc)
     subscription = get_latest_subscription(db, account["billing_account_id"])
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    plan_key = str(getattr(workspace, "plan_code", "") or "").strip().lower() or None
+    plan_labels = {
+        "sandbox": "Sandbox",
+        "professional": "Professional",
+        "firm": "Firm",
+        "institutional": "Institutional",
+    }
     return {
         "workspace_id": workspace_id,
+        "workspace_plan_key": plan_key,
+        "workspace_plan_label": plan_labels.get(plan_key, plan_key.replace("_", " ").title() if plan_key else None),
         "billing_account_type": account["account_type"],
         "billing_account_status": account["account_status"],
         "subscription": subscription,
