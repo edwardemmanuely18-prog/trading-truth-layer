@@ -61,14 +61,16 @@ def _clean_id(value: Any) -> str | None:
 
 def _canonical_reference(
     *,
+    workspace_id: int,
     domain: str,
     object_type: str,
     canonical_id: str,
     version: str | int | None = None,
     snapshot_id: str | None = None,
-) -> dict[str, str | None]:
-    """Build the common owner reference used across all resolved IIS subjects."""
+) -> dict[str, Any]:
+    """Build the common workspace-bound owner reference used across IIS subjects."""
     return {
+        "workspace_id": int(workspace_id),
         "domain": str(domain),
         "object_type": str(object_type).upper(),
         "canonical_id": str(canonical_id),
@@ -190,6 +192,7 @@ def _resolve_ptl_subject_reference(
             "status": "RESOLVED",
             "owner_domain": "PTL_SUBJECT_REGISTRY",
             "canonical_reference": _canonical_reference(
+                workspace_id=workspace_id,
                 domain="PTL_SUBJECT_REGISTRY",
                 object_type=subject_type,
                 canonical_id=canonical_id,
@@ -415,6 +418,7 @@ def resolve_intake_subject_reference(
                     "status": "RESOLVED",
                     "owner_domain": "INSTITUTIONAL_SOURCE_TOPOLOGY",
                     "canonical_reference": _canonical_reference(
+                        workspace_id=workspace_id,
                         domain="INSTITUTIONAL_SOURCE_TOPOLOGY",
                         object_type="ACCOUNT",
                         canonical_id=str(account.workspace_account_id),
@@ -474,6 +478,7 @@ def resolve_intake_subject_reference(
                 "owner_domain": "CLAIM_OPERATIONS",
                 "resolver": "CLAIM_LIBRARY_UCS",
                 "canonical_reference": _canonical_reference(
+                    workspace_id=workspace_id,
                     domain="CLAIM_OPERATIONS",
                     object_type="CLAIM",
                     canonical_id=str(parsed_claim_id),
@@ -524,6 +529,7 @@ def resolve_intake_subject_reference(
                 "status": "RESOLVED",
                 "owner_domain": "IEC_INSTITUTIONAL_PROFILE",
                 "canonical_reference": _canonical_reference(
+                    workspace_id=workspace_id,
                     domain="IEC_INSTITUTIONAL_PROFILE",
                     object_type="INSTITUTION",
                     canonical_id=str(profile["institutional_profile_id"]),
