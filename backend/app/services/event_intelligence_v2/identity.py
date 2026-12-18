@@ -38,7 +38,6 @@ def source_event_identity_fingerprint(
     *,
     workspace_id: int,
     source_reference: CanonicalObjectReference | Mapping[str, Any],
-    event_type: str,
     source_event_id: str,
 ) -> str:
     """Return a stable fingerprint for one exact source-native event identity.
@@ -51,10 +50,7 @@ def source_event_identity_fingerprint(
     reference = _reference_identity(source_reference)
     if reference["workspace_id"] != int(workspace_id):
         raise ValueError("source_reference workspace_id does not match workspace_id.")
-    normalized_event_type = str(event_type or "").strip().upper()
     normalized_source_event_id = str(source_event_id or "").strip()
-    if not normalized_event_type or len(normalized_event_type) > 96:
-        raise ValueError("event_type must contain 1 to 96 characters.")
     if not normalized_source_event_id or len(normalized_source_event_id) > 512:
         raise ValueError("source_event_id must contain 1 to 512 characters.")
 
@@ -63,7 +59,6 @@ def source_event_identity_fingerprint(
         "source_owner_domain": reference["owner_domain"],
         "source_object_type": reference["object_type"],
         "source_canonical_id": reference["canonical_id"],
-        "event_type": normalized_event_type,
         "source_event_id": normalized_source_event_id,
         "identity_contract": "TTL-EVENT-SOURCE-IDENTITY-1",
     }
