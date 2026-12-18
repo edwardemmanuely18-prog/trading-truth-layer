@@ -309,6 +309,10 @@ class EventIntelligenceRepository:
         source = relationship.source_reference
         params = {
             "relationship_id": str(relationship.relationship_id),
+            "supersedes_relationship_id": (
+                str(relationship.supersedes_relationship_id)
+                if relationship.supersedes_relationship_id else None
+            ),
             "workspace_id": workspace_id,
             "event_id": event_id,
             "relationship_type": relationship.relationship_type,
@@ -332,21 +336,21 @@ class EventIntelligenceRepository:
         inserted = self._fetchone(
             """
             INSERT INTO ttl_event_relationships_v2 (
-                relationship_id, workspace_id, event_id, relationship_type,
+                relationship_id, supersedes_relationship_id, workspace_id, event_id, relationship_type,
                 target_owner_domain, target_object_type, target_canonical_id,
                 target_version, target_snapshot_id, related_event_id,
                 relationship_state, effective_from, effective_to, basis,
                 source_owner_domain, source_object_type, source_canonical_id,
                 source_version, source_snapshot_id, limitations
             ) VALUES (
-                :relationship_id, :workspace_id, :event_id, :relationship_type,
+                :relationship_id, :supersedes_relationship_id, :workspace_id, :event_id, :relationship_type,
                 :target_owner_domain, :target_object_type, :target_canonical_id,
                 :target_version, :target_snapshot_id, :related_event_id,
                 :relationship_state, :effective_from, :effective_to, :basis,
                 :source_owner_domain, :source_object_type, :source_canonical_id,
                 :source_version, :source_snapshot_id, CAST(:limitations AS text[])
             )
-            ON CONFLICT (workspace_id, relationship_id) DO NOTHING
+            ON CONFLICT DO NOTHING
             RETURNING *
             """,
             params,
@@ -388,6 +392,10 @@ class EventIntelligenceRepository:
         actor = adjudication.adjudicator_reference
         params = {
             "adjudication_id": str(adjudication.adjudication_id),
+            "supersedes_adjudication_id": (
+                str(adjudication.supersedes_adjudication_id)
+                if adjudication.supersedes_adjudication_id else None
+            ),
             "workspace_id": workspace_id,
             "left_event_id": left_id,
             "right_event_id": right_id,
@@ -404,17 +412,17 @@ class EventIntelligenceRepository:
         inserted = self._fetchone(
             """
             INSERT INTO ttl_event_identity_adjudications_v2 (
-                adjudication_id, workspace_id, left_event_id, right_event_id,
+                adjudication_id, supersedes_adjudication_id, workspace_id, left_event_id, right_event_id,
                 decision, decision_state, canonical_event_id, basis, rationale,
                 decided_at, adjudicator_owner_domain, adjudicator_object_type,
                 adjudicator_canonical_id
             ) VALUES (
-                :adjudication_id, :workspace_id, :left_event_id, :right_event_id,
+                :adjudication_id, :supersedes_adjudication_id, :workspace_id, :left_event_id, :right_event_id,
                 :decision, :decision_state, :canonical_event_id, :basis, :rationale,
                 :decided_at, :adjudicator_owner_domain, :adjudicator_object_type,
                 :adjudicator_canonical_id
             )
-            ON CONFLICT (workspace_id, adjudication_id) DO NOTHING
+            ON CONFLICT DO NOTHING
             RETURNING *
             """,
             params,
@@ -536,17 +544,20 @@ class EventIntelligenceRepository:
         ))
         return self._fetchone(
             """
-            SELECT latest.*
-            FROM (
-                SELECT *
-                FROM ttl_event_identity_adjudications_v2
-                WHERE workspace_id=:workspace_id
-                  AND left_event_id=:left_event_id AND right_event_id=:right_event_id
-                ORDER BY created_at DESC, adjudication_id DESC
-                LIMIT 1
-            ) AS latest
-            WHERE latest.decision='SAME_OCCURRENCE'
-              AND latest.decision_state='APPROVED'
+            SELECT head.*
+            FROM ttl_event_identity_adjudications_v2 AS head
+            WHERE head.workspace_id=:workspace_id
+              AND head.left_event_id=:left_event_id
+              AND head.right_event_id=:right_event_id
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM ttl_event_identity_adjudications_v2 AS successor
+                  WHERE successor.workspace_id=head.workspace_id
+                    AND successor.supersedes_adjudication_id=head.adjudication_id
+              )
+              AND head.decision='SAME_OCCURRENCE'
+              AND head.decision_state='APPROVED'
+            LIMIT 1
             """,
             {"workspace_id": workspace_id, "left_event_id": left_id, "right_event_id": right_id},
         )
