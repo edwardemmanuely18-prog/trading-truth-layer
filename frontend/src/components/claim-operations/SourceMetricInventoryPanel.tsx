@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { formatClaimOperationsDateTime, useClaimOperationsRegionalTime, type ClaimOperationsRegionalTime } from "./claimOperationsRegionalTime";
+import { formatSourceAdaptiveValue, getDisplayOnlySourceAttributes } from "./sourceAdaptiveAttributes";
 
 type MetricItem = Record<string, unknown>;
 type MetricInventory = {
@@ -252,6 +253,7 @@ export default function SourceMetricInventoryPanel({
                 ? item.exclusion_reasons
                 : item.mapping_reason;
               const reason = humanizeReasons(rawReason);
+              const sourceAttributes = getDisplayOnlySourceAttributes(item.source_attributes);
               return (
                 <tr key={`${text(item.evidence_id, String(index))}-${text(item.native_key, "metric")}`} className="align-top hover:bg-slate-50/70">
                   <td className="px-4 py-4">
@@ -266,6 +268,39 @@ export default function SourceMetricInventoryPanel({
                         <div><div className="font-semibold text-slate-500">Registry evidence identifier</div><div className="break-all font-mono">{text(item.evidence_id, "ID unavailable")}</div></div>
                       </div>
                     </details>
+                    {sourceAttributes.length ? (
+                      <details className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-2">
+                        <summary className="cursor-pointer font-medium text-indigo-900">
+                          Additional source-reported details ({sourceAttributes.length})
+                        </summary>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          {sourceAttributes.map((attribute) => (
+                            <div key={attribute.field} className="min-w-0 rounded-lg border border-indigo-100 bg-white p-2.5">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="break-words text-[11px] font-semibold text-slate-900">
+                                  {attribute.display_label || humanizeToken(attribute.field, attribute.field)}
+                                </div>
+                                <span className="shrink-0 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-indigo-800">
+                                  Display only
+                                </span>
+                              </div>
+                              <div className="mt-1 break-all font-mono text-[9px] text-slate-500">{attribute.field}</div>
+                              <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-slate-800">
+                                {formatSourceAdaptiveValue(attribute.source_reported_value)}
+                              </pre>
+                              <div className="mt-2 flex flex-wrap gap-2 text-[9px] text-slate-500">
+                                <span>{humanizeToken(attribute.value_type, "Source value")}</span>
+                                {attribute.source_container ? <span>· {humanizeToken(attribute.source_container)}</span> : null}
+                                <span>· Not eligible for claim requirements</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="mt-2 text-[10px] leading-4 text-indigo-900">
+                          These are preserved provider observations. Their field names do not establish canonical meaning, mapping approval, or requirement eligibility.
+                        </p>
+                      </details>
+                    ) : null}
                   </td>
                   <td className="px-4 py-4">
                     <div className="text-sm font-semibold text-slate-900">{metricValue(item)}</div>
@@ -281,7 +316,8 @@ export default function SourceMetricInventoryPanel({
                       <div className="mt-2 space-y-1 text-[11px] leading-5">
                         <div><span className="font-semibold">Method version: </span>{humanizeToken(item.methodology_version, "Not supplied")}</div>
                         <div><span className="font-semibold">Quantity dimension: </span>{humanizeToken(item.quantity_dimension, "Not supplied")}</div>
-                        <div><span className="font-semibold">Period semantics: </span>{humanizeToken(item.period_semantics, "Not supplied")}</div>
+                        <div><span className="font-semibold">Source-reported period semantics: </span>{humanizeToken(item.source_reported_period_semantics, "Not supplied")}</div>
+                        <div><span className="font-semibold">Approved mapping period semantics: </span>{humanizeToken(item.approved_mapping_period_semantics ?? item.period_semantics, "Not established")}</div>
                         <div><span className="font-semibold">Reported at: </span>{formatMetricTimestamp(item.reported_at, presentation)}</div>
                       </div>
                     </details></td>

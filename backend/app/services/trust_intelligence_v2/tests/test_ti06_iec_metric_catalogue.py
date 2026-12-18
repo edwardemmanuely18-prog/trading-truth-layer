@@ -1,5 +1,16 @@
 from app.api.routes import trust_intelligence_v2 as ti_routes
 
+class _SnapshotAvailabilityQuery:
+    def filter(self, *_criteria):
+        return self
+
+    def all(self):
+        return ()
+
+
+class _DatabaseSession:
+    def query(self, *_columns):
+        return _SnapshotAvailabilityQuery()
 
 class _WorkspaceClaimOperations:
     def list_claims(self, *, workspace_id):
@@ -63,7 +74,14 @@ def test_ti06_metric_catalogue_includes_iec_entries_with_claim_type_and_disclosu
     monkeypatch.setattr(
         ti_routes,
         "build_workspace_pillar_claim_history",
-        lambda **_kwargs: ({"FINANCIAL": {"claims": (claim_row,)}}, {}),
+        lambda **_kwargs: (
+            {"FINANCIAL": {"claims": (claim_row,)}},
+            {
+                "lower_pillar_claim_versions": 1,
+                "materialized_claim_versions": 0,
+                "unresolved_claim_versions": 1,
+            },
+        ),
     )
     monkeypatch.setattr(
         ti_routes,
@@ -79,7 +97,7 @@ def test_ti06_metric_catalogue_includes_iec_entries_with_claim_type_and_disclosu
         owner=None,
         limit=100,
         access=None,
-        db=None,
+        db=_DatabaseSession(),
         ucs=_WorkspaceClaimOperations(),
     )
 

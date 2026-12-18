@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """TTL V2 claim-scoped evidence eligibility.
 
 This module classifies already-materialized Evidence Registry objects against the
@@ -9,8 +7,10 @@ source-originated Governance audit-event obligations. It never acquires,
 registers, reconciles, or computes financial/trading/verification truth.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import calendar
 import hashlib
 import math
@@ -29,7 +29,6 @@ from app.services.source_environment import normalize_source_environment
 
 from .evidence_taxonomy import (
     canonical_evidence_type,
-    primary_semantic_evidence_type,
     semantic_types_for_evidence_type,
     storage_collection_key,
 )
@@ -872,6 +871,10 @@ class ClaimEvidenceEligibilityResolver:
                             "scope_field_count": 0,
                             "provenance_field_count": 0,
                             "provider_reported_metric_count": 0,
+                            "source_adaptive_attribute_count": 0,
+                            "source_adaptive_attribute_present_count": 0,
+                            "display_only_source_attribute_count": 0,
+                            "source_adaptive_attributes_withheld_for_scope": 0,
                             "declared_missing_required_field_count": 0,
                         },
                     )
@@ -1474,7 +1477,18 @@ class ClaimEvidenceEligibilityResolver:
             EvidenceRequirementProfile(claim_type=claim_type, requirements=tuple(raw_requirements))
         )
         canonical_requirements = tuple(normalized_profile.requirements if normalized_profile else raw_requirements)
-        base_profile_id = "SAVED_CLAIM_REQUIREMENT_PROFILE_V2" if using_saved_profile else "CANONICAL_MATRIX_V2"
+        # Keep legacy Identity metadata backward-compatible. Its canonical
+        # matrix remains V1 unless a persisted claim-specific profile is supplied.
+        # Other claim types retain the V2 canonical-matrix identifier.
+        base_profile_id = (
+            "SAVED_CLAIM_REQUIREMENT_PROFILE_V2"
+            if using_saved_profile
+            else (
+                "CANONICAL_MATRIX_V1"
+                if claim_type is ClaimType.IDENTITY
+                else "CANONICAL_MATRIX_V2"
+            )
+        )
         if not self._has_required_institutional_source_connection_scope(scope):
             return canonical_requirements, self._source_native_mapping_rules, base_profile_id
 
@@ -1494,9 +1508,16 @@ class ClaimEvidenceEligibilityResolver:
 
         if claim_type is not ClaimType.IDENTITY:
             # Shared direct-claim policy: do not invent or promote primary
-            # mappings. Existing saved semantics remain the denominator, and
-            # only an exact approved mapping with the appropriate role can match.
-            return canonical_requirements, self._source_native_mapping_rules, "IEC_GOVERNED_SAVED_PROFILE_V1"
+            # mappings. A governed saved-profile identifier is valid only when
+            # a saved claim profile was actually supplied. Otherwise, identify
+            # the IEC profile as unconfigured while retaining the canonical
+            # requirement denominator and exact source-native mapping controls.
+            profile_id = (
+                "IEC_GOVERNED_SAVED_PROFILE_V1"
+                if using_saved_profile
+                else f"IEC_PROFILE_NOT_CONFIGURED_{claim_type.value}"
+            )
+            return canonical_requirements, self._source_native_mapping_rules, profile_id
 
         # Preserve the existing narrow IEC Identity compatibility behavior for
         # exact LEGAL_ENTITY mappings. Older claim definitions may not contain the
@@ -2023,8 +2044,13 @@ class ClaimEvidenceEligibilityResolver:
                 }
                 mapping_role = self._normalize_token(source_native_mapping.get("evidence_role"))
                 requirement_level = self._normalize_token(self._level(requirement))
+                # Mapping authority is governed by the requirement level, not by
+                # lifecycle_enforcement. A SUPPORTING source mapping must never
+                # satisfy a REQUIRED evidence obligation, even when the obligation
+                # is acquisition-origin and therefore non-blocking at lifecycle.
                 role_match = mapping_role != "DISPLAY_ONLY" and (
-                    (not is_lifecycle_required_requirement(requirement)) or mapping_role in {"REQUIRED", "REQUIREMENT_ALTERNATIVE"}
+                    requirement_level != "REQUIRED"
+                    or mapping_role in {"REQUIRED", "REQUIREMENT_ALTERNATIVE"}
                 )
                 mapped_type_match = (
                     source_native_mapping.get("mapping_status") == "APPROVED"
@@ -2196,31 +2222,6 @@ class ClaimEvidenceEligibilityResolver:
                 if str(reason) not in scope_bypass_reasons
             ]
 
-        detail_mapping, detail_summary = self._map_evidence_details(
-            obj=obj,
-            claim_type=claim_type,
-            evidence_type=evidence_type,
-            matches=matches,
-            custom_surface=custom_surface,
-        )
-        if detail_summary.get("declared_missing_required_field_count", 0):
-            reasons.append("DETAIL_FIELDS_MISSING")
-
-        conflict_state = self._conflict_state(obj)
-        if conflict_state == "CONFLICT":
-            reasons.append("EVIDENCE_CONFLICT_REPORTED")
-
-        limitations = list(dict.fromkeys(reasons))
-        eligible = bool(matches) and not scope_reason and not any(
-            reason in {
-                "SOURCE_ENGINE_UNRESOLVED",
-                "EVIDENCE_CONFLICT_REPORTED",
-            }
-            for reason in limitations
-        )
-        levels = tuple(sorted({self._level(req) for req in matches}))
-        roles = tuple(sorted({self._role(req) for req in matches}))
-
         source_native_descriptor = None
         normalized_evidence_type = self._normalize_token(evidence_type)
         active_mapping_rules = (
@@ -2242,6 +2243,33 @@ class ClaimEvidenceEligibilityResolver:
             source_native_descriptor["claim_requirement_match_keys"] = tuple(sorted(set(matched_keys)))
         # Descriptor mapping and UCS requirement matching are distinct. An
         # exact existing requirement match does not itself approve a source map.
+
+        detail_mapping, detail_summary = self._map_evidence_details(
+            obj=obj,
+            claim_type=claim_type,
+            evidence_type=evidence_type,
+            matches=matches,
+            custom_surface=custom_surface,
+            source_native_descriptor=source_native_descriptor,
+            source_attributes_disclosable=scope_reason is None,
+        )
+        if detail_summary.get("declared_missing_required_field_count", 0):
+            reasons.append("DETAIL_FIELDS_MISSING")
+
+        conflict_state = self._conflict_state(obj)
+        if conflict_state == "CONFLICT":
+            reasons.append("EVIDENCE_CONFLICT_REPORTED")
+
+        limitations = list(dict.fromkeys(reasons))
+        eligible = bool(matches) and not scope_reason and not any(
+            reason in {
+                "SOURCE_ENGINE_UNRESOLVED",
+                "EVIDENCE_CONFLICT_REPORTED",
+            }
+            for reason in limitations
+        )
+        levels = tuple(sorted({self._level(req) for req in matches}))
+        roles = tuple(sorted({self._role(req) for req in matches}))
 
         return EvidenceEligibilityRecord(
             evidence_id=evidence_id,
@@ -2380,6 +2408,8 @@ class ClaimEvidenceEligibilityResolver:
         evidence_type: str,
         matches: Sequence[EvidenceRequirement],
         custom_surface: str | None,
+        source_native_descriptor: Mapping[str, Any] | None = None,
+        source_attributes_disclosable: bool = False,
     ) -> tuple[tuple[Mapping[str, Any], ...], dict[str, Any]]:
         contracts = cls._detail_contracts_for(
             evidence_type=evidence_type,
@@ -2404,6 +2434,10 @@ class ClaimEvidenceEligibilityResolver:
             "provenance_field_present_count": 0,
             "provider_reported_metric_count": 0,
             "provider_reported_metric_present_count": 0,
+            "source_adaptive_attribute_count": 0,
+            "source_adaptive_attribute_present_count": 0,
+            "display_only_source_attribute_count": 0,
+            "source_adaptive_attributes_withheld_for_scope": 0,
             "declared_missing_required_field_count": 0,
         }
         declared_missing = cls._declared_missing_fields(obj)
@@ -2472,6 +2506,50 @@ class ClaimEvidenceEligibilityResolver:
                     }
                 )
 
+        # Source-adaptive attributes are presentation-only observations from
+        # named structured Registry projections. They do not add requirements,
+        # grant mapping approval, or satisfy a claim requirement.
+        if isinstance(source_native_descriptor, Mapping):
+            adaptive_attributes = source_native_descriptor.get("source_attributes") or ()
+            if isinstance(adaptive_attributes, (list, tuple)) and not source_attributes_disclosable:
+                counts["source_adaptive_attributes_withheld_for_scope"] += len(adaptive_attributes)
+            if isinstance(adaptive_attributes, (list, tuple)) and source_attributes_disclosable:
+                for attribute in adaptive_attributes:
+                    if not isinstance(attribute, Mapping):
+                        continue
+                    if (
+                        attribute.get("display_only") is not True
+                        or attribute.get("requirement_eligible") is not False
+                    ):
+                        continue
+                    field_name = str(attribute.get("field") or "").strip()
+                    if not field_name or len(field_name) > 128:
+                        continue
+                    counts["source_adaptive_attribute_count"] += 1
+                    counts["source_adaptive_attribute_present_count"] += 1
+                    counts["display_only_source_attribute_count"] += 1
+                    detail_rows.append(
+                        {
+                            "section": "Additional source-reported details",
+                            "field": field_name,
+                            "display_label": attribute.get("display_label"),
+                            "detail_class": "SOURCE_NATIVE_ATTRIBUTE",
+                            "scope_dimension": None,
+                            "state": "PRESENT",
+                            "observed": True,
+                            "source_reported_value": attribute.get("source_reported_value"),
+                            "value_type": attribute.get("value_type"),
+                            "source_container": attribute.get("source_container"),
+                            "presentation_role": "SOURCE_REPORTED_DETAIL",
+                            "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
+                            "display_only": True,
+                            "satisfies_requirement": False,
+                            "requirement_eligible": False,
+                            "matched_requirement_keys": (),
+                            "claim_type": claim_type.value,
+                        }
+                    )
+
         # Keep the evidence record lightweight: retain the full field contract
         # only on the in-memory eligibility record, while this summary is what
         # downstream Plane-B snapshot metadata consumes.
@@ -2479,6 +2557,9 @@ class ClaimEvidenceEligibilityResolver:
             **counts,
             "contract_field_count": sum(len(fields) for _, fields in contracts),
             "contract_sections": tuple(section for section, _ in contracts),
+            "source_adaptive_attributes_available": counts["source_adaptive_attribute_count"],
+            "source_adaptive_attributes_display_only": counts["display_only_source_attribute_count"],
+            "source_adaptive_attributes_withheld_for_scope": counts["source_adaptive_attributes_withheld_for_scope"],
             "declared_missing_required_fields": tuple(sorted(declared_missing)),
             "field_coverage_ratio": (
                 counts["field_present"] / counts["field_total"]

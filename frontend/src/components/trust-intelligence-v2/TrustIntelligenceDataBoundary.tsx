@@ -346,10 +346,12 @@ export function useTrustIntelligenceWorkspaceClaims(workspaceId: number) {
   const [hasMore, setHasMore] = useState(false);
   const [stateWorkspaceId, setStateWorkspaceId] = useState(workspaceId);
   const activeWorkspaceId = useRef(workspaceId);
+  const requestInFlight = useRef(false);
   const workspaceMatches = Object.is(stateWorkspaceId, workspaceId);
 
   useEffect(() => {
     activeWorkspaceId.current = workspaceId;
+    requestInFlight.current = false;
     setStateWorkspaceId(workspaceId);
     setPillarIntelligence({});
     setMonitoring({});
@@ -364,10 +366,12 @@ export function useTrustIntelligenceWorkspaceClaims(workspaceId: number) {
 
   const fetchPage = useCallback(async (cursor?: Cursor) => {
     const requestWorkspaceId = workspaceId;
+    if (!Object.is(activeWorkspaceId.current, requestWorkspaceId) || requestInFlight.current) return;
     if (!Number.isInteger(workspaceId) || workspaceId < 1) {
       if (Object.is(activeWorkspaceId.current, requestWorkspaceId)) setError("Invalid workspace identifier.");
       return;
     }
+    requestInFlight.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -473,11 +477,15 @@ export function useTrustIntelligenceWorkspaceClaims(workspaceId: number) {
     } catch (cause) {
       if (Object.is(activeWorkspaceId.current, requestWorkspaceId)) setError(errorMessage(cause));
     } finally {
-      if (Object.is(activeWorkspaceId.current, requestWorkspaceId)) setLoading(false);
+      if (Object.is(activeWorkspaceId.current, requestWorkspaceId)) {
+        requestInFlight.current = false;
+        setLoading(false);
+      }
     }
   }, [workspaceId]);
 
   const loadFirstPage = useCallback(async () => {
+    if (requestInFlight.current) return;
     activeWorkspaceId.current = workspaceId;
     setStateWorkspaceId(workspaceId);
     setPillarIntelligence({});
@@ -488,10 +496,10 @@ export function useTrustIntelligenceWorkspaceClaims(workspaceId: number) {
     setHasMore(false);
     setLoaded(false);
     await fetchPage();
-  }, [fetchPage]);
+  }, [fetchPage, workspaceId]);
 
   const loadMore = useCallback(async () => {
-    if (!nextCursor || !hasMore || loading) return;
+    if (!nextCursor || !hasMore || loading || requestInFlight.current) return;
     await fetchPage(nextCursor);
   }, [fetchPage, hasMore, loading, nextCursor]);
 

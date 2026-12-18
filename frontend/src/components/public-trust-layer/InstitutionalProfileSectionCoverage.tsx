@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 type InstitutionalProfileSectionCoverageProps = {
   workspaceId: number;
@@ -13,6 +14,7 @@ type InstitutionalProfileSectionCoverageProps = {
   hasRiskSummary: boolean;
   mappedClaimVersionCount: number | null;
   hasTrustAssessment: boolean;
+  ownershipContent?: ReactNode;
 };
 
 type SectionDefinition = {
@@ -162,7 +164,7 @@ export default function InstitutionalProfileSectionCoverage(props: Institutional
         {orderedSections.map((section, index) => {
           const isIncluded = included.has(section.key);
           return (
-            <article key={section.key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+            <article key={section.key} className={`min-w-0 rounded-xl border border-slate-200 bg-white p-4 ${section.key === "ownership_and_structure" ? "md:col-span-2 xl:col-span-3" : ""}`}>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">Institutional section {String(index + 1).padStart(2, "0")}</div>
@@ -188,6 +190,12 @@ export default function InstitutionalProfileSectionCoverage(props: Institutional
                 <div className="text-[8px] font-bold uppercase tracking-wide text-slate-500">Remaining content requirement</div>
                 <p className="mt-1 text-[9px] leading-4 text-slate-600">{section.remaining}</p>
               </div>
+
+              {section.key === "ownership_and_structure" && props.ownershipContent ? (
+                <div className="mt-3 border-t border-slate-100 pt-1" data-testid="ownership-declaration-in-coverage-row">
+                  {props.ownershipContent}
+                </div>
+              ) : null}
 
               {section.href && section.linkLabel ? (
                 <div className="mt-3 border-t border-slate-100 pt-2">

@@ -358,3 +358,10 @@ __all__ += [
     "UCSClaimSnapshotCurrent",
     "UCSClaimSnapshotAvailable",
 ]
+# TI workspace-history append-only read-model sidecar.
+from app.models.ucs_ti_history_projection import UCSClaimTIHistoryProjection
+__all__ += ["UCSClaimTIHistoryProjection"]
+
+# TI materialized-claim compressed Overview/Subdomain read-model sidecar.
+from app.models.ucs_ti_materialized_state_projection import UCSClaimTIMaterializedStateProjection
+__all__ += ["UCSClaimTIMaterializedStateProjection"]

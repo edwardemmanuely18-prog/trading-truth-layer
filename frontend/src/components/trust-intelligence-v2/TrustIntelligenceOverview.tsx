@@ -1,6 +1,6 @@
 "use client";
 import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import TrustIntelligenceGraphGallery from "./TrustIntelligenceGraphGallery";
 import TrustIntelligencePillarIntelligence from "./TrustIntelligencePillarIntelligence";
 import TrustIntelligenceWorkspaceClaimMonitoring from "./TrustIntelligenceWorkspaceClaimMonitoring";
@@ -24,7 +24,10 @@ import {
   summarizeCount,
   titleCase,
 } from "./TrustIntelligenceUtils";
-import type { DomainPayload } from "./TrustIntelligenceDataBoundary";
+import {
+  useTrustIntelligenceWorkspaceClaims,
+  type DomainPayload,
+} from "./TrustIntelligenceDataBoundary";
 const LOWER_PILLARS = [
   "IDENTITY",
   "INFRASTRUCTURE",
@@ -384,54 +387,111 @@ export default function TrustIntelligenceOverview({
   data: DomainPayload;
 }) {
   const presentation = useTIWorkspacePresentation();
-  const state = asRecord(data.state);
-  const canonicalState = asRecord(
-    data.canonical_state,
-  );
-  const subdomains = asRecord(data.subdomains);
-  const provenance = asRecord(data.provenance);
-  const metadata = asRecord(data.metadata);
-  const trustIntelligence = asRecord(data.trust_intelligence);
-  const eliteAnalytics = asRecord(data.elite_analytics);
+  const workspaceId = Number(data.workspace_id);
+  const workspaceHistory = useTrustIntelligenceWorkspaceClaims(workspaceId);
+  const loadFirstWorkspaceHistoryPage = workspaceHistory.loadFirstPage;
+  const inlineMonitoring = asRecord(data.workspace_claim_monitoring);
+  const inlineHistoryComplete =
+    inlineMonitoring.projection_population_complete === true ||
+    String(inlineMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE";
+  useEffect(() => {
+    if (!inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
+  }, [inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
+
+  const workspaceHistoryLoaded = inlineHistoryComplete || workspaceHistory.loaded;
+  const workspaceHistoryHasMore = inlineHistoryComplete ? false : workspaceHistory.hasMore;
+  const workspacePagesComplete = inlineHistoryComplete || workspaceHistory.complete;
+  const loadedSeriesCount = inlineHistoryComplete
+    ? Number(inlineMonitoring.claim_series_count ?? 0)
+    : workspaceHistory.pageSeriesCount;
+  const pageMonitoring = asRecord(workspaceHistory.monitoring);
+  const workspaceClaimMonitoring = useMemo(() => {
+    if (inlineHistoryComplete) return inlineMonitoring;
+    if (!workspaceHistory.loaded) return inlineMonitoring;
+    const totalSeries = Number(pageMonitoring.claim_series_count ?? 0);
+    const pageSeries = Number(pageMonitoring.page_series_count ?? workspaceHistory.pageSeriesCount);
+    return {
+      ...inlineMonitoring,
+      ...pageMonitoring,
+      workspace_id: workspaceId,
+      owner: "CLAIM_OPERATIONS",
+      population_scope: "WORKSPACE_CANONICAL_CLAIM_POPULATION",
+      status: "AVAILABLE",
+      read_mode: "KEYSET_PAGINATED_CANONICAL_CLAIM_SERIES",
+      projection_population_status: workspacePagesComplete ? "COMPLETE" : "PARTIALLY_LOADED",
+      projection_population_complete: workspacePagesComplete,
+      claim_series_count: totalSeries,
+      page_series_count: pageSeries,
+      pillar_intelligence: workspaceHistory.pillarIntelligence,
+    };
+  }, [
+    inlineHistoryComplete,
+    inlineMonitoring,
+    pageMonitoring,
+    workspacePagesComplete,
+    workspaceHistory.loaded,
+    workspaceHistory.pageSeriesCount,
+    workspaceHistory.pillarIntelligence,
+    workspaceId,
+  ]);
+  const populationWorkspaceId = Number(workspaceClaimMonitoring.workspace_id);
+  const workspaceHistoryComplete =
+    workspacePagesComplete &&
+    Number.isInteger(workspaceId) &&
+    workspaceId > 0 &&
+    populationWorkspaceId === workspaceId &&
+    workspaceClaimMonitoring.owner === "CLAIM_OPERATIONS" &&
+    workspaceClaimMonitoring.population_scope === "WORKSPACE_CANONICAL_CLAIM_POPULATION";
+  const overviewData = useMemo<DomainPayload>(() => {
+    if (inlineHistoryComplete) return data;
+    if (!workspaceHistory.loaded) return data;
+    return {
+      ...data,
+      pillar_intelligence: workspaceHistory.pillarIntelligence,
+      workspace_claim_monitoring: workspaceClaimMonitoring,
+      analytical_intelligence: workspaceHistory.analyticalIntelligence,
+    };
+  }, [
+    data,
+    inlineHistoryComplete,
+    workspaceClaimMonitoring,
+    workspaceHistory.analyticalIntelligence,
+    workspaceHistory.loaded,
+    workspaceHistory.pillarIntelligence,
+  ]);
+  const state = asRecord(overviewData.state);
+  const canonicalState = asRecord(overviewData.canonical_state);
+  const subdomains = asRecord(overviewData.subdomains);
+  const provenance = asRecord(overviewData.provenance);
+  const metadata = asRecord(overviewData.metadata);
+  const trustIntelligence = asRecord(overviewData.trust_intelligence);
+  const eliteAnalytics = asRecord(overviewData.elite_analytics);
   const nestedEliteGraphs = asRecord(trustIntelligence.elite_analytics);
   const graphs = {
-    ...asRecord(data.graphs),
+    ...asRecord(overviewData.graphs),
     // Compatibility fallback only: these are already-canonical graph outputs.
     ...nestedEliteGraphs,
     ...eliteAnalytics,
   };
-  const workspaceClaimMonitoring = asRecord(data.workspace_claim_monitoring);
-  const workspaceTemporalMonitoring = asRecord(data.workspace_temporal_monitoring);
-  const requestedWorkspaceId = Number(data.workspace_id);
-  const populationWorkspaceId = Number(workspaceClaimMonitoring.workspace_id);
-  const workspaceHistoryComplete =
-    Number.isInteger(requestedWorkspaceId) &&
-    requestedWorkspaceId > 0 &&
-    populationWorkspaceId === requestedWorkspaceId &&
-    workspaceClaimMonitoring.owner === "CLAIM_OPERATIONS" &&
-    workspaceClaimMonitoring.population_scope === "WORKSPACE_CANONICAL_CLAIM_POPULATION" &&
-    (
-      workspaceClaimMonitoring.projection_population_complete === true ||
-      String(workspaceClaimMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE"
-    );
+  const workspaceTemporalMonitoring = asRecord(overviewData.workspace_temporal_monitoring);
 
   // The API carries the complete workspace pillar population once. The graph
   // timeline consumes that same population through this local wrapper rather
   // than requiring a second copy in workspace_claim_monitoring.
   const workspaceClaimMonitoringForGraphs = useMemo(() => {
     if (!workspaceHistoryComplete) return {};
-    const pillarIntelligence = asRecord(data.pillar_intelligence);
+    const pillarIntelligence = asRecord(overviewData.pillar_intelligence);
     if (!Object.keys(pillarIntelligence).length) return {};
     return {
       ...workspaceClaimMonitoring,
       pillar_intelligence: pillarIntelligence,
     };
-  }, [workspaceHistoryComplete, workspaceClaimMonitoring, data.pillar_intelligence]);
+  }, [workspaceHistoryComplete, workspaceClaimMonitoring, overviewData.pillar_intelligence]);
   const crossPillarData = resolveCrossPillarData(
     subdomains,
-    data,
+    overviewData,
   );
-  const pillars = resolvePillarRows(data);
+  const pillars = resolvePillarRows(overviewData);
   const readiness = asRecord(
     state.readiness ??
       canonicalState.readiness,
@@ -452,12 +512,12 @@ export default function TrustIntelligenceOverview({
     metadata.reliance_boundary,
   );
   const limitations = normalizeLimitations(
-    data.limitations,
+    overviewData.limitations,
   );
   const analyticalIntelligence = asRecord(
-    data.analytical_intelligence ??
+    overviewData.analytical_intelligence ??
       eliteAnalytics.analytical_intelligence ??
-      asRecord(data.trust_intelligence).analytical_intelligence,
+      asRecord(overviewData.trust_intelligence).analytical_intelligence,
   );
   const pillarCounts = useMemo(() => {
     const represented = new Set(
@@ -569,16 +629,16 @@ export default function TrustIntelligenceOverview({
           </div>
         </details>
         <div className="mt-4 grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Field label="Canonical snapshot" value={pick(provenance, "snapshot_id") ?? pick(data.metadata, "snapshot_id") ?? pick(data, "snapshot_id")} />
-          <Field label="Projection version" value={pick(provenance, "projection_version") ?? pick(data.metadata, "projection_version")} />
-          <Field label="Projection generated at" value={pick(provenance, "generated_at") ?? pick(data.metadata, "generated_at")} />
-          <Field label="Methodology version" value={pick(provenance, "methodology_version") ?? pick(data.metadata, "methodology_version")} />
+          <Field label="Canonical snapshot" value={pick(provenance, "snapshot_id") ?? pick(overviewData.metadata, "snapshot_id") ?? pick(data, "snapshot_id")} />
+          <Field label="Projection version" value={pick(provenance, "projection_version") ?? pick(overviewData.metadata, "projection_version")} />
+          <Field label="Projection generated at" value={pick(provenance, "generated_at") ?? pick(overviewData.metadata, "generated_at")} />
+          <Field label="Methodology version" value={pick(provenance, "methodology_version") ?? pick(overviewData.metadata, "methodology_version")} />
         </div>
       </SectionCard>
       </section>
       <section id="overview-analytical" className="scroll-mt-24">
         {workspaceHistoryComplete ? (
-          <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={data} />
+          <TrustIntelligenceAnalyticalOverview analytical={analyticalIntelligence} data={overviewData} />
         ) : (
           <SectionCard
             title="Workspace analytical intelligence"
@@ -595,7 +655,7 @@ export default function TrustIntelligenceOverview({
         graphs={graphs}
         workspaceClaimMonitoring={workspaceClaimMonitoringForGraphs}
         analytical={workspaceHistoryComplete && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
-        data={data}
+        data={overviewData}
         overviewMode
         title="Institutional monitoring"
       />
@@ -712,11 +772,11 @@ export default function TrustIntelligenceOverview({
               },
               {
                 label: "Claim",
-                value: data.claim_id,
+                value: overviewData.claim_id,
               },
               {
                 label: "Version",
-                value: data.version_number,
+                value: overviewData.version_number,
               },
             ]}
           />
@@ -887,14 +947,17 @@ export default function TrustIntelligenceOverview({
           <details className="rounded-lg border border-slate-200 bg-white"><summary className="cursor-pointer list-none px-3 py-2.5 text-[12px] font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">Expand dependency-health evidence and exceptions</summary><div className="border-t border-slate-100 p-3"><KeyValueTable value={dependencyHealth} /></div></details>
         </SectionCard>
       </div>
-      {workspaceHistoryComplete ? <TrustIntelligencePillarIntelligence data={data} /> : null}
+      {workspaceHistoryComplete ? <TrustIntelligencePillarIntelligence data={overviewData} /> : null}
       <TrustIntelligenceWorkspaceClaimMonitoring
-        data={data}
-        historyLoaded={workspaceHistoryComplete}
+        data={overviewData}
+        historyLoading={workspaceHistory.loading}
+        historyLoaded={workspaceHistoryLoaded}
         historyComplete={workspaceHistoryComplete}
-        historyHasMore={false}
-        historyPageSeriesCount={Number(workspaceClaimMonitoring.claim_series_count ?? 0)}
-        historyError={workspaceHistoryComplete ? null : (stringValue(workspaceClaimMonitoring.error, "") || null)}
+        historyHasMore={workspaceHistoryHasMore}
+        historyPageSeriesCount={loadedSeriesCount}
+        historyError={workspaceHistory.error}
+        onLoadHistory={workspaceHistory.loadFirstPage}
+        onLoadMoreHistory={workspaceHistory.loadMore}
       />
 
       </section>
@@ -907,7 +970,7 @@ export default function TrustIntelligenceOverview({
           title="Canonical driver findings"
           items={
             pick(
-              data,
+              overviewData,
               "drivers",
               "primary_drivers",
             ) ??
@@ -932,7 +995,7 @@ export default function TrustIntelligenceOverview({
           description="The temporal basis supporting the present state."
         >
           <KeyValueTable
-            value={data.temporal_context}
+            value={overviewData.temporal_context}
           />
         </SectionCard>
         <SectionCard

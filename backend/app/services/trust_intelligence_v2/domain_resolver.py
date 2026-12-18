@@ -10,7 +10,10 @@ from app.services.trust_intelligence_v2.domain_contract import (
     build_not_established_domain_payload,
 )
 from app.services.trust_intelligence_v2.service import TrustIntelligenceService
-from app.services.trust_intelligence_v2.pillar_intelligence import build_workspace_pillar_claim_history
+from app.services.trust_intelligence_v2.pillar_intelligence import (
+    build_workspace_pillar_claim_history,
+    build_workspace_claim_series_directory,
+)
 from app.services.trust_intelligence_v2.analytical_projection import (
     build_analytical_profile,
     build_workspace_analytical_summary,
@@ -73,6 +76,44 @@ def _claim_identity(claim: Any) -> tuple[int | None, int | None]:
         version_number = None
     return claim_id, version_number
 
+
+
+def load_workspace_claim_inventory(
+    *,
+    workspace_id: int,
+    ucs: ClaimOperationsService,
+) -> tuple[Any, ...]:
+    """Load the lean canonical claim inventory when the adapter supports it.
+
+    The compatibility fallback preserves older Claim Operations adapters. The
+    returned records retain the nested specification/lifecycle/lineage shape
+    consumed by the canonical TI history builder.
+    """
+    normalized_workspace_id = int(workspace_id)
+    if normalized_workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+
+    from app.services.trust_intelligence_v2.workspace_inventory_cache import (
+        WORKSPACE_CLAIM_INVENTORY_CACHE,
+    )
+
+    inventory_loader = getattr(ucs, "list_claim_inventory", None)
+
+    def load_inventory() -> tuple[Any, ...]:
+        if callable(inventory_loader):
+            inventory = inventory_loader(workspace_id=normalized_workspace_id)
+            if isinstance(inventory, (tuple, list)):
+                return tuple(inventory)
+        return tuple(ucs.list_claims(workspace_id=normalized_workspace_id))
+
+    persistence = getattr(ucs, "persistence", None)
+    db = getattr(persistence, "db", None)
+    database_engine = WORKSPACE_CLAIM_INVENTORY_CACHE.database_engine(db)
+    return WORKSPACE_CLAIM_INVENTORY_CACHE.get_or_load(
+        database_engine=database_engine,
+        workspace_id=normalized_workspace_id,
+        loader=load_inventory,
+    )
 
 
 def _claim_type(claim: Any) -> str | None:
@@ -342,7 +383,7 @@ def _attach_workspace_claim_monitoring(
 
     try:
         phase_started = perf_counter()
-        claims = tuple(ucs.list_claims(workspace_id=int(workspace_id)))
+        claims = load_workspace_claim_inventory(workspace_id=int(workspace_id), ucs=ucs)
         claim_read_seconds = perf_counter() - phase_started
 
         # Read every non-TI canonical identity so unmapped claim types retain
@@ -934,37 +975,34 @@ def resolve_trust_intelligence_workspace_claim_page(
     if normalized_cursor_series_id is not None and normalized_cursor_series_id < 1:
         raise ValueError("cursor_series_id must be positive.")
 
-    workspace_claims = tuple(ucs.list_claims(workspace_id=int(workspace_id)))
-    indexed_profiles, indexed_monitoring = build_workspace_pillar_claim_history(
-        claims=workspace_claims,
-        projections={},
+    from app.services.trust_intelligence_v2.workspace_inventory_cache import (
+        WORKSPACE_CLAIM_DIRECTORY_CACHE,
     )
-    indexed_profiles = indexed_profiles if isinstance(indexed_profiles, Mapping) else {}
-    indexed_monitoring = indexed_monitoring if isinstance(indexed_monitoring, Mapping) else {}
 
-    # Directory entries are built from the existing canonical builder's rows.
-    # Its series_id is the validated root ID for linked lineage, otherwise the
-    # independent claim ID. We do not create continuity from names or dates.
-    series_rows: dict[tuple[str, int], list[Mapping[str, Any]]] = {}
-    for pillar in TRUST_INTELLIGENCE_PILLARS:
-        profile = indexed_profiles.get(pillar)
-        if not isinstance(profile, Mapping):
-            continue
-        rows = profile.get("claims")
-        if not isinstance(rows, (list, tuple)):
-            continue
-        for row in rows:
-            if not isinstance(row, Mapping):
-                continue
-            try:
-                claim_id = int(row.get("claim_id"))
-                version_number = int(row.get("version_number"))
-                series_id = int(row.get("series_id") or claim_id)
-            except (TypeError, ValueError):
-                continue
-            if claim_id < 1 or version_number < 1 or series_id < 1:
-                continue
-            series_rows.setdefault((pillar, series_id), []).append(row)
+    persistence = getattr(ucs, "persistence", None)
+    db = getattr(persistence, "db", None)
+    database_engine = WORKSPACE_CLAIM_DIRECTORY_CACHE.database_engine(db)
+
+    directory_loader = getattr(ucs, "list_claim_inventory_directory", None)
+
+    def build_workspace_directory():
+        directory_claims = (
+            tuple(directory_loader(workspace_id=int(workspace_id)))
+            if callable(directory_loader)
+            else load_workspace_claim_inventory(workspace_id=int(workspace_id), ucs=ucs)
+        )
+        return build_workspace_claim_series_directory(claims=directory_claims)
+
+    directory = WORKSPACE_CLAIM_DIRECTORY_CACHE.get_or_load(
+        database_engine=database_engine,
+        workspace_id=int(workspace_id),
+        loader=build_workspace_directory,
+    )
+    directory = directory if isinstance(directory, Mapping) else {}
+    directory_monitoring = directory.get("monitoring")
+    directory_monitoring = directory_monitoring if isinstance(directory_monitoring, Mapping) else {}
+    series_rows = directory.get("series_rows")
+    series_rows = series_rows if isinstance(series_rows, Mapping) else {}
 
     pillar_order = {pillar: index for index, pillar in enumerate(TRUST_INTELLIGENCE_PILLARS)}
     ordered_series = sorted(
@@ -987,20 +1025,40 @@ def resolve_trust_intelligence_workspace_claim_page(
         for row in series_rows.get(series_key, ()):
             selected_pairs.add((int(row["claim_id"]), int(row["version_number"])))
 
-    claim_by_identity: dict[tuple[int, int], Any] = {}
-    for claim in workspace_claims:
-        identity = _claim_identity(claim)
-        if identity[0] is not None and identity[1] is not None:
-            claim_by_identity[(identity[0], identity[1])] = claim
+    ordered_pairs = tuple(sorted(selected_pairs))
+    detailed_inventory_loader = getattr(ucs, "list_claim_inventory", None)
+    if callable(detailed_inventory_loader):
+        selected_inventory: list[Any] = []
+        for batch_start in range(0, len(ordered_pairs), 100):
+            identity_batch = ordered_pairs[batch_start:batch_start + 100]
+            selected_inventory.extend(
+                detailed_inventory_loader(
+                    workspace_id=int(workspace_id),
+                    claim_versions=identity_batch,
+                )
+            )
+        selected_claims = tuple(selected_inventory)
+    else:
+        # Compatibility for external adapters that have not yet implemented
+        # the filtered inventory contract. Production SQLAlchemy persistence
+        # uses the bounded selected-identity reader above.
+        all_inventory = load_workspace_claim_inventory(workspace_id=int(workspace_id), ucs=ucs)
+        selected_keys = set(ordered_pairs)
+        selected_claims = tuple(
+            claim for claim in all_inventory
+            if _claim_identity(claim) in selected_keys
+        )
 
-    missing_claims = selected_pairs.difference(claim_by_identity.keys())
+    selected_claim_identities = {
+        identity
+        for claim in selected_claims
+        if (identity := _claim_identity(claim))[0] is not None and identity[1] is not None
+    }
+    missing_claims = set(ordered_pairs).difference(selected_claim_identities)
     if missing_claims:
         raise RuntimeError(
             "Canonical workspace claim inventory changed while resolving a complete series page."
         )
-
-    ordered_pairs = tuple(sorted(selected_pairs))
-    selected_claims = tuple(claim_by_identity[key] for key in ordered_pairs)
     projections: dict[tuple[int, int], Mapping[str, Any]] = {}
     projection_batch_size = 25
     for batch_start in range(0, len(ordered_pairs), projection_batch_size):
@@ -1042,7 +1100,12 @@ def resolve_trust_intelligence_workspace_claim_page(
         if not isinstance(page_profile_value, Mapping):
             continue
         page_profile = dict(page_profile_value)
-        global_profile = indexed_profiles.get(pillar)
+        global_profiles = directory_monitoring.get("per_pillar")
+        global_profile = (
+            global_profiles.get(pillar)
+            if isinstance(global_profiles, Mapping)
+            else None
+        )
         global_profile = global_profile if isinstance(global_profile, Mapping) else {}
         for key in (
             "claim_series_count",
@@ -1062,7 +1125,7 @@ def resolve_trust_intelligence_workspace_claim_page(
         page_profile["page_series_count"] = len(page_series_rows)
         page_profiles[pillar] = page_profile
 
-    monitoring = dict(indexed_monitoring)
+    monitoring = dict(directory_monitoring)
     page_monitoring = dict(page_monitoring_raw)
     monitoring.update({
         "workspace_id": int(workspace_id),
@@ -1096,8 +1159,8 @@ def resolve_trust_intelligence_workspace_claim_page(
         "count": len(selected_series),
         "has_more": has_more,
         "next_cursor": next_cursor,
-        "series_count_total": indexed_monitoring.get("claim_series_count"),
-        "version_count_total": indexed_monitoring.get("lower_pillar_claim_versions"),
+        "series_count_total": directory_monitoring.get("claim_series_count"),
+        "version_count_total": directory_monitoring.get("lower_pillar_claim_versions"),
         "series_count_loaded": len(selected_series),
         "version_count_loaded": len(ordered_pairs),
     }

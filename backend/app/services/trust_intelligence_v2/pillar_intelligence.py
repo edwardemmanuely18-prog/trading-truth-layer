@@ -392,6 +392,207 @@ def _claim_metadata(claim: Any) -> dict[str, Any]:
     }
 
 
+def build_workspace_claim_series_directory(
+    *,
+    claims: Sequence[Any],
+) -> dict[str, Any]:
+    """Build only stable workspace claim-series keys and population counts.
+
+    This directory deliberately avoids constructing pillar intelligence,
+    analytics, temporal state, or full claim presentation rows. Its lineage
+    validation is identical to build_workspace_pillar_claim_history: a shared
+    root becomes a succession series only when canonical root/revision
+    relationships, unique versions, and parent ordering all validate.
+    """
+    metadata_rows: list[dict[str, Any]] = []
+    lineage_candidates: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    claim_latest_version: dict[tuple[str, int], int] = {}
+    lower_pillar_count = 0
+
+    for claim in claims:
+        metadata = _claim_metadata(claim)
+        claim_type = str(metadata.get("claim_type") or "UNKNOWN").strip().upper()
+        claim_id = metadata.get("claim_id")
+        version = metadata.get("version_number")
+        try:
+            claim_id_i = int(claim_id) if claim_id is not None else None
+            version_i = int(version) if version is not None else None
+        except (TypeError, ValueError):
+            claim_id_i = None
+            version_i = None
+
+        metadata_rows.append(metadata)
+        if claim_type not in CLAIM_TYPE_TO_PILLAR or claim_id_i is None or version_i is None:
+            continue
+
+        lower_pillar_count += 1
+        root = metadata.get("root_claim_id")
+        try:
+            root_id = int(root) if root is not None else claim_id_i
+        except (TypeError, ValueError):
+            root_id = claim_id_i
+
+        claim_identity = (claim_type, claim_id_i)
+        claim_latest_version[claim_identity] = max(
+            version_i,
+            claim_latest_version.get(claim_identity, 0),
+        )
+        lineage_candidates.setdefault((claim_type, root_id), []).append({
+            "claim_id": claim_id_i,
+            "version_number": version_i,
+            "parent_claim_id": metadata.get("parent_claim_id"),
+            "version_relationship": (
+                str(metadata.get("version_relationship") or "")
+                .strip().upper().replace("-", "_")
+            ),
+        })
+
+    valid_lineages: set[tuple[str, int]] = set()
+    latest_by_root: dict[tuple[str, int], int] = {}
+    for identity, members in lineage_candidates.items():
+        versions = [member["version_number"] for member in members]
+        relationships = {member["version_relationship"] for member in members}
+        distinct_versions = set(versions)
+        has_root = bool(relationships.intersection({"ROOT", "INITIAL", "ROOT_CLAIM"}))
+        has_revision = bool(relationships.intersection({"REVISION", "VERSION_OF", "VERSIONED", "REVISION_OF"}))
+        claim_versions = {str(member["claim_id"]): member["version_number"] for member in members}
+        parent_links_valid = all(
+            member["parent_claim_id"] is None
+            or (
+                str(member["parent_claim_id"]) in claim_versions
+                and claim_versions[str(member["parent_claim_id"])] < member["version_number"]
+            )
+            for member in members
+            if member["version_relationship"] in {"REVISION", "VERSION_OF", "VERSIONED", "REVISION_OF"}
+        )
+        if (
+            len(members) > 1
+            and len(versions) == len(distinct_versions)
+            and len(distinct_versions) > 1
+            and has_root
+            and has_revision
+            and parent_links_valid
+        ):
+            valid_lineages.add(identity)
+
+        latest_by_root[identity] = max(
+            versions,
+            default=0,
+        )
+
+    series_rows: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    pillar_counts = {pillar: 0 for pillar in TRUST_INTELLIGENCE_PILLARS}
+    linked_series: set[tuple[str, int]] = set()
+    independent_series: set[tuple[str, int]] = set()
+    unmapped_count = 0
+
+    for metadata in metadata_rows:
+        claim_type = str(metadata.get("claim_type") or "UNKNOWN").strip().upper()
+        claim_id = metadata.get("claim_id")
+        version = metadata.get("version_number")
+        if claim_type == "TRUST_INTELLIGENCE":
+            continue
+        if claim_type not in CLAIM_TYPE_TO_PILLAR:
+            unmapped_count += 1
+            continue
+        try:
+            claim_id_i = int(claim_id)
+            version_i = int(version)
+        except (TypeError, ValueError):
+            unmapped_count += 1
+            continue
+
+        root = metadata.get("root_claim_id")
+        try:
+            root_id = int(root) if root is not None else claim_id_i
+        except (TypeError, ValueError):
+            root_id = claim_id_i
+        lineage_identity = (claim_type, root_id)
+        lineage_established = lineage_identity in valid_lineages
+        series_id = root_id if lineage_established else claim_id_i
+        pillar = CLAIM_TYPE_TO_PILLAR[claim_type]
+        series_rows.setdefault((pillar, series_id), []).append({
+            "claim_id": claim_id_i,
+            "version_number": version_i,
+            "series_id": series_id,
+            "canonical_lineage_established": lineage_established,
+        })
+        pillar_counts[pillar] += 1
+        series_key = (pillar, series_id)
+        if lineage_established:
+            linked_series.add(series_key)
+        else:
+            independent_series.add(series_key)
+
+    per_pillar: dict[str, dict[str, int]] = {
+        pillar: {
+            "claim_series_count": 0,
+            "linked_succession_series_count": 0,
+            "independent_series_count": 0,
+            "historical_version_count": 0,
+        }
+        for pillar in TRUST_INTELLIGENCE_PILLARS
+    }
+    lineage_members: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for metadata in metadata_rows:
+        claim_type = str(metadata.get("claim_type") or "UNKNOWN").strip().upper()
+        pillar = CLAIM_TYPE_TO_PILLAR.get(claim_type)
+        if pillar is None:
+            continue
+        try:
+            claim_id_i = int(metadata.get("claim_id"))
+            version_i = int(metadata.get("version_number"))
+        except (TypeError, ValueError):
+            continue
+        root = metadata.get("root_claim_id")
+        try:
+            root_id = int(root) if root is not None else claim_id_i
+        except (TypeError, ValueError):
+            root_id = claim_id_i
+        identity = (claim_type, root_id)
+        lineage_members.setdefault(identity, []).append({
+            "claim_id": claim_id_i,
+            "version_number": version_i,
+            "lineage_established": identity in valid_lineages,
+        })
+
+    for (claim_type, _root_id), members in lineage_members.items():
+        pillar = CLAIM_TYPE_TO_PILLAR[claim_type]
+        stats = per_pillar[pillar]
+        if members and members[0]["lineage_established"]:
+            stats["claim_series_count"] += 1
+            stats["linked_succession_series_count"] += 1
+            stats["historical_version_count"] += max(0, len(members) - 1)
+        else:
+            # Without canonical root/revision continuity, each claim identity
+            # remains an independent series. Multiple versions of one claim
+            # still retain chronology, but do not establish succession.
+            by_claim: dict[int, list[int]] = {}
+            for member in members:
+                by_claim.setdefault(member["claim_id"], []).append(member["version_number"])
+            for versions in by_claim.values():
+                stats["claim_series_count"] += 1
+                stats["independent_series_count"] += 1
+                stats["historical_version_count"] += max(0, len(versions) - 1)
+
+    monitoring = {
+        "total_workspace_claims": len(metadata_rows),
+        "lower_pillar_claim_versions": lower_pillar_count,
+        "claim_series_count": len(series_rows),
+        "linked_succession_series_count": len(linked_series),
+        "independent_series_count": len(independent_series),
+        "unmapped_claim_count": unmapped_count,
+        "pillar_counts": pillar_counts,
+        "per_pillar": per_pillar,
+        "population_status": "IDENTITY_DIRECTORY_COMPLETE",
+        "read_mode": "CANONICAL_IDENTITY_LINEAGE_DIRECTORY",
+    }
+    return {
+        "series_rows": series_rows,
+        "monitoring": monitoring,
+    }
+
+
 def _increment_count(counter: dict[str, int], key: Any) -> None:
     token = str(key or "UNKNOWN").strip().upper() or "UNKNOWN"
     counter[token] = counter.get(token, 0) + 1

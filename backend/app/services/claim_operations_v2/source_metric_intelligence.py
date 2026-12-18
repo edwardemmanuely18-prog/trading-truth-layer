@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Governed source-metric applicability, alternative resolution and findings.
 
 Claim-level metric applicability is not itself permission to replace a mandatory
@@ -8,12 +6,14 @@ substitution; native mapping, eligibility, scope, period, and verification remai
 separately governed.
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import date, datetime, timezone
-from typing import Any, Callable
+from typing import Any
 
 from .evidence_taxonomy import canonical_evidence_type
 from .requirement_metric_alternative_policy import (
@@ -367,6 +367,64 @@ def _source_metric_visualization_assessment(
     }
 
 
+
+def _display_only_source_attributes(
+    descriptor: Mapping[str, Any],
+    *,
+    scope_eligible: bool,
+) -> tuple[dict[str, Any], ...]:
+    """Project bounded provider details only when the observation is in scope.
+
+    The source-native descriptor has already removed raw payloads and sensitive
+    field names. This second boundary preserves only the explicit display-only
+    contract and prevents attributes from bypassing claim-scope disclosure.
+    """
+    if not scope_eligible:
+        return ()
+
+    raw_attributes = descriptor.get("source_attributes")
+    if not isinstance(raw_attributes, (list, tuple)):
+        return ()
+
+    projected: list[dict[str, Any]] = []
+    for raw in raw_attributes[:100]:
+        if not isinstance(raw, Mapping):
+            continue
+        field_name = str(raw.get("field") or "").strip()
+        if (
+            not field_name
+            or len(field_name) > 128
+            or not all(character.isalnum() or character in "_.-" for character in field_name)
+            or not field_name[0].isalpha()
+            or raw.get("display_only") is not True
+            or raw.get("requirement_eligible") is not False
+        ):
+            continue
+        value = _jsonable(raw.get("source_reported_value"))
+        if value is None:
+            continue
+        container = str(raw.get("source_container") or "").strip()
+        if container not in {
+            "source_metric",
+            "institutional_source_fields",
+            "institutional_source_scope",
+        }:
+            container = "source_metric"
+        projected.append({
+            "field": field_name,
+            "display_label": str(raw.get("display_label") or field_name.replace("_", " ").title())[:160],
+            "source_container": container,
+            "source_reported_value": value,
+            "value_type": str(raw.get("value_type") or "UNKNOWN")[:24].upper(),
+            "presentation_role": "SOURCE_REPORTED_DETAIL",
+            "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
+            "display_only": True,
+            "requirement_eligible": False,
+        })
+    return tuple(projected)
+
+
+
 def build_source_metric_inventory(
     eligibility: Any,
     *,
@@ -644,7 +702,20 @@ def build_source_metric_inventory(
             "quantity_dimension": descriptor.get("quantity_dimension"),
             "quantity_dimension_conflict": dimension_conflict,
             "metric_definition_id": descriptor.get("metric_definition_id"),
+            # Keep the provider declaration distinct from any approved mapping
+            # interpretation. The legacy period_semantics field remains for
+            # backward compatibility and continues to mean mapping semantics.
+            "source_reported_period_semantics": descriptor.get("source_reported_period_semantics"),
+            "approved_mapping_period_semantics": (
+                descriptor.get("period_semantics")
+                if mapping_status == "APPROVED" and mapping_version and mapping_fingerprint
+                else None
+            ),
             "period_semantics": descriptor.get("period_semantics"),
+            "source_attributes": _display_only_source_attributes(
+                descriptor,
+                scope_eligible=scope_eligible,
+            ),
             "period_start": period_start,
             "period_end": period_end,
             "reported_at": reported_at,
@@ -695,7 +766,7 @@ def build_source_metric_inventory(
     return {
         "contract_version": "TTL_SOURCE_METRIC_INVENTORY_V3",
         "claim_type": claim or None,
-        "policy": "PRESERVE_SOURCE_VALUE; EXACT_CLAIM_APPLICABILITY; SCOPE_ELIGIBILITY_SEPARATE_FROM_MAPPING_APPROVAL; SOURCE_REPORT_IS_NOT_PROOF_OF_TRUTH; DIAGNOSTIC_DOTS_DO_NOT_GRANT_ANALYTICS_OR_REQUIREMENT_CREDIT",
+        "policy": "PRESERVE_SOURCE_VALUE; EXACT_CLAIM_APPLICABILITY; SCOPE_ELIGIBILITY_SEPARATE_FROM_MAPPING_APPROVAL; SOURCE_REPORT_IS_NOT_PROOF_OF_TRUTH; SOURCE_ADAPTIVE_ATTRIBUTES_ARE_DISPLAY_ONLY_AND_NEVER_GRANT_REQUIREMENT_CREDIT; DIAGNOSTIC_DOTS_DO_NOT_GRANT_ANALYTICS_OR_REQUIREMENT_CREDIT",
         "summary": {
             "source_metric_records": len(result),
             "eligible_supporting": counts["ELIGIBLE_SUPPORTING"],
@@ -715,6 +786,7 @@ def build_source_metric_inventory(
             "eligible_values_disclosed": sum(1 for item in result if item["eligible_for_claim"] and item["value_disclosed"]),
             "diagnostic_graphable_source_reported_observations": sum(1 for item in result if item["diagnostic_visualization_graphable"] and item["diagnostic_visualization_state"] == "SOURCE_REPORTED_DIAGNOSTIC_ONLY"),
             "diagnostic_graph_withheld_or_not_graphable": sum(1 for item in result if item["diagnostic_visualization_state"] in {"WITHHELD_SCOPE_OR_VALUE", "NOT_GRAPHABLE"}),
+            "source_adaptive_attributes_disclosed": sum(len(item.get("source_attributes") or ()) for item in result),
         },
         "items": result,
     }

@@ -161,6 +161,46 @@ class PTLProfileConfigurationV2(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
 
+class PTLOwnershipStructureVersionV2(Base):
+    """Append-only, workspace-scoped version of an institution's ownership declaration."""
+
+    __tablename__ = "ttl_ptl_ownership_structure_versions_v2"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "subject_id", "record_version", name="uq_ttl_ptl_ownership_subject_version_v2"),
+        ForeignKeyConstraint(
+            ["workspace_id", "subject_id"],
+            ["ttl_ptl_subjects_v2.workspace_id", "ttl_ptl_subjects_v2.subject_id"],
+            ondelete="RESTRICT",
+            name="fk_ttl_ptl_ownership_subject_workspace_v2",
+        ),
+        CheckConstraint("record_version >= 1", name="ck_ttl_ptl_ownership_record_version_v2"),
+        CheckConstraint(
+            "lifecycle_state IN ('DRAFT','SUBMITTED','WORKSPACE_REVIEWED','WORKSPACE_REVIEW_CONFLICTED','WITHDRAWN')",
+            name="ck_ttl_ptl_ownership_lifecycle_v2",
+        ),
+        CheckConstraint("length(payload_sha256) = 64", name="ck_ttl_ptl_ownership_payload_hash_v2"),
+    )
+
+    record_id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"), nullable=False)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    subject_id = Column(Uuid(as_uuid=True), nullable=False)
+    record_version = Column(Integer, nullable=False)
+    lifecycle_state = Column(String(32), nullable=False, server_default=text("'DRAFT'"))
+    structure_payload_json = Column(_PTL_JSON, nullable=False)
+    payload_sha256 = Column(CHAR(64), nullable=False)
+    attestation_json = Column(_PTL_JSON, nullable=True)
+    review_json = Column(_PTL_JSON, nullable=True)
+    withdrawal_json = Column(_PTL_JSON, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    submitted_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    withdrawn_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    submitted_at = Column(DateTime(timezone=True), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    withdrawn_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class PTLPublicationV2(Base):
     """Internal publication candidate. PTL-01 permits DRAFT only; it is not public."""
 
