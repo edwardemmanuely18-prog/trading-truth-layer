@@ -1926,6 +1926,11 @@ def get_trust_intelligence_domain(
             ucs=ucs,
         )
 
+    # The interactive Overview must not rebuild the entire lower-pillar
+    # workspace history on every page load. The complete claim hierarchy and
+    # analytical history remain available through the bounded keyset-paginated
+    # /workspace-claims endpoint. Temporal Trust is read through its compact
+    # dashboard summary rather than the full event/request register.
     resolved = _resolve_domain(
         workspace_id=workspace_id,
         claim_id=claim_id,
@@ -1933,9 +1938,30 @@ def get_trust_intelligence_domain(
         access=access,
         db=db,
         ucs=ucs,
-        include_workspace_claim_monitoring=True,
+        include_workspace_claim_monitoring=False,
         include_workspace_temporal_monitoring=True,
+        workspace_temporal_summary_only=True,
     )
+    resolved["workspace_claim_monitoring"] = {
+        "workspace_id": int(workspace_id),
+        "source": "CANONICAL_UCS_WORKSPACE_CLAIM_PROJECTION",
+        "owner": "CLAIM_OPERATIONS",
+        "status": "DEFERRED",
+        "read_mode": "KEYSET_PAGINATED_CANONICAL_CLAIM_SERIES",
+        "population_scope": "WORKSPACE_CANONICAL_CLAIM_POPULATION",
+        "projection_population_status": "DEFERRED_TO_PAGINATED_READ",
+        "projection_population_complete": False,
+        "error_code": "WORKSPACE_HISTORY_PAGINATED",
+        "error": (
+            "Workspace-wide claim history is intentionally loaded through bounded "
+            "keyset-paginated reads, not expanded in the interactive Overview request."
+        ),
+    }
+    resolved["overview_performance"] = {
+        "mode": "BOUNDED_CANONICAL_OVERVIEW",
+        "workspace_history_inline": False,
+        "workspace_history_read_mode": "KEYSET_PAGINATED_CANONICAL_CLAIM_SERIES",
+    }
     if not _has_advanced_ti_entitlement(workspace_id=workspace_id, db=db):
         return build_core_ti_overview_projection(resolved)
     return resolved
