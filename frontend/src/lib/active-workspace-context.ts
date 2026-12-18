@@ -10,7 +10,7 @@ export type ActiveWorkspaceSummary = {
 export type PostAuthenticationDestination = {
   href: string;
   workspaceId: number | null;
-  reason: "pending_invitation" | "explicit_redirect" | "single_workspace" | "workspace_selection" | "no_workspace";
+  reason: "pending_invitation" | "billing_onboarding" | "explicit_redirect" | "single_workspace" | "workspace_selection" | "no_workspace";
 };
 
 export type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -47,10 +47,23 @@ export function clearPostAuthRedirect(storage: SessionStorageLike): void {
 
 export function resolvePostAuthenticationDestination(
   workspaces: readonly ActiveWorkspaceSummary[] | null | undefined,
-  options?: { pendingInvite?: boolean; redirect?: string | null },
+  options?: { pendingInvite?: boolean; billingOnboarding?: boolean; redirect?: string | null },
 ): PostAuthenticationDestination {
   if (options?.pendingInvite) {
     return { href: "/invites/accept", workspaceId: null, reason: "pending_invitation" };
+  }
+
+  const eligible = (Array.isArray(workspaces) ? workspaces : []).filter(
+    (item) => Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0,
+  );
+
+  if (options?.billingOnboarding && eligible.length > 0) {
+    const workspaceId = eligible[0].workspace_id;
+    return {
+      href: `/workspace/${workspaceId}/billing`,
+      workspaceId,
+      reason: "billing_onboarding",
+    };
   }
 
   const redirect = normalizeSafeInternalRedirect(options?.redirect);
@@ -58,9 +71,6 @@ export function resolvePostAuthenticationDestination(
     return { href: redirect, workspaceId: null, reason: "explicit_redirect" };
   }
 
-  const eligible = (Array.isArray(workspaces) ? workspaces : []).filter(
-    (item) => Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0,
-  );
   if (eligible.length === 1) {
     const workspaceId = eligible[0].workspace_id;
     return {
