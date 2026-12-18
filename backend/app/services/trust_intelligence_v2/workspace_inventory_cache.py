@@ -131,7 +131,9 @@ class WorkspaceClaimInventoryCache:
                     # query was running. Retry once under the same key lock;
                     # never cache a value from the invalidated generation.
                     if attempt == 1:
-                        return deepcopy(loaded)
+                        raise RuntimeError(
+                            "Workspace claim inventory changed repeatedly during the read; retry the request."
+                        )
                 raise RuntimeError("Workspace claim inventory cache load did not complete.")
         finally:
             with self._lock:
