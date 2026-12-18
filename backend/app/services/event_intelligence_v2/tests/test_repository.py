@@ -57,12 +57,16 @@ def _ref(
     owner_domain="EVENT_INTELLIGENCE",
     object_type="CANONICAL_EVENT",
     canonical_id=None,
+    version=None,
+    snapshot_id=None,
 ):
     return CanonicalObjectReference(
         workspace_id=workspace_id,
         owner_domain=owner_domain,
         object_type=object_type,
         canonical_id=canonical_id or str(uuid4()),
+        version=version,
+        snapshot_id=snapshot_id,
     )
 
 
@@ -91,7 +95,14 @@ def _event(*, workspace_id=41, event_id=None, title="Material drawdown event"):
     )
 
 
-def _observation(*, workspace_id=41, event_id=None, source_event_id="broker-event-001"):
+def _observation(
+    *,
+    workspace_id=41,
+    event_id=None,
+    source_event_id="broker-event-001",
+    source_version=None,
+    source_snapshot_id=None,
+):
     return EventSourceObservation(
         observation_id=uuid4(),
         workspace_id=workspace_id,
@@ -104,6 +115,8 @@ def _observation(*, workspace_id=41, event_id=None, source_event_id="broker-even
             owner_domain="BROKER_ADAPTER",
             object_type="SOURCE_RECORD",
             canonical_id="broker-record-001",
+            version=source_version,
+            snapshot_id=source_snapshot_id,
         ),
         source_domain="BROKER_ADAPTER",
         source_event_id=source_event_id,
@@ -252,6 +265,8 @@ def test_create_source_observation_derives_both_fingerprints():
         source_reference=observation.source_reference,
         observation_idempotency_key=observation.observation_idempotency_key,
     )
+    assert params["source_version"] == observation.source_reference.version
+    assert params["source_snapshot_id"] == observation.source_reference.snapshot_id
     assert params["source_identity_fingerprint"] == source_event_identity_fingerprint(
         workspace_id=41,
         source_reference=observation.source_reference,
@@ -430,3 +445,70 @@ def test_adjudication_resolver_returns_only_current_approved_chain_head():
     assert "latest" not in sql.lower()
     assert params["left_event_id"] == min(left, right)
     assert params["right_event_id"] == max(left, right)
+
+
+
+def test_source_observation_fingerprint_separates_source_versions_and_snapshots():
+    base = _ref(
+        owner_domain="BROKER_ADAPTER",
+        object_type="SOURCE_RECORD",
+        canonical_id="broker-record-001",
+    )
+    versioned = _ref(
+        owner_domain="BROKER_ADAPTER",
+        object_type="SOURCE_RECORD",
+        canonical_id="broker-record-001",
+        version="v2",
+        snapshot_id="snapshot-2026-12",
+    )
+    base_fingerprint = source_observation_fingerprint(
+        workspace_id=41,
+        source_reference=base,
+        observation_idempotency_key="broker-observation-0001",
+    )
+    versioned_fingerprint = source_observation_fingerprint(
+        workspace_id=41,
+        source_reference=versioned,
+        observation_idempotency_key="broker-observation-0001",
+    )
+    assert base_fingerprint != versioned_fingerprint
+
+
+def test_create_source_observation_persists_versioned_source_identity():
+    observation = _observation(
+        source_version="v2",
+        source_snapshot_id="snapshot-2026-12",
+    )
+    db = _FakeDB({"observation_id": str(observation.observation_id)})
+    EventIntelligenceRepository(db).create_source_observation(
+        workspace_id=41,
+        observation=observation,
+    )
+    _, params = db.calls[0]
+    assert params["source_version"] == "v2"
+    assert params["source_snapshot_id"] == "snapshot-2026-12"
+
+
+def test_list_relationships_returns_current_heads_by_default():
+    db = _FakeDB()
+    EventIntelligenceRepository(db).list_relationships(
+        workspace_id=41,
+        event_id=str(uuid4()),
+    )
+    sql, params = db.calls[0]
+    assert "NOT EXISTS" in sql
+    assert "successor.supersedes_relationship_id=ttl_event_relationships_v2.relationship_id" in sql
+    assert params["workspace_id"] == 41
+
+
+def test_list_relationships_can_include_full_immutable_history():
+    db = _FakeDB()
+    EventIntelligenceRepository(db).list_relationships(
+        workspace_id=41,
+        event_id=str(uuid4()),
+        include_history=True,
+    )
+    sql, params = db.calls[0]
+    assert "NOT EXISTS" not in sql
+    assert "workspace_id=:workspace_id AND event_id=:event_id" in sql
+    assert params["workspace_id"] == 41
