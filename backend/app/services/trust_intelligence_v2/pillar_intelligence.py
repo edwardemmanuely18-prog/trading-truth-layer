@@ -524,6 +524,24 @@ def build_workspace_claim_series_directory(
         else:
             independent_series.add(series_key)
 
+    per_pillar: dict[str, dict[str, int]] = {
+        pillar: {
+            "claim_series_count": 0,
+            "linked_succession_series_count": 0,
+            "independent_series_count": 0,
+            "historical_version_count": 0,
+        }
+        for pillar in TRUST_INTELLIGENCE_PILLARS
+    }
+    for (pillar, _series_id), rows in series_rows.items():
+        stats = per_pillar[pillar]
+        stats["claim_series_count"] += 1
+        if rows and rows[0].get("canonical_lineage_established") is True:
+            stats["linked_succession_series_count"] += 1
+            stats["historical_version_count"] += max(0, len(rows) - 1)
+        else:
+            stats["independent_series_count"] += 1
+
     monitoring = {
         "total_workspace_claims": len(metadata_rows),
         "lower_pillar_claim_versions": lower_pillar_count,
@@ -532,6 +550,7 @@ def build_workspace_claim_series_directory(
         "independent_series_count": len(independent_series),
         "unmapped_claim_count": unmapped_count,
         "pillar_counts": pillar_counts,
+        "per_pillar": per_pillar,
         "population_status": "IDENTITY_DIRECTORY_COMPLETE",
         "read_mode": "CANONICAL_IDENTITY_LINEAGE_DIRECTORY",
     }
