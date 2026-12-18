@@ -20,6 +20,10 @@ from app.schemas.event_intelligence_v2 import (
     EventRelationship,
     EventSourceObservation,
 )
+from app.services.event_intelligence_v2.identity import (
+    source_event_identity_fingerprint,
+    source_observation_fingerprint,
+)
 
 
 class EventIntelligencePersistenceError(RuntimeError):
@@ -63,6 +67,10 @@ def _same(left: Any, right: Any) -> bool:
         return dict(left) == dict(right)
     if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
         return list(left) == list(right)
+    if isinstance(left, (UUID,)) or isinstance(right, (UUID,)):
+        return str(left) == str(right)
+    if hasattr(left, "isoformat") and hasattr(right, "isoformat"):
+        return left == right
     return left == right
 
 
@@ -90,22 +98,23 @@ class EventIntelligenceRepository:
         return [dict(row) for row in rows]
 
     def create_event(self, *, workspace_id: int, event: CanonicalEventIdentity) -> dict[str, Any]:
-        """Insert one exact source-native canonical event idempotently.
+        """Insert one immutable source-native event idempotently.
 
-        Cross-source equivalence is persisted through append-only adjudication
-        rows over already-existing source-native events. The repository does
-        not silently mint a replacement identity or rewrite an existing event.
+        Repeated observations for the same native event do not rewrite this row;
+        changed source facts belong in the append-only source-observation ledger.
         """
         workspace_id = self._workspace(workspace_id)
         if event.workspace_id != workspace_id:
             raise ValueError("Event workspace does not match repository workspace.")
-        if event.identity_basis != "SOURCE_NATIVE_ID" or not event.identity_fingerprint:
-            raise EventIntelligenceUnsupportedOperation(
-                "Canonical event creation currently requires SOURCE_NATIVE_ID and its exact-source fingerprint. "
-                "Use explicit adjudication to relate existing source-native events."
-            )
 
         event_id = _uuid(event.event_reference.canonical_id, "event_reference.canonical_id")
+        source_ref = event.source_identity_reference
+        fingerprint = source_event_identity_fingerprint(
+            workspace_id=workspace_id,
+            source_reference=source_ref,
+            event_type=event.event_type,
+            source_event_id=event.source_event_id,
+        )
         params = {
             "event_id": event_id,
             "workspace_id": workspace_id,
@@ -115,11 +124,11 @@ class EventIntelligenceRepository:
             "occurrence_status": event.occurrence_status,
             "identity_basis": event.identity_basis,
             "identity_state": event.identity_state,
-            "identity_fingerprint": event.identity_fingerprint,
-            "identity_adjudication_id": (
-                _uuid(event.identity_adjudication_reference.canonical_id, "identity_adjudication_reference.canonical_id")
-                if event.identity_adjudication_reference else None
-            ),
+            "source_owner_domain": source_ref.owner_domain,
+            "source_object_type": source_ref.object_type,
+            "source_canonical_id": source_ref.canonical_id,
+            "source_event_id": event.source_event_id,
+            "identity_fingerprint": fingerprint,
             "time_precision": event.time_precision,
             "occurred_at": event.occurred_at,
             "occurrence_date": event.occurrence_date,
@@ -134,13 +143,15 @@ class EventIntelligenceRepository:
             INSERT INTO ttl_canonical_events_v2 (
                 event_id, workspace_id, event_type, title, description,
                 occurrence_status, identity_basis, identity_state,
-                identity_fingerprint, identity_adjudication_id, time_precision,
+                source_owner_domain, source_object_type, source_canonical_id,
+                source_event_id, identity_fingerprint, time_precision,
                 occurred_at, occurrence_date, period_start, period_end,
                 source_timezone, created_at, updated_at
             ) VALUES (
                 :event_id, :workspace_id, :event_type, :title, :description,
                 :occurrence_status, :identity_basis, :identity_state,
-                :identity_fingerprint, :identity_adjudication_id, :time_precision,
+                :source_owner_domain, :source_object_type, :source_canonical_id,
+                :source_event_id, :identity_fingerprint, :time_precision,
                 :occurred_at, :occurrence_date, :period_start, :period_end,
                 :source_timezone, :created_at, :updated_at
             )
@@ -157,34 +168,49 @@ class EventIntelligenceRepository:
             SELECT * FROM ttl_canonical_events_v2
             WHERE workspace_id=:workspace_id AND identity_fingerprint=:identity_fingerprint
             """,
-            {"workspace_id": workspace_id, "identity_fingerprint": event.identity_fingerprint},
+            {"workspace_id": workspace_id, "identity_fingerprint": fingerprint},
         )
         if existing is None:
-            raise EventIntelligenceConflict("Event fingerprint conflict could not be resolved inside the workspace.")
-        comparable_fields = (
-            "event_id", "event_type", "title", "description", "occurrence_status",
-            "identity_basis", "identity_state", "time_precision", "occurred_at",
-            "occurrence_date", "period_start", "period_end", "source_timezone",
+            raise EventIntelligenceConflict(
+                "Event fingerprint conflict could not be resolved inside the workspace."
+            )
+        identity_fields = (
+            "workspace_id", "event_type", "identity_basis", "source_owner_domain",
+            "source_object_type", "source_canonical_id", "source_event_id",
+            "identity_fingerprint",
         )
-        for field in comparable_fields:
-            expected = params[field]
-            actual = existing.get(field)
-            if not _same(actual, expected):
+        for field in identity_fields:
+            if not _same(existing.get(field), params[field]):
                 raise EventIntelligenceConflict(
-                    "Source event fingerprint was reused with a different canonical event payload."
+                    "Source-native event identity fingerprint collided with a different identity."
                 )
         return existing
 
     def create_source_observation(
         self, *, workspace_id: int, observation: EventSourceObservation
     ) -> dict[str, Any]:
-        """Append one immutable source observation; exact retry returns prior row."""
+        """Append one source observation; exact retry returns the prior row."""
         workspace_id = self._workspace(workspace_id)
         if observation.workspace_id != workspace_id:
             raise ValueError("Observation workspace does not match repository workspace.")
+
         event_id = _uuid(observation.event_reference.canonical_id, "event_reference.canonical_id")
         observation_id = str(observation.observation_id)
         source_ref = observation.source_reference
+        observation_fingerprint = source_observation_fingerprint(
+            workspace_id=workspace_id,
+            source_reference=source_ref,
+            observation_idempotency_key=observation.observation_idempotency_key,
+        )
+        source_identity_fingerprint = (
+            source_event_identity_fingerprint(
+                workspace_id=workspace_id,
+                source_reference=source_ref,
+                event_type=observation.event_type,
+                source_event_id=observation.source_event_id,
+            )
+            if observation.source_event_id else None
+        )
         params = {
             "observation_id": observation_id,
             "workspace_id": workspace_id,
@@ -197,8 +223,8 @@ class EventIntelligenceRepository:
             "source_domain": observation.source_domain,
             "source_event_id": observation.source_event_id,
             "observation_idempotency_key": observation.observation_idempotency_key,
-            "observation_fingerprint": observation.observation_fingerprint,
-            "source_identity_fingerprint": observation.source_identity_fingerprint,
+            "observation_fingerprint": observation_fingerprint,
+            "source_identity_fingerprint": source_identity_fingerprint,
             "event_type": observation.event_type,
             "epistemic_status": observation.epistemic_status,
             "time_precision": observation.time_precision,
@@ -242,7 +268,7 @@ class EventIntelligenceRepository:
             ON CONFLICT (workspace_id, observation_fingerprint) DO NOTHING
             RETURNING *
             """,
-            {**params, "limitations": params["limitations"]},
+            params,
         )
         if inserted is not None:
             return inserted
@@ -252,17 +278,19 @@ class EventIntelligenceRepository:
             SELECT * FROM ttl_event_source_observations_v2
             WHERE workspace_id=:workspace_id AND observation_fingerprint=:observation_fingerprint
             """,
-            {"workspace_id": workspace_id, "observation_fingerprint": observation.observation_fingerprint},
+            {"workspace_id": workspace_id, "observation_fingerprint": observation_fingerprint},
         )
         if existing is None:
             raise EventIntelligenceConflict("Observation fingerprint conflict could not be resolved.")
-        comparable_fields = tuple(params.keys()) - {
-            "observation_id", "ingested_at", "observation_fingerprint",
-        }
-        for field in comparable_fields:
+        identity_fields = (
+            "workspace_id", "event_id", "source_owner_domain", "source_object_type",
+            "source_canonical_id", "source_event_id", "observation_idempotency_key",
+            "observation_fingerprint", "event_type",
+        )
+        for field in identity_fields:
             if not _same(existing.get(field), params[field]):
                 raise EventIntelligenceConflict(
-                    "Observation idempotency key was reused with a different source observation payload."
+                    "Observation idempotency key was reused with a different source identity."
                 )
         return existing
 
@@ -333,12 +361,7 @@ class EventIntelligenceRepository:
         existing = self._fetchone(
             """
             SELECT * FROM ttl_event_relationships_v2
-            WHERE workspace_id=:workspace_id AND event_id=:event_id
-              AND relationship_type=:relationship_type
-              AND target_owner_domain=:target_owner_domain
-              AND target_object_type=:target_object_type
-              AND target_canonical_id=:target_canonical_id
-              AND effective_from=:effective_from AND basis=:basis
+            WHERE workspace_id=:workspace_id AND relationship_id=:relationship_id
             """,
             params,
         )
@@ -349,7 +372,7 @@ class EventIntelligenceRepository:
                 continue
             if not _same(existing.get(field), expected):
                 raise EventIntelligenceConflict(
-                    "The same event relationship identity was reused with different relationship attributes."
+                    "Relationship ID was reused with different relationship attributes."
                 )
         return existing
 
@@ -396,9 +419,7 @@ class EventIntelligenceRepository:
                 :decided_at, :adjudicator_owner_domain, :adjudicator_object_type,
                 :adjudicator_canonical_id
             )
-            ON CONFLICT (
-                workspace_id, left_event_id, right_event_id, decision, basis
-            ) DO NOTHING
+            ON CONFLICT (workspace_id, adjudication_id) DO NOTHING
             RETURNING *
             """,
             params,
@@ -408,8 +429,7 @@ class EventIntelligenceRepository:
         existing = self._fetchone(
             """
             SELECT * FROM ttl_event_identity_adjudications_v2
-            WHERE workspace_id=:workspace_id AND left_event_id=:left_event_id
-              AND right_event_id=:right_event_id AND decision=:decision AND basis=:basis
+            WHERE workspace_id=:workspace_id AND adjudication_id=:adjudication_id
             """,
             params,
         )
@@ -420,7 +440,7 @@ class EventIntelligenceRepository:
                 continue
             if not _same(existing.get(field), expected):
                 raise EventIntelligenceConflict(
-                    "An event identity decision already exists with different adjudication attributes."
+                    "Adjudication ID was reused with different decision attributes."
                 )
         return existing
 
