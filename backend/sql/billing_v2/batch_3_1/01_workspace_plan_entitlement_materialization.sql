@@ -433,12 +433,13 @@ SELECT 1
 FROM public.ttl_entitlement_grants_v2 existing
 WHERE existing.workspace_id=p_workspace_id
 AND existing.entitlement_key=d.entitlement_key
-AND existing.grant_status='active'
+AND existing.grant_status IN ('active','scheduled')
 AND existing.effective_from<COALESCE(v_effective_until,'infinity'::timestamptz)
 AND COALESCE(existing.effective_until,'infinity'::timestamptz)>v_effective_from
 AND NOT (
-existing.grant_source='plan_subscription'
-AND existing.source_reference=v_source_reference
+(existing.grant_source='plan_subscription' AND existing.source_reference=v_source_reference)
+OR (v_use_future_subscription AND existing.grant_source='contract'
+    AND existing.source_reference LIKE 'ttl-sandbox-v2:%')
 )
 )
 ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
