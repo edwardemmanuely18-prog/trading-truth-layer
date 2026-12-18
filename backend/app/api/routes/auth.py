@@ -296,6 +296,7 @@ def register(
             db,
             user_id=int(user.id),
             workspace_name=workspace_name,
+            materialize_entitlements=True,
         )
         # Restore user scope before account-level audit and registration work;
         # workspace-local RLS context must not leak into account-level writes.
