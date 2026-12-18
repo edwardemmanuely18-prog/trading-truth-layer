@@ -346,11 +346,7 @@ class EventIntelligenceRepository:
                 :source_owner_domain, :source_object_type, :source_canonical_id,
                 :source_version, :source_snapshot_id, CAST(:limitations AS text[])
             )
-            ON CONFLICT (
-                workspace_id, event_id, relationship_type,
-                target_owner_domain, target_object_type, target_canonical_id,
-                effective_from, basis
-            ) DO NOTHING
+            ON CONFLICT (workspace_id, relationship_id) DO NOTHING
             RETURNING *
             """,
             params,
