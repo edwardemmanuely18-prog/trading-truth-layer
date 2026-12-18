@@ -156,11 +156,13 @@ function ProviderCard({
     aggregate,
     workspaceId,
     engine,
+    canConfigure,
 }: {
     definition: EvidenceAcquisitionProviderDefinition;
     aggregate?: EvidenceAcquisitionConnectionAggregate;
     workspaceId: number;
     engine: ProviderEngineKey;
+    canConfigure: boolean;
 }) {
     const configured = aggregate?.configured_connections ?? 0;
     const certifiedTone: Tone = definition.certified ? "info" : "neutral";
@@ -185,12 +187,18 @@ function ProviderCard({
                 <MiniMetric label="Healthy" value={count(aggregate?.healthy_connections)} />
                 <MiniMetric label="Verified" value={count(aggregate?.verified_connections)} />
             </div>
-            <Link
-                href={href}
-                className="mt-auto inline-flex min-h-9 items-center justify-center self-start pt-4 text-[10px] font-semibold text-blue-700 transition hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
-            >
-                Configure provider <span aria-hidden="true" className="ml-1">→</span>
-            </Link>
+            {canConfigure ? (
+                <Link
+                    href={href}
+                    className="mt-auto inline-flex min-h-9 items-center justify-center self-start pt-4 text-[10px] font-semibold text-blue-700 transition hover:text-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                >
+                    Configure provider <span aria-hidden="true" className="ml-1">→</span>
+                </Link>
+            ) : (
+                <p className="mt-auto pt-4 text-[10px] leading-4 text-slate-500">
+                    Provider configuration is unavailable on this plan.
+                </p>
+            )}
         </article>
     );
 }
@@ -293,6 +301,7 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
 
     const engineSummary = overview?.engines[engine];
     const acquisitionSummary: EvidenceAcquisitionEngineSummary | undefined = acquisition?.engines[engine];
+    const canManageEngine = acquisitionSummary?.entitled === true;
 
     const definitions = useMemo(() => {
         const entries = (acquisition?.provider_definitions ?? [])
@@ -326,6 +335,9 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
         setPendingAction(key);
         setFeedback(null);
         try {
+            if (action !== "delete" && !canManageEngine) {
+                throw new Error("Operational actions are unavailable under the current subscription.");
+            }
             if (action === "verify") {
                 const result = await verifyProviderConnection(workspaceId, connection.id);
                 setFeedback({
@@ -427,6 +439,18 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
                     </div>
                 ) : null}
 
+                {!canManageEngine ? (
+                    <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4" role="status">
+                        <p className="text-sm font-semibold text-amber-950">
+                            {acquisitionSummary ? "This engine is not included in the current plan." : "Engine entitlement status is not confirmed."}
+                        </p>
+                        <p className="mt-1 text-xs leading-5 text-amber-900">
+                            Provider configuration, verification, synchronization and bridge operations require an effective engine entitlement.
+                            Connection deletion remains subject to separate workspace-operator and provider-connection management permissions.
+                        </p>
+                    </div>
+                ) : null}
+
                 <section className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <MetricCard label="Healthy connections" value={count(acquisitionSummary?.healthy_connections ?? engineSummary?.healthy_connections)} detail="Connection records reporting a healthy state." accent="teal" />
                     <MetricCard label="Synchronizing" value={count(acquisitionSummary?.synchronizing_connections ?? engineSummary?.synchronizing_connections)} detail="Current connection synchronization state." accent="blue" />
@@ -449,7 +473,7 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
                     {visibleDefinitions.length ? (
                         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                             {visibleDefinitions.map((definition) => (
-                                <ProviderCard key={definition.name.toLowerCase()} definition={definition} aggregate={aggregateFor(definition, acquisition?.workspace_connections ?? [])} workspaceId={workspaceId} engine={engine} />
+                                <ProviderCard key={definition.name.toLowerCase()} definition={definition} aggregate={aggregateFor(definition, acquisition?.workspace_connections ?? [])} workspaceId={workspaceId} engine={engine} canConfigure={canManageEngine} />
                             ))}
                         </div>
                     ) : (
@@ -489,13 +513,17 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
                                             <td className="px-3 py-3">
                                                 <div className="flex flex-wrap gap-1.5">
                                                     <Link href={"/workspace/" + workspaceId + "/provider-connections/" + encodeURIComponent(connection.id)} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">Open</Link>
-                                                    {engine === "desktop" && isMt4(connection.provider) ? (
+                                                    {canManageEngine && engine === "desktop" && isMt4(connection.provider) ? (
                                                         <button type="button" disabled={pendingAction !== null} onClick={() => void handleAction(connection, "bridge")} className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[9px] font-semibold text-emerald-800 disabled:opacity-50">
                                                             {pendingAction === connection.id + ":bridge" ? "Preparing…" : "Bridge"}
                                                         </button>
                                                     ) : null}
-                                                    <button type="button" disabled={pendingAction !== null} onClick={() => void handleAction(connection, "verify")} className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[9px] font-semibold text-blue-800 disabled:opacity-50">{pendingAction === connection.id + ":verify" ? "Verifying…" : "Verify"}</button>
-                                                    <button type="button" disabled={pendingAction !== null || !connection.verified} title={!connection.verified ? "Verification is required before synchronization." : "Synchronize this connection"} onClick={() => void handleAction(connection, "synchronize")} className="rounded-md bg-slate-900 px-2.5 py-1.5 text-[9px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">{pendingAction === connection.id + ":synchronize" ? "Syncing…" : "Sync"}</button>
+                                                    {canManageEngine ? (
+                                                        <>
+                                                        <button type="button" disabled={pendingAction !== null} onClick={() => void handleAction(connection, "verify")} className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[9px] font-semibold text-blue-800 disabled:opacity-50">{pendingAction === connection.id + ":verify" ? "Verifying…" : "Verify"}</button>
+                                                        <button type="button" disabled={pendingAction !== null || !connection.verified} title={!connection.verified ? "Verification is required before synchronization." : "Synchronize this connection"} onClick={() => void handleAction(connection, "synchronize")} className="rounded-md bg-slate-900 px-2.5 py-1.5 text-[9px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">{pendingAction === connection.id + ":synchronize" ? "Syncing…" : "Sync"}</button>
+                                                        </>
+                                                    ) : null}
                                                     <button type="button" disabled={pendingAction !== null} onClick={() => void handleAction(connection, "delete")} className="rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-[9px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">{pendingAction === connection.id + ":delete" ? "Deleting…" : "Delete"}</button>
                                                 </div>
                                             </td>

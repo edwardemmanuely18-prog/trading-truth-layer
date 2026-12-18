@@ -198,6 +198,12 @@ export default function ProviderConnectionsOverviewClient() {
         setPendingAction(key);
         setFeedback(null);
         try {
+            if (action !== "delete") {
+                const connectionEngine = engineKey(connection.engine);
+                if (!connectionEngine || acquisition?.engines[connectionEngine]?.entitled !== true) {
+                    throw new Error("Operational actions are unavailable until this engine entitlement is confirmed.");
+                }
+            }
             if (action === "verify") {
                 const result = await verifyProviderConnection(workspaceId, connection.id);
                 setFeedback({
@@ -311,6 +317,8 @@ export default function ProviderConnectionsOverviewClient() {
                     <div className="grid gap-3 lg:grid-cols-3">
                         {ENGINES.map((engine) => {
                             const summary = overview?.engines[engine.key];
+                            const engineEntitlement = acquisition?.engines[engine.key];
+                            const engineEntitled = engineEntitlement?.entitled === true;
                             const registeredProviders = (acquisition?.provider_definitions ?? []).filter((item) => engineKey(item.engine) === engine.key).length;
                             const engineConnections = connections.filter((item) => engineKey(item.engine) === engine.key);
                             return (
@@ -320,7 +328,13 @@ export default function ProviderConnectionsOverviewClient() {
                                             <p className="text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">Provider engine</p>
                                             <h3 className="mt-1 text-sm font-semibold text-slate-950">{engine.title}</h3>
                                         </div>
-                                        <StatusPill label={summary?.running ? "Running" : "Runtime not confirmed"} tone={summary?.running ? "success" : "warning"} />
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <StatusPill label={summary?.running ? "Running" : "Runtime not confirmed"} tone={summary?.running ? "success" : "warning"} />
+                                            <StatusPill
+                                                label={engineEntitled ? "Entitled" : engineEntitlement ? "Not included in current plan" : "Entitlement status not confirmed"}
+                                                tone={engineEntitled ? "success" : "warning"}
+                                            />
+                                        </div>
                                     </div>
                                     <p className="mt-2 min-h-8 text-[10px] leading-4 text-slate-500">{engine.description}</p>
                                     <div className="mt-4 grid grid-cols-2 gap-2">
@@ -329,9 +343,15 @@ export default function ProviderConnectionsOverviewClient() {
                                         <MiniMetric label="Connected" value={count(engineConnections.filter((item) => item.connected).length)} />
                                         <MiniMetric label="Verified" value={count(engineConnections.filter((item) => item.verified).length)} />
                                     </div>
-                                    <Link href={"/workspace/" + workspaceId + "/provider-connections/" + engine.route} className="mt-auto inline-flex min-h-9 items-center self-start pt-3 text-[10px] font-semibold text-blue-700 hover:text-blue-900">
-                                        Open engine workspace <span aria-hidden="true" className="ml-1">→</span>
-                                    </Link>
+                                    {engineEntitled ? (
+                                        <Link href={"/workspace/" + workspaceId + "/provider-connections/" + engine.route} className="mt-auto inline-flex min-h-9 items-center self-start pt-3 text-[10px] font-semibold text-blue-700 hover:text-blue-900">
+                                            Open engine workspace <span aria-hidden="true" className="ml-1">→</span>
+                                        </Link>
+                                    ) : (
+                                        <p className="mt-auto pt-3 text-[10px] leading-4 text-slate-500">
+                                            {engineEntitlement ? "This engine is not included in the current plan." : "Engine entitlement status is not confirmed."}
+                                        </p>
+                                    )}
                                 </article>
                             );
                         })}

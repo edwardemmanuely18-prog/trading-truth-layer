@@ -134,8 +134,16 @@ def test_existing_trust_intelligence_subdomain_routes_select_exact_page_keys():
     assert '"feature.trust_intelligence.advanced"' in source
 
 
-def test_unimplemented_trust_events_surface_is_not_false_closed_as_a_known_mapping():
-    assert "feature.trust_intelligence.page.trust_events.access" not in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS
+def test_trust_events_uses_only_its_existing_material_change_subdomain_mapping():
+    key = "feature.trust_intelligence.page.trust_events.access"
+
+    # TI-06 has an implemented, explicitly gated events API. This is a
+    # route-level commercial subdomain mapping, not a canonical page mapping.
+    assert key in KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS
+    assert KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS[key] == (
+        "subdomain", "trust_intelligence:material_change"
+    )
+    assert key not in PAGE_ACCESS_ENTITLEMENT_RESOURCE_MAPPINGS
 
 
 def test_legacy_claims_route_uses_approved_claim_operations_overview_entitlement():
@@ -169,23 +177,36 @@ def test_ptl_artifact_generation_uses_its_exact_operation_entitlement():
     )
 
 
-def test_evidence_acquisition_page_handles_commercially_filtered_engines():
+def test_evidence_acquisition_page_uses_canonical_engine_summaries():
     api_source = (
         PROJECT_ROOT / "frontend/src/lib/api.ts"
     ).read_text(encoding="utf-8")
     page_source = (
         FRONTEND_ROOT / "app/workspace/[workspaceId]/evidence-acquisition/page.tsx"
     ).read_text(encoding="utf-8")
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/evidence_acquisition.py"
+    ).read_text(encoding="utf-8")
+
+    overview_start = api_source.index("export interface EvidenceAcquisitionOverview")
+    overview_end = api_source.index("export interface EvidenceAcquisitionSource", overview_start)
+    overview_contract = api_source[overview_start:overview_end]
+
+    summary_start = api_source.index("export interface EvidenceAcquisitionEngineSummary")
+    summary_end = api_source.index(
+        "export interface EvidenceAcquisitionEvidenceRegistrySummary",
+        summary_start,
+    )
+    summary_contract = api_source[summary_start:summary_end]
+
+    assert "engines: {" in overview_contract
+    assert "entitled: boolean;" in summary_contract
 
     for engine in ("gateway", "desktop", "financial"):
-        assert f"{engine}?: {{" in api_source
-        assert f"overview.engines?.{engine}?.registered" in page_source
-        assert f"overview.engines?.{engine}?.healthy" in page_source
-        assert not re.search(
-            rf"overview\.engines\.{engine}\.",
-            page_source,
-        )
+        assert f"{engine}: EvidenceAcquisitionEngineSummary;" in overview_contract
+        assert f"engine={{engines.{engine}}}" in page_source
 
+    assert '"entitled": bool(projection["entitled_engines"].get(bucket, False))' in route_source
 
 def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contracts():
     app_root = FRONTEND_ROOT / "app/workspace/[workspaceId]"
@@ -221,32 +242,47 @@ def test_literal_workspace_page_entitlement_keys_have_backend_and_mapping_contra
 
 
 
-def test_evidence_acquisition_topology_normalizes_omitted_engine_flags():
-    source = (
+def test_evidence_acquisition_topology_defaults_missing_runtime_flags_to_false():
+    page_source = (
         FRONTEND_ROOT / "app/workspace/[workspaceId]/evidence-acquisition/page.tsx"
     ).read_text(encoding="utf-8")
-
-    for engine in ("gateway", "desktop", "financial"):
-        for flag in ("registered", "healthy"):
-            expected = (
-                f"{flag}={{overview.engines?.{engine}?.{flag} ?? false}}"
-            )
-            assert expected in source
-
-
-def test_sources_page_handles_commercially_filtered_engines():
-    source = (
-        FRONTEND_ROOT / "app/workspace/[workspaceId]/sources/page.tsx"
+    route_source = (
+        BACKEND_ROOT / "app/api/routes/evidence_acquisition.py"
     ).read_text(encoding="utf-8")
 
+    for flag in ("registered", "healthy"):
+        assert re.search(
+            rf'base\.get\(["\']{flag}["\'],\s*False\)',
+            route_source,
+        )
+        assert f"engine.{flag}" in page_source
+
     for engine in ("gateway", "desktop", "financial"):
-        assert f"!overview.engines?.{engine}" in source
-        assert f'"NOT INCLUDED"' in source
-        assert f"!overview.engines?.{engine}" in source
-        assert f"!overview.engines.{engine}.registered" in source
-        assert f"overview.engines.{engine}.healthy" in source
+        assert f"engine={{engines.{engine}}}" in page_source
 
+def test_sources_client_surfaces_engine_entitlement_and_registry_state():
+    source = (
+        FRONTEND_ROOT / "components/evidence-acquisition/EvidenceSourcesClient.tsx"
+    ).read_text(encoding="utf-8")
+    route_source = (
+        FRONTEND_ROOT / "app/workspace/[workspaceId]/sources/page.tsx"
+    ).read_text(encoding="utf-8")
+    backend_source = (
+        BACKEND_ROOT / "app/api/routes/evidence_acquisition.py"
+    ).read_text(encoding="utf-8")
 
+    assert "EvidenceSourcesClient" in route_source
+    assert "summary.entitled" in source
+    assert "entitled_engines" in backend_source
+    assert "is_acquisition_engine_entitled" in backend_source
+
+    for engine in ("gateway", "desktop", "financial"):
+        assert re.search(
+            rf'<EngineCard\b(?=[^>]*\bbucket="{engine}")'
+            rf'(?=[^>]*\bsummary=\{{overview\.engines\.{engine}\}})[^>]*>',
+            source,
+            re.DOTALL,
+        ), f"EngineCard is missing the {engine} entitlement summary"
 
 def test_ptl_profile_workspace_actions_use_the_exact_profile_page_entitlement():
     source = (
@@ -272,39 +308,50 @@ def test_ptl_profile_workspace_actions_use_the_exact_profile_page_entitlement():
 
 
 
-def test_provider_connections_page_handles_entitlement_filtered_engines():
+def test_provider_connections_overview_uses_workspace_engine_entitlements():
     source = (
-        FRONTEND_ROOT / "app/workspace/[workspaceId]/provider-connections/page.tsx"
+        FRONTEND_ROOT / "components/provider-connections/ProviderConnectionsOverviewClient.tsx"
     ).read_text(encoding="utf-8")
     api_source = (
         FRONTEND_ROOT / "lib/api.ts"
     ).read_text(encoding="utf-8")
+
+    assert "const engineEntitlement = acquisition?.engines[engine.key];" in source
+    assert "const engineEntitled = engineEntitlement?.entitled === true;" in source
+    assert "{engineEntitled ? (" in source
+    assert "Not included in current plan" in source
+    assert "Entitlement status not confirmed" in source
+    assert "Open engine workspace" in source
+
+    start = api_source.index("export interface ProviderConnectionsOverview")
+    end = api_source.index("export interface ProviderConnectionEngine", start)
+    contract = api_source[start:end]
+
+    assert "engines:" in contract
+
     for engine in ("desktop", "gateway", "financial"):
-        assert f"overview?.engines?.{engine} ?" in source
-        assert f"overview?.engines?.{engine}?.configured_connections ?? 0" in source
-        assert f"overview?.engines?.{engine} ? (" in source
-    overview_start = api_source.index("export interface ProviderConnectionsOverview {")
-    overview_end = api_source.index("export interface ProviderConnectionEngine", overview_start)
-    overview_contract = api_source[overview_start:overview_end]
-    assert "engines?:" in overview_contract
-    for engine in ("desktop", "gateway", "financial"):
-        assert f"{engine}?:" in overview_contract
+        assert re.search(rf"\b{engine}\s*:", contract)
 
-
-
-def test_provider_engine_subpages_handle_entitlement_filtered_engines():
-    financial_source = (
-        FRONTEND_ROOT / "app/workspace/[workspaceId]/provider-connections/financial/page.tsx"
-    ).read_text(encoding="utf-8")
-    gateway_source = (
-        FRONTEND_ROOT / "app/workspace/[workspaceId]/provider-connections/gateway/page.tsx"
+def test_provider_engine_subpages_fail_closed_without_engine_entitlement():
+    client_source = (
+        FRONTEND_ROOT / "components/provider-connections/ProviderConnectionsEngineClient.tsx"
     ).read_text(encoding="utf-8")
 
-    assert "const financial = overview?.engines?.financial;" in financial_source
-    assert "const gateway = overview?.engines?.gateway;" in gateway_source
-    assert 'NonNullable<ProviderConnectionsOverview["engines"]>["gateway"]' in gateway_source
+    for engine in ("financial", "gateway"):
+        page_source = (
+            FRONTEND_ROOT / f"app/workspace/[workspaceId]/provider-connections/{engine}/page.tsx"
+        ).read_text(encoding="utf-8")
 
+        assert "ProviderConnectionsEngineClient" in page_source
+        assert f'engine="{engine}"' in page_source
 
+    assert "const canManageEngine = acquisitionSummary?.entitled === true;" in client_source
+    assert "canConfigure={canManageEngine}" in client_source
+    assert 'if (action !== "delete" && !canManageEngine)' in client_source
+    assert "Provider configuration is unavailable on this plan." in client_source
+    assert "Operational actions are unavailable under the current subscription." in client_source
+    assert "{canManageEngine ? (" in client_source
+    assert 'handleAction(connection, "delete")' in client_source
 
 def test_dashboard_analytics_pages_use_the_exact_existing_commercial_gates():
     expected_pages = {

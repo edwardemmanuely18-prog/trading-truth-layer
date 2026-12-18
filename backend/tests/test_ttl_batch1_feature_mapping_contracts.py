@@ -101,23 +101,34 @@ def test_batch1_resource_targets_and_retired_placeholders_are_exact():
     }
 
 
-def test_dashboard_core_and_advanced_features_are_separately_gated():
+def test_dashboard_core_and_advanced_features_use_v2_workspace_authorization():
     tree = _tree("app/api/routes/dashboard_v2.py")
     overview_fn = _fn(tree, "get_institutional_overview_v2")
     advanced_fn = _fn(tree, "get_claims_verification_oversight_v2")
-    # Keep the legacy membership dependency attached to the route decorator;
-    # the mapped commercial check is a distinct endpoint parameter dependency.
+
     overview_route = _decorator_call(overview_fn, "get", "/overview")
-    advanced_route = _decorator_call(advanced_fn, "get", "/claims-verification-oversight")
-    assert "_require_workspace_member_scope" in _dependency_names(overview_route)
+    advanced_route = _decorator_call(
+        advanced_fn, "get", "/claims-verification-oversight"
+    )
+
+    # Overview membership/workspace authorization is supplied by its
+    # V2 route-policy dependency rather than the legacy route decorator.
+    assert "_require_workspace_member_scope" not in _dependency_names(overview_route)
     assert "_require_workspace_member_scope" in _dependency_names(advanced_route)
-    overview_signature = ast.get_source_segment(_read("app/api/routes/dashboard_v2.py"), overview_fn) or ""
-    advanced_signature = ast.get_source_segment(_read("app/api/routes/dashboard_v2.py"), advanced_fn) or ""
+
+    source = _read("app/api/routes/dashboard_v2.py")
+    overview_signature = ast.get_source_segment(source, overview_fn) or ""
+    advanced_signature = ast.get_source_segment(source, advanced_fn) or ""
+
+    assert "Depends(_DASHBOARD_READ)" in overview_signature
+    assert "Depends(_DASHBOARD_READ)" in advanced_signature
     assert "Depends(_DASHBOARD_ANALYTICS_CORE_ACCESS)" in overview_signature
     assert "Depends(_DASHBOARD_ANALYTICS_ADVANCED_ACCESS)" in advanced_signature
-    source = _read("app/api/routes/dashboard_v2.py")
-    assert "_DASHBOARD_READ = require_route_policy(\"workspace.dashboard.read\")" in source
+    assert '_DASHBOARD_READ = require_route_policy("workspace.dashboard.read")' in source
 
+    route_policy_source = _read("app/api/route_policy_dependencies.py")
+    assert "get_v2_workspace_authorization" in route_policy_source
+    assert "enforce_route_policy_effective_access" in route_policy_source
 
 def test_standard_connector_gate_applies_to_creation_not_connection_tests():
     tree = _tree("app/api/routes/provider_connections.py")
