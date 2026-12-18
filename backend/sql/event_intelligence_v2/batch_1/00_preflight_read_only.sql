@@ -25,7 +25,7 @@ BEGIN
     IF current_database() <> 'neondb' THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_WRONG_DATABASE';
     END IF;
-    IF current_user <> 'neondb_owner' THEN
+    IF current_user <> 'neondb_owner' OR session_user <> 'neondb_owner' THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_WRONG_DDL_ROLE';
     END IF;
     IF to_regclass('public.workspaces') IS NULL
@@ -48,12 +48,19 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_MEMBERSHIP_SCHEMA_INCOMPATIBLE';
     END IF;
 
-    SELECT oid INTO v_runtime FROM pg_roles WHERE rolname='ttl_app_runtime';
+    SELECT oid INTO v_runtime FROM pg_roles
+    WHERE rolname='ttl_app_runtime'
+      AND rolcanlogin
+      AND NOT rolsuper
+      AND NOT rolbypassrls
+      AND NOT rolcreatedb
+      AND NOT rolcreaterole
+      AND NOT rolinherit;
     IF v_runtime IS NULL THEN
-        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_RUNTIME_ROLE_MISSING';
+        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_RUNTIME_ROLE_STATE_INVALID';
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE oid=v_runtime AND (rolsuper OR rolbypassrls)) THEN
-        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_RUNTIME_ROLE_BYPASSES_RLS';
+    IF NOT has_table_privilege('ttl_app_runtime','public.workspace_memberships','SELECT') THEN
+        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_MEMBERSHIP_SELECT_MISSING';
     END IF;
 
     SELECT array_agg(name ORDER BY name) INTO v_existing
