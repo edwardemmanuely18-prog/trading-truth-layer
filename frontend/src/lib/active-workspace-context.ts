@@ -47,7 +47,7 @@ export function clearPostAuthRedirect(storage: SessionStorageLike): void {
 
 export function resolvePostAuthenticationDestination(
   workspaces: readonly ActiveWorkspaceSummary[] | null | undefined,
-  options?: { pendingInvite?: boolean; billingOnboarding?: boolean; redirect?: string | null },
+  options?: { pendingInvite?: boolean; billingOnboarding?: boolean; billingPlan?: string | null; billingInterval?: string | null; redirect?: string | null },
 ): PostAuthenticationDestination {
   if (options?.pendingInvite) {
     return { href: "/invites/accept", workspaceId: null, reason: "pending_invitation" };
@@ -59,8 +59,16 @@ export function resolvePostAuthenticationDestination(
 
   if (options?.billingOnboarding && eligible.length > 0) {
     const workspaceId = eligible[0].workspace_id;
+    const allowedPlans = new Set(["professional", "firm", "institutional"]);
+    const allowedIntervals = new Set(["month", "year"]);
+    const plan = String(options?.billingPlan ?? "").trim().toLowerCase();
+    const interval = String(options?.billingInterval ?? "").trim().toLowerCase();
+    const query = new URLSearchParams();
+    if (allowedPlans.has(plan)) query.set("plan", plan);
+    if (allowedIntervals.has(interval)) query.set("interval", interval);
+    const queryString = query.toString();
     return {
-      href: `/workspace/${workspaceId}/billing`,
+      href: `/workspace/${workspaceId}/billing${queryString ? `?${queryString}` : ""}`,
       workspaceId,
       reason: "billing_onboarding",
     };
