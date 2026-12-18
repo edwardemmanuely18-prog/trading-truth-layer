@@ -296,6 +296,17 @@ def register(
             db,
             user_id=int(user.id),
             workspace_name=workspace_name,
+            # New customer accounts start on the published, free Sandbox
+            # contract. Paid plan selection happens later in workspace Billing;
+            # never infer a paid plan from an unauthenticated registration form.
+            workspace_overrides={
+                "plan_code": "sandbox",
+                "billing_status": "inactive",
+                "claim_limit": 3,
+                "trade_limit": 1000,
+                "member_limit": 1,
+                "storage_limit_mb": 100,
+            },
             materialize_entitlements=True,
         )
         # Restore user scope before account-level audit and registration work;
