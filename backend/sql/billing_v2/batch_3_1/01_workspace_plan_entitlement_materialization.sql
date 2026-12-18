@@ -93,6 +93,9 @@ DECLARE
   v_effective_until timestamptz;
   v_grant_source text;
   v_source_reference text;
+  v_sandbox_source_reference text;
+  v_sandbox_insert_count integer := 0;
+  v_transition_count integer := 0;
   v_grant_count integer := 0;
   v_fallback_count integer := 0;
   v_value_count integer := 0;
@@ -134,6 +137,8 @@ BEGIN
       AND assignment.status='active'
       AND (assignment.starts_at IS NULL OR assignment.starts_at<=v_now)
       AND (assignment.expires_at IS NULL OR assignment.expires_at>v_now)
+      AND assignment.assignment_source='profile'
+      AND assignment.profile_version_id IS NOT NULL
       AND assignment.baseline_code IN (
         'workspace_owner_v1',
         'workspace_owner_v2',
@@ -487,10 +492,7 @@ BEGIN
         RAISE EXCEPTION 'published_zero_price_sandbox_plan_not_found'
           USING ERRCODE='23514';
       END IF;
-      v_source_reference := 'ttl-sandbox-v2:'||v_sandbox_plan_version_id::text;
-      v_grant_source := 'contract';
-      v_effective_until := v_effective_from;
-      v_value_count := v_value_count;
+      v_sandbox_source_reference := 'ttl-sandbox-v2:'||v_sandbox_plan_version_id::text;
 
       UPDATE public.ttl_entitlement_grants_v2
          SET grant_status='revoked',
@@ -502,7 +504,7 @@ BEGIN
          AND billing_account_id=v_billing_account_id
          AND grant_source='contract'
          AND source_reference LIKE 'ttl-sandbox-v2:%'
-         AND source_reference<>v_source_reference
+         AND source_reference<>v_sandbox_source_reference
          AND grant_status IN ('active','scheduled');
       GET DIAGNOSTICS v_fallback_count=ROW_COUNT;
 
@@ -511,7 +513,7 @@ BEGIN
         grant_source,source_reference,grant_status,effective_from,effective_until,created_by
       )
       SELECT p_workspace_id,v_billing_account_id,d.entitlement_key,pev.entitlement_value,
-             'contract',v_source_reference,'active',v_now,v_effective_until,'ttl_workspace_entitlements_v2'
+             'contract',v_sandbox_source_reference,'active',v_now,v_effective_until,'ttl_workspace_entitlements_v2'
       FROM public.ttl_plan_entitlement_values_v2 pev
       JOIN public.ttl_entitlement_definitions_v2 d ON d.entitlement_id=pev.entitlement_id
       WHERE pev.plan_version_id=v_sandbox_plan_version_id
@@ -544,7 +546,7 @@ BEGIN
             AND (existing.effective_until IS NULL OR existing.effective_until>v_now)
             AND NOT (
               existing.grant_source='contract'
-              AND existing.source_reference=v_source_reference
+              AND existing.source_reference=v_sandbox_source_reference
             )
         )
       ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
@@ -565,7 +567,8 @@ BEGIN
         EXCLUDED.grant_status,
         EXCLUDED.effective_until
       );
-      GET DIAGNOSTICS v_grant_count=ROW_COUNT;
+      GET DIAGNOSTICS v_sandbox_insert_count=ROW_COUNT;
+      v_grant_count := v_grant_count + v_sandbox_insert_count;
     END IF;
   ELSE
     -- No paid subscription is effective or scheduled. Revoke stale paid grants.
@@ -587,7 +590,8 @@ BEGIN
            AND old_s.billing_account_id=v_billing_account_id
            AND old_p.product_key='ttl_platform'
        );
-    GET DIAGNOSTICS v_fallback_count=ROW_COUNT;
+    GET DIAGNOSTICS v_transition_count=ROW_COUNT;
+    v_fallback_count := v_fallback_count + v_transition_count;
 
     SELECT p.plan_version_id
       INTO v_plan_version_id
@@ -631,7 +635,8 @@ BEGIN
        AND source_reference LIKE 'ttl-sandbox-v2:%'
        AND source_reference<>v_source_reference
        AND grant_status IN ('active','scheduled');
-    GET DIAGNOSTICS v_fallback_count=ROW_COUNT;
+    GET DIAGNOSTICS v_transition_count=ROW_COUNT;
+    v_fallback_count := v_fallback_count + v_transition_count;
 
     SELECT count(*)::integer
       INTO v_value_count
