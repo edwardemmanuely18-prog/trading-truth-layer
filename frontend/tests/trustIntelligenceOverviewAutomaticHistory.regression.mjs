@@ -48,7 +48,7 @@ const checks = [
   ],
   [
     "Institutional monitoring graphs receive loaded history before the last page",
-    /if \(!workspaceHistory\.loaded\) return \{\};[\s\S]*?pillar_intelligence: pillarIntelligence/.test(overview),
+    /if \(!inlineHistoryComplete && !workspaceHistory\.loaded\) return \{\};[\s\S]*?pillar_intelligence: pillarIntelligence/.test(overview),
   ],
   [
     "The monitoring hierarchy contains no user-triggered page-loading buttons",
