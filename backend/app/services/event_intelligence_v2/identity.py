@@ -41,6 +41,14 @@ def _reference_identity(reference: CanonicalObjectReference | Mapping[str, Any])
         or len(normalized["canonical_id"]) > 512
     ):
         raise ValueError("source_reference fields must remain non-empty and within canonical limits after normalization.")
+    version = value.get("version")
+    snapshot_id = value.get("snapshot_id")
+    normalized["version"] = str(version).strip() if version not in (None, "") else None
+    normalized["snapshot_id"] = str(snapshot_id).strip() if snapshot_id not in (None, "") else None
+    if normalized["version"] is not None and len(normalized["version"]) > 128:
+        raise ValueError("source_reference version exceeds 128 characters.")
+    if normalized["snapshot_id"] is not None and len(normalized["snapshot_id"]) > 512:
+        raise ValueError("source_reference snapshot_id exceeds 512 characters.")
     return normalized
 
 
@@ -96,8 +104,10 @@ def source_observation_fingerprint(
         "source_owner_domain": reference["owner_domain"],
         "source_object_type": reference["object_type"],
         "source_canonical_id": reference["canonical_id"],
+        "source_version": reference["version"],
+        "source_snapshot_id": reference["snapshot_id"],
         "observation_idempotency_key": key,
-        "identity_contract": "TTL-EVENT-OBSERVATION-1",
+        "identity_contract": "TTL-EVENT-OBSERVATION-2",
     }
     canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return "sha256:" + sha256(canonical.encode("utf-8")).hexdigest()
