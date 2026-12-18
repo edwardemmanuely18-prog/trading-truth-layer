@@ -1,4 +1,4 @@
-import assert = require("node:assert/strict");
+import * as assert from "node:assert/strict";
 import { classifyUnexpectedApiResponse } from "../src/lib/api-response-diagnostics";
 
 function response(headers: Record<string, string>) {
