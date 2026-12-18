@@ -32,10 +32,36 @@ def build_draft_snapshot(
     profile_configuration: dict[str, Any],
     relationships: list[dict[str, Any]],
     created_by_user_id: int,
+    ownership_structure: dict[str, Any] | None = None,
     created_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Build a non-public draft snapshot; no recipient or disclosure is implied."""
     captured_at = created_at or datetime.now(timezone.utc)
+    ownership_included = "ownership_and_structure" in set(profile_configuration.get("included_sections", []))
+    ownership_projection = None
+    if ownership_included:
+        if ownership_structure is None:
+            ownership_projection = {
+                "availability": "NOT_RECORDED",
+                "lifecycle_state": "NOT_ASSESSED",
+                "source_classification": "NO_SUBJECT_DECLARATION",
+                "independent_verification": "NOT_ESTABLISHED",
+                "structure_payload": None,
+                "payload_sha256": None,
+            }
+        else:
+            ownership_projection = {
+                "availability": "AVAILABLE",
+                "lifecycle_state": ownership_structure.get("lifecycle_state"),
+                "source_classification": ownership_structure.get("source_classification"),
+                "independent_verification": "NOT_ESTABLISHED",
+                "record_version": ownership_structure.get("record_version"),
+                "structure_payload": ownership_structure.get("structure_payload"),
+                "payload_sha256": ownership_structure.get("payload_sha256"),
+                "attestation": ownership_structure.get("attestation"),
+                "review": ownership_structure.get("review"),
+                "withdrawal": ownership_structure.get("withdrawal"),
+            }
     payload = {
         "schema_version": 1,
         "snapshot_kind": "DRAFT_PREVIEW",
@@ -87,6 +113,7 @@ def build_draft_snapshot(
             "jurisdiction": subject.get("jurisdiction"),
             "website_url": subject.get("website_url"),
             "description": subject.get("description"),
+            **({"ownership_and_structure": ownership_projection} if ownership_projection is not None else {}),
         },
         "subject_relationships": list(relationships),
         "audit": {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,6 +16,12 @@ from sqlalchemy.orm import Session
 
 from app.models.ucs_claim import UCSClaim
 from app.models.ucs_claim_snapshot import UCSClaimSnapshot
+from app.models.ucs_ti_history_projection import UCSClaimTIHistoryProjection
+from app.models.ucs_ti_materialized_state_projection import UCSClaimTIMaterializedStateProjection
+from app.services.trust_intelligence_v2.history_projection import build_ti_history_projection_values
+from app.services.trust_intelligence_v2.materialized_state_projection import (
+    build_ti_materialized_state_projection_values,
+)
 from app.models.ucs_claim_snapshot_revision import (
     UCSClaimSnapshotRequest,
     UCSClaimSnapshotRequestEvent,
@@ -1016,6 +1023,52 @@ def append_snapshot_revision(
     )
     db.add(revision)
     db.flush()
+
+    # Every ordinary claim revision receives its v2 TI history sidecar in this
+    # same transaction. This is a write-model invariant, not an operator flag.
+    # TRUST_INTELLIGENCE claims are deliberately excluded from this history feed.
+    claim_type = (
+        db.query(UCSClaim.claim_type)
+        .filter(
+            UCSClaim.workspace_id == int(workspace_id),
+            UCSClaim.id == int(request.claim_id),
+            UCSClaim.version_number == int(request.version_number),
+        )
+        .scalar()
+    )
+    if claim_type is None:
+        raise SnapshotRevisionSourceChanged(
+            "Canonical claim disappeared before TI history projection; revision transaction must roll back."
+        )
+    if str(claim_type).strip().upper() == "TRUST_INTELLIGENCE":
+        # Materialized TI Overview and Subdomain readers receive a dedicated
+        # compressed read model in the same immutable-revision transaction.
+        # This avoids repeatedly extracting graph/subdomain JSON from the large
+        # canonical bundle while preserving the canonical snapshot as source.
+        ti_state_values = build_ti_materialized_state_projection_values(
+            workspace_id=int(workspace_id),
+            claim_id=int(request.claim_id),
+            version_number=int(request.version_number),
+            composite_snapshot_id=composite_id,
+            snapshot_revision_id=revision_id,
+            source_kind="IMMUTABLE_REVISION",
+            source_claim_hash=source_hash,
+            bundle_json=bundle_json,
+            trust_projection_json=trust_projection_json,
+            generated_at=_coerce_datetime(generated_at),
+        )
+        db.add(UCSClaimTIMaterializedStateProjection(**ti_state_values))
+        db.flush()
+    else:
+        ti_values = build_ti_history_projection_values(
+            workspace_id=int(workspace_id), claim_id=int(request.claim_id),
+            version_number=int(request.version_number), composite_snapshot_id=composite_id,
+            snapshot_revision_id=revision_id, source_kind="IMMUTABLE_REVISION",
+            source_claim_hash=source_hash, bundle_json=bundle_json,
+            trust_projection_json=trust_projection_json, generated_at=_coerce_datetime(generated_at),
+        )
+        db.add(UCSClaimTIHistoryProjection(**ti_values))
+        db.flush()
 
     now = datetime.now(timezone.utc)
     request.status = "COMPLETED"

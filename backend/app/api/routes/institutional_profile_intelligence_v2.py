@@ -44,6 +44,10 @@ from app.services.public_trust_layer_v2.institutional_source_projection import (
 from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
     load_claim_cei_summaries,
 )
+from app.services.public_trust_layer_v2.services.public_claims_service import (
+    PTLClaimSourceUnavailable,
+    load_institutional_claim_tvs_availability_summaries,
+)
 from app.services.authorization_v2.capabilities import CLAIMS_READ
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
 
@@ -447,6 +451,7 @@ def get_institutional_subject_claims(
         grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
         matched_total = 0
         matched_claim_versions: list[tuple[int, int]] = []
+        matched_claim_rows: list[dict[str, Any]] = []
         for claim in claims:
             matched, matched_connections = claim_matches_institutional_connections(
                 claim,
@@ -459,6 +464,7 @@ def get_institutional_subject_claims(
             if pillar_number not in range(1, 13):
                 continue
             grouped[pillar_number].append(projected)
+            matched_claim_rows.append(projected)
             claim_id = projected.get("claim_id")
             version_number = projected.get("version_number")
             if isinstance(claim_id, int) and claim_id > 0 and isinstance(version_number, int) and version_number > 0:
@@ -478,6 +484,28 @@ def get_institutional_subject_claims(
             for projected_claim in pillar_claims:
                 identity = (projected_claim.get("claim_id"), projected_claim.get("version_number"))
                 projected_claim["claim_evidence_intelligence"] = cei_summaries.get(identity)
+
+    # TVS is exposed here as availability only. Result state/band/score remain
+    # in canonical PTL-02; drafts/private claims are explicitly out of scope.
+    with timed_stage("ptl.profile.claims.tvs_availability_projection"):
+        try:
+            tvs_summaries = load_institutional_claim_tvs_availability_summaries(
+                db,
+                workspace_id=workspace_id,
+                claims=tuple(matched_claim_rows),
+            )
+        except PTLClaimSourceUnavailable as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "institutional_claim_tvs_projection_unavailable",
+                    "message": "The canonical TVS availability could not be reconciled to the exact institutional claim versions.",
+                },
+            ) from exc
+        for pillar_claims in grouped.values():
+            for projected_claim in pillar_claims:
+                identity = (projected_claim.get("claim_id"), projected_claim.get("version_number"))
+                projected_claim["tvs_verification"] = tvs_summaries.get(identity)
 
     with timed_stage("ptl.profile.claims.pillar_catalogue_projection"):
         for rows in grouped.values():

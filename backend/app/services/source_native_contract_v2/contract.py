@@ -11,12 +11,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timezone
+from decimal import Decimal
+import math
 from hashlib import sha256
 import json
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
-CONTRACT_VERSION = "TTL-SOURCE-NATIVE-CONTRACT-1.2"
+CONTRACT_VERSION = "TTL-SOURCE-NATIVE-CONTRACT-1.3"
 DIMENSIONS = frozenset({
     "MONETARY", "PRICE", "RATIO", "PERCENT", "COUNT", "DURATION",
     "QUANTITY", "SCORE", "BOOLEAN", "TEXT", "DATE", "UNKNOWN",
@@ -269,6 +271,182 @@ def _iso(value: Any) -> str | None:
     return text or None
 
 
+_PRESENTATION_SENSITIVE_TOKENS = frozenset({
+    "PASSWORD", "PASSCODE", "SECRET", "TOKEN", "AUTHORIZATION",
+    "CREDENTIAL", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY", "SESSION",
+    "EMAIL", "PHONE", "MOBILE", "CONTACT", "ADDRESS", "SSN", "PASSPORT", "NATIONAL_ID",
+    "TAX_ID", "BANK_ACCOUNT", "ACCOUNT_NUMBER", "ROUTING_NUMBER",
+    "IBAN", "BIC", "SWIFT_CODE", "DATE_OF_BIRTH", "BIRTH_DATE",
+    "CUSTOMER_NAME", "PERSON_NAME", "FIRST_NAME", "LAST_NAME", "FULL_NAME", "OWNER_NAME",
+})
+
+_SOURCE_METRIC_STANDARD_FIELDS = frozenset({
+    "SOURCE_METRIC_KEY", "METRIC_KEY", "SOURCE_METRIC_ID", "METRIC_ID",
+    "NATIVE_KEY", "SOURCE_METRIC_VALUE", "METRIC_VALUE", "VALUE",
+    "SOURCE_REPORTED_VALUE", "SOURCE_METRIC_UNIT", "UNIT",
+    "SOURCE_REPORTED_UNIT", "SOURCE_METRIC_CURRENCY", "CURRENCY",
+    "SOURCE_REPORTED_CURRENCY", "SOURCE_METRIC_QUANTITY_DIMENSION",
+    "SOURCE_METRIC_DIMENSION", "QUANTITY_DIMENSION", "MEASURE_DIMENSION",
+    "QUANTITY_KIND", "SOURCE_METRIC_QUANTITY_KIND", "METRIC_DIMENSION",
+    "SOURCE_METRIC_PRODUCER", "PRODUCER", "PROVIDER_NAME",
+    "SOURCE_METRIC_PRODUCER_VERSION", "PRODUCER_VERSION",
+    "SOURCE_METRIC_METHODOLOGY_NAME", "METHODOLOGY_NAME", "METHOD",
+    "SOURCE_METRIC_METHODOLOGY_VERSION", "METHODOLOGY_VERSION",
+    "SOURCE_METRIC_PERIOD_SEMANTICS", "PERIOD_SEMANTICS",
+    "SOURCE_METRIC_PERIOD_START", "PERIOD_START",
+    "SOURCE_METRIC_PERIOD_END", "PERIOD_END",
+    "SOURCE_METRIC_REPORTED_AT", "REPORTED_AT",
+    "SOURCE_METRIC_GRANULARITY", "GRANULARITY",
+    "SOURCE_METRIC_INPUT_BASIS", "INPUT_BASIS",
+    "SOURCE_METRIC_INPUT_EVIDENCE_REFS", "INPUT_EVIDENCE_REFS",
+    "SOURCE_METRIC_SOURCE_INPUT_REFS", "SOURCE_INPUT_REFS",
+    "SOURCE_METRIC_LIMITATIONS", "LIMITATIONS",
+})
+
+
+def _presentation_field_is_sensitive(name: Any) -> bool:
+    token = _token(name)
+    if not token or token.startswith("__"):
+        return True
+    parts = set(token.split("_"))
+    single_tokens = {item for item in _PRESENTATION_SENSITIVE_TOKENS if "_" not in item}
+    compound_tokens = {item for item in _PRESENTATION_SENSITIVE_TOKENS if "_" in item}
+    compound_match = any(
+        token == item or token.startswith(item + "_") or token.endswith("_" + item) or ("_" + item + "_") in token
+        for item in compound_tokens
+    )
+    return bool(parts.intersection(single_tokens)) or compound_match
+
+
+def _presentation_value(value: Any, *, depth: int = 0) -> Any:
+    """Return bounded JSON-safe source detail values; never reads raw_payload."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned[:1000] if cleaned else None
+    if depth >= 2:
+        return None
+    if isinstance(value, Mapping):
+        projected: dict[str, Any] = {}
+        for raw_name, raw_value in list(value.items())[:50]:
+            name = str(raw_name).strip()
+            if not name or len(name) > 128 or _presentation_field_is_sensitive(name):
+                continue
+            safe_value = _presentation_value(raw_value, depth=depth + 1)
+            if safe_value is not None:
+                projected[name] = safe_value
+        return projected or None
+    if isinstance(value, (list, tuple)):
+        projected_items = [
+            safe_value for item in list(value)[:50]
+            if (safe_value := _presentation_value(item, depth=depth + 1)) is not None
+        ]
+        return projected_items or None
+    return None
+
+
+def _trusted_source_attribute_containers(obj: Any) -> tuple[tuple[str, Mapping[str, Any]], ...]:
+    """Read only named Registry structured projections, never raw provider payloads."""
+    candidates: list[tuple[str, Mapping[str, Any]]] = []
+
+    for name in ("source_metric", "institutional_source_fields", "institutional_source_scope"):
+        value = _read_direct(obj, name)
+        if isinstance(value, Mapping):
+            candidates.append((name, value))
+
+    metadata = _read_direct(obj, "metadata")
+    canonical_metadata = _trusted_canonical_metadata(obj)
+    for container_name, container in (("metadata", metadata), ("canonical_metadata", canonical_metadata)):
+        if not isinstance(container, Mapping):
+            continue
+        for name in ("source_metric", "institutional_source_fields", "institutional_source_scope"):
+            value = container.get(name)
+            if isinstance(value, Mapping):
+                candidates.append((name, value))
+
+    # The serialized Registry context uses canonical_payload rather than the
+    # private metadata wrapper. _trusted_canonical_metadata validates its
+    # server-owned row identity/lifecycle envelope before it is included above.
+    deduplicated: list[tuple[str, Mapping[str, Any]]] = []
+    seen_containers: set[tuple[str, int]] = set()
+    for name, container in candidates:
+        identity = (name, id(container))
+        if identity not in seen_containers:
+            seen_containers.add(identity)
+            deduplicated.append((name, container))
+    return tuple(deduplicated)
+
+
+def _source_adaptive_attributes(obj: Any, *, object_kind: str) -> tuple[dict[str, Any], ...]:
+    """Create display-only attributes from approved structured source envelopes.
+
+    These values are observations for presentation. They never authorize a
+    source mapping, scope, requirement match, metric calculation or verification.
+    """
+    attributes: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    normalized_kind = _token(object_kind)
+
+    for container_name, container in _trusted_source_attribute_containers(obj):
+        for raw_name, raw_value in container.items():
+            if len(attributes) >= 100:
+                return tuple(attributes)
+            field_name = str(raw_name).strip()
+            if (
+                not field_name
+                or len(field_name) > 128
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", field_name)
+                or _presentation_field_is_sensitive(field_name)
+            ):
+                continue
+            field_token = _token(field_name)
+            if normalized_kind == "SOURCE_METRIC" and field_token in _SOURCE_METRIC_STANDARD_FIELDS:
+                continue
+            identity = field_name.casefold()
+            if identity in seen_names:
+                continue
+            safe_value = _presentation_value(raw_value)
+            if safe_value is None:
+                continue
+            seen_names.add(identity)
+            if isinstance(safe_value, bool):
+                value_type = "BOOLEAN"
+            elif isinstance(safe_value, int):
+                value_type = "INTEGER"
+            elif isinstance(safe_value, float):
+                value_type = "NUMBER"
+            elif isinstance(safe_value, dict):
+                value_type = "OBJECT"
+            elif isinstance(safe_value, list):
+                value_type = "ARRAY"
+            else:
+                value_type = "TEXT"
+            attributes.append({
+                "field": field_name,
+                "display_label": re.sub(r"[_.-]+", " ", field_name).strip().title(),
+                "source_container": container_name,
+                "source_reported_value": safe_value,
+                "value_type": value_type,
+                "presentation_role": "SOURCE_REPORTED_DETAIL",
+                "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
+                "display_only": True,
+                "requirement_eligible": False,
+            })
+
+    return tuple(attributes)
+
+
 def _explicit_quantity_dimension(metric: Any) -> str:
     explicit = _read(
         metric,
@@ -455,7 +633,7 @@ def describe_source_metric(metric: Any, *, mapping_rules: Sequence[MappingRule] 
         "native_key": str(native_key) if native_key is not None else None,
         "source_environment": _read(metric, "institutional_source_environment", "source_environment", "source_metric_environment"),
         "metric_definition_id": _read(metric, "source_metric_definition_id", "metric_definition_id", "definition_id"),
-        "period_semantics": _read(metric, "source_metric_period_semantics", "period_semantics"),
+        "source_reported_period_semantics": _read(metric, "source_metric_period_semantics", "period_semantics"),
         "producer": _read(metric, "source_metric_producer", "producer", "provider_name"),
         "producer_version": _read(metric, "source_metric_producer_version", "producer_version"),
         # Preserve the exact source value as reported; never convert it here.
@@ -483,6 +661,7 @@ def describe_source_metric(metric: Any, *, mapping_rules: Sequence[MappingRule] 
         "input_basis": _read(metric, "source_metric_input_basis", "input_basis"),
         "input_references": _read(metric, "source_metric_input_evidence_refs", "source_metric_source_input_refs", "input_evidence_refs", "source_input_refs", "input_references") or (),
         "limitations": _read(metric, "source_metric_limitations", "limitations") or (),
+        "source_attributes": _source_adaptive_attributes(metric, object_kind="SOURCE_METRIC"),
         "mapping_status": "UNMAPPED",
         "mapping_reason": "NO_APPROVED_EXACT_MAPPING",
         "mapping_version": None,
@@ -720,6 +899,7 @@ def describe_source_native_record(record: Any, *, mapping_rules: Sequence[Mappin
         "source_schema_version": str(schema) if schema is not None else None,
         "native_key": str(native_key) if native_key is not None else None,
         "native_field_names": tuple(sorted(str(key) for key in native_fields.keys())) if isinstance(native_fields, Mapping) else (),
+        "source_attributes": _source_adaptive_attributes(record, object_kind="INSTITUTIONAL_SOURCE_RECORD"),
         "scope": _read(record, "institutional_source_scope", "source_scope", "scope"),
         "environment": _read(record, "institutional_source_environment", "source_environment"),
         "observed_at": _iso(_read(record, "observed_at", "effective_at", "source_timestamp", "timestamp")),

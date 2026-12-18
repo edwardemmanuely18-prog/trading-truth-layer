@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -104,6 +105,117 @@ class PTLProfileConfigurationUpdate(BaseModel):
         if any(not value for value in self.included_sections + self.section_order):
             raise ValueError("Profile section codes must not be empty.")
         return self
+
+
+OwnershipEntityType = Literal["LEGAL_ENTITY", "NATURAL_PERSON", "TRUST", "OTHER"]
+OwnershipRelationshipType = Literal[
+    "SHAREHOLDER_OF", "BENEFICIAL_OWNER_OF", "CONTROLS", "PARENT_OF",
+    "VOTING_RIGHTS_HOLDER_OF", "NOMINEE_FOR", "TRUSTEE_OF",
+    "SETTLOR_OF", "BENEFICIARY_OF",
+]
+OwnershipPercentageBasis = Literal[
+    "SHARE_CAPITAL", "VOTING_RIGHTS", "PROFIT_OR_ECONOMIC_INTEREST", "OTHER", "NOT_STATED",
+]
+OwnershipEvidenceRole = Literal[
+    "SUPPORTS_IDENTITY", "SUPPORTS_OWNERSHIP", "SUPPORTS_CONTROL",
+    "SUPPORTS_EFFECTIVE_PERIOD", "OTHER",
+]
+
+
+class PTLOwnershipEntityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    entity_ref: UUID
+    entity_type: OwnershipEntityType
+    display_name: str = Field(min_length=1, max_length=200)
+    legal_name: str | None = Field(default=None, max_length=256)
+    jurisdiction: str | None = Field(default=None, max_length=120)
+    registration_authority: str | None = Field(default=None, max_length=160)
+    registration_reference: str | None = Field(default=None, max_length=160)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class PTLOwnershipRelationshipInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    relationship_ref: UUID
+    source_kind: Literal["ENTITY", "SUBJECT"]
+    source_entity_ref: UUID | None = None
+    target_kind: Literal["ENTITY", "SUBJECT"]
+    target_entity_ref: UUID | None = None
+    relationship_type: OwnershipRelationshipType
+    ownership_nature: Literal["DIRECT", "INDIRECT", "NOT_APPLICABLE", "UNKNOWN"] = "UNKNOWN"
+    percentage_basis: OwnershipPercentageBasis = "NOT_STATED"
+    percentage: Decimal | None = Field(default=None, gt=0, le=100, max_digits=7, decimal_places=4)
+    effective_from: date | None = None
+    effective_to: date | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_target_and_period(self):
+        if self.source_kind == "ENTITY" and self.source_entity_ref is None:
+            raise ValueError("source_entity_ref is required when source_kind is ENTITY.")
+        if self.source_kind == "SUBJECT" and self.source_entity_ref is not None:
+            raise ValueError("source_entity_ref must be omitted when source_kind is SUBJECT.")
+        if self.target_kind == "ENTITY" and self.target_entity_ref is None:
+            raise ValueError("target_entity_ref is required when target_kind is ENTITY.")
+        if self.target_kind == "SUBJECT" and self.target_entity_ref is not None:
+            raise ValueError("target_entity_ref must be omitted when target_kind is SUBJECT.")
+        source_ref = str(self.source_entity_ref) if self.source_kind == "ENTITY" else "PTL_SUBJECT"
+        target_ref = str(self.target_entity_ref) if self.target_kind == "ENTITY" else "PTL_SUBJECT"
+        if source_ref == target_ref:
+            raise ValueError("An ownership relationship cannot refer an entity or subject to itself.")
+        if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
+            raise ValueError("effective_to cannot precede effective_from.")
+        if self.percentage is not None and self.percentage_basis == "NOT_STATED":
+            raise ValueError("percentage_basis is required when a percentage is provided.")
+        return self
+
+
+class PTLOwnershipEvidenceReferenceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    canonical_evidence_id: str = Field(min_length=1, max_length=255)
+    evidence_version: int = Field(ge=1)
+    evidence_hash: str = Field(pattern=r"^[A-Fa-f0-9]{64}$")
+    evidentiary_role: OwnershipEvidenceRole
+
+
+class PTLOwnershipStructureUpsert(BaseModel):
+    """A manager-declared structure draft; not a verified ownership result."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_version: int = Field(ge=0)
+    as_of_date: date
+    entities: list[PTLOwnershipEntityInput] = Field(max_length=100)
+    relationships: list[PTLOwnershipRelationshipInput] = Field(max_length=250)
+    evidence_references: list[PTLOwnershipEvidenceReferenceInput] = Field(default_factory=list, max_length=100)
+    declaration_notes: str | None = Field(default=None, max_length=2000)
+
+
+class PTLOwnershipStructureSubmit(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_version: int = Field(ge=1)
+    attestation_confirmed: Literal[True]
+    declarant_capacity: str = Field(min_length=2, max_length=160)
+    declaration_statement: str = Field(min_length=10, max_length=2000)
+
+
+class PTLOwnershipStructureReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_version: int = Field(ge=1)
+    decision: Literal["ACCEPTED", "CONFLICTED"]
+    review_reason: str = Field(min_length=10, max_length=2000)
+
+
+class PTLOwnershipStructureWithdraw(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=6, max_length=2000)
 
 
 class PTLPublicationDraftCreate(BaseModel):

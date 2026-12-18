@@ -893,6 +893,16 @@ def create_draft_snapshot(
         PTLSubjectRelationshipV2.relationship_id,
     ).with_for_update().all()
     relationships = [_serialize_relationship(item) for item in relationship_rows]
+    ownership_structure = None
+    if "ownership_and_structure" in set(configuration.get("included_sections", [])) and subject.subject_type == "INSTITUTION":
+        # Lazy import avoids a module cycle and captures the exact current ownership
+        # version while the subject is locked for snapshot creation.
+        from app.services.public_trust_layer_v2.services.ownership_structure_service import (
+            get_current_ownership_structure_for_snapshot,
+        )
+        ownership_structure = get_current_ownership_structure_for_snapshot(
+            db, workspace_id=workspace_id, subject_id=subject.subject_id,
+        )
     next_version = int(publication.publication_version) + 1
     payload = build_draft_snapshot(
         publication_id=publication.publication_id,
@@ -902,6 +912,7 @@ def create_draft_snapshot(
         profile_configuration=configuration,
         relationships=relationships,
         created_by_user_id=actor_user_id,
+        ownership_structure=ownership_structure,
     )
     digest = canonical_snapshot_sha256(payload)
     row = PTLPublicationSnapshotV2(

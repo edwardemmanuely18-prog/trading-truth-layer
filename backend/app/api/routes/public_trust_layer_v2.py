@@ -39,6 +39,17 @@ from app.schemas.public_trust_layer_v2 import (
     PTLLinkedInstitutionSubjectCreate,
     PTLSubjectUpdate,
     PTLSubjectActivationRequest,
+    PTLOwnershipStructureUpsert,
+    PTLOwnershipStructureSubmit,
+    PTLOwnershipStructureReview,
+    PTLOwnershipStructureWithdraw,
+)
+from app.services.public_trust_layer_v2.services.ownership_structure_service import (
+    get_ownership_structure,
+    save_ownership_structure_draft,
+    submit_ownership_structure,
+    review_ownership_structure,
+    withdraw_ownership_structure,
 )
 from app.services.public_trust_layer_v2.services.profile_service import activate_subject
 from app.services.public_trust_layer_v2.services import (
@@ -336,6 +347,104 @@ def put_ptl_profile_configuration(
             subject_id=subject_id,
             actor_user_id=access.user_id,
             **payload.model_dump(),
+        )
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.get("/subjects/{subject_id}/ownership-structure")
+def get_ptl_ownership_structure(
+    workspace_id: int,
+    subject_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.read")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    try:
+        return get_ownership_structure(db, workspace_id=workspace_id, subject_id=subject_id)
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.put("/subjects/{subject_id}/ownership-structure")
+def put_ptl_ownership_structure(
+    workspace_id: int,
+    subject_id: UUID,
+    payload: PTLOwnershipStructureUpsert,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.update")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    try:
+        return save_ownership_structure_draft(
+            db,
+            workspace_id=workspace_id,
+            subject_id=subject_id,
+            actor_user_id=access.user_id,
+            payload=payload,
+        )
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.post("/subjects/{subject_id}/ownership-structure/submit")
+def post_ptl_ownership_structure_submit(
+    workspace_id: int,
+    subject_id: UUID,
+    payload: PTLOwnershipStructureSubmit,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.update")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    try:
+        return submit_ownership_structure(
+            db,
+            workspace_id=workspace_id,
+            subject_id=subject_id,
+            actor_user_id=access.user_id,
+            payload=payload,
+        )
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.post("/subjects/{subject_id}/ownership-structure/review")
+def post_ptl_ownership_structure_review(
+    workspace_id: int,
+    subject_id: UUID,
+    payload: PTLOwnershipStructureReview,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.update")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    try:
+        return review_ownership_structure(
+            db,
+            workspace_id=workspace_id,
+            subject_id=subject_id,
+            actor_user_id=access.user_id,
+            payload=payload,
+        )
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.post("/subjects/{subject_id}/ownership-structure/withdraw")
+def post_ptl_ownership_structure_withdraw(
+    workspace_id: int,
+    subject_id: UUID,
+    payload: PTLOwnershipStructureWithdraw,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.update")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    try:
+        return withdraw_ownership_structure(
+            db,
+            workspace_id=workspace_id,
+            subject_id=subject_id,
+            actor_user_id=access.user_id,
+            payload=payload,
         )
     except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
         _raise_domain_error(exc)
