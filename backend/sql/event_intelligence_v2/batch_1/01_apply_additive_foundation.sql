@@ -30,7 +30,8 @@ BEGIN
        OR to_regclass('public.ttl_event_source_observations_v2') IS NOT NULL
        OR to_regclass('public.ttl_event_relationships_v2') IS NOT NULL
        OR to_regclass('public.ttl_event_identity_adjudications_v2') IS NOT NULL
-       OR to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()') IS NOT NULL THEN
+       OR to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()') IS NOT NULL
+       OR to_regprocedure('public.ttl_event_intelligence_validate_revision_v2()') IS NOT NULL THEN
         RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='TTL_EVENT_INTELLIGENCE_OBJECTS_ALREADY_EXIST_RECONCILE_BEFORE_APPLY';
     END IF;
 END;
