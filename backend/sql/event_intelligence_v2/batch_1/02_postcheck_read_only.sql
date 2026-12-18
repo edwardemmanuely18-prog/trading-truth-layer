@@ -23,6 +23,13 @@ DECLARE
     v_public_function_execute integer;
     v_runtime_revision_function_execute boolean;
     v_runtime_mutation_function_execute boolean;
+    v_runtime_membership_select boolean;
+    v_mutation_function_owner text;
+    v_mutation_function_security_definer boolean;
+    v_mutation_function_config text[];
+    v_revision_function_owner text;
+    v_revision_function_security_definer boolean;
+    v_revision_function_config text[];
     v_rows bigint;
 BEGIN
     IF current_database() <> 'neondb' THEN
@@ -53,36 +60,55 @@ BEGIN
       );
 
     SELECT count(*) INTO v_policies
-    FROM pg_policies
-    WHERE schemaname='public'
-      AND policyname IN (
-        'ttl_canonical_events_workspace_scope_v2',
-        'ttl_event_source_observations_workspace_scope_v2',
-        'ttl_event_relationships_workspace_scope_v2',
-        'ttl_event_identity_adjudications_workspace_scope_v2'
-      );
+    FROM (
+        VALUES
+            ('ttl_canonical_events_v2','ttl_canonical_events_workspace_scope_v2'),
+            ('ttl_event_source_observations_v2','ttl_event_source_observations_workspace_scope_v2'),
+            ('ttl_event_relationships_v2','ttl_event_relationships_workspace_scope_v2'),
+            ('ttl_event_identity_adjudications_v2','ttl_event_identity_adjudications_workspace_scope_v2')
+    ) AS expected(table_name, policy_name)
+    JOIN pg_policies p
+      ON p.schemaname='public'
+     AND p.tablename=expected.table_name
+     AND p.policyname=expected.policy_name
+    WHERE p.cmd='ALL'
+      AND p.roles @> ARRAY['ttl_app_runtime']::name[]
+      AND position('ttl.workspace_id' IN coalesce(p.qual,'')) > 0
+      AND position('ttl.user_id' IN coalesce(p.qual,'')) > 0
+      AND position('membership_status' IN coalesce(p.qual,'')) > 0
+      AND position('ttl.workspace_id' IN coalesce(p.with_check,'')) > 0
+      AND position('ttl.user_id' IN coalesce(p.with_check,'')) > 0
+      AND position('membership_status' IN coalesce(p.with_check,'')) > 0;
 
     SELECT count(*) INTO v_triggers
-    FROM pg_trigger t
-    JOIN pg_class c ON c.oid=t.tgrelid
-    JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='public' AND NOT t.tgisinternal
-      AND t.tgname IN (
-        'trg_ttl_canonical_events_immutable_v2',
-        'trg_ttl_event_source_observations_immutable_v2',
-        'trg_ttl_event_relationships_immutable_v2',
-        'trg_ttl_event_identity_adjudications_immutable_v2'
-      );
+    FROM (
+        VALUES
+            ('ttl_canonical_events_v2','trg_ttl_canonical_events_immutable_v2'),
+            ('ttl_event_source_observations_v2','trg_ttl_event_source_observations_immutable_v2'),
+            ('ttl_event_relationships_v2','trg_ttl_event_relationships_immutable_v2'),
+            ('ttl_event_identity_adjudications_v2','trg_ttl_event_identity_adjudications_immutable_v2')
+    ) AS expected(table_name, trigger_name)
+    JOIN pg_trigger t
+      ON t.tgrelid=to_regclass('public.' || expected.table_name)
+     AND t.tgname=expected.trigger_name
+     AND t.tgfoid=to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()')
+    WHERE NOT t.tgisinternal
+      AND (t.tgtype & 2)=2
+      AND (t.tgtype & 1)=1
+      AND (t.tgtype & 24)=24;
 
     SELECT count(*) INTO v_revision_triggers
-    FROM pg_trigger t
-    JOIN pg_class c ON c.oid=t.tgrelid
-    JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='public' AND NOT t.tgisinternal
-      AND t.tgname IN (
-        'trg_ttl_event_relationships_validate_revision_v2',
-        'trg_ttl_event_adjudications_validate_revision_v2'
-      );
+    FROM (
+        VALUES
+            ('ttl_event_relationships_v2','trg_ttl_event_relationships_validate_revision_v2'),
+            ('ttl_event_identity_adjudications_v2','trg_ttl_event_adjudications_validate_revision_v2')
+    ) AS expected(table_name, trigger_name)
+    JOIN pg_trigger t
+      ON t.tgrelid=to_regclass('public.' || expected.table_name)
+     AND t.tgname=expected.trigger_name
+     AND t.tgfoid=to_regprocedure('public.ttl_event_intelligence_validate_revision_v2()')
+    WHERE NOT t.tgisinternal
+      AND (t.tgtype & 7)=7;
 
     SELECT count(*) INTO v_revision_indexes
     FROM pg_class c
@@ -126,6 +152,32 @@ BEGIN
         'public.ttl_event_intelligence_reject_mutation_v2()',
         'EXECUTE'
     ) INTO v_runtime_mutation_function_execute;
+
+    SELECT
+        pg_get_userbyid(p.proowner),
+        p.prosecdef,
+        p.proconfig
+    INTO v_mutation_function_owner,
+         v_mutation_function_security_definer,
+         v_mutation_function_config
+    FROM pg_proc p
+    WHERE p.oid=to_regprocedure('public.ttl_event_intelligence_reject_mutation_v2()');
+
+    SELECT
+        pg_get_userbyid(p.proowner),
+        p.prosecdef,
+        p.proconfig
+    INTO v_revision_function_owner,
+         v_revision_function_security_definer,
+         v_revision_function_config
+    FROM pg_proc p
+    WHERE p.oid=to_regprocedure('public.ttl_event_intelligence_validate_revision_v2()');
+
+    SELECT has_table_privilege(
+        'ttl_app_runtime',
+        'public.workspace_memberships',
+        'SELECT'
+    ) INTO v_runtime_membership_select;
 
     SELECT count(*) FILTER (WHERE has_table_privilege('ttl_app_runtime', c.oid, 'SELECT')),
            count(*) FILTER (WHERE has_table_privilege('ttl_app_runtime', c.oid, 'INSERT')),
@@ -179,13 +231,22 @@ BEGIN
        OR v_runtime_select <> 4 OR v_runtime_insert <> 4
        OR v_runtime_update <> 0 OR v_runtime_delete <> 0
        OR v_public_table_acl <> 0 OR v_public_function_execute <> 0
-       OR v_runtime_revision_function_execute OR v_runtime_mutation_function_execute THEN
+       OR v_runtime_revision_function_execute OR v_runtime_mutation_function_execute
+       OR NOT v_runtime_membership_select
+       OR v_mutation_function_owner <> 'neondb_owner'
+       OR v_mutation_function_security_definer
+       OR NOT (v_mutation_function_config @> ARRAY['search_path=pg_catalog']::text[])
+       OR v_revision_function_owner <> 'neondb_owner'
+       OR NOT v_revision_function_security_definer
+       OR NOT (v_revision_function_config @> ARRAY['search_path=pg_catalog']::text[]) THEN
         RAISE EXCEPTION USING ERRCODE='P0001',
             MESSAGE='TTL_EVENT_INTELLIGENCE_POSTCHECK_FAILED',
-            DETAIL=format('tables=%s rls=%s policies=%s immutable_triggers=%s revision_triggers=%s revision_indexes=%s identity_indexes=%s revision_columns=%s select=%s insert=%s update=%s delete=%s public_table_acl=%s public_function_execute=%s runtime_revision_function_execute=%s runtime_mutation_function_execute=%s',
+            DETAIL=format('tables=%s rls=%s policies=%s immutable_triggers=%s revision_triggers=%s revision_indexes=%s identity_indexes=%s revision_columns=%s select=%s insert=%s update=%s delete=%s public_table_acl=%s public_function_execute=%s runtime_revision_function_execute=%s runtime_mutation_function_execute=%s membership_select=%s mutation_fn_owner=%s mutation_fn_security_definer=%s revision_fn_owner=%s revision_fn_security_definer=%s',
                 v_tables,v_rls,v_policies,v_triggers,v_revision_triggers,v_revision_indexes,v_identity_indexes,v_revision_columns,
                 v_runtime_select,v_runtime_insert,v_runtime_update,v_runtime_delete,v_public_table_acl,
-                v_public_function_execute,v_runtime_revision_function_execute,v_runtime_mutation_function_execute);
+                v_public_function_execute,v_runtime_revision_function_execute,v_runtime_mutation_function_execute,
+                v_runtime_membership_select,v_mutation_function_owner,v_mutation_function_security_definer,
+                v_revision_function_owner,v_revision_function_security_definer);
     END IF;
 
     RAISE NOTICE 'TTL_EVENT_INTELLIGENCE_POSTCHECK=PASS';
@@ -197,6 +258,9 @@ BEGIN
     RAISE NOTICE 'REVISION_INDEXES=%', v_revision_indexes;
     RAISE NOTICE 'IDENTITY_INDEXES=%', v_identity_indexes;
     RAISE NOTICE 'REVISION_COLUMNS=%', v_revision_columns;
+    RAISE NOTICE 'MEMBERSHIP_SELECT=%', v_runtime_membership_select;
+    RAISE NOTICE 'MUTATION_FUNCTION_OWNER=%', v_mutation_function_owner;
+    RAISE NOTICE 'REVISION_FUNCTION_OWNER=%', v_revision_function_owner;
     RAISE NOTICE 'INITIAL_EVENT_ROWS=%', v_rows;
 END;
 $postcheck$;
