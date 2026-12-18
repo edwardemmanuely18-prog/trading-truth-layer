@@ -200,7 +200,6 @@ def test_create_event_exact_retry_returns_existing_source_identity():
         "identity_fingerprint": source_event_identity_fingerprint(
             workspace_id=41,
             source_reference=event.source_identity_reference,
-            event_type=event.event_type,
             source_event_id=event.source_event_id,
         ),
     })
@@ -224,7 +223,6 @@ def test_create_event_exact_source_retry_returns_established_canonical_event_id(
         "identity_fingerprint": source_event_identity_fingerprint(
             workspace_id=41,
             source_reference=event.source_identity_reference,
-            event_type=event.event_type,
             source_event_id=event.source_event_id,
         ),
     })
