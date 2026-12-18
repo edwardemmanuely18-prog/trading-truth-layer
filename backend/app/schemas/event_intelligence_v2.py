@@ -76,6 +76,11 @@ class CanonicalEventIdentity(EventContractModel):
     def require_explicit_datetime_timezone(cls, value: datetime | None, info):
         return _require_aware(value, info.field_name)
 
+    @field_validator("event_type")
+    @classmethod
+    def normalize_event_type(cls, value: str) -> str:
+        return value.strip().upper()
+
     @field_validator("source_timezone")
     @classmethod
     def validate_source_timezone(cls, value: str | None) -> str | None:
@@ -151,6 +156,16 @@ class EventSourceObservation(EventContractModel):
     ingested_at: datetime
     source_hash: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
     limitations: tuple[str, ...] = Field(default=(), max_length=100)
+
+    @field_validator("event_type")
+    @classmethod
+    def normalize_observation_event_type(cls, value: str) -> str:
+        return value.strip().upper()
+
+    @field_validator("source_domain")
+    @classmethod
+    def normalize_observation_source_domain(cls, value: str) -> str:
+        return value.strip().upper()
 
     @field_validator(
         "source_event_time", "source_period_start", "source_period_end",
