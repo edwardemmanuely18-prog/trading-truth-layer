@@ -376,7 +376,7 @@ export function useTrustIntelligenceWorkspaceClaims(workspaceId: number) {
     setError(null);
     try {
       const response = asRecord(await api.getTrustIntelligenceWorkspaceClaimPage(workspaceId, {
-        limit: 5,
+        limit: 10,
         cursorPillar: cursor?.pillar,
         cursorSeriesId: cursor?.series_id,
       }));
