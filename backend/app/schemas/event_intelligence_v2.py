@@ -280,8 +280,8 @@ class EventRelationship(EventContractModel):
                 f"{self.relationship_type} requires target object_type in {sorted(expected_targets)}."
             )
         allowed_owners: dict[str, frozenset[str]] = {
-            "INVOLVES_SUBJECT": frozenset({"PTL_SUBJECT_REGISTRY", "INSTITUTIONAL_SOURCE_TOPOLOGY"}),
-            "AFFECTS_SUBJECT": frozenset({"PTL_SUBJECT_REGISTRY", "INSTITUTIONAL_SOURCE_TOPOLOGY"}),
+            "INVOLVES_SUBJECT": frozenset({"PTL_SUBJECT_REGISTRY", "IEC_INSTITUTIONAL_PROFILE", "INSTITUTIONAL_SOURCE_TOPOLOGY"}),
+            "AFFECTS_SUBJECT": frozenset({"PTL_SUBJECT_REGISTRY", "IEC_INSTITUTIONAL_PROFILE", "INSTITUTIONAL_SOURCE_TOPOLOGY"}),
             "CLAIM_ASSERTS_EVENT": frozenset({"CLAIM_OPERATIONS"}),
             "CLAIM_REFERENCES_EVENT": frozenset({"CLAIM_OPERATIONS"}),
             "CLASSIFIED_UNDER_PILLAR": frozenset({"CLAIM_OPERATIONS"}),
@@ -298,10 +298,12 @@ class EventRelationship(EventContractModel):
                 f"{sorted(allowed_owners[self.relationship_type])}."
             )
         if self.relationship_type in {"INVOLVES_SUBJECT", "AFFECTS_SUBJECT"}:
-            expected_owner = (
-                "INSTITUTIONAL_SOURCE_TOPOLOGY" if target_type == "ACCOUNT"
-                else "PTL_SUBJECT_REGISTRY"
-            )
+            expected_owner = {
+                "ACCOUNT": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+                "INSTITUTION": "IEC_INSTITUTIONAL_PROFILE",
+                "FUND": "PTL_SUBJECT_REGISTRY",
+                "STRATEGY": "PTL_SUBJECT_REGISTRY",
+            }[target_type]
             if target_owner != expected_owner:
                 raise ValueError(
                     f"{self.relationship_type} requires {expected_owner} for {target_type}."
