@@ -21,11 +21,7 @@ EVENT_INTELLIGENCE_CONTRACT_VERSION = "TTL-CANONICAL-EVENT-1.0"
 
 OccurrenceStatus = Literal["OBSERVED", "REPORTED", "ASSERTED", "INFERRED", "UNRESOLVED"]
 EventTimePrecision = Literal["INSTANT", "DATE_ONLY", "INTERVAL", "UNKNOWN"]
-EventIdentityBasis = Literal[
-    "SOURCE_NATIVE_ID",
-    "GOVERNED_CROSS_SOURCE_MATCH",
-    "MANUAL_CANONICALIZATION",
-]
+EventIdentityBasis = Literal["SOURCE_NATIVE_ID"]
 EventIdentityState = Literal["RESOLVED", "CANDIDATE", "DISPUTED", "SUPERSEDED"]
 SourceEpistemicStatus = Literal[
     "OBSERVED_IN_SOURCE",
@@ -59,10 +55,10 @@ class CanonicalEventIdentity(EventContractModel):
     title: str = Field(min_length=1, max_length=512)
     description: str | None = Field(default=None, max_length=4000)
     occurrence_status: OccurrenceStatus
-    identity_basis: EventIdentityBasis
+    identity_basis: EventIdentityBasis = "SOURCE_NATIVE_ID"
     identity_state: EventIdentityState = "RESOLVED"
-    identity_fingerprint: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
-    identity_adjudication_reference: CanonicalObjectReference | None = None
+    source_identity_reference: CanonicalObjectReference
+    source_event_id: str = Field(min_length=1, max_length=512)
     time_precision: EventTimePrecision = "UNKNOWN"
     occurred_at: datetime | None = None
     occurrence_date: date | None = None
@@ -119,19 +115,12 @@ class CanonicalEventIdentity(EventContractModel):
         elif any((self.occurred_at, self.occurrence_date, self.period_start, self.period_end)):
             raise ValueError("UNKNOWN event time precision cannot carry an occurrence-time value.")
 
-        if self.identity_basis == "SOURCE_NATIVE_ID" and self.identity_fingerprint is None:
-            raise ValueError("SOURCE_NATIVE_ID events require an exact-source identity fingerprint.")
-        if self.identity_basis in {"GOVERNED_CROSS_SOURCE_MATCH", "MANUAL_CANONICALIZATION"}:
-            if self.identity_adjudication_reference is None:
-                raise ValueError("Cross-source and manual canonicalization require an explicit identity adjudication reference.")
-            adjudication = self.identity_adjudication_reference
-            if adjudication.workspace_id != self.workspace_id:
-                raise ValueError("Identity adjudication reference must belong to the event workspace.")
-            if adjudication.owner_domain.upper() != "EVENT_INTELLIGENCE" or adjudication.object_type.upper() != "EVENT_IDENTITY_ADJUDICATION":
-                raise ValueError("Identity adjudication reference must identify an EVENT_INTELLIGENCE adjudication.")
-        elif self.identity_adjudication_reference is not None:
-            if self.identity_adjudication_reference.workspace_id != self.workspace_id:
-                raise ValueError("Identity adjudication reference must belong to the event workspace.")
+        if self.identity_basis != "SOURCE_NATIVE_ID":
+            raise ValueError("Canonical event rows retain their immutable source-native identity; cross-source matching belongs in adjudication records.")
+        if self.source_identity_reference.workspace_id != self.workspace_id:
+            raise ValueError("Event source identity reference must belong to the event workspace.")
+        if not self.source_event_id.strip():
+            raise ValueError("Canonical events require an exact source-native event ID.")
         if self.updated_at and self.updated_at < self.created_at:
             raise ValueError("updated_at cannot precede created_at.")
         return self
