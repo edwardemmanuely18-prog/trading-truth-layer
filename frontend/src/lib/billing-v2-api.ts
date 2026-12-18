@@ -88,6 +88,32 @@ export function getPageAccessDecision(
   );
 }
 
+export type WorkspaceEntitlementReconciliationResultV2 = {
+  workspace_id: number;
+  reconciliation: {
+    workspace_id: number;
+    grant_source: string;
+    plan_version_id: string | null;
+    subscription_id: string | null;
+    materialized_grants: number;
+    ended_fallback_grants: number;
+    skipped_internal_workspace: boolean;
+  };
+  effective_entitlements: EffectiveEntitlementProjectionV2;
+};
+
+export function reconcileWorkspacePlanEntitlements(
+  workspaceId: number,
+): Promise<WorkspaceEntitlementReconciliationResultV2> {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+    throw new Error("A valid workspace ID is required.");
+  }
+  return apiFetch<WorkspaceEntitlementReconciliationResultV2>(
+    `/entitlements/v2/workspaces/${workspaceId}/reconcile`,
+    { method: "POST" },
+  );
+}
+
 export function getEffectiveEntitlementProjection(
   workspaceId: number,
 ): Promise<EffectiveEntitlementProjectionV2> {
