@@ -568,7 +568,7 @@ def create_workspace(
             "storage_limit_mb": 100,
         },
         baseline_reason="Initial customer pre-subscription access baseline.",
-        materialize_entitlements=bool(getattr(current_user, "email_verified", False)),
+        materialize_entitlements=True,
     )
 
     db.commit()
