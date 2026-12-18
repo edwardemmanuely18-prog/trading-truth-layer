@@ -80,7 +80,10 @@ CREATE TABLE public.ttl_canonical_events_v2 (
         OR (time_precision='UNKNOWN' AND occurred_at IS NULL AND occurrence_date IS NULL AND period_start IS NULL AND period_end IS NULL)
     ),
     CONSTRAINT ck_ttl_canonical_events_updated CHECK (updated_at IS NULL OR updated_at >= created_at),
-    CONSTRAINT uq_ttl_canonical_events_workspace_fingerprint UNIQUE (workspace_id, identity_fingerprint)
+    CONSTRAINT uq_ttl_canonical_events_workspace_fingerprint UNIQUE (workspace_id, identity_fingerprint),
+    CONSTRAINT uq_ttl_canonical_events_workspace_source_native UNIQUE (
+        workspace_id, source_owner_domain, source_object_type, source_canonical_id, source_event_id
+    )
 );
 
 CREATE INDEX ix_ttl_canonical_events_workspace_occurred
@@ -125,6 +128,10 @@ CREATE TABLE public.ttl_event_source_observations_v2 (
     CONSTRAINT fk_ttl_event_source_observations_event FOREIGN KEY (workspace_id, event_id)
         REFERENCES public.ttl_canonical_events_v2(workspace_id, event_id) ON DELETE RESTRICT,
     CONSTRAINT uq_ttl_event_source_observations_fingerprint UNIQUE (workspace_id, observation_fingerprint),
+    CONSTRAINT uq_ttl_event_source_observations_source_key UNIQUE (
+        workspace_id, source_owner_domain, source_object_type, source_canonical_id,
+        observation_idempotency_key
+    ),
     CONSTRAINT ck_ttl_event_source_observations_source_ref CHECK (
         length(btrim(source_owner_domain)) BETWEEN 2 AND 96
         AND length(btrim(source_object_type)) BETWEEN 2 AND 64
@@ -248,7 +255,8 @@ CREATE UNIQUE INDEX uq_ttl_event_relationships_one_root
     ON public.ttl_event_relationships_v2 (
         workspace_id, event_id, relationship_type, target_owner_domain,
         target_object_type, target_canonical_id, target_version, target_snapshot_id,
-        effective_from, basis
+        effective_from, basis, source_owner_domain, source_object_type, source_canonical_id,
+        source_version, source_snapshot_id
     ) NULLS NOT DISTINCT
     WHERE supersedes_relationship_id IS NULL;
 
@@ -456,6 +464,13 @@ BEGIN
            OR v_prior.target_owner_domain <> NEW.target_owner_domain
            OR v_prior.target_object_type <> NEW.target_object_type
            OR v_prior.target_canonical_id <> NEW.target_canonical_id
+           OR v_prior.target_version IS DISTINCT FROM NEW.target_version
+           OR v_prior.target_snapshot_id IS DISTINCT FROM NEW.target_snapshot_id
+           OR v_prior.source_owner_domain IS DISTINCT FROM NEW.source_owner_domain
+           OR v_prior.source_object_type IS DISTINCT FROM NEW.source_object_type
+           OR v_prior.source_canonical_id IS DISTINCT FROM NEW.source_canonical_id
+           OR v_prior.source_version IS DISTINCT FROM NEW.source_version
+           OR v_prior.source_snapshot_id IS DISTINCT FROM NEW.source_snapshot_id
            OR v_prior.basis <> NEW.basis
            OR v_prior.effective_from <> NEW.effective_from THEN
             RAISE EXCEPTION 'Event relationship revision must preserve predecessor semantic identity'
