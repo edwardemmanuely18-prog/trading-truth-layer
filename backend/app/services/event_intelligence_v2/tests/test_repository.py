@@ -120,9 +120,10 @@ def _observation(*, workspace_id=41, event_id=None, source_event_id="broker-even
     )
 
 
-def _relationship(*, workspace_id=41, event_id=None, relationship_id=None):
+def _relationship(*, workspace_id=41, event_id=None, relationship_id=None, supersedes_relationship_id=None):
     return EventRelationship(
         relationship_id=relationship_id or uuid4(),
+        supersedes_relationship_id=supersedes_relationship_id,
         workspace_id=workspace_id,
         event_reference=_ref(
             workspace_id=workspace_id,
@@ -141,16 +142,20 @@ def _relationship(*, workspace_id=41, event_id=None, relationship_id=None):
     )
 
 
-def _adjudication(*, workspace_id=41):
+def _adjudication(*, workspace_id=41, supersedes_adjudication_id=None, decision_state="APPROVED"):
     left_id, right_id = sorted((str(uuid4()), str(uuid4())))
     return EventIdentityAdjudication(
         adjudication_id=uuid4(),
+        supersedes_adjudication_id=supersedes_adjudication_id,
         workspace_id=workspace_id,
         left_event_reference=_ref(workspace_id=workspace_id, canonical_id=left_id),
         right_event_reference=_ref(workspace_id=workspace_id, canonical_id=right_id),
         decision="SAME_OCCURRENCE",
-        decision_state="APPROVED",
-        canonical_event_reference=_ref(workspace_id=workspace_id, canonical_id=left_id),
+        decision_state=decision_state,
+        canonical_event_reference=(
+            _ref(workspace_id=workspace_id, canonical_id=left_id)
+            if decision_state == "APPROVED" else None
+        ),
         basis="HUMAN_REVIEW",
         rationale="Both source records were independently reconciled.",
         decided_at=datetime(2026, 12, 18, 10, tzinfo=timezone.utc),
@@ -304,7 +309,8 @@ def test_create_relationship_uses_declared_primary_key_for_idempotency():
         relationship=relationship,
     )
     sql, params = db.calls[0]
-    assert "ON CONFLICT (workspace_id, relationship_id) DO NOTHING" in sql
+    assert "ON CONFLICT DO NOTHING" in sql
+    assert params["supersedes_relationship_id"] is None
     assert params["workspace_id"] == 41
     assert result["relationship_id"] == str(relationship.relationship_id)
 
@@ -373,7 +379,58 @@ def test_resolve_same_occurrence_adjudication_uses_exact_pair_and_workspace():
         right_event_id=right,
     )
     sql, params = db.calls[0]
-    assert "decision='SAME_OCCURRENCE' AND decision_state='APPROVED'" in sql
+    assert "NOT EXISTS" in sql
+    assert "successor.supersedes_adjudication_id=head.adjudication_id" in sql
+    assert "decision='SAME_OCCURRENCE' AND head.decision_state='APPROVED'" in sql
     assert params["workspace_id"] == 41
+    assert params["left_event_id"] == min(left, right)
+    assert params["right_event_id"] == max(left, right)
+
+
+def test_create_relationship_revision_persists_predecessor_link():
+    predecessor_id = uuid4()
+    relationship = _relationship(supersedes_relationship_id=predecessor_id)
+    db = _FakeDB({"relationship_id": str(relationship.relationship_id)})
+
+    EventIntelligenceRepository(db).create_relationship(
+        workspace_id=41,
+        relationship=relationship,
+    )
+
+    sql, params = db.calls[0]
+    assert "supersedes_relationship_id" in sql
+    assert params["supersedes_relationship_id"] == str(predecessor_id)
+
+
+def test_create_adjudication_revision_persists_predecessor_link():
+    predecessor_id = uuid4()
+    adjudication = _adjudication(supersedes_adjudication_id=predecessor_id)
+    db = _FakeDB({"adjudication_id": str(adjudication.adjudication_id)})
+
+    EventIntelligenceRepository(db).create_identity_adjudication(
+        workspace_id=41,
+        adjudication=adjudication,
+    )
+
+    sql, params = db.calls[0]
+    assert "supersedes_adjudication_id" in sql
+    assert params["supersedes_adjudication_id"] == str(predecessor_id)
+
+
+def test_adjudication_resolver_returns_only_current_approved_chain_head():
+    db = _FakeDB(None)
+    left = str(uuid4())
+    right = str(uuid4())
+
+    EventIntelligenceRepository(db).resolve_same_occurrence_adjudication(
+        workspace_id=41,
+        left_event_id=left,
+        right_event_id=right,
+    )
+
+    sql, params = db.calls[0]
+    assert "NOT EXISTS" in sql
+    assert "successor.supersedes_adjudication_id=head.adjudication_id" in sql
+    assert "latest" not in sql.lower()
     assert params["left_event_id"] == min(left, right)
     assert params["right_event_id"] == max(left, right)
