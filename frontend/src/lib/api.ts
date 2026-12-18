@@ -9102,7 +9102,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       return parsed;
     } catch (parseError) {
       if (parseError instanceof ApiError) throw parseError;
-      const invalidPayload =
+      const invalidPayload: ApiErrorPayload =
         classifyUnexpectedApiResponse(res, responseText) ?? responseRequestDiagnostics(res);
       const invalidResponseMessage =
         invalidPayload?.message || "Invalid JSON response from server";
