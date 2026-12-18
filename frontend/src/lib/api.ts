@@ -9001,8 +9001,8 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
       const rawText = await res.text();
       const upstreamFailure = classifyUnexpectedApiResponse(res, rawText);
       const parsedPayload = upstreamFailure ? null : parseApiErrorPayload(rawText);
-      const responseDiagnostics = responseRequestDiagnostics(res);
-      const payload = upstreamFailure ?? (
+      const responseDiagnostics: ApiErrorPayload = responseRequestDiagnostics(res);
+      const payload: ApiErrorPayload | null = upstreamFailure ?? (
         parsedPayload
           ? { ...parsedPayload, ...responseDiagnostics }
           : Object.keys(responseDiagnostics).length ? responseDiagnostics : null
