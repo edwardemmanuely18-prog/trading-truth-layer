@@ -147,7 +147,51 @@ def test_inventory_cache_is_bounded_and_clear_drops_entries():
         )
     assert cache.stats()["entries"] == 2
     cache.clear()
-    assert cache.stats() == {"entries": 0, "inflight_keys": 0}
+    stats = cache.stats()
+    assert stats["entries"] == 0
+    assert stats["bytes"] == 0
+    assert stats["inflight_keys"] == 0
+    assert stats["generation_keys"] == 0
+
+
+def test_inventory_cache_enforces_per_entry_and_total_byte_budgets():
+    from app.services.trust_intelligence_v2.workspace_inventory_cache import _deep_size
+
+    engine = object()
+    small = ({"value": "x" * 64},)
+    entry_bytes = _deep_size(small)
+    cache = WorkspaceClaimInventoryCache(
+        max_entries=8,
+        ttl_seconds=30,
+        max_total_bytes=entry_bytes + 8,
+        max_entry_bytes=entry_bytes,
+    )
+
+    first = cache.get_or_load(database_engine=engine, workspace_id=1, loader=lambda: small)
+    assert first == small
+    assert cache.stats()["bytes"] <= cache.max_total_bytes
+
+    oversized = ({"value": "y" * (entry_bytes * 4)},)
+    result = cache.get_or_load(
+        database_engine=engine,
+        workspace_id=2,
+        loader=lambda: oversized,
+    )
+    assert result == oversized
+    assert cache.stats()["entries"] == 1
+    assert cache.stats()["bytes"] <= cache.max_total_bytes
+
+
+def test_inventory_cache_cleans_generation_metadata_after_invalidation():
+    cache = WorkspaceClaimInventoryCache(max_entries=2, ttl_seconds=30)
+    engine = object()
+    cache.get_or_load(
+        database_engine=engine,
+        workspace_id=1,
+        loader=lambda: ({"workspace_id": 1},),
+    )
+    cache.invalidate(database_engine=engine, workspace_id=1)
+    assert cache.stats()["generation_keys"] == 0
 
 
 def test_invalid_database_scope_does_not_store_cache_entries():
