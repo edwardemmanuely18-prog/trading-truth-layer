@@ -84,6 +84,7 @@ DECLARE
   v_future_subscription_count integer := 0;
   v_use_future_subscription boolean := false;
   v_plan_version_id uuid;
+  v_sandbox_plan_version_id uuid;
   v_subscription_id uuid;
   v_paddle_subscription_id text;
   v_subscription_status text;
@@ -92,6 +93,7 @@ DECLARE
   v_grant_source text;
   v_source_reference text;
   v_inserted_count integer := 0;
+  v_sandbox_fallback_inserted_count integer := 0;
   v_revoked_count integer := 0;
   v_value_count integer := 0;
   v_now timestamptz := clock_timestamp();
@@ -409,7 +411,8 @@ BEGIN
       grant_source,source_reference,grant_status,effective_from,effective_until,created_by
     )
     SELECT p_workspace_id,v_billing_account_id,d.entitlement_key,pev.entitlement_value,
-           'plan_subscription',v_source_reference,'active',
+           'plan_subscription',v_source_reference,
+           CASE WHEN v_effective_from>v_now THEN 'scheduled' ELSE 'active' END,
            v_effective_from,v_effective_until,'ttl_workspace_entitlements_v2'
     FROM public.ttl_plan_entitlement_values_v2 pev
     JOIN public.ttl_entitlement_definitions_v2 d ON d.entitlement_id=pev.entitlement_id
@@ -442,6 +445,271 @@ BEGIN
       effective_until=EXCLUDED.effective_until;
 
     GET DIAGNOSTICS v_inserted_count = ROW_COUNT;
+
+    -- A future-dated paid subscription must not remove free access today.
+    -- If this workspace has not yet received Sandbox grants, provision the
+    -- approved Sandbox values now and end them exactly at the paid start.
+    IF v_use_future_subscription THEN
+      SELECT p.plan_version_id
+        INTO v_sandbox_plan_version_id
+      FROM public.ttl_plan_versions_v2 p
+      JOIN public.ttl_products_v2 product
+        ON product.product_key=p.product_key
+       AND product.lifecycle_status='published'
+      WHERE p.product_key='ttl_platform'
+        AND p.plan_key='sandbox'
+        AND p.lifecycle_status='published'
+        AND (p.effective_from IS NULL OR p.effective_from<=v_now)
+        AND (p.effective_until IS NULL OR p.effective_until>v_now)
+        AND EXISTS (
+          SELECT 1
+          FROM public.ttl_price_versions_v2 price
+          WHERE price.plan_version_id=p.plan_version_id
+            AND price.lifecycle_status='published'
+            AND price.amount_minor=0
+            AND price.currency='USD'
+        )
+      ORDER BY p.version_number DESC,p.created_at DESC
+      LIMIT 1;
+
+      IF v_sandbox_plan_version_id IS NULL THEN
+        RAISE EXCEPTION 'published_zero_price_sandbox_plan_not_found'
+          USING ERRCODE='23514';
+      END IF;
+
+      v_revoked_count := 0;
+
+      INSERT INTO public.ttl_entitlement_grants_v2 (
+        workspace_id,billing_account_id,entitlement_key,entitlement_value,
+        grant_source,source_reference,grant_status,effective_from,effective_until,created_by
+      )
+      SELECT p_workspace_id,v_billing_account_id,d.entitlement_key,pev.entitlement_value,
+             'contract','ttl-sandbox-v2:'||v_sandbox_plan_version_id::text,
+             'active',v_now,v_effective_from,'ttl_workspace_entitlements_v2'
+      FROM public.ttl_plan_entitlement_values_v2 pev
+      JOIN public.ttl_entitlement_definitions_v2 d
+        ON d.entitlement_id=pev.entitlement_id
+      WHERE pev.plan_version_id=v_sandbox_plan_version_id
+        AND pev.proposal_status='approved'
+        AND d.lifecycle_status='active'
+        AND (
+          d.enforcement_class NOT IN ('page_access','operation','quota')
+          OR EXISTS (
+            SELECT 1 FROM public.ttl_entitlement_resource_mappings_v2 rm
+            WHERE rm.entitlement_id=d.entitlement_id
+              AND rm.mapping_status='validated'
+          )
+        )
+        AND CASE d.value_type
+          WHEN 'boolean' THEN jsonb_typeof(pev.entitlement_value)='boolean'
+          WHEN 'integer' THEN jsonb_typeof(pev.entitlement_value)='number'
+            AND (pev.entitlement_value::text ~ '^-?(0|[1-9][0-9]*)
+    -- subscription grants before restoring the published free Sandbox offer.
+    UPDATE public.ttl_entitlement_grants_v2 g
+       SET grant_status='revoked',
+           effective_until=CASE
+             WHEN g.effective_from<v_now THEN v_now
+             ELSE g.effective_from+interval '1 microsecond'
+           END
+     WHERE g.workspace_id=p_workspace_id
+       AND g.billing_account_id=v_billing_account_id
+       AND g.grant_source='plan_subscription'
+       AND g.grant_status IN ('active','scheduled')
+       AND EXISTS (
+         SELECT 1
+         FROM public.ttl_subscriptions_v2 old_s
+         JOIN public.ttl_plan_versions_v2 old_p ON old_p.plan_version_id=old_s.plan_version_id
+         WHERE old_s.paddle_subscription_id=g.source_reference
+           AND old_s.billing_account_id=v_billing_account_id
+           AND old_p.product_key='ttl_platform'
+       );
+
+    SELECT p.plan_version_id
+      INTO v_plan_version_id
+    FROM public.ttl_plan_versions_v2 p
+    JOIN public.ttl_products_v2 product
+      ON product.product_key=p.product_key AND product.lifecycle_status='published'
+    WHERE p.product_key='ttl_platform'
+      AND p.plan_key='sandbox'
+      AND p.lifecycle_status='published'
+      AND (p.effective_from IS NULL OR p.effective_from<=v_now)
+      AND (p.effective_until IS NULL OR p.effective_until>v_now)
+      AND EXISTS (
+        SELECT 1 FROM public.ttl_price_versions_v2 price
+        WHERE price.plan_version_id=p.plan_version_id
+          AND price.lifecycle_status='published'
+          AND price.amount_minor=0
+          AND price.currency='USD'
+      )
+    ORDER BY p.version_number DESC,p.created_at DESC
+    LIMIT 1;
+
+    IF v_plan_version_id IS NULL THEN
+      RAISE EXCEPTION 'published_zero_price_sandbox_plan_not_found' USING ERRCODE='23514';
+    END IF;
+
+    v_grant_source := 'contract';
+    v_source_reference := 'ttl-sandbox-v2:'||v_plan_version_id::text;
+    v_effective_from := v_now;
+    v_effective_until := NULL;
+    v_subscription_id := NULL;
+
+    UPDATE public.ttl_entitlement_grants_v2
+       SET grant_status='revoked',
+           effective_until=CASE
+             WHEN effective_from<v_now THEN v_now
+             ELSE effective_from+interval '1 microsecond'
+           END
+     WHERE workspace_id=p_workspace_id
+       AND billing_account_id=v_billing_account_id
+       AND grant_source='contract'
+       AND source_reference LIKE 'ttl-sandbox-v2:%'
+       AND source_reference<>v_source_reference
+       AND grant_status IN ('active','scheduled');
+
+    GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
+
+    SELECT count(*)::integer INTO v_value_count
+    FROM public.ttl_plan_entitlement_values_v2 pev
+    JOIN public.ttl_entitlement_definitions_v2 d ON d.entitlement_id=pev.entitlement_id
+    WHERE pev.plan_version_id=v_plan_version_id
+      AND pev.proposal_status='approved'
+      AND d.lifecycle_status='active'
+      AND (
+        d.enforcement_class NOT IN ('page_access','operation','quota')
+        OR EXISTS (
+          SELECT 1 FROM public.ttl_entitlement_resource_mappings_v2 rm
+          WHERE rm.entitlement_id=d.entitlement_id AND rm.mapping_status='validated'
+        )
+      )
+      AND CASE d.value_type
+        WHEN 'boolean' THEN jsonb_typeof(pev.entitlement_value)='boolean'
+        WHEN 'integer' THEN jsonb_typeof(pev.entitlement_value)='number'
+          AND (pev.entitlement_value::text ~ '^-?(0|[1-9][0-9]*)$')
+        WHEN 'numeric' THEN jsonb_typeof(pev.entitlement_value)='number'
+        WHEN 'text' THEN jsonb_typeof(pev.entitlement_value)='string'
+        WHEN 'json' THEN true
+        ELSE false
+      END;
+
+    INSERT INTO public.ttl_entitlement_grants_v2 (
+      workspace_id,billing_account_id,entitlement_key,entitlement_value,
+      grant_source,source_reference,grant_status,effective_from,effective_until,created_by
+    )
+    SELECT p_workspace_id,v_billing_account_id,d.entitlement_key,pev.entitlement_value,
+           'contract',v_source_reference,'active',v_now,NULL,'ttl_workspace_entitlements_v2'
+    FROM public.ttl_plan_entitlement_values_v2 pev
+    JOIN public.ttl_entitlement_definitions_v2 d ON d.entitlement_id=pev.entitlement_id
+    WHERE pev.plan_version_id=v_plan_version_id
+      AND pev.proposal_status='approved'
+      AND d.lifecycle_status='active'
+      AND (
+        d.enforcement_class NOT IN ('page_access','operation','quota')
+        OR EXISTS (
+          SELECT 1 FROM public.ttl_entitlement_resource_mappings_v2 rm
+          WHERE rm.entitlement_id=d.entitlement_id AND rm.mapping_status='validated'
+        )
+      )
+      AND CASE d.value_type
+        WHEN 'boolean' THEN jsonb_typeof(pev.entitlement_value)='boolean'
+        WHEN 'integer' THEN jsonb_typeof(pev.entitlement_value)='number'
+          AND (pev.entitlement_value::text ~ '^-?(0|[1-9][0-9]*)$')
+        WHEN 'numeric' THEN jsonb_typeof(pev.entitlement_value)='number'
+        WHEN 'text' THEN jsonb_typeof(pev.entitlement_value)='string'
+        WHEN 'json' THEN true
+        ELSE false
+      END
+    ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
+      WHERE grant_source='contract' AND source_reference LIKE 'ttl-sandbox-v2:%'
+    DO UPDATE SET
+      billing_account_id=EXCLUDED.billing_account_id,
+      entitlement_value=EXCLUDED.entitlement_value,
+      grant_status='active',
+      effective_from=EXCLUDED.effective_from,
+      effective_until=NULL;
+
+    GET DIAGNOSTICS v_inserted_count = ROW_COUNT;
+  END IF;
+
+  IF v_inserted_count>0 OR v_revoked_count>0 THEN
+    INSERT INTO public.ttl_billing_audit_events_v2 (
+      billing_account_id,workspace_id,actor_user_id,event_key,event_source,event_details,occurred_at
+    ) VALUES (
+      v_billing_account_id,p_workspace_id,
+      CASE WHEN v_session_user='ttl_app_runtime' THEN p_actor_user_id ELSE NULL END,
+      'workspace_entitlements_materialized',
+      'system',
+      jsonb_build_object(
+        'invocation_context',CASE
+          WHEN v_session_user='ttl_app_runtime' THEN 'workspace_provisioning'
+          WHEN v_session_user='ttl_billing_processor_worker' THEN 'billing_processor'
+          ELSE 'database_owner_reconciliation'
+        END,
+        'grant_source',v_grant_source,
+        'source_reference',v_source_reference,
+        'plan_version_id',v_plan_version_id,
+        'subscription_id',v_subscription_id,
+        'materialized_grants',v_inserted_count,
+        'ended_fallback_grants',v_revoked_count
+      ),
+      v_now
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'workspace_id',p_workspace_id,
+    'billing_account_id',v_billing_account_id,
+    'grant_source',v_grant_source,
+    'source_reference',v_source_reference,
+    'plan_version_id',v_plan_version_id,
+    'subscription_id',v_subscription_id,
+    'materialized_grants',v_inserted_count,
+    'ended_fallback_grants',v_revoked_count,
+    'eligible_plan_values',v_value_count,
+    'skipped_internal_workspace',false
+  );
+END;
+$function$;
+
+ALTER FUNCTION public.ttl_materialize_workspace_plan_entitlements_v2(integer,integer)
+  OWNER TO neondb_owner;
+REVOKE ALL ON FUNCTION public.ttl_materialize_workspace_plan_entitlements_v2(integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_materialize_workspace_plan_entitlements_v2(integer,integer) TO ttl_app_runtime;
+GRANT EXECUTE ON FUNCTION public.ttl_materialize_workspace_plan_entitlements_v2(integer,integer) TO ttl_billing_processor;
+
+COMMIT;
+)
+          WHEN 'numeric' THEN jsonb_typeof(pev.entitlement_value)='number'
+          WHEN 'text' THEN jsonb_typeof(pev.entitlement_value)='string'
+          WHEN 'json' THEN true
+          ELSE false
+        END
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.ttl_entitlement_grants_v2 existing
+          WHERE existing.workspace_id=p_workspace_id
+            AND existing.entitlement_key=d.entitlement_key
+            AND existing.grant_status='active'
+            AND existing.effective_from<=v_now
+            AND (existing.effective_until IS NULL OR existing.effective_until>v_now)
+            AND NOT (
+              existing.grant_source='contract'
+              AND existing.source_reference LIKE 'ttl-sandbox-v2:%'
+            )
+        )
+      ON CONFLICT (workspace_id,entitlement_key,grant_source,source_reference)
+        WHERE grant_source='contract'
+          AND source_reference LIKE 'ttl-sandbox-v2:%'
+      DO UPDATE SET
+        billing_account_id=EXCLUDED.billing_account_id,
+        entitlement_value=EXCLUDED.entitlement_value,
+        grant_status='active',
+        effective_from=EXCLUDED.effective_from,
+        effective_until=EXCLUDED.effective_until;
+
+      GET DIAGNOSTICS v_sandbox_fallback_inserted_count = ROW_COUNT;
+      v_inserted_count := v_inserted_count + v_sandbox_fallback_inserted_count;
+    END IF;
   ELSE
     -- No effective paid subscription. Revoke any stale TTL Platform paid
     -- subscription grants before restoring the published free Sandbox offer.
