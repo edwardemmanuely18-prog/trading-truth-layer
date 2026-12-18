@@ -389,13 +389,14 @@ export default function TrustIntelligenceOverview({
   const presentation = useTIWorkspacePresentation();
   const workspaceId = Number(data.workspace_id);
   const workspaceHistory = useTrustIntelligenceWorkspaceClaims(workspaceId);
+  const loadFirstWorkspaceHistoryPage = workspaceHistory.loadFirstPage;
   const inlineMonitoring = asRecord(data.workspace_claim_monitoring);
   const inlineHistoryComplete =
     inlineMonitoring.projection_population_complete === true ||
     String(inlineMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE";
   useEffect(() => {
-    if (!inlineHistoryComplete) void workspaceHistory.loadFirstPage();
-  }, [inlineHistoryComplete, workspaceHistory.loadFirstPage]);
+    if (!inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
+  }, [inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
 
   const workspaceHistoryLoaded = inlineHistoryComplete || workspaceHistory.loaded;
   const workspaceHistoryHasMore = inlineHistoryComplete ? false : workspaceHistory.hasMore;
@@ -429,7 +430,6 @@ export default function TrustIntelligenceOverview({
     pageMonitoring,
     workspacePagesComplete,
     workspaceHistory.loaded,
-    workspaceHistory.monitoring,
     workspaceHistory.pageSeriesCount,
     workspaceHistory.pillarIntelligence,
     workspaceId,
