@@ -6,6 +6,11 @@ import pytest
 
 from app.services.trust_intelligence_v2.materialized_state_projection import (
     GRAPH_FIELDS,
+    TI_MATERIALIZED_STATE_CACHE_MAX_BYTES,
+    TI_MATERIALIZED_STATE_CACHE_MAX_ENTRIES,
+    TI_MATERIALIZED_STATE_CACHE_MAX_ENTRY_BYTES,
+    TI_MATERIALIZED_STATE_CACHE_TTL_SECONDS,
+    TI_MATERIALIZED_STATE_PAYLOAD_CACHE,
     TIBoundedRawPayloadCache,
     build_ti_materialized_state_payload,
     build_ti_materialized_state_projection_values,
@@ -388,3 +393,25 @@ def test_raw_payload_cache_serializes_cold_loads_for_the_same_key():
     assert results == [b'{"state":"READY"}'] * 8
     assert load_count[0] == 1
     assert cache.stats()["entries"] == 1
+
+
+def test_production_ti_payload_cache_stays_within_free_instance_budget():
+    assert TI_MATERIALIZED_STATE_CACHE_MAX_ENTRIES == 32
+    assert TI_MATERIALIZED_STATE_CACHE_MAX_BYTES == 16 * 1024 * 1024
+    assert TI_MATERIALIZED_STATE_CACHE_MAX_ENTRY_BYTES == 8 * 1024 * 1024
+    assert TI_MATERIALIZED_STATE_CACHE_TTL_SECONDS == 45.0
+    assert TI_MATERIALIZED_STATE_PAYLOAD_CACHE.max_bytes <= TI_MATERIALIZED_STATE_CACHE_MAX_BYTES
+    assert TI_MATERIALIZED_STATE_PAYLOAD_CACHE.max_entry_bytes <= TI_MATERIALIZED_STATE_CACHE_MAX_ENTRY_BYTES
+
+
+def test_ti_materialized_state_cache_rejects_entries_above_configured_limit():
+    cache = TIBoundedRawPayloadCache(
+        max_entries=4,
+        max_bytes=16,
+        max_entry_bytes=8,
+        ttl_seconds=45,
+    )
+    assert cache.put(("small",), b"12345678") is True
+    assert cache.put(("large",), b"123456789") is False
+    assert cache.stats()["entries"] == 1
+    assert cache.stats()["bytes"] == 8
