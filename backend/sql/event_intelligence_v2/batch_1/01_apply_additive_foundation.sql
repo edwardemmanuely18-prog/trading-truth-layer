@@ -200,7 +200,8 @@ CREATE TABLE public.ttl_event_relationships_v2 (
         AND length(btrim(target_canonical_id)) BETWEEN 1 AND 512
         AND CASE
             WHEN relationship_type IN ('INVOLVES_SUBJECT','AFFECTS_SUBJECT') THEN
-                ((upper(target_owner_domain)='PTL_SUBJECT_REGISTRY' AND upper(target_object_type) IN ('INSTITUTION','FUND','STRATEGY'))
+                ((upper(target_owner_domain)='PTL_SUBJECT_REGISTRY' AND upper(target_object_type) IN ('FUND','STRATEGY'))
+                OR (upper(target_owner_domain)='IEC_INSTITUTIONAL_PROFILE' AND upper(target_object_type)='INSTITUTION')
                 OR (upper(target_owner_domain)='INSTITUTIONAL_SOURCE_TOPOLOGY' AND upper(target_object_type)='ACCOUNT'))
             WHEN relationship_type IN ('CLAIM_ASSERTS_EVENT','CLAIM_REFERENCES_EVENT') THEN
                 upper(target_owner_domain)='CLAIM_OPERATIONS' AND upper(target_object_type)='CLAIM'
