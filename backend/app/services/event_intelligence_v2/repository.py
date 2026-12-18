@@ -220,8 +220,8 @@ class EventIntelligenceRepository:
         source_canonical_id = str(source_ref.canonical_id).strip()
         source_event_id = str(observation.source_event_id).strip() if observation.source_event_id else None
         observation_key = str(observation.observation_idempotency_key).strip()
-        source_version = str(source_ref.version).strip() if source_ref.version else None
-        source_snapshot_id = str(source_ref.snapshot_id).strip() if source_ref.snapshot_id else None
+        source_version = (str(source_ref.version).strip() or None) if source_ref.version is not None else None
+        source_snapshot_id = (str(source_ref.snapshot_id).strip() or None) if source_ref.snapshot_id is not None else None
         source_fingerprint_reference = {
             "workspace_id": workspace_id,
             "owner_domain": source_owner_domain,
@@ -351,6 +351,8 @@ class EventIntelligenceRepository:
         target_owner_domain = str(target.owner_domain).strip().upper()
         target_object_type = str(target.object_type).strip().upper()
         target_canonical_id = str(target.canonical_id).strip()
+        target_version = (str(target.version).strip() or None) if target.version is not None else None
+        target_snapshot_id = (str(target.snapshot_id).strip() or None) if target.snapshot_id is not None else None
         related_event_id = (
             _uuid(target_canonical_id, "related event canonical_id")
             if relationship.relationship_type == "RELATED_TO_EVENT" else None
@@ -359,6 +361,12 @@ class EventIntelligenceRepository:
         source_owner_domain = str(source.owner_domain).strip().upper() if source else None
         source_object_type = str(source.object_type).strip().upper() if source else None
         source_canonical_id = str(source.canonical_id).strip() if source else None
+        source_version = (
+            (str(source.version).strip() or None) if source.version is not None else None
+        ) if source else None
+        source_snapshot_id = (
+            (str(source.snapshot_id).strip() or None) if source.snapshot_id is not None else None
+        ) if source else None
         params = {
             "relationship_id": str(relationship.relationship_id),
             "supersedes_relationship_id": (
@@ -371,8 +379,8 @@ class EventIntelligenceRepository:
             "target_owner_domain": target_owner_domain,
             "target_object_type": target_object_type,
             "target_canonical_id": target_canonical_id,
-            "target_version": target.version,
-            "target_snapshot_id": target.snapshot_id,
+            "target_version": target_version,
+            "target_snapshot_id": target_snapshot_id,
             "related_event_id": related_event_id,
             "relationship_state": relationship.relationship_state,
             "effective_from": relationship.effective_from,
@@ -381,8 +389,8 @@ class EventIntelligenceRepository:
             "source_owner_domain": source_owner_domain,
             "source_object_type": source_object_type,
             "source_canonical_id": source_canonical_id,
-            "source_version": source.version if source else None,
-            "source_snapshot_id": source.snapshot_id if source else None,
+            "source_version": source_version,
+            "source_snapshot_id": source_snapshot_id,
             "limitations": list(relationship.limitations),
         }
         inserted = self._fetchone(
