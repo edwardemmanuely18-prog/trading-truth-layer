@@ -170,7 +170,6 @@ class PaddleV2Client:
                     "interval": normalized_interval,
                     "frequency": safe_frequency,
                     "requires_payment_method": True,
-                    "unit_price": None,
                 }
             },
         )
