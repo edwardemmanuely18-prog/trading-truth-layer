@@ -162,10 +162,9 @@ export default function Navbar({ workspaceId }: Props) {
   useEffect(() => {
     setStoredWorkspaceId(getStoredActiveWorkspaceId());
   }, []);
-  const [
-    entitlements,
-    setEntitlements,
-  ] = useState<NavbarEntitlements | null>(null);
+  const [entitlements, setEntitlements] = useState<NavbarEntitlements | null>(null);
+  const [entitlementsState, setEntitlementsState] = useState<"loading" | "ready" | "disabled" | "error">("loading");
+  const [entitlementsWorkspaceId, setEntitlementsWorkspaceId] = useState<number | null>(null);
   const [
     upgradeFeature,
       setUpgradeFeature,
@@ -197,31 +196,34 @@ export default function Navbar({ workspaceId }: Props) {
     }
   }, [currentPath, workspaces]);
   useEffect(() => {
-      if (!resolvedWorkspaceId) {
-          return;
-      }
-      let mounted = true;
-      async function loadEntitlements() {
-          try {
-              if (resolvedWorkspaceId == null) {
-                  return;
-              }
-              const result = await getWorkspaceNavigationEntitlementsV2(resolvedWorkspaceId);
-              if (mounted) {
-                  setEntitlements(result);
-              }
-          } catch {
-              // Leave navigation visible if
-              // entitlements cannot be loaded.
-          }
-      }
-      void loadEntitlements();
-      return () => {
-          mounted = false;
-      };
-  }, [
-      resolvedWorkspaceId,
-  ]);
+    let mounted = true;
+    if (!resolvedWorkspaceId) {
+      setEntitlements(null);
+      setEntitlementsWorkspaceId(null);
+      setEntitlementsState("error");
+      return () => { mounted = false; };
+    }
+
+    // Do not reuse the previous workspace's permissions while the new
+    // workspace projection is loading.
+    setEntitlements(null);
+    setEntitlementsWorkspaceId(resolvedWorkspaceId);
+    setEntitlementsState("loading");
+
+    void getWorkspaceNavigationEntitlementsV2(resolvedWorkspaceId)
+      .then((result) => {
+        if (!mounted) return;
+        setEntitlements(result);
+        setEntitlementsState(result.enabled === true ? "ready" : "disabled");
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setEntitlements(null);
+        setEntitlementsState("error");
+      });
+
+    return () => { mounted = false; };
+  }, [resolvedWorkspaceId]);
   // Resolve the workspace route before building Trust Intelligence hrefs.
   const base = resolvedWorkspaceId
     ? `/workspace/${resolvedWorkspaceId}`
@@ -475,11 +477,15 @@ export default function Navbar({ workspaceId }: Props) {
                                   ? "admin"
                                   : "dashboard";
   function pageEnabled(entitlementKey: string): boolean {
-    if (!entitlements || entitlements.enabled !== true) return true;
+    if (entitlementsWorkspaceId !== resolvedWorkspaceId) return false;
+    if (entitlementsState === "disabled") return true;
+    if (entitlementsState !== "ready" || entitlements?.enabled !== true) return false;
     return entitlements.pages?.[entitlementKey] === true;
   }
   function domainEnabled(...entitlementKeys: string[]): boolean {
-    if (!entitlements || entitlements.enabled !== true) return true;
+    if (entitlementsWorkspaceId !== resolvedWorkspaceId) return false;
+    if (entitlementsState === "disabled") return true;
+    if (entitlementsState !== "ready" || entitlements?.enabled !== true) return false;
     return entitlementKeys.some((key) => entitlements.pages?.[key] === true);
   }
   function navClass(active: boolean) {
