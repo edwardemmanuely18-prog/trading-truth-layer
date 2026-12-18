@@ -319,7 +319,8 @@ def register(
         },
     )
 
-    verification_url = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/verify-email#token={raw_token}"
+    onboarding_query = "?onboarding=billing" if workspace_name else ""
+    verification_url = f"{settings.FRONTEND_BASE_URL.rstrip('/')}/verify-email{onboarding_query}#token={raw_token}"
     send_verification_email(user.email, user.name, verification_url)
     return _generic_registration_response()
 
