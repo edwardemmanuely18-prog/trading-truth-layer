@@ -42,6 +42,7 @@ def _event(**overrides):
         "title": "Material drawdown event",
         "occurrence_status": "OBSERVED",
         "identity_basis": "SOURCE_NATIVE_ID",
+        "identity_fingerprint": "sha256:" + "a" * 64,
         "time_precision": "INSTANT",
         "occurred_at": datetime(2026, 12, 18, 8, tzinfo=timezone.utc),
         "created_at": datetime(2026, 12, 18, 9, tzinfo=timezone.utc),
@@ -110,6 +111,45 @@ def test_canonical_event_rejects_cross_workspace_reference():
 def test_canonical_event_rejects_wrong_owner_domain():
     with pytest.raises(ValidationError, match="owned by EVENT_INTELLIGENCE"):
         CanonicalEventIdentity.model_validate(_event(event_reference=_ref(owner_domain="IIS")))
+
+
+def test_source_native_event_requires_exact_source_fingerprint():
+    with pytest.raises(ValidationError, match="require an exact-source identity fingerprint"):
+        CanonicalEventIdentity.model_validate(_event(identity_fingerprint=None))
+
+
+def test_cross_source_event_identity_requires_adjudication_reference():
+    with pytest.raises(ValidationError, match="require an explicit identity adjudication reference"):
+        CanonicalEventIdentity.model_validate(_event(
+            identity_basis="GOVERNED_CROSS_SOURCE_MATCH",
+            identity_fingerprint=None,
+        ))
+
+
+def test_cross_source_event_identity_requires_event_adjudication_owner():
+    with pytest.raises(ValidationError, match="must identify an EVENT_INTELLIGENCE adjudication"):
+        CanonicalEventIdentity.model_validate(_event(
+            identity_basis="GOVERNED_CROSS_SOURCE_MATCH",
+            identity_fingerprint=None,
+            identity_adjudication_reference=_ref(
+                owner_domain="IIS",
+                object_type="EVENT_IDENTITY_ADJUDICATION",
+                canonical_id="adjudication-001",
+            ),
+        ))
+
+
+def test_cross_source_event_identity_accepts_exact_adjudication_reference():
+    event = CanonicalEventIdentity.model_validate(_event(
+        identity_basis="GOVERNED_CROSS_SOURCE_MATCH",
+        identity_fingerprint=None,
+        identity_adjudication_reference=_ref(
+            owner_domain="EVENT_INTELLIGENCE",
+            object_type="EVENT_IDENTITY_ADJUDICATION",
+            canonical_id="adjudication-001",
+        ),
+    ))
+    assert event.identity_basis == "GOVERNED_CROSS_SOURCE_MATCH"
 
 
 def test_instant_event_requires_timezone_aware_occurrence_time():
@@ -183,6 +223,17 @@ def test_source_observation_rejects_cross_workspace_source_reference():
                 owner_domain="BROKER_ADAPTER",
                 object_type="SOURCE_RECORD",
                 canonical_id="record-001",
+            )
+        ))
+
+
+def test_source_observation_requires_exact_canonical_event_reference():
+    with pytest.raises(ValidationError, match="must reference a canonical EVENT_INTELLIGENCE event"):
+        EventSourceObservation.model_validate(_observation(
+            event_reference=_ref(
+                owner_domain="IIS",
+                object_type="INVESTIGATION",
+                canonical_id="case-001",
             )
         ))
 
@@ -431,6 +482,7 @@ def test_approved_identity_adjudication_is_workspace_scoped():
         "right_event_reference": _ref(canonical_id="event-002"),
         "decision": "SAME_OCCURRENCE",
         "decision_state": "APPROVED",
+        "canonical_event_reference": _ref(canonical_id="event-001"),
         "basis": "HUMAN_REVIEW",
         "rationale": "Both source records have been independently reconciled.",
         "decided_at": datetime(2026, 12, 18, tzinfo=timezone.utc),
@@ -453,4 +505,66 @@ def test_identity_adjudication_rejects_cross_workspace_event():
             "decision": "SAME_OCCURRENCE",
             "basis": "HUMAN_REVIEW",
             "rationale": "The source records may represent the same occurrence.",
+        })
+
+
+def test_approved_same_occurrence_requires_canonical_event_reference():
+    with pytest.raises(ValidationError, match="require an explicit canonical event reference"):
+        EventIdentityAdjudication.model_validate({
+            "adjudication_id": uuid4(),
+            "workspace_id": 41,
+            "left_event_reference": _ref(canonical_id="event-001"),
+            "right_event_reference": _ref(canonical_id="event-002"),
+            "decision": "SAME_OCCURRENCE",
+            "decision_state": "APPROVED",
+            "basis": "HUMAN_REVIEW",
+            "rationale": "Both source records have been independently reconciled.",
+            "decided_at": datetime(2026, 12, 18, tzinfo=timezone.utc),
+            "adjudicator_reference": _ref(
+                owner_domain="TTL_AUTHORIZATION",
+                object_type="GOVERNED_ACTOR",
+                canonical_id="actor-001",
+            ),
+        })
+
+
+def test_approved_same_occurrence_must_select_one_adjudicated_canonical_event():
+    with pytest.raises(ValidationError, match="must select one of the adjudicated event identities"):
+        EventIdentityAdjudication.model_validate({
+            "adjudication_id": uuid4(),
+            "workspace_id": 41,
+            "left_event_reference": _ref(canonical_id="event-001"),
+            "right_event_reference": _ref(canonical_id="event-002"),
+            "decision": "SAME_OCCURRENCE",
+            "decision_state": "APPROVED",
+            "canonical_event_reference": _ref(canonical_id="event-003"),
+            "basis": "HUMAN_REVIEW",
+            "rationale": "Both source records have been independently reconciled.",
+            "decided_at": datetime(2026, 12, 18, tzinfo=timezone.utc),
+            "adjudicator_reference": _ref(
+                owner_domain="TTL_AUTHORIZATION",
+                object_type="GOVERNED_ACTOR",
+                canonical_id="actor-001",
+            ),
+        })
+
+
+def test_distinct_occurrence_decision_cannot_select_canonical_event():
+    with pytest.raises(ValidationError, match="Only SAME_OCCURRENCE"):
+        EventIdentityAdjudication.model_validate({
+            "adjudication_id": uuid4(),
+            "workspace_id": 41,
+            "left_event_reference": _ref(canonical_id="event-001"),
+            "right_event_reference": _ref(canonical_id="event-002"),
+            "decision": "DISTINCT_OCCURRENCES",
+            "decision_state": "APPROVED",
+            "canonical_event_reference": _ref(canonical_id="event-001"),
+            "basis": "HUMAN_REVIEW",
+            "rationale": "These records describe distinct occurrences.",
+            "decided_at": datetime(2026, 12, 18, tzinfo=timezone.utc),
+            "adjudicator_reference": _ref(
+                owner_domain="TTL_AUTHORIZATION",
+                object_type="GOVERNED_ACTOR",
+                canonical_id="actor-001",
+            ),
         })
