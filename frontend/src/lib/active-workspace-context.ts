@@ -15,6 +15,21 @@ export type PostAuthenticationDestination = {
 
 export type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+export type BillingPlanKey = "professional" | "firm" | "institutional";
+export type BillingIntervalKey = "month" | "year";
+
+export function normalizeBillingPlanKey(value: string | null | undefined): BillingPlanKey | null {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "professional" || normalized === "firm" || normalized === "institutional"
+    ? normalized
+    : null;
+}
+
+export function normalizeBillingInterval(value: string | null | undefined): BillingIntervalKey | null {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "month" || normalized === "year" ? normalized : null;
+}
+
 /** Accept same-origin application paths only; this is navigation hygiene, not authorization. */
 export function normalizeSafeInternalRedirect(value: string | null | undefined): string | null {
   const candidate = String(value ?? "").trim();
@@ -59,13 +74,11 @@ export function resolvePostAuthenticationDestination(
 
   if (options?.billingOnboarding && eligible.length > 0) {
     const workspaceId = eligible[0].workspace_id;
-    const allowedPlans = new Set(["professional", "firm", "institutional"]);
-    const allowedIntervals = new Set(["month", "year"]);
-    const plan = String(options?.billingPlan ?? "").trim().toLowerCase();
-    const interval = String(options?.billingInterval ?? "").trim().toLowerCase();
+    const plan = normalizeBillingPlanKey(options?.billingPlan);
+    const interval = normalizeBillingInterval(options?.billingInterval);
     const query = new URLSearchParams();
-    if (allowedPlans.has(plan)) query.set("plan", plan);
-    if (allowedIntervals.has(interval)) query.set("interval", interval);
+    if (plan) query.set("plan", plan);
+    if (interval) query.set("interval", interval);
     const queryString = query.toString();
     return {
       href: `/workspace/${workspaceId}/billing${queryString ? `?${queryString}` : ""}`,
