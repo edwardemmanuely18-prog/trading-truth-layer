@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any, Mapping
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.services.trust_intelligence_v2.analytical_projection import (
@@ -85,7 +85,7 @@ def _latest_market_context_references(
             MarketEnvironmentClaimContextSnapshot.version_number.label("version_number"),
             # Per exact claim version, select only the newest immutable context
             # snapshot rather than hydrating every historical snapshot.
-            text("max(snapshot_version)").label("snapshot_version"),
+            func.max(MarketEnvironmentClaimContextSnapshot.snapshot_version).label("snapshot_version"),
         )
         .where(MarketEnvironmentClaimContextSnapshot.workspace_id == int(workspace_id))
         .group_by(
@@ -117,7 +117,7 @@ def _latest_market_context_references(
     state_reference_count = 0
     latest_materialized_at: datetime | None = None
 
-    for (claim_id, version_number), row in sorted(latest.items()):
+    for row in latest_rows:
         status = str(row.context_status or "UNKNOWN").strip().upper() or "UNKNOWN"
         status_counts[status] = status_counts.get(status, 0) + 1
         observations = row.observation_references if isinstance(row.observation_references, list) else []
@@ -150,10 +150,6 @@ def _latest_market_context_references(
             }
         )
 
-    available_count = sum(
-        count for status, count in status_counts.items()
-        if status in {"AVAILABLE", "PARTIAL", "CONTEXTUAL"}
-    )
     return {
         "owner": "MARKET_ENVIRONMENT",
         "status": "AVAILABLE" if snapshot_refs else "NOT_MATERIALIZED",
