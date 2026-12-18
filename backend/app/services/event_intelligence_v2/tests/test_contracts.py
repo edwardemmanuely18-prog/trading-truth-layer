@@ -354,6 +354,34 @@ def test_observation_fingerprint_requires_explicit_idempotency_key():
     assert first.startswith("sha256:")
 
 
+def test_event_relationship_rejects_self_supersession():
+    relationship_id = uuid4()
+    with pytest.raises(ValidationError, match="cannot supersede itself"):
+        EventRelationship.model_validate(_relationship(
+            relationship_id=relationship_id,
+            supersedes_relationship_id=relationship_id,
+        ))
+
+
+def test_event_adjudication_rejects_self_supersession():
+    adjudication_id = uuid4()
+    left_id = str(uuid4())
+    right_id = str(uuid4())
+    payload = {
+        "adjudication_id": adjudication_id,
+        "supersedes_adjudication_id": adjudication_id,
+        "workspace_id": 41,
+        "left_event_reference": _ref(canonical_id=left_id),
+        "right_event_reference": _ref(canonical_id=right_id),
+        "decision": "UNRESOLVED",
+        "decision_state": "PROPOSED",
+        "basis": "HUMAN_REVIEW",
+        "rationale": "These source records need additional reconciliation.",
+    }
+    with pytest.raises(ValidationError, match="cannot supersede itself"):
+        EventIdentityAdjudication.model_validate(payload)
+
+
 def test_event_relationship_allows_one_event_to_link_to_different_subjects():
     left = EventRelationship.model_validate(_relationship())
     right = EventRelationship.model_validate(_relationship(
