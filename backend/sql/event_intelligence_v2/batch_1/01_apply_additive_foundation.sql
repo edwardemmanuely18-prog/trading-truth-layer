@@ -71,6 +71,10 @@ CREATE TABLE public.ttl_canonical_events_v2 (
         AND length(btrim(source_object_type)) BETWEEN 2 AND 64
         AND length(btrim(source_canonical_id)) BETWEEN 1 AND 512
         AND length(btrim(source_event_id)) BETWEEN 1 AND 512
+        AND source_owner_domain = upper(btrim(source_owner_domain))
+        AND source_object_type = upper(btrim(source_object_type))
+        AND source_canonical_id = btrim(source_canonical_id)
+        AND source_event_id = btrim(source_event_id)
         AND identity_fingerprint ~ '^sha256:[0-9a-f]{64}$'
     ),
     CONSTRAINT ck_ttl_canonical_events_time_precision CHECK (
@@ -136,6 +140,12 @@ CREATE TABLE public.ttl_event_source_observations_v2 (
         length(btrim(source_owner_domain)) BETWEEN 2 AND 96
         AND length(btrim(source_object_type)) BETWEEN 2 AND 64
         AND length(btrim(source_canonical_id)) BETWEEN 1 AND 512
+        AND source_owner_domain = upper(btrim(source_owner_domain))
+        AND source_object_type = upper(btrim(source_object_type))
+        AND source_canonical_id = btrim(source_canonical_id)
+        AND source_domain = upper(btrim(source_domain))
+        AND source_event_id IS NOT DISTINCT FROM NULLIF(btrim(source_event_id), '')
+        AND observation_idempotency_key = btrim(observation_idempotency_key)
         AND upper(btrim(source_domain)) = upper(btrim(source_owner_domain))
     ),
     CONSTRAINT ck_ttl_event_source_observations_fingerprints CHECK (
@@ -205,23 +215,27 @@ CREATE TABLE public.ttl_event_relationships_v2 (
         length(btrim(target_owner_domain)) BETWEEN 2 AND 96
         AND length(btrim(target_object_type)) BETWEEN 2 AND 64
         AND length(btrim(target_canonical_id)) BETWEEN 1 AND 512
+        AND target_owner_domain = upper(btrim(target_owner_domain))
+        AND target_object_type = upper(btrim(target_object_type))
+        AND target_canonical_id = btrim(target_canonical_id)
         AND CASE
             WHEN relationship_type IN ('INVOLVES_SUBJECT','AFFECTS_SUBJECT') THEN
-                ((upper(target_owner_domain)='PTL_SUBJECT_REGISTRY' AND upper(target_object_type) IN ('FUND','STRATEGY'))
-                OR (upper(target_owner_domain)='IEC_INSTITUTIONAL_PROFILE' AND upper(target_object_type)='INSTITUTION')
-                OR (upper(target_owner_domain)='INSTITUTIONAL_SOURCE_TOPOLOGY' AND upper(target_object_type)='ACCOUNT'))
+                ((target_owner_domain='PTL_SUBJECT_REGISTRY' AND target_object_type IN ('FUND','STRATEGY'))
+                OR (target_owner_domain='IEC_INSTITUTIONAL_PROFILE' AND target_object_type='INSTITUTION')
+                OR (target_owner_domain='INSTITUTIONAL_SOURCE_TOPOLOGY' AND target_object_type='ACCOUNT'))
             WHEN relationship_type IN ('CLAIM_ASSERTS_EVENT','CLAIM_REFERENCES_EVENT') THEN
-                upper(target_owner_domain)='CLAIM_OPERATIONS' AND upper(target_object_type)='CLAIM'
+                target_owner_domain='CLAIM_OPERATIONS' AND target_object_type='CLAIM'
             WHEN relationship_type='CLASSIFIED_UNDER_PILLAR' THEN
-                upper(target_owner_domain)='CLAIM_OPERATIONS' AND upper(target_object_type)='TRUST_PILLAR'
+                target_owner_domain='CLAIM_OPERATIONS' AND target_object_type='TRUST_PILLAR'
                 AND upper(target_canonical_id) IN ('IDENTITY','INFRASTRUCTURE','FINANCIAL','TRADING','RISK','GOVERNANCE','DUE_DILIGENCE','TRANSPARENCY','INTEGRITY','COMPLIANCE','REPUTATION')
             WHEN relationship_type IN ('SUPPORTED_BY_EVIDENCE','CONTRADICTED_BY_EVIDENCE','CORROBORATED_BY_EVIDENCE') THEN
-                upper(target_owner_domain)='EVIDENCE_REGISTRY' AND upper(target_object_type)='CANONICAL_EVIDENCE'
+                target_owner_domain='EVIDENCE_REGISTRY' AND target_object_type='CANONICAL_EVIDENCE'
             WHEN relationship_type='EXAMINED_BY_IIS_CASE' THEN
-                upper(target_owner_domain)='INVESTIGATION_CENTER' AND upper(target_object_type)='INVESTIGATION'
+                target_owner_domain='INVESTIGATION_CENTER' AND target_object_type='INVESTIGATION'
             WHEN relationship_type='CONTEXTUALIZED_BY_MARKET' THEN
-                upper(target_owner_domain)='MARKET_ENVIRONMENT' AND upper(target_object_type)='MARKET_CONTEXT'
-            WHEN relationship_type='RELATED_TO_EVENT' THEN upper(target_owner_domain)='EVENT_INTELLIGENCE' AND upper(target_object_type)='CANONICAL_EVENT'
+                target_owner_domain='MARKET_ENVIRONMENT' AND target_object_type='MARKET_CONTEXT'
+            WHEN relationship_type='RELATED_TO_EVENT' THEN
+                target_owner_domain='EVENT_INTELLIGENCE' AND target_object_type='CANONICAL_EVENT'
             ELSE false
         END
     ),
@@ -238,7 +252,14 @@ CREATE TABLE public.ttl_event_relationships_v2 (
     )),
     CONSTRAINT ck_ttl_event_relationships_source_ref CHECK (
         (source_owner_domain IS NULL AND source_object_type IS NULL AND source_canonical_id IS NULL AND source_version IS NULL AND source_snapshot_id IS NULL)
-        OR (length(btrim(source_owner_domain)) BETWEEN 2 AND 96 AND length(btrim(source_object_type)) BETWEEN 2 AND 64 AND length(btrim(source_canonical_id)) BETWEEN 1 AND 512)
+        OR (
+            length(btrim(source_owner_domain)) BETWEEN 2 AND 96
+            AND length(btrim(source_object_type)) BETWEEN 2 AND 64
+            AND length(btrim(source_canonical_id)) BETWEEN 1 AND 512
+            AND source_owner_domain = upper(btrim(source_owner_domain))
+            AND source_object_type = upper(btrim(source_object_type))
+            AND source_canonical_id = btrim(source_canonical_id)
+        )
     )
 );
 
@@ -443,6 +464,7 @@ CREATE TRIGGER trg_ttl_event_identity_adjudications_immutable_v2
 CREATE FUNCTION public.ttl_event_intelligence_validate_revision_v2()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path TO 'pg_catalog','public'
 AS $function$
 DECLARE
