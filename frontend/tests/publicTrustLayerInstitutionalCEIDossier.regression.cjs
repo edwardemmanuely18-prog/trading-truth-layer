@@ -77,7 +77,7 @@ assert.match(source, /returnedHash !== expectedHash/, 'Exact source claim hash g
 assert.match(source, /isLockedPublic\(claim\)/, 'Detailed CEI retrieval must remain limited to LOCKED/PUBLIC versions.');
 assert.match(source, /DRAFT \/ PRIVATE claim versions remain internal/, 'DRAFT/PRIVATE versions must remain internal.');
 assert.match(source, /TVS verification record/, 'TVS must remain a separate canonical authority.');
-assert.match(source, /Open full claim in Claim Operations/, 'Exact Claim Operations drill-through must remain available.');
+assert.match(source, /Open exact claim version in Claim Operations/, 'Exact-version Claim Operations drill-through must remain available.');
 assert.match(source, /Open PTL-02 Claims &amp; Verification/, 'PTL-02 drill-through must remain available.');
 
 console.log('PTL institutional CEI findings-register regression: PASS');
