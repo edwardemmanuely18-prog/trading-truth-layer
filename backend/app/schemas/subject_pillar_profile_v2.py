@@ -96,6 +96,7 @@ class ClaimVersionReference(ContractModel):
 
 
 class ProvenanceRecord(ContractModel):
+    workspace_id: int = Field(ge=1)
     owner_domain: str = Field(min_length=2, max_length=96)
     source_system: str | None = Field(default=None, max_length=128)
     record_type: str = Field(min_length=2, max_length=96)
@@ -178,6 +179,18 @@ class SupportingEvidenceData(ContractModel):
     eligible_count: int | None = Field(default=None, ge=0)
     excluded_count: int | None = Field(default=None, ge=0)
     coverage_basis: str | None = Field(default=None, max_length=256)
+
+    @model_validator(mode="after")
+    def enforce_evidence_mode(self):
+        if self.mode == "NOT_APPLICABLE" and self.items:
+            raise ValueError("NOT_APPLICABLE evidence mode cannot contain evidence references.")
+        if self.eligible_count is not None and self.registered_count is not None:
+            if self.eligible_count > self.registered_count:
+                raise ValueError("Eligible evidence count cannot exceed registered evidence count.")
+        if self.excluded_count is not None and self.registered_count is not None:
+            if self.excluded_count > self.registered_count:
+                raise ValueError("Excluded evidence count cannot exceed registered evidence count.")
+        return self
 
 
 class SourceReportedMetric(ContractModel):
@@ -270,13 +283,33 @@ class EventTimelineItem(ContractModel):
         "EVENT_TIME", "SOURCE_OBSERVED_TIME", "DATE_ONLY", "INTERVAL", "UNRESOLVED"
     ]
     occurred_at: str | None = Field(default=None, max_length=128)
+    source_observed_at: str | None = Field(default=None, max_length=128)
+    occurrence_date: str | None = Field(default=None, max_length=32)
+    period_start: str | None = Field(default=None, max_length=128)
+    period_end: str | None = Field(default=None, max_length=128)
     source_published_at: str | None = Field(default=None, max_length=128)
     source_available_at: str | None = Field(default=None, max_length=128)
     acquired_at: str | None = Field(default=None, max_length=128)
     ingested_at: str | None = Field(default=None, max_length=128)
     source_timezone_state: str | None = Field(default=None, max_length=64)
+    period_start_timezone_state: str | None = Field(default=None, max_length=64)
+    period_end_timezone_state: str | None = Field(default=None, max_length=64)
     evidence_references: tuple[CanonicalObjectReference, ...] = Field(default=(), max_length=200)
     claim_references: tuple[ClaimVersionReference, ...] = Field(default=(), max_length=200)
+
+    @model_validator(mode="after")
+    def enforce_temporal_basis(self):
+        if self.temporal_basis == "EVENT_TIME" and not self.occurred_at:
+            raise ValueError("EVENT_TIME timeline items require occurred_at.")
+        if self.temporal_basis == "SOURCE_OBSERVED_TIME" and not self.source_observed_at:
+            raise ValueError("SOURCE_OBSERVED_TIME timeline items require source_observed_at.")
+        if self.temporal_basis == "DATE_ONLY" and not self.occurrence_date:
+            raise ValueError("DATE_ONLY timeline items require occurrence_date.")
+        if self.temporal_basis == "INTERVAL" and not (self.period_start and self.period_end):
+            raise ValueError("INTERVAL timeline items require both period_start and period_end.")
+        if self.temporal_basis == "UNRESOLVED" and self.phase != "UNCLASSIFIED":
+            raise ValueError("UNRESOLVED temporal items must be UNCLASSIFIED.")
+        return self
 
 
 class EventTimelineData(ContractModel):
@@ -361,6 +394,19 @@ class SubjectPillarProfileV2(ContractModel):
             if reference.workspace_id != self.workspace_id:
                 raise ValueError("Every claim reference must belong to the profile workspace.")
 
+        for section in (
+            self.profile_introduction,
+            self.supporting_evidence,
+            self.analytics,
+            self.market_conditions,
+            self.event_timeline,
+            self.relationship_dependencies,
+            self.iis_cases,
+        ):
+            for provenance in section.metadata.provenance:
+                if provenance.workspace_id != self.workspace_id:
+                    raise ValueError("Every provenance record must belong to the profile workspace.")
+
         intro = self.profile_introduction.data
         if intro:
             for reference in intro.claim_references:
@@ -405,6 +451,9 @@ class SubjectPillarProfileV2(ContractModel):
             for item in dependencies.items:
                 check_reference(item.source_reference)
                 check_reference(item.target_reference)
+                for provenance in item.provenance:
+                    if provenance.workspace_id != self.workspace_id:
+                        raise ValueError("Every relationship provenance record must belong to the profile workspace.")
 
         investigations = self.iis_cases.data
         if investigations:
