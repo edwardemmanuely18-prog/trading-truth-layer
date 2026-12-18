@@ -26,12 +26,22 @@ def _reference_identity(reference: CanonicalObjectReference | Mapping[str, Any])
     required = ("workspace_id", "owner_domain", "object_type", "canonical_id")
     if any(value.get(key) in (None, "") for key in required):
         raise ValueError("source_reference must include workspace, owner domain, object type and canonical ID.")
-    return {
+    normalized = {
         "workspace_id": int(value["workspace_id"]),
         "owner_domain": str(value["owner_domain"]).strip().upper(),
         "object_type": str(value["object_type"]).strip().upper(),
         "canonical_id": str(value["canonical_id"]).strip(),
     }
+    if (
+        not normalized["owner_domain"]
+        or len(normalized["owner_domain"]) > 96
+        or not normalized["object_type"]
+        or len(normalized["object_type"]) > 64
+        or not normalized["canonical_id"]
+        or len(normalized["canonical_id"]) > 512
+    ):
+        raise ValueError("source_reference fields must remain non-empty and within canonical limits after normalization.")
+    return normalized
 
 
 def source_event_identity_fingerprint(
