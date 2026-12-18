@@ -247,8 +247,9 @@ CREATE UNIQUE INDEX uq_ttl_event_relationships_one_successor
 CREATE UNIQUE INDEX uq_ttl_event_relationships_one_root
     ON public.ttl_event_relationships_v2 (
         workspace_id, event_id, relationship_type, target_owner_domain,
-        target_object_type, target_canonical_id, effective_from, basis
-    )
+        target_object_type, target_canonical_id, target_version, target_snapshot_id,
+        effective_from, basis
+    ) NULLS NOT DISTINCT
     WHERE supersedes_relationship_id IS NULL;
 
 CREATE TABLE public.ttl_event_identity_adjudications_v2 (
@@ -287,11 +288,15 @@ CREATE TABLE public.ttl_event_identity_adjudications_v2 (
         OR (length(btrim(adjudicator_owner_domain)) BETWEEN 2 AND 96 AND length(btrim(adjudicator_object_type)) BETWEEN 2 AND 64 AND length(btrim(adjudicator_canonical_id)) BETWEEN 1 AND 512)
     ),
     CONSTRAINT ck_ttl_event_adjudication_approval CHECK (
-        (decision_state='APPROVED' AND decided_at IS NOT NULL AND adjudicator_owner_domain IS NOT NULL AND adjudicator_object_type IS NOT NULL AND adjudicator_canonical_id IS NOT NULL)
-        OR decision_state<>'APPROVED'
+        (decision_state IN ('APPROVED','REJECTED','REVOKED')
+            AND decided_at IS NOT NULL AND adjudicator_owner_domain IS NOT NULL
+            AND adjudicator_object_type IS NOT NULL AND adjudicator_canonical_id IS NOT NULL)
+        OR decision_state='PROPOSED'
     ),
     CONSTRAINT ck_ttl_event_adjudication_canonical CHECK (
-        (decision='SAME_OCCURRENCE' AND ((decision_state='APPROVED' AND canonical_event_id IN (left_event_id,right_event_id)) OR (decision_state<>'APPROVED' AND canonical_event_id IS NULL)))
+        (decision='SAME_OCCURRENCE' AND
+            ((decision_state='APPROVED' AND canonical_event_id IN (left_event_id,right_event_id))
+             OR (decision_state<>'APPROVED' AND canonical_event_id IS NULL)))
         OR (decision<>'SAME_OCCURRENCE' AND canonical_event_id IS NULL)
     )
 );
