@@ -308,6 +308,8 @@ class EventIntelligenceRepository:
               AND source_owner_domain=:source_owner_domain
               AND source_object_type=:source_object_type
               AND source_canonical_id=:source_canonical_id
+              AND source_version IS NOT DISTINCT FROM :source_version
+              AND source_snapshot_id IS NOT DISTINCT FROM :source_snapshot_id
               AND observation_idempotency_key=:observation_idempotency_key
             """,
             {
@@ -315,6 +317,8 @@ class EventIntelligenceRepository:
                 "source_owner_domain": source_owner_domain,
                 "source_object_type": source_object_type,
                 "source_canonical_id": source_canonical_id,
+                "source_version": source_ref.version,
+                "source_snapshot_id": source_ref.snapshot_id,
                 "observation_idempotency_key": observation_key,
             },
         )
@@ -401,13 +405,38 @@ class EventIntelligenceRepository:
         )
         if inserted is not None:
             return inserted
-        existing = self._fetchone(
-            """
-            SELECT * FROM ttl_event_relationships_v2
-            WHERE workspace_id=:workspace_id AND relationship_id=:relationship_id
-            """,
-            params,
-        )
+        if params["supersedes_relationship_id"] is not None:
+            existing = self._fetchone(
+                """
+                SELECT * FROM ttl_event_relationships_v2
+                WHERE workspace_id=:workspace_id
+                  AND supersedes_relationship_id=:supersedes_relationship_id
+                """,
+                params,
+            )
+        else:
+            existing = self._fetchone(
+                """
+                SELECT * FROM ttl_event_relationships_v2
+                WHERE workspace_id=:workspace_id
+                  AND supersedes_relationship_id IS NULL
+                  AND event_id=:event_id
+                  AND relationship_type=:relationship_type
+                  AND target_owner_domain=:target_owner_domain
+                  AND target_object_type=:target_object_type
+                  AND target_canonical_id=:target_canonical_id
+                  AND target_version IS NOT DISTINCT FROM :target_version
+                  AND target_snapshot_id IS NOT DISTINCT FROM :target_snapshot_id
+                  AND effective_from=:effective_from
+                  AND basis=:basis
+                  AND source_owner_domain IS NOT DISTINCT FROM :source_owner_domain
+                  AND source_object_type IS NOT DISTINCT FROM :source_object_type
+                  AND source_canonical_id IS NOT DISTINCT FROM :source_canonical_id
+                  AND source_version IS NOT DISTINCT FROM :source_version
+                  AND source_snapshot_id IS NOT DISTINCT FROM :source_snapshot_id
+                """,
+                params,
+            )
         if existing is None:
             raise EventIntelligenceConflict("Relationship uniqueness conflict could not be resolved.")
         for field, expected in params.items():
@@ -415,7 +444,7 @@ class EventIntelligenceRepository:
                 continue
             if not _same(existing.get(field), expected):
                 raise EventIntelligenceConflict(
-                    "Relationship ID was reused with different relationship attributes."
+                    "Relationship semantic identity was reused with different attributes."
                 )
         return existing
 
@@ -473,13 +502,26 @@ class EventIntelligenceRepository:
         )
         if inserted is not None:
             return inserted
-        existing = self._fetchone(
-            """
-            SELECT * FROM ttl_event_identity_adjudications_v2
-            WHERE workspace_id=:workspace_id AND adjudication_id=:adjudication_id
-            """,
-            params,
-        )
+        if params["supersedes_adjudication_id"] is not None:
+            existing = self._fetchone(
+                """
+                SELECT * FROM ttl_event_identity_adjudications_v2
+                WHERE workspace_id=:workspace_id
+                  AND supersedes_adjudication_id=:supersedes_adjudication_id
+                """,
+                params,
+            )
+        else:
+            existing = self._fetchone(
+                """
+                SELECT * FROM ttl_event_identity_adjudications_v2
+                WHERE workspace_id=:workspace_id
+                  AND supersedes_adjudication_id IS NULL
+                  AND left_event_id=:left_event_id
+                  AND right_event_id=:right_event_id
+                """,
+                params,
+            )
         if existing is None:
             raise EventIntelligenceConflict("Identity adjudication uniqueness conflict could not be resolved.")
         for field, expected in params.items():
@@ -487,7 +529,7 @@ class EventIntelligenceRepository:
                 continue
             if not _same(existing.get(field), expected):
                 raise EventIntelligenceConflict(
-                    "Adjudication ID was reused with different decision attributes."
+                    "Adjudication event pair was reused with different decision attributes."
                 )
         return existing
 
@@ -558,15 +600,28 @@ class EventIntelligenceRepository:
         )
 
     def list_relationships(
-        self, *, workspace_id: int, event_id: str, limit: int = 200, offset: int = 0
+        self, *, workspace_id: int, event_id: str, limit: int = 200, offset: int = 0,
+        include_history: bool = False,
     ) -> list[dict[str, Any]]:
+        """List current relationship heads by default, or the immutable revision history."""
         workspace_id = self._workspace(workspace_id)
         event_id = _uuid(event_id, "event_id")
+        head_filter = ""
+        if not include_history:
+            head_filter = """
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM ttl_event_relationships_v2 AS successor
+                  WHERE successor.workspace_id=ttl_event_relationships_v2.workspace_id
+                    AND successor.supersedes_relationship_id=ttl_event_relationships_v2.relationship_id
+              )
+            """
         return self._fetchall(
             """
             SELECT * FROM ttl_event_relationships_v2
             WHERE workspace_id=:workspace_id AND event_id=:event_id
-            ORDER BY effective_from DESC, relationship_id
+            """ + head_filter + """
+            ORDER BY effective_from DESC, created_at DESC, relationship_id
             LIMIT :limit OFFSET :offset
             """,
             {
