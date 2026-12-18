@@ -75,6 +75,30 @@ def _claim_identity(claim: Any) -> tuple[int | None, int | None]:
 
 
 
+def load_workspace_claim_inventory(
+    *,
+    workspace_id: int,
+    ucs: ClaimOperationsService,
+) -> tuple[Any, ...]:
+    """Load the lean canonical claim inventory when the adapter supports it.
+
+    The compatibility fallback preserves older Claim Operations adapters. The
+    returned records retain the nested specification/lifecycle/lineage shape
+    consumed by the canonical TI history builder.
+    """
+    normalized_workspace_id = int(workspace_id)
+    if normalized_workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+
+    inventory_loader = getattr(ucs, "list_claim_inventory", None)
+    if callable(inventory_loader):
+        inventory = inventory_loader(workspace_id=normalized_workspace_id)
+        if isinstance(inventory, (tuple, list)):
+            return tuple(inventory)
+
+    return tuple(ucs.list_claims(workspace_id=normalized_workspace_id))
+
+
 def _claim_type(claim: Any) -> str | None:
     specification = _value(claim, "specification")
     value = _value(specification, "claim_type")
@@ -342,7 +366,7 @@ def _attach_workspace_claim_monitoring(
 
     try:
         phase_started = perf_counter()
-        claims = tuple(ucs.list_claims(workspace_id=int(workspace_id)))
+        claims = load_workspace_claim_inventory(workspace_id=int(workspace_id), ucs=ucs)
         claim_read_seconds = perf_counter() - phase_started
 
         # Read every non-TI canonical identity so unmapped claim types retain
@@ -934,7 +958,7 @@ def resolve_trust_intelligence_workspace_claim_page(
     if normalized_cursor_series_id is not None and normalized_cursor_series_id < 1:
         raise ValueError("cursor_series_id must be positive.")
 
-    workspace_claims = tuple(ucs.list_claims(workspace_id=int(workspace_id)))
+    workspace_claims = load_workspace_claim_inventory(workspace_id=int(workspace_id), ucs=ucs)
     indexed_profiles, indexed_monitoring = build_workspace_pillar_claim_history(
         claims=workspace_claims,
         projections={},

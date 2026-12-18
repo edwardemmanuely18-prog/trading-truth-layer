@@ -6,6 +6,7 @@ from enum import Enum
 import json
 import os
 import types
+import zlib
 import math
 import inspect
 import re
@@ -25,6 +26,7 @@ from sqlalchemy import (
     text,
     true,
     tuple_,
+    union_all,
 )
 from sqlalchemy import column
 from sqlalchemy.exc import DBAPIError, OperationalError
@@ -43,6 +45,8 @@ from app.models.ucs_claim_snapshot_revision import (
     UCSClaimSnapshotAvailable,
     UCSClaimSnapshotRevision,
 )
+from app.models.ucs_ti_history_projection import UCSClaimTIHistoryProjection
+from app.models.ucs_ti_materialized_state_projection import UCSClaimTIMaterializedStateProjection
 from app.models.workspace import Workspace
 
 from app.services.entitlements_v2.claim_materialization_capacity import (
@@ -50,6 +54,18 @@ from app.services.entitlements_v2.claim_materialization_capacity import (
 )
 from app.services.data_governance_v2.claim_snapshot_context import (
     resolve_claim_snapshot_context,
+)
+from app.services.trust_intelligence_v2.history_projection import (
+    TI_WORKSPACE_ANALYTICS_FIELDS as _TI_WORKSPACE_ANALYTICS_FIELDS,
+    TI_WORKSPACE_PERFORMANCE_FIELDS as _TI_WORKSPACE_PERFORMANCE_FIELDS,
+)
+from app.services.trust_intelligence_v2.materialized_state_projection import (
+    TI_MATERIALIZED_STATE_PAYLOAD_CACHE,
+    TI_MATERIALIZED_STATE_SCHEMA_VERSION,
+    decode_ti_materialized_state_payload_bytes,
+    parse_ti_materialized_state_payload_json,
+    overview_projection_from_payload,
+    subdomain_projection_from_payload,
 )
 
 from .claim_engine import ClaimOperationsEngine
@@ -194,6 +210,113 @@ def _compact_trust_intelligence_elite_for_persistence(value: Any) -> dict[str, A
     return compact
 
 
+
+def _compact_source_attribute_value(value: Any, *, depth: int = 0) -> Any:
+    """Bound a previously sanitized JSON-compatible source attribute value."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned[:1000] if cleaned else None
+    if depth >= 2:
+        return None
+    if isinstance(value, Mapping):
+        projected: dict[str, Any] = {}
+        blocked = {
+            "PASSWORD", "PASSCODE", "SECRET", "TOKEN", "AUTHORIZATION",
+            "CREDENTIAL", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY", "SESSION",
+            "EMAIL", "PHONE", "MOBILE", "CONTACT", "ADDRESS", "SSN",
+            "PASSPORT", "NATIONAL_ID", "TAX_ID", "BANK_ACCOUNT",
+            "ACCOUNT_NUMBER", "ROUTING_NUMBER", "IBAN", "BIC", "SWIFT_CODE",
+            "DATE_OF_BIRTH", "BIRTH_DATE", "CUSTOMER_NAME", "PERSON_NAME",
+            "FIRST_NAME", "LAST_NAME", "FULL_NAME", "OWNER_NAME",
+        }
+        for raw_name, raw_value in list(value.items())[:50]:
+            name = str(raw_name).strip()
+            token = re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")
+            parts = set(token.split("_"))
+            if not name or len(name) > 128 or any(
+                token == item
+                or token.startswith(item + "_")
+                or token.endswith("_" + item)
+                or ("_" + item + "_") in token
+                for item in blocked
+            ) or parts.intersection({"PASSWORD", "SECRET", "TOKEN", "EMAIL", "PHONE"}):
+                continue
+            safe = _compact_source_attribute_value(raw_value, depth=depth + 1)
+            if safe is not None:
+                projected[name] = safe
+        return projected or None
+    if isinstance(value, (list, tuple)):
+        projected = [
+            safe for raw_value in list(value)[:50]
+            if (safe := _compact_source_attribute_value(raw_value, depth=depth + 1)) is not None
+        ]
+        return projected or None
+    return None
+
+
+def _compact_source_adaptive_attributes(value: Any) -> tuple[dict[str, Any], ...]:
+    """Retain only bounded, explicitly display-only source attributes."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    projected: list[dict[str, Any]] = []
+    for raw in value[:100]:
+        if not isinstance(raw, Mapping):
+            continue
+        field_name = str(raw.get("field") or "").strip()
+        field_token = re.sub(r"[^A-Z0-9]+", "_", field_name.upper()).strip("_")
+        sensitive_names = {
+            "PASSWORD", "PASSCODE", "SECRET", "TOKEN", "AUTHORIZATION",
+            "CREDENTIAL", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY", "SESSION",
+            "EMAIL", "PHONE", "MOBILE", "CONTACT", "ADDRESS", "SSN",
+            "PASSPORT", "NATIONAL_ID", "TAX_ID", "BANK_ACCOUNT",
+            "ACCOUNT_NUMBER", "ROUTING_NUMBER", "IBAN", "BIC", "SWIFT_CODE",
+            "DATE_OF_BIRTH", "BIRTH_DATE", "CUSTOMER_NAME", "PERSON_NAME",
+            "FIRST_NAME", "LAST_NAME", "FULL_NAME", "OWNER_NAME",
+        }
+        if (
+            not field_name
+            or len(field_name) > 128
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", field_name)
+            or any(
+                field_token == item
+                or field_token.startswith(item + "_")
+                or field_token.endswith("_" + item)
+                or ("_" + item + "_") in field_token
+                for item in sensitive_names
+            )
+            or raw.get("display_only") is not True
+            or raw.get("requirement_eligible") is not False
+        ):
+            continue
+        safe_value = _compact_source_attribute_value(raw.get("source_reported_value"))
+        if safe_value is None:
+            continue
+        source_container = str(raw.get("source_container") or "").strip()
+        if source_container not in {
+            "source_metric",
+            "institutional_source_fields",
+            "institutional_source_scope",
+        }:
+            source_container = "source_metric"
+        projected.append({
+            "field": field_name,
+            "display_label": str(raw.get("display_label") or field_name.replace("_", " ").title())[:160],
+            "source_container": source_container,
+            "source_reported_value": safe_value,
+            "value_type": str(raw.get("value_type") or "UNKNOWN")[:24].upper(),
+            "presentation_role": "SOURCE_REPORTED_DETAIL",
+            "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
+            "display_only": True,
+            "requirement_eligible": False,
+        })
+    return tuple(projected)
+
+
+
 def _compact_source_metric_inventory_for_ti_projection(value: Any) -> dict[str, Any]:
     """Carry the bounded IEC source-native metric inventory into the TI projection.
 
@@ -220,7 +343,7 @@ def _compact_source_metric_inventory_for_ti_projection(value: Any) -> dict[str, 
         "dimension_conflicts", "non_numeric_values", "not_applicable_to_claim",
         "mapping_contract_approved", "scope_eligible_values_disclosed",
         "eligible_values_disclosed", "diagnostic_graphable_source_reported_observations",
-        "diagnostic_graph_withheld_or_not_graphable",
+        "diagnostic_graph_withheld_or_not_graphable", "source_adaptive_attributes_disclosed",
     )
     summary = {key: raw_summary.get(key) for key in summary_keys if raw_summary.get(key) is not None}
     raw_items = value.get("items") if isinstance(value.get("items"), (list, tuple)) else ()
@@ -231,7 +354,9 @@ def _compact_source_metric_inventory_for_ti_projection(value: Any) -> dict[str, 
         "value_disclosed", "scope_eligible", "scope_eligibility_explicit", "scope_status",
         "mapping_current", "freshness_status", "source_authority_status", "reconciliation_status",
         "conflict_status", "source_reported_unit", "source_reported_currency", "quantity_dimension",
-        "metric_definition_id", "period_semantics", "period_start", "period_end", "reported_at",
+        "metric_definition_id", "source_reported_period_semantics",
+        "approved_mapping_period_semantics", "period_semantics",
+        "period_start", "period_end", "reported_at",
         "granularity", "scope", "methodology_name", "methodology_version", "input_basis",
         "limitations", "mapping_status", "mapping_reason", "mapping_version", "mapping_fingerprint",
         "target_semantic_type", "approved_requirement_targets", "evidence_role", "approved_claim_types",
@@ -249,6 +374,14 @@ def _compact_source_metric_inventory_for_ti_projection(value: Any) -> dict[str, 
         # Value disclosure is explicit; a hidden value must not cross the TI boundary.
         if item.get("value_disclosed") is not True:
             item.pop("source_reported_value", None)
+        # Additional source attributes cross the projection boundary only when
+        # the parent observation is explicitly in scope. The compactor rechecks
+        # the display-only/non-eligibility contract instead of trusting JSONB.
+        item["source_attributes"] = (
+            _compact_source_adaptive_attributes(raw.get("source_attributes"))
+            if item.get("scope_eligible") is True
+            else ()
+        )
         items.append(item)
     total = len(raw_items)
     return {
@@ -950,59 +1083,6 @@ def _emit_persistence_timing(operation: str, **details: Any) -> None:
 _TI_PROJECTION_VERSION = 13
 _TI_PROJECTION_STORAGE_CONTRACT = "UCS_TI_CANONICAL_BUNDLE_PATHS_V1"
 
-_TI_WORKSPACE_ANALYTICS_FIELDS = (
-    "domain_outputs",
-    "domain_output_states",
-    "domain_output_metadata",
-    "analytical_coverage_ratio",
-    "analytics_version",
-    "registry_snapshot_id",
-    "domain_output_count",
-    "domain_computed_count",
-    "domain_unavailable_count",
-    "domain_insufficient_count",
-    "domain_not_applicable_count",
-    "domain_unknown_count",
-    "domains_executed",
-    "warnings",
-    "limitations",
-    "metrics",
-    "metric_contexts",
-    "analytics_families",
-    "elite_relationships",
-    "interpretation",
-    "generated_at",
-)
-
-_TI_WORKSPACE_PERFORMANCE_FIELDS = (
-    "available",
-    "version",
-    "trade_count",
-    "net_profit",
-    "gross_profit",
-    "gross_loss",
-    "profit_factor",
-    "expectancy",
-    "average_win",
-    "average_loss",
-    "payoff_ratio",
-    "winning_trades",
-    "losing_trades",
-    "win_rate",
-    "loss_rate",
-    "max_drawdown",
-    "recovery_factor",
-    "volatility",
-    "sharpe",
-    "sortino",
-    "performance_band",
-    "generated_at",
-    "derived_outputs",
-    "derived_output_states",
-    "derived_output_metadata",
-)
-
-
 _PUBLIC_CLAIM_DIRECTORY_PROJECTION_VERSION = 2
 _PUBLIC_CLAIM_DIRECTORY_PROJECTION_CONTRACT = "PTL_PUBLIC_CLAIM_DIRECTORY_V2"
 _PUBLIC_CLAIM_DIRECTORY_PROJECTION_MAX_BYTES = 64 * 1024
@@ -1257,6 +1337,211 @@ def _build_ti_projection_manifest(
     }
 
 
+
+def _workspace_ti_available_snapshot_source_query(
+    *,
+    workspace_id: int,
+    claim_versions: tuple[tuple[int, int], ...] | None = None,
+    prefer_lateral: bool = False,
+):
+    """Build a workspace-scoped current-revision/legacy snapshot source.
+
+    PostgreSQL uses a correlated LATERAL lookup to retrieve only the latest
+    revision for each already-filtered canonical claim identity. The revision
+    lookup is shaped for the existing
+    (workspace_id, claim_id, version_number, revision_number) index and avoids
+    ranking all matching revision rows with a window operation.
+
+    The portable fallback retains the existing ROW_NUMBER implementation for
+    SQLite-based contract tests and other non-PostgreSQL dialects.
+
+    In both paths, stale latest revisions are excluded and never fall back to
+    legacy. Legacy is admitted only when no revision has ever existed for the
+    exact workspace/claim/version identity.
+    """
+    if workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+
+    normalized_keys: tuple[tuple[int, int], ...] | None = None
+    if claim_versions is not None:
+        normalized = set()
+        for pair in claim_versions:
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("claim_versions entries must be (claim_id, version_number) pairs.")
+            claim_id_value, version_value = int(pair[0]), int(pair[1])
+            if claim_id_value < 1 or version_value < 1:
+                raise ValueError("claim_versions identifiers must be positive.")
+            normalized.add((claim_id_value, version_value))
+        if len(normalized) > 100:
+            raise ValueError("A compact workspace projection read may contain at most 100 claim versions.")
+        if not normalized:
+            return None
+        normalized_keys = tuple(sorted(normalized))
+
+    revision = UCSClaimSnapshotRevision.__table__
+    legacy = UCSClaimSnapshot.__table__
+    claim = UCSClaim.__table__
+
+    claim_filters = [
+        claim.c.workspace_id == workspace_id,
+        claim.c.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
+    ]
+    if normalized_keys is not None:
+        claim_filters.append(
+            tuple_(claim.c.id, claim.c.version_number).in_(normalized_keys)
+        )
+
+    if prefer_lateral:
+        # Drive from the canonical, already workspace-filtered claim identities.
+        # The correlated lookup seeks the latest revision through the existing
+        # composite index and reads no older revision payloads.
+        latest_revision = (
+            select(
+                revision.c.composite_snapshot_id.label("composite_snapshot_id"),
+                revision.c.generated_at.label("generated_at"),
+                revision.c.trust_projection_json.label("trust_projection_json"),
+                revision.c.bundle_json.label("bundle_json"),
+                revision.c.source_claim_hash.label("source_claim_hash"),
+            )
+            .where(
+                revision.c.workspace_id == claim.c.workspace_id,
+                revision.c.claim_id == claim.c.id,
+                revision.c.version_number == claim.c.version_number,
+            )
+            .order_by(revision.c.revision_number.desc())
+            .limit(1)
+            .lateral("workspace_ti_latest_revision")
+        )
+
+        current_revision_rows = (
+            select(
+                claim.c.workspace_id.label("workspace_id"),
+                claim.c.id.label("claim_id"),
+                claim.c.version_number.label("version_number"),
+                latest_revision.c.composite_snapshot_id,
+                latest_revision.c.generated_at,
+                latest_revision.c.trust_projection_json,
+                latest_revision.c.bundle_json,
+            )
+            .select_from(claim.join(latest_revision, true()))
+            .where(
+                *claim_filters,
+                func.lower(latest_revision.c.source_claim_hash)
+                == func.lower(claim.c.claim_hash),
+            )
+        )
+    else:
+        # Portable contract-test fallback. PostgreSQL production reads opt into
+        # the LATERAL path above.
+        ranked_revisions = (
+            select(
+                revision.c.workspace_id.label("workspace_id"),
+                revision.c.claim_id.label("claim_id"),
+                revision.c.version_number.label("version_number"),
+                revision.c.composite_snapshot_id.label("composite_snapshot_id"),
+                revision.c.generated_at.label("generated_at"),
+                revision.c.trust_projection_json.label("trust_projection_json"),
+                revision.c.bundle_json.label("bundle_json"),
+                revision.c.source_claim_hash.label("source_claim_hash"),
+                claim.c.claim_hash.label("current_claim_hash"),
+                func.row_number().over(
+                    partition_by=(
+                        revision.c.workspace_id,
+                        revision.c.claim_id,
+                        revision.c.version_number,
+                    ),
+                    order_by=revision.c.revision_number.desc(),
+                ).label("revision_rank"),
+            )
+            .select_from(revision)
+            .join(
+                claim,
+                and_(
+                    claim.c.workspace_id == revision.c.workspace_id,
+                    claim.c.id == revision.c.claim_id,
+                    claim.c.version_number == revision.c.version_number,
+                ),
+            )
+            .where(*claim_filters)
+            .subquery("workspace_ti_ranked_revisions")
+        )
+
+        current_revision_rows = (
+            select(
+                ranked_revisions.c.workspace_id,
+                ranked_revisions.c.claim_id,
+                ranked_revisions.c.version_number,
+                ranked_revisions.c.composite_snapshot_id,
+                ranked_revisions.c.generated_at,
+                ranked_revisions.c.trust_projection_json,
+                ranked_revisions.c.bundle_json,
+            )
+            .where(
+                ranked_revisions.c.revision_rank == 1,
+                func.lower(ranked_revisions.c.source_claim_hash)
+                == func.lower(ranked_revisions.c.current_claim_hash),
+            )
+        )
+
+    # A revision of any status suppresses legacy fallback. This remains true
+    # when the latest revision is stale and therefore absent from the current
+    # revision branch above.
+    revision_exists = (
+        select(literal(1))
+        .select_from(revision)
+        .where(
+            and_(
+                revision.c.workspace_id == legacy.c.workspace_id,
+                revision.c.claim_id == legacy.c.claim_id,
+                revision.c.version_number == legacy.c.version_number,
+            )
+        )
+        .exists()
+    )
+
+    # Build a separate filter expression for the legacy UNION branch. SQLAlchemy
+    # expanding tuple-IN parameters are not safe to reuse as the same expression
+    # object in both UNION branches on SQLite (the portable contract-test path).
+    # Separate expressions preserve identical predicates while giving each branch
+    # its own expanding bind; PostgreSQL retains the same filtered LATERAL plan.
+    legacy_claim_filters = [
+        claim.c.workspace_id == workspace_id,
+        claim.c.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
+    ]
+    if normalized_keys is not None:
+        legacy_claim_filters.append(
+            tuple_(claim.c.id, claim.c.version_number).in_(normalized_keys)
+        )
+
+    legacy_rows = (
+        select(
+            claim.c.workspace_id.label("workspace_id"),
+            claim.c.id.label("claim_id"),
+            claim.c.version_number.label("version_number"),
+            legacy.c.composite_snapshot_id.label("composite_snapshot_id"),
+            legacy.c.generated_at.label("generated_at"),
+            legacy.c.trust_projection_json.label("trust_projection_json"),
+            legacy.c.bundle_json.label("bundle_json"),
+        )
+        .select_from(
+            claim.join(
+                legacy,
+                and_(
+                    legacy.c.workspace_id == claim.c.workspace_id,
+                    legacy.c.claim_id == claim.c.id,
+                    legacy.c.version_number == claim.c.version_number,
+                ),
+            )
+        )
+        .where(*legacy_claim_filters)
+        .where(~revision_exists)
+    )
+
+    return union_all(current_revision_rows, legacy_rows).subquery(
+        "workspace_ti_available_snapshot_source"
+    )
+
+
 def _workspace_ti_projection_jsonb_columns() -> tuple[Any, ...]:
     """Select the exact workspace TI read contract from legacy projection or bundle paths.
 
@@ -1320,6 +1605,8 @@ def _workspace_ti_projection_jsonb_columns() -> tuple[Any, ...]:
 
 
 def _workspace_ti_projection_bounded_query_parts(
+    *,
+    snapshot_source: Any | None = None,
 ) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
     """Build the workspace TI projection with bounded canonical JSONB lateral reads.
 
@@ -1330,8 +1617,14 @@ def _workspace_ti_projection_bounded_query_parts(
     The disclosure-filtered source metric inventory is read only from the
     trust-projection manifest and is never taken from the canonical bundle.
     """
-    projection = UCSClaimSnapshotAvailable.trust_projection_json
-    bundle = UCSClaimSnapshotAvailable.bundle_json
+    source = (
+        UCSClaimSnapshotAvailable.__table__
+        if snapshot_source is None
+        else snapshot_source
+    )
+    source_columns = source.c
+    projection = source_columns.trust_projection_json
+    bundle = source_columns.bundle_json
     projected_analytics = projection["analytics"]
     projected_performance = projected_analytics["performance"]
 
@@ -1375,10 +1668,10 @@ def _workspace_ti_projection_bounded_query_parts(
     )
 
     columns: list[Any] = [
-        UCSClaimSnapshotAvailable.claim_id,
-        UCSClaimSnapshotAvailable.version_number,
-        UCSClaimSnapshotAvailable.composite_snapshot_id,
-        UCSClaimSnapshotAvailable.generated_at,
+        source_columns.claim_id,
+        source_columns.version_number,
+        source_columns.composite_snapshot_id,
+        source_columns.generated_at,
         func.coalesce(
             projected_analytics["available"],
             projection["analytics_available"],
@@ -1539,6 +1832,14 @@ class ClaimOperationsPersistencePort(Protocol):
     A real SQLAlchemy/Repository implementation belongs to the application
     layer. UCS only requires exact claim/version and exact snapshot lookups.
     """
+
+    def list_claim_inventory(
+        self,
+        *,
+        workspace_id: int,
+    ) -> tuple[Mapping[str, Any], ...]:
+        """Return a lightweight canonical inventory projection for TI lineage reads."""
+        ...
 
     def list_claims(
         self,
@@ -2148,6 +2449,123 @@ class SQLAlchemyUCSApplicationPersistence:
     ) -> None:
         self.db = db
         self.engine = ClaimOperationsEngine()
+
+    def list_claim_inventory(
+        self,
+        *,
+        workspace_id: int,
+    ) -> tuple[Mapping[str, Any], ...]:
+        """Read only the canonical identity/lifecycle fields needed by TI lineage.
+
+        This deliberately avoids hydrating ``canonical_json`` and
+        ``authoring_contract_json`` as complete documents. Canonical values that
+        are already projected into first-class UCSClaim columns are read from
+        those columns; only effective_at, decision_context, authority status
+        and lineage compatibility fallbacks use narrow JSONB child paths.
+        """
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+
+        started = perf_counter()
+        rows = self._query_all_with_retry(
+            lambda: (
+                self.db.query(
+                    UCSClaim.id,
+                    UCSClaim.claim_number,
+                    UCSClaim.version_number,
+                    UCSClaim.claim_type,
+                    UCSClaim.name,
+                    UCSClaim.purpose,
+                    UCSClaim.institutional_question,
+                    UCSClaim.root_claim_id,
+                    UCSClaim.parent_claim_id,
+                    UCSClaim.version_relationship,
+                    UCSClaim.lifecycle,
+                    UCSClaim.visibility,
+                    UCSClaim.mutable,
+                    UCSClaim.terminal,
+                    UCSClaim.claim_hash,
+                    UCSClaim.created_at,
+                    UCSClaim.updated_at,
+                    UCSClaim.verified_at,
+                    UCSClaim.published_at,
+                    UCSClaim.locked_at,
+                    UCSClaim.canonical_json["effective_at"],
+                    UCSClaim.canonical_json["specification"]["decision_context"],
+                    UCSClaim.canonical_json["lineage"]["claim_hash"],
+                    UCSClaim.canonical_json["lineage"]["root_claim_id"],
+                    UCSClaim.canonical_json["lineage"]["parent_claim_id"],
+                    UCSClaim.canonical_json["lineage"]["version_number"],
+                    UCSClaim.canonical_json["specification"]["authority_model"]["status"],
+                )
+                .filter(UCSClaim.workspace_id == int(workspace_id))
+                .order_by(UCSClaim.id.asc(), UCSClaim.version_number.asc())
+            ),
+            label="GET_WORKSPACE_CLAIM_INVENTORY",
+        )
+
+        result: list[Mapping[str, Any]] = []
+        for row in rows:
+            # Keep the shape consumed by _claim_metadata/_claim_identity. This is
+            # an inventory DTO, not a reconstructed CanonicalClaim and is never
+            # inserted into the canonical claim cache.
+            identity_root = row[7]
+            identity_parent = row[8]
+            result.append(
+                {
+                    "specification": {
+                        "identity": {
+                            "claim_id": row[0],
+                            "claim_number": row[1],
+                            "version_number": row[2],
+                            "root_claim_id": identity_root,
+                            "parent_claim_id": identity_parent,
+                            "version_relationship": row[9],
+                        },
+                        "claim_type": row[3],
+                        "name": row[4],
+                        "purpose": row[5],
+                        "institutional_question": row[6],
+                        "decision_context": row[21],
+                        "authority_model": {"status": row[26]},
+                    },
+                    "lifecycle": {
+                        "lifecycle": row[10],
+                        "visibility": row[11],
+                        "mutable": row[12],
+                        "terminal": row[13],
+                    },
+                    "lineage": {
+                        "claim_hash": row[14] or row[22],
+                        "root_claim_id": row[23] if row[23] is not None else identity_root,
+                        "parent_claim_id": row[24] if row[24] is not None else identity_parent,
+                        "version_number": row[25] if row[25] is not None else row[2],
+                    },
+                    "effective_at": row[20],
+                    "created_at": row[15],
+                    "updated_at": row[16],
+                    "verified_at": row[17],
+                    "published_at": row[18],
+                    "locked_at": row[19],
+                }
+            )
+
+        elapsed = perf_counter() - started
+        if elapsed >= 0.1:
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_WORKSPACE_CLAIM_INVENTORY",
+                    "workspace_id": int(workspace_id),
+                    "returned_count": len(result),
+                    "selected_inventory_columns": 27,
+                    "excluded_full_canonical_json": True,
+                    "excluded_authoring_contract_json": True,
+                    "elapsed_seconds": round(elapsed, 6),
+                },
+                flush=True,
+            )
+        return tuple(result)
 
     def list_claims(
         self,
@@ -3602,92 +4020,316 @@ class SQLAlchemyUCSApplicationPersistence:
             )
         return result
 
+    def _get_workspace_ti_history_projection_read_model(
+        self,
+        *,
+        workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None,
+    ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
+        """Read v2 compressed TI history without transferring expanded JSONB roots."""
+        claim = UCSClaim.__table__
+        revision = UCSClaimSnapshotRevision.__table__
+        legacy = UCSClaimSnapshot.__table__
+        projection = UCSClaimTIHistoryProjection.__table__
+
+        latest_revision = (
+            select(
+                revision.c.snapshot_revision_id.label("snapshot_revision_id"),
+                revision.c.composite_snapshot_id.label("composite_snapshot_id"),
+                revision.c.generated_at.label("generated_at"),
+                revision.c.source_claim_hash.label("source_claim_hash"),
+            )
+            .where(
+                revision.c.workspace_id == claim.c.workspace_id,
+                revision.c.claim_id == claim.c.id,
+                revision.c.version_number == claim.c.version_number,
+            )
+            .order_by(revision.c.revision_number.desc())
+            .limit(1)
+            .lateral("ti_history_latest_revision")
+        )
+        selected = (
+            "projection_schema_version", "payload_zlib", "projection_status", "source_generated_at",
+        )
+        current_join = claim.join(latest_revision, true()).outerjoin(
+            projection,
+            and_(
+                projection.c.workspace_id == claim.c.workspace_id,
+                projection.c.claim_id == claim.c.id,
+                projection.c.version_number == claim.c.version_number,
+                projection.c.composite_snapshot_id == latest_revision.c.composite_snapshot_id,
+                projection.c.snapshot_revision_id == latest_revision.c.snapshot_revision_id,
+                projection.c.source_kind == "IMMUTABLE_REVISION",
+                projection.c.projection_schema_version == 2,
+            ),
+        )
+        current_rows = (
+            select(
+                claim.c.workspace_id.label("workspace_id"),
+                claim.c.id.label("claim_id"),
+                claim.c.version_number.label("version_number"),
+                latest_revision.c.composite_snapshot_id.label("composite_snapshot_id"),
+                latest_revision.c.snapshot_revision_id.label("snapshot_revision_id"),
+                latest_revision.c.generated_at.label("source_generated_at_fallback"),
+                *[projection.c[name].label(name) for name in selected],
+            )
+            .select_from(current_join)
+            .where(
+                claim.c.workspace_id == int(workspace_id),
+                claim.c.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
+                func.lower(latest_revision.c.source_claim_hash) == func.lower(claim.c.claim_hash),
+            )
+        )
+        revision_exists = (
+            select(literal(1)).select_from(revision).where(and_(
+                revision.c.workspace_id == legacy.c.workspace_id,
+                revision.c.claim_id == legacy.c.claim_id,
+                revision.c.version_number == legacy.c.version_number,
+            )).exists()
+        )
+        legacy_join = claim.join(legacy, and_(
+            legacy.c.workspace_id == claim.c.workspace_id,
+            legacy.c.claim_id == claim.c.id,
+            legacy.c.version_number == claim.c.version_number,
+        )).outerjoin(
+            projection,
+            and_(
+                projection.c.workspace_id == legacy.c.workspace_id,
+                projection.c.claim_id == legacy.c.claim_id,
+                projection.c.version_number == legacy.c.version_number,
+                projection.c.composite_snapshot_id == legacy.c.composite_snapshot_id,
+                projection.c.snapshot_revision_id.is_(None),
+                projection.c.source_kind == "LEGACY_SNAPSHOT",
+                projection.c.projection_schema_version == 2,
+            ),
+        )
+        legacy_rows = (
+            select(
+                claim.c.workspace_id.label("workspace_id"),
+                claim.c.id.label("claim_id"),
+                claim.c.version_number.label("version_number"),
+                legacy.c.composite_snapshot_id.label("composite_snapshot_id"),
+                literal(None, type_=String(36)).label("snapshot_revision_id"),
+                legacy.c.generated_at.label("source_generated_at_fallback"),
+                *[projection.c[name].label(name) for name in selected],
+            )
+            .select_from(legacy_join)
+            .where(
+                claim.c.workspace_id == int(workspace_id),
+                claim.c.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
+                ~revision_exists,
+            )
+        )
+        available = union_all(current_rows, legacy_rows).subquery("ti_history_available_source")
+        statement = select(available)
+        if claim_versions is not None:
+            statement = statement.where(tuple_(available.c.claim_id, available.c.version_number).in_(claim_versions))
+        statement = statement.order_by(available.c.claim_id.asc(), available.c.version_number.asc())
+
+        checkout_started = perf_counter()
+        self.db.connection()
+        checkout_seconds = perf_counter() - checkout_started
+        query_started = perf_counter()
+        rows = self._query_all_with_retry(
+            lambda: self.db.execute(statement), label="GET_WORKSPACE_TI_HISTORY_PROJECTIONS_V2"
+        )
+        query_seconds = perf_counter() - query_started
+
+        result: dict[tuple[int, int], Mapping[str, Any]] = {}
+        missing: list[tuple[int, int]] = []
+        partial_count = 0
+        compressed_bytes = 0
+        for row in rows:
+            value = row._mapping
+            key = (int(value["claim_id"]), int(value["version_number"]))
+            compressed_payload = value["payload_zlib"]
+            if value["projection_schema_version"] is None or not compressed_payload:
+                missing.append(key)
+                continue
+            compressed_bytes += len(compressed_payload)
+            try:
+                # Bound decompression so a malformed/corrupt database payload cannot
+                # expand without limit inside an application worker.
+                max_payload_bytes = 64 * 1024 * 1024
+                decompressor = zlib.decompressobj()
+                decoded_payload = decompressor.decompress(compressed_payload, max_payload_bytes + 1)
+                if len(decoded_payload) > max_payload_bytes or decompressor.unconsumed_tail or not decompressor.eof:
+                    raise ValueError("Compressed TI projection exceeds the 64 MiB decode limit or is incomplete.")
+                decoded_payload += decompressor.flush()
+                if len(decoded_payload) > max_payload_bytes:
+                    raise ValueError("Decompressed TI projection exceeds the 64 MiB decode limit.")
+                envelope = json.loads(decoded_payload.decode("utf-8"))
+            except (ValueError, zlib.error, UnicodeDecodeError) as exc:
+                raise RuntimeError(
+                    f"TI_HISTORY_PROJECTION_PAYLOAD_INVALID: workspace={workspace_id} claim={key[0]} version={key[1]}"
+                ) from exc
+            if not isinstance(envelope, Mapping):
+                raise RuntimeError(
+                    f"TI_HISTORY_PROJECTION_PAYLOAD_INVALID_ROOT: workspace={workspace_id} claim={key[0]} version={key[1]}"
+                )
+            analytics = dict(envelope.get("analytics") or {})
+            for field in ("domain_outputs", "domain_output_states", "domain_output_metadata", "metric_contexts"):
+                analytics[field] = dict(analytics.get(field) or {})
+            analytics["metrics"] = tuple(
+                dict(item) for item in (analytics.get("metrics") or ()) if isinstance(item, Mapping)
+            )
+            for field in ("domains_executed", "warnings", "limitations", "analytics_families", "elite_relationships"):
+                items = analytics.get(field)
+                analytics[field] = tuple(items) if isinstance(items, (list, tuple)) else ()
+            performance = dict(envelope.get("performance") or {})
+            performance["available"] = bool(performance.get("available"))
+            for field in ("derived_outputs", "derived_output_states", "derived_output_metadata"):
+                performance[field] = dict(performance.get(field) or {})
+            analytics["performance"] = performance
+            if str(value["projection_status"] or "PARTIAL") != "COMPLETE":
+                partial_count += 1
+            result[key] = {
+                "analytics": analytics,
+                "analytics_available": bool(envelope.get("analytics_available")),
+                "verification": dict(envelope.get("verification") or {}),
+                "claim_intelligence": dict(envelope.get("claim_intelligence") or {}),
+                "composite_snapshot_id": value["composite_snapshot_id"],
+                "generated_at": value["source_generated_at"] or value["source_generated_at_fallback"],
+                "projection_version": envelope.get("projection_version"),
+            }
+
+        if missing:
+            sample = ",".join(f"{claim_id}:{version}" for claim_id, version in missing[:10])
+            raise RuntimeError(
+                "TI_HISTORY_PROJECTION_INCOMPLETE: "
+                f"workspace_id={workspace_id}; missing_rows={len(missing)}; sample_claim_versions={sample}. "
+                "Complete the bounded v2 backfill before enabling the history read path."
+            )
+        elapsed = checkout_seconds + query_seconds
+        if elapsed >= 0.05:
+            print("[UCS DEBUG][PERSISTENCE]", {
+                "operation": "GET_WORKSPACE_TI_HISTORY_PROJECTIONS_V2",
+                "workspace_id": workspace_id, "returned_count": len(result), "partial_count": partial_count,
+                "query_strategy": "INDEXED_TI_HISTORY_COMPRESSED_SIDECAR_LATERAL_CURRENT_REVISION_AND_LEGACY_UNION",
+                "connection_checkout_seconds": round(checkout_seconds, 6),
+                "query_execute_fetch_seconds": round(query_seconds, 6),
+                "decompress_json_reconstruction_seconds": round(perf_counter() - query_started - query_seconds, 6),
+                "compressed_payload_bytes": compressed_bytes,
+                "source_bundle_json_selected": False, "source_trust_projection_json_selected": False,
+                "expanded_sidecar_jsonb_selected": False,
+            }, flush=True)
+        return result
+
     def get_workspace_trust_intelligence_claim_projections(
         self,
         *,
         workspace_id: int,
         claim_versions: tuple[tuple[int, int], ...] | None = None,
     ) -> Mapping[tuple[int, int], Mapping[str, Any]]:
-        """Load compact workspace TI inputs without hydrating full JSONB documents.
+        """Load compact TI inputs using workspace-filtered snapshot sources.
 
-        v13 reads bounded field paths from the canonical bundle and the sanitized
-        inventory/verification/claim-intelligence values from the manifest. Legacy
-        v12 fields remain the first COALESCE source for backward compatibility.
+        Exact workspace/claim-version predicates are applied directly to the
+        revision and legacy relations before JSONB projection. Current revision
+        hash validation and legacy-only-when-no-revision semantics match
+        UCSClaimSnapshotAvailable. The JSONB allowlist and returned projection
+        contract remain unchanged.
         """
         if workspace_id < 1:
             raise ValueError("workspace_id must be positive.")
 
-        identity_filter = None
+        normalized_keys: tuple[tuple[int, int], ...] | None = None
         if claim_versions is not None:
-            normalized_keys: set[tuple[int, int]] = set()
+            normalized_set: set[tuple[int, int]] = set()
             for pair in claim_versions:
                 if not isinstance(pair, (tuple, list)) or len(pair) != 2:
                     raise ValueError("claim_versions entries must be (claim_id, version_number) pairs.")
                 claim_id_value, version_value = int(pair[0]), int(pair[1])
                 if claim_id_value < 1 or version_value < 1:
                     raise ValueError("claim_versions identifiers must be positive.")
-                normalized_keys.add((claim_id_value, version_value))
-            if len(normalized_keys) > 100:
+                normalized_set.add((claim_id_value, version_value))
+            if len(normalized_set) > 100:
                 raise ValueError("A compact workspace projection read may contain at most 100 claim versions.")
-            if not normalized_keys:
+            if not normalized_set:
                 return {}
-            identity_filter = or_(
-                *(
-                    and_(
-                        UCSClaimSnapshotAvailable.claim_id == claim_id_value,
-                        UCSClaimSnapshotAvailable.version_number == version_value,
-                    )
-                    for claim_id_value, version_value in sorted(normalized_keys)
-                )
+            normalized_keys = tuple(sorted(normalized_set))
+
+        if os.getenv("TTL_TI_HISTORY_PROJECTION_READ_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+            return self._get_workspace_ti_history_projection_read_model(
+                workspace_id=int(workspace_id), claim_versions=normalized_keys
             )
 
         benchmark_rows = None
         if os.environ.pop("TTL_TI_WORKSPACE_JSONB_AB_BENCHMARK", None) == "1":
+            # Keep the existing read-only LATERAL-vs-direct JSONB benchmark
+            # available as a diagnostic baseline.
             benchmark_rows = self._run_workspace_ti_projection_ab_benchmark(
                 workspace_id=int(workspace_id),
-                claim_versions=claim_versions,
+                claim_versions=normalized_keys,
             )
 
-        projection_columns, canonical_lateral_joins = (
-            _workspace_ti_projection_bounded_query_parts()
-        )
-        canonical_analytics_join, canonical_performance_join = canonical_lateral_joins
+        connection_checkout_seconds = 0.0
+        query_execution_and_fetch_seconds = 0.0
+        row_reconstruction_seconds = 0.0
+        query_strategy = "EXISTING_JSONB_AB_BENCHMARK"
 
-        started = perf_counter()
         if benchmark_rows is not None:
             rows = benchmark_rows
         else:
+            dialect_name = self.db.get_bind().dialect.name
+            prefer_lateral = dialect_name == "postgresql"
+            snapshot_source = _workspace_ti_available_snapshot_source_query(
+                workspace_id=int(workspace_id),
+                claim_versions=normalized_keys,
+                prefer_lateral=prefer_lateral,
+            )
+            if snapshot_source is None:
+                return {}
+
+            projection_columns, canonical_lateral_joins = (
+                _workspace_ti_projection_bounded_query_parts(
+                    snapshot_source=snapshot_source,
+                )
+            )
+            canonical_analytics_join, canonical_performance_join = canonical_lateral_joins
+
+            # Separate pool checkout from SQL execution/fetch so the next
+            # production trace can distinguish DB latency from pool contention.
+            checkout_started = perf_counter()
+            self.db.connection()
+            connection_checkout_seconds = perf_counter() - checkout_started
+
+            query_started = perf_counter()
             rows = self._query_all_with_retry(
                 lambda: (
                     self.db.query(*projection_columns)
-                    .join(
-                        UCSClaim,
-                        and_(
-                            UCSClaim.id == UCSClaimSnapshotAvailable.claim_id,
-                            UCSClaim.workspace_id == UCSClaimSnapshotAvailable.workspace_id,
-                        ),
-                    )
+                    .select_from(snapshot_source)
                     .join(canonical_analytics_join, true())
                     .join(canonical_performance_join, true())
-                    .filter(
-                        UCSClaimSnapshotAvailable.workspace_id == workspace_id,
-                        UCSClaim.claim_type != ClaimType.TRUST_INTELLIGENCE.value,
-                        *([identity_filter] if identity_filter is not None else []),
-                    )
+                    .filter(snapshot_source.c.workspace_id == workspace_id)
                     .order_by(
-                        UCSClaimSnapshotAvailable.claim_id.asc(),
-                        UCSClaimSnapshotAvailable.version_number.asc(),
+                        snapshot_source.c.claim_id.asc(),
+                        snapshot_source.c.version_number.asc(),
                     )
                 ),
                 label="GET_WORKSPACE_TI_CLAIM_PROJECTIONS",
             )
+            query_execution_and_fetch_seconds = perf_counter() - query_started
+            query_strategy = (
+                "FILTERED_CURRENT_REVISION_LATERAL_AND_LEGACY_UNION"
+                if prefer_lateral
+                else "FILTERED_CURRENT_REVISION_AND_LEGACY_UNION"
+            )
 
+        reconstruction_started = perf_counter()
         result: dict[tuple[int, int], Mapping[str, Any]] = {}
         for row in rows:
             key, value = _workspace_ti_projection_from_row(row)
             result[key] = value
+        row_reconstruction_seconds = perf_counter() - reconstruction_started
 
-        elapsed = perf_counter() - started
+        elapsed = (
+            connection_checkout_seconds
+            + query_execution_and_fetch_seconds
+            + row_reconstruction_seconds
+        )
+        if benchmark_rows is not None:
+            elapsed = row_reconstruction_seconds
+
         if elapsed >= 0.25:
             print(
                 "[UCS DEBUG][PERSISTENCE]",
@@ -3698,6 +4340,15 @@ class SQLAlchemyUCSApplicationPersistence:
                     "selected_analytics_fields": len(_TI_WORKSPACE_ANALYTICS_FIELDS),
                     "selected_performance_fields": len(_TI_WORKSPACE_PERFORMANCE_FIELDS),
                     "excluded_raw_source_metric_inventory": True,
+                    "query_strategy": query_strategy,
+                    "identity_filter_mode": (
+                        "COMPOSITE_TUPLE_IN"
+                        if normalized_keys is not None
+                        else "WORKSPACE_ONLY"
+                    ),
+                    "connection_checkout_seconds": round(connection_checkout_seconds, 6),
+                    "query_execution_and_fetch_seconds": round(query_execution_and_fetch_seconds, 6),
+                    "row_reconstruction_seconds": round(row_reconstruction_seconds, 6),
                     "elapsed_seconds": round(elapsed, 6),
                 },
                 flush=True,
@@ -3871,6 +4522,248 @@ class SQLAlchemyUCSApplicationPersistence:
             )
             return None
 
+    def _read_ti_materialized_state_sidecar(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+    ) -> Mapping[str, Any] | None:
+        """Read the exact current TI state, reusing verified JSON bytes safely.
+
+        Every request first resolves the current source identity and sidecar
+        checksum through the tenant-scoped source selectable and RLS-protected
+        sidecar join. Only then may the process-local cache be consulted. On a
+        miss, the payload is fetched by that exact identity/checksum, verified,
+        and cached as immutable raw JSON bytes. Parsing returns a fresh mapping
+        for each caller, so response construction cannot mutate cached content.
+
+        A missing, stale, or invalid sidecar falls back to the canonical reader.
+        Set TTL_TI_MATERIALIZED_STATE_PROJECTION_DISABLED=1 only for rollback
+        diagnostics.
+        """
+        if str(os.getenv("TTL_TI_MATERIALIZED_STATE_PROJECTION_DISABLED", "")).strip() == "1":
+            return None
+        if min(int(workspace_id), int(claim_id), int(version_number)) < 1:
+            raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        started = perf_counter()
+        metadata_started = perf_counter()
+        source = UCSClaimSnapshotAvailable
+        sidecar = UCSClaimTIMaterializedStateProjection
+        source_kind = case(
+            (source.source_relation == "REVISION", "IMMUTABLE_REVISION"),
+            else_="LEGACY_SNAPSHOT",
+        )
+        row = self._query_first_with_retry(
+            lambda: (
+                self.db.query(
+                    source.composite_snapshot_id,
+                    source.generated_at,
+                    source.snapshot_revision_id,
+                    source.source_relation,
+                    source.source_claim_hash,
+                    source.is_current,
+                    sidecar.source_kind,
+                    sidecar.projection_schema_version,
+                    sidecar.payload_sha256,
+                    sidecar.payload_uncompressed_bytes,
+                    sidecar.payload_compressed_bytes,
+                )
+                .select_from(source)
+                .join(
+                    sidecar,
+                    and_(
+                        sidecar.workspace_id == source.workspace_id,
+                        sidecar.claim_id == source.claim_id,
+                        sidecar.version_number == source.version_number,
+                        sidecar.composite_snapshot_id == source.composite_snapshot_id,
+                        sidecar.snapshot_revision_id.is_not_distinct_from(source.snapshot_revision_id),
+                        sidecar.source_claim_hash.is_not_distinct_from(source.source_claim_hash),
+                        sidecar.source_kind == source_kind,
+                        sidecar.projection_schema_version == TI_MATERIALIZED_STATE_SCHEMA_VERSION,
+                    ),
+                )
+                .filter(
+                    source.workspace_id == int(workspace_id),
+                    source.claim_id == int(claim_id),
+                    source.version_number == int(version_number),
+                )
+                .limit(1)
+            ),
+            label="GET_TI_MATERIALIZED_STATE_SIDECAR_METADATA",
+        )
+        metadata_lookup_seconds = perf_counter() - metadata_started
+        if row is None:
+            return None
+
+        source_relation = str(row[3] or "")
+        if source_relation not in {"REVISION", "LEGACY"}:
+            return None
+        expected_source_kind = "IMMUTABLE_REVISION" if source_relation == "REVISION" else "LEGACY_SNAPSHOT"
+        if str(row[6] or "") != expected_source_kind:
+            return None
+        if int(row[7] or 0) != TI_MATERIALIZED_STATE_SCHEMA_VERSION:
+            return None
+        # A current immutable revision must remain hash-current. The availability
+        # resolver already enforces this; keep an explicit defensive check here.
+        if source_relation == "REVISION" and not bool(row[5]):
+            return None
+
+        try:
+            payload_sha256 = str(row[8] or "").strip().lower()
+            uncompressed_bytes = int(row[9] or 0)
+            compressed_bytes = int(row[10] or 0)
+            if len(payload_sha256) != 64 or uncompressed_bytes < 1 or compressed_bytes < 1:
+                raise ValueError("TI materialized-state sidecar metadata is invalid.")
+            bind_getter = getattr(self.db, "get_bind", None)
+            database_bind = bind_getter() if callable(bind_getter) else getattr(self.db, "bind", None)
+            if database_bind is None:
+                raise ValueError("TI materialized-state database bind is unavailable.")
+            # Use SQLAlchemy Engine/Connection identity rather than a rendered
+            # database URL. URLs can contain credentials and must never enter
+            # cache keys, diagnostics, or other retained process objects.
+            database_engine = getattr(database_bind, "engine", database_bind)
+            database_dialect = getattr(database_engine, "dialect", None)
+            database_scope = (
+                database_engine,
+                str(getattr(database_dialect, "name", "")),
+                str(getattr(database_dialect, "driver", "")),
+            )
+            cache_key = (
+                database_scope,
+                int(workspace_id),
+                int(claim_id),
+                int(version_number),
+                str(row[0] or ""),
+                str(row[2] or ""),
+                source_relation,
+                str(row[4] or ""),
+                expected_source_kind,
+                int(row[7]),
+                payload_sha256,
+                uncompressed_bytes,
+                compressed_bytes,
+            )
+
+            cache_status = "HIT"
+            raw_json = TI_MATERIALIZED_STATE_PAYLOAD_CACHE.get(cache_key)
+            payload_fetch_seconds = 0.0
+            decode_seconds = 0.0
+            payload = None
+            parse_seconds = 0.0
+            if raw_json is None:
+                cache_status = "MISS"
+                # Concurrent Overview/Subdomain requests for the same exact
+                # source identity share one cold payload transfer per worker.
+                with TI_MATERIALIZED_STATE_PAYLOAD_CACHE.lock_for(cache_key):
+                    raw_json = TI_MATERIALIZED_STATE_PAYLOAD_CACHE.get(
+                        cache_key, record_miss=False
+                    )
+                    if raw_json is not None:
+                        cache_status = "HIT_AFTER_WAIT"
+                    else:
+                        fetch_started = perf_counter()
+                        payload_row = self._query_first_with_retry(
+                            lambda: (
+                                self.db.query(sidecar.payload_zlib)
+                                .select_from(source)
+                                .join(
+                                    sidecar,
+                                    and_(
+                                        sidecar.workspace_id == source.workspace_id,
+                                        sidecar.claim_id == source.claim_id,
+                                        sidecar.version_number == source.version_number,
+                                        sidecar.composite_snapshot_id == source.composite_snapshot_id,
+                                        sidecar.snapshot_revision_id.is_not_distinct_from(source.snapshot_revision_id),
+                                        sidecar.source_claim_hash.is_not_distinct_from(source.source_claim_hash),
+                                        sidecar.source_kind == source_kind,
+                                        sidecar.projection_schema_version == TI_MATERIALIZED_STATE_SCHEMA_VERSION,
+                                    ),
+                                )
+                                .filter(
+                                    source.workspace_id == int(workspace_id),
+                                    source.claim_id == int(claim_id),
+                                    source.version_number == int(version_number),
+                                    source.composite_snapshot_id == row[0],
+                                    source.snapshot_revision_id.is_not_distinct_from(row[2]),
+                                    source.source_claim_hash.is_not_distinct_from(row[4]),
+                                    source.source_relation == row[3],
+                                    or_(source.source_relation != "REVISION", source.is_current.is_(True)),
+                                    sidecar.payload_sha256 == payload_sha256,
+                                    sidecar.payload_uncompressed_bytes == uncompressed_bytes,
+                                    sidecar.payload_compressed_bytes == compressed_bytes,
+                                )
+                                .limit(1)
+                            ),
+                            label="GET_TI_MATERIALIZED_STATE_SIDECAR_PAYLOAD",
+                        )
+                        payload_fetch_seconds = perf_counter() - fetch_started
+                        if payload_row is None or not payload_row[0]:
+                            return None
+                        if len(payload_row[0]) != compressed_bytes:
+                            raise ValueError("TI materialized-state compressed payload length verification failed.")
+                        decode_started = perf_counter()
+                        raw_json = decode_ti_materialized_state_payload_bytes(
+                            payload_row[0],
+                            expected_sha256=payload_sha256,
+                            expected_uncompressed_bytes=uncompressed_bytes,
+                        )
+                        decode_seconds = perf_counter() - decode_started
+
+                    parse_started = perf_counter()
+                    payload = parse_ti_materialized_state_payload_json(raw_json)
+                    parse_seconds = perf_counter() - parse_started
+                    if str(payload.get("composite_snapshot_id") or "") != str(row[0] or ""):
+                        raise ValueError("TI materialized-state composite identity mismatch.")
+                    if not TI_MATERIALIZED_STATE_PAYLOAD_CACHE.put(cache_key, raw_json):
+                        cache_status = "MISS_UNCACHED_SIZE"
+
+            if payload is None:
+                parse_started = perf_counter()
+                payload = parse_ti_materialized_state_payload_json(raw_json)
+                parse_seconds = perf_counter() - parse_started
+                if str(payload.get("composite_snapshot_id") or "") != str(row[0] or ""):
+                    raise ValueError("TI materialized-state composite identity mismatch.")
+        except (ValueError, TypeError, zlib.error, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            if "cache_key" in locals():
+                TI_MATERIALIZED_STATE_PAYLOAD_CACHE.discard(cache_key)
+            print(
+                "[UCS DEBUG][TI_MATERIALIZED_STATE_SIDECAR]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "outcome": "INVALID_PAYLOAD_FALLBACK_TO_CANONICAL",
+                    "error_class": type(exc).__name__,
+                },
+                flush=True,
+            )
+            return None
+
+        elapsed = perf_counter() - started
+        print(
+            "[UCS DEBUG][PERSISTENCE]",
+            {
+                "operation": "GET_TI_MATERIALIZED_STATE_SIDECAR",
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": version_number,
+                "source_relation": source_relation,
+                "source_hash_verified": bool(row[5]) if source_relation == "REVISION" else False,
+                "compressed_payload_bytes": compressed_bytes,
+                "uncompressed_payload_bytes": uncompressed_bytes,
+                "cache_status": cache_status,
+                "metadata_lookup_seconds": round(metadata_lookup_seconds, 6),
+                "payload_fetch_seconds": round(payload_fetch_seconds, 6),
+                "decompress_seconds": round(decode_seconds, 6),
+                "json_parse_seconds": round(parse_seconds, 6),
+                "elapsed_seconds": round(elapsed, 6),
+            },
+            flush=True,
+        )
+        return payload
+
     def get_trust_intelligence_subdomain_projection(
         self,
         *,
@@ -3894,6 +4787,27 @@ class SQLAlchemyUCSApplicationPersistence:
             raise ValueError("Unsupported Trust Intelligence subdomain key.")
 
         started = perf_counter()
+        sidecar_payload = self._read_ti_materialized_state_sidecar(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+        )
+        if sidecar_payload is not None:
+            result = subdomain_projection_from_payload(sidecar_payload, key)
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_SUBDOMAIN_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "subdomain": key,
+                    "query_strategy": "COMPRESSED_TI_MATERIALIZED_STATE_SIDECAR",
+                    "elapsed_seconds": round(perf_counter() - started, 6),
+                },
+                flush=True,
+            )
+            return result
         projection = UCSClaimSnapshotAvailable.trust_projection_json
         bundle = UCSClaimSnapshotAvailable.bundle_json
         bundle_ti = bundle["trust_intelligence"]
@@ -4051,6 +4965,31 @@ class SQLAlchemyUCSApplicationPersistence:
         """
         if workspace_id < 1 or claim_id < 1 or version_number < 1:
             raise ValueError("workspace_id, claim_id, and version_number must be positive.")
+
+        sidecar_started = perf_counter()
+        sidecar_payload = self._read_ti_materialized_state_sidecar(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+        )
+        if sidecar_payload is not None:
+            result = overview_projection_from_payload(
+                sidecar_payload,
+                _ti_overview_pillar_intelligence_from_subdomains,
+            )
+            print(
+                "[UCS DEBUG][PERSISTENCE]",
+                {
+                    "operation": "GET_TI_MATERIALIZED_OVERVIEW_PROJECTION",
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "query_strategy": "COMPRESSED_TI_MATERIALIZED_STATE_SIDECAR",
+                    "elapsed_seconds": round(perf_counter() - sidecar_started, 6),
+                },
+                flush=True,
+            )
+            return result
 
         from app.services.dashboard_v2.diagnostics import emit_database_identity
 
@@ -5614,6 +6553,38 @@ class ClaimOperationsService:
                     flush=True,
                 )
 
+
+    def list_claim_inventory(
+        self,
+        *,
+        workspace_id: int,
+    ) -> tuple[Any, ...]:
+        """Return lightweight canonical inventory records for TI lineage readers.
+
+        Prefer the persistence adapter's selected-column projection. Older
+        adapters retain compatibility through the established full claim reader.
+        Inventory DTOs are intentionally not inserted into the CanonicalClaim
+        cache because they do not represent complete domain aggregates.
+        """
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires a persistence port "
+                "for application-backed claim inventory loads."
+            )
+
+        loader = getattr(self.persistence, "list_claim_inventory", None)
+        if not callable(loader):
+            return tuple(self.list_claims(workspace_id=workspace_id))
+
+        try:
+            records = tuple(loader(workspace_id=workspace_id))
+            if any(not isinstance(record, Mapping) for record in records):
+                raise TypeError(
+                    "The canonical claim inventory projection must return mapping records."
+                )
+            return records
+        finally:
+            self._release_read_connection()
 
     def list_claims(
         self,

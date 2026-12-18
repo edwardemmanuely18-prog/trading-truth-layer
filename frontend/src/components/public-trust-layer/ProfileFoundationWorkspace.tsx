@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import PTLEntityDiscoveryReviewWorkspace from "@/components/public-trust-layer/PTLEntityDiscoveryReviewWorkspace";
+import PTLOwnershipStructureWorkspace from "@/components/public-trust-layer/PTLOwnershipStructureWorkspace";
 import PTLOperationPendingGate from "@/components/entitlement/PTLOperationPendingGate";
 import EntitlementActionGate from "@/components/entitlement/EntitlementActionGate";
 import { formatPtlDisplayLabel } from "@/lib/public-trust-layer-presentation";
@@ -1325,6 +1326,10 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                 </>
               ) : <div className="text-xs text-slate-500">{detailsLoading ? "Loading profile configuration…" : "Profile configuration is unavailable."}</div>}
             </SectionCard>
+
+            {selectedSubject.subject_type === "INSTITUTION" ? (
+              <PTLOwnershipStructureWorkspace workspaceId={workspaceId} subjectId={selectedSubject.subject_id} />
+            ) : null}
 
             <SectionCard title="Internal publication draft" description="A draft is a workspace working record. Snapshot creation preserves the current profile version but does not publish it.">
               {drafts.length === 0 ? (

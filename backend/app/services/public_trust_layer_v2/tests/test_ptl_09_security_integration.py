@@ -38,7 +38,7 @@ def test_ptl_route_policy_registry_has_one_unique_policy_for_each_internal_opera
             "delete_ptl_artifact_public_verification",
         }
     ]
-    assert len(rows) == 45
+    assert len(rows) == 50
     assert len({row["policy_id"] for row in rows}) == 45
 
     linked_identity_rows = [

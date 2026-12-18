@@ -97,6 +97,16 @@ SELECT jsonb_pretty(jsonb_build_object(
     )
   ),
 
+  'submission_actor_separation_violations', (
+    SELECT count(*) FROM public.ttl_dg_retention_policy_submissions_v2
+    WHERE submitted_by_user_id = policy_author_user_id
+  ),
+
+  'activation_actor_separation_violations', (
+    SELECT count(*) FROM public.ttl_dg_retention_policy_activation_events_v2
+    WHERE policy_author_user_id = submitted_by_user_id
+       OR activated_by_user_id IN (policy_author_user_id, submitted_by_user_id, decided_by_user_id)
+  ),
   'governance_triggers', (
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
       'table', cl.relname, 'name', tg.tgname,

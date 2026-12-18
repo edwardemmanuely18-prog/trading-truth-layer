@@ -40,7 +40,7 @@ from app.services.claim_operations_v2.analytical_change_observations import buil
 from app.services.temporal_trust_v2 import TemporalTrustService
 from app.services.dashboard_v2.diagnostics import timed_stage
 from app.services.trust_intelligence_v2.graph_projection import TIEliteGraphProjector
-from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotCurrent
+from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotAvailable, UCSClaimSnapshotCurrent
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,11 @@ from app.services.trust_intelligence_v2.analytical_projection import (
     source_metric_history_key,
 )
 
-from app.services.trust_intelligence_v2.pillar_intelligence import build_workspace_pillar_claim_history
+from app.services.trust_intelligence_v2.pillar_intelligence import (
+    CLAIM_TYPE_TO_PILLAR,
+    _claim_metadata,
+    build_workspace_pillar_claim_history,
+)
 
 from app.services.trust_intelligence_v2.domain_contract import (
 
@@ -64,12 +68,10 @@ from app.services.trust_intelligence_v2.domain_contract import (
 from app.services.trust_intelligence_v2.commercial_projection import build_core_ti_overview_projection
 
 from app.services.trust_intelligence_v2.domain_resolver import (
+    load_workspace_claim_inventory,
     resolve_trust_intelligence_workspace_claim_page,
-
     DomainResolutionNotFound,
-
     resolve_trust_intelligence_domain,
-
 )
 
 router = APIRouter(
@@ -79,6 +81,103 @@ router = APIRouter(
     tags=["trust-intelligence"],
 
 )
+
+def _load_pillar_scoped_workspace_ti_projections(
+    *,
+    workspace_id: int,
+    pillar: str,
+    claims: tuple[Any, ...],
+    available_snapshot_identities: tuple[tuple[int, int], ...],
+    ucs: ClaimOperationsService,
+    batch_size: int = 100,
+) -> tuple[dict[tuple[int, int], Mapping[str, Any]], dict[str, Any]]:
+    """Load full TI analytics only for the requested pillar.
+
+    The workspace claim inventory and snapshot-availability identity set remain
+    workspace-wide. Non-requested materialized versions receive an availability
+    sentinel so the existing lineage builder can preserve exact materialized /
+    unresolved monitoring counts without hydrating their analytics projections.
+    """
+    if workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+    normalized_pillar = str(pillar or "").strip().upper()
+    if not normalized_pillar:
+        raise ValueError("pillar must be supplied.")
+    if batch_size < 1 or batch_size > 100:
+        raise ValueError("batch_size must be between 1 and 100.")
+
+    available: set[tuple[int, int]] = set()
+    for pair in available_snapshot_identities:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError("available_snapshot_identities must contain (claim_id, version_number) pairs.")
+        claim_id_value, version_value = int(pair[0]), int(pair[1])
+        if claim_id_value < 1 or version_value < 1:
+            raise ValueError("snapshot identity values must be positive.")
+        available.add((claim_id_value, version_value))
+
+    requested: set[tuple[int, int]] = set()
+    for claim in claims:
+        metadata = _claim_metadata(claim)
+        claim_type = str(metadata.get("claim_type") or "").strip().upper()
+        if CLAIM_TYPE_TO_PILLAR.get(claim_type) != normalized_pillar:
+            continue
+        try:
+            claim_id_value = int(metadata.get("claim_id"))
+            version_value = int(metadata.get("version_number"))
+        except (TypeError, ValueError):
+            continue
+        identity = (claim_id_value, version_value)
+        if claim_id_value > 0 and version_value > 0 and identity in available:
+            requested.add(identity)
+
+    # Truthy sentinels preserve workspace-wide snapshot-availability counts in
+    # build_workspace_pillar_claim_history without selecting any JSONB payload.
+    projections: dict[tuple[int, int], Mapping[str, Any]] = {
+        identity: {"_snapshot_availability_only": True}
+        for identity in available
+    }
+    ordered_requested = tuple(sorted(requested))
+    batch_count = 0
+    projection_started = perf_counter()
+
+    loader = getattr(ucs, "load_workspace_trust_intelligence_claim_projections", None)
+    if ordered_requested and not callable(loader):
+        raise RuntimeError("Claim Operations does not expose the workspace TI projection loader.")
+
+    for offset in range(0, len(ordered_requested), batch_size):
+        batch = ordered_requested[offset : offset + batch_size]
+        loaded = loader(workspace_id=workspace_id, claim_versions=batch)
+        if not isinstance(loaded, Mapping):
+            raise TypeError("Workspace TI projection loader must return a mapping.")
+        batch_set = set(batch)
+        for raw_identity, projection in loaded.items():
+            if not isinstance(raw_identity, (tuple, list)) or len(raw_identity) != 2:
+                raise ValueError("Workspace TI projection loader returned an invalid identity.")
+            identity = (int(raw_identity[0]), int(raw_identity[1]))
+            if identity not in batch_set:
+                raise ValueError("Workspace TI projection loader returned an identity outside the requested batch.")
+            if not isinstance(projection, Mapping):
+                raise TypeError("Workspace TI projection values must be mappings.")
+            projections[identity] = projection
+        missing_batch_identities = batch_set.difference(loaded.keys())
+        if missing_batch_identities:
+            raise RuntimeError(
+                f"Workspace TI projection loader omitted requested materialized identities: {sorted(missing_batch_identities)}"
+            )
+        batch_count += 1
+
+    metrics = {
+        "snapshot_identity_count": len(available),
+        "requested_claim_version_count": len(ordered_requested),
+        "full_projection_count": sum(
+            1 for identity in ordered_requested
+            if identity in projections and not projections[identity].get("_snapshot_availability_only")
+        ),
+        "projection_batch_count": batch_count,
+        "projection_batch_size": batch_size,
+        "projection_read_seconds": round(perf_counter() - projection_started, 6),
+    }
+    return projections, metrics
 
 def _model_dump(value: Any) -> Any:
 
@@ -2609,16 +2708,59 @@ def get_trust_intelligence_subdomain_analytics(
 
     normalized_pillar = str(pillar).strip().upper().replace("-", "_").replace(" ", "_")
 
-    workspace_claims = tuple(ucs.list_claims(workspace_id=workspace_id))
+    claim_inventory_started = perf_counter()
+    workspace_claims = load_workspace_claim_inventory(workspace_id=workspace_id, ucs=ucs)
+    claim_inventory_seconds = perf_counter() - claim_inventory_started
 
-    workspace_projections = ucs.load_workspace_trust_intelligence_claim_projections(workspace_id=workspace_id)
+    snapshot_availability_started = perf_counter()
+    snapshot_identity_rows = (
+        db.query(
+            UCSClaimSnapshotAvailable.claim_id,
+            UCSClaimSnapshotAvailable.version_number,
+        )
+        .filter(UCSClaimSnapshotAvailable.workspace_id == workspace_id)
+        .all()
+    )
+    available_snapshot_identities = tuple(
+        (int(row[0]), int(row[1]))
+        for row in snapshot_identity_rows
+        if row[0] is not None and row[1] is not None
+    )
+    snapshot_availability_seconds = perf_counter() - snapshot_availability_started
 
-    pillar_profiles, monitoring = build_workspace_pillar_claim_history(
-
+    workspace_projections, population_metrics = _load_pillar_scoped_workspace_ti_projections(
+        workspace_id=workspace_id,
+        pillar=normalized_pillar,
         claims=workspace_claims,
-
+        available_snapshot_identities=available_snapshot_identities,
+        ucs=ucs,
+        batch_size=100,
+    )
+    pillar_profiles, monitoring = build_workspace_pillar_claim_history(
+        claims=workspace_claims,
         projections=workspace_projections,
+    )
 
+    print(
+        "[TI DEBUG][PILLAR_SCOPED_ANALYTICS_POPULATION]",
+        {
+            "workspace_id": workspace_id,
+            "requested_pillar": normalized_pillar,
+            "claim_count": len(workspace_claims),
+            "projection_identity_count": population_metrics["snapshot_identity_count"],
+            "requested_claim_version_count": population_metrics["requested_claim_version_count"],
+            "projection_count": population_metrics["full_projection_count"],
+            "projection_batch_count": population_metrics["projection_batch_count"],
+            "projection_batch_size": population_metrics["projection_batch_size"],
+            "lower_pillar_claim_versions": monitoring["lower_pillar_claim_versions"],
+            "materialized_claim_versions": monitoring["materialized_claim_versions"],
+            "unresolved_claim_versions": monitoring["unresolved_claim_versions"],
+            "population_status": "COMPLETE",
+            "claim_inventory_seconds": round(claim_inventory_seconds, 6),
+            "snapshot_availability_seconds": round(snapshot_availability_seconds, 6),
+            "compact_projection_read_seconds": population_metrics["projection_read_seconds"],
+        },
+        flush=True,
     )
 
     profile = pillar_profiles.get(normalized_pillar)

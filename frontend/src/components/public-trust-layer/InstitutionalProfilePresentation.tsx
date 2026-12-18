@@ -12,7 +12,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
-  CheckCircle2,
   Database,
   FileCheck2,
   GitBranch,
@@ -26,6 +25,9 @@ import {
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import InstitutionalProfileSectionCoverage from "@/components/public-trust-layer/InstitutionalProfileSectionCoverage";
+import PTLOwnershipStructureReadOnly from "@/components/public-trust-layer/PTLOwnershipStructureReadOnly";
+import InstitutionalAssessmentInterpretation from "@/components/public-trust-layer/InstitutionalAssessmentInterpretation";
+import InstitutionalClaimsRepresentations from "@/components/public-trust-layer/InstitutionalClaimsRepresentations";
 import {
   api,
   institutionalEvidenceConnectivityApi,
@@ -390,6 +392,10 @@ export default function InstitutionalProfilePresentation({
   const [iecGrants, setIecGrants] = useState<IECGrant[] | null>(null);
   const [iecErrors, setIecErrors] = useState<{ topology?: unknown; events?: unknown; grants?: unknown }>({});
   const [iecLoading, setIecLoading] = useState(false);
+  const [iecCollectionView, setIecCollectionView] = useState<"connections" | "topology" | "relationships">("connections");
+  const [iecCollectionSearch, setIecCollectionSearch] = useState("");
+  const [iecCollectionShowAll, setIecCollectionShowAll] = useState(false);
+  const [expandedIecConnection, setExpandedIecConnection] = useState<string | null>(null);
   const [publicationDrafts, setPublicationDrafts] = useState<PTLPublicationDraft[] | null>(null);
   const [publicationDraftError, setPublicationDraftError] = useState<unknown>(null);
   const [relationshipPaths, setRelationshipPaths] = useState<RelatedStrategyPath[]>([]);
@@ -868,6 +874,25 @@ export default function InstitutionalProfilePresentation({
   ] as const;
   const sourceConnections = institutionalEvidence?.source_topology.system_connections ?? [];
   const sourceNodes = iecTopology?.source_nodes ?? [];
+  const sourceRelationships = iecTopology?.relationships ?? [];
+  const normalizedIecSearch = iecCollectionSearch.trim().toLocaleLowerCase("en");
+  const filteredSourceConnections = sourceConnections.filter((connection) => [
+    connection.system_name, connection.vendor_name, connection.source_role, connection.state,
+    connection.environment, connection.transport_type, connection.auth_mode, connection.source_node_state,
+    connection.last_http_status,
+  ].some((value) => String(value ?? "").toLocaleLowerCase("en").includes(normalizedIecSearch)));
+  const filteredSourceNodes = sourceNodes.filter((node) => [
+    node.source_label, node.source_category, node.state, node.connection_id,
+  ].some((value) => String(value ?? "").toLocaleLowerCase("en").includes(normalizedIecSearch)));
+  const filteredSourceRelationships = sourceRelationships.filter((relationship) => {
+    const from = sourceNodes.find((node) => node.source_node_id === relationship.source_node_id)?.source_label ?? "Source node";
+    const to = sourceNodes.find((node) => node.source_node_id === relationship.related_source_node_id)?.source_label ?? "Related source node";
+    return [from, to, relationship.relationship_type, relationship.effective_from]
+      .some((value) => String(value ?? "").toLocaleLowerCase("en").includes(normalizedIecSearch));
+  });
+  const visibleSourceConnections = iecCollectionShowAll ? filteredSourceConnections : filteredSourceConnections.slice(0, 4);
+  const visibleSourceNodes = iecCollectionShowAll ? filteredSourceNodes : filteredSourceNodes.slice(0, 6);
+  const visibleSourceRelationships = iecCollectionShowAll ? filteredSourceRelationships : filteredSourceRelationships.slice(0, 6);
   const latestDraft = publicationDrafts?.slice().sort((a, b) => (b.updated_at ?? b.created_at ?? "").localeCompare(a.updated_at ?? a.created_at ?? ""))[0] ?? null;
 
 
@@ -910,7 +935,7 @@ export default function InstitutionalProfilePresentation({
     ["financial-trading", "Financial & Trading"],
     ["risk-market", "Risk & Market"],
     ["evidence", "Evidence"],
-    ["claims-tvs", "Claims & TVS"],
+    ["claims-tvs", "Claims & Representations"],
     ["trust-intelligence", "Trust Intelligence"],
     ["iis-investigations", "IIS Investigations"],
     ["governance-compliance", "Governance & Compliance"],
@@ -989,32 +1014,110 @@ export default function InstitutionalProfilePresentation({
 
       {isInstitution ? <section id="identity-iec" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <SectionHeading eyebrow="02 · Institutional identity and connectivity" title="Identity & IEC" detail="The IEC institutional profile is the canonical connection anchor. Source topology and connection metadata are displayed without revealing secrets, credentials, raw authorization scopes or private payloads." />
-        <div className="grid gap-3 lg:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Canonical IEC institutional identity</h3><DomainStatus status={iecTopology ? "CONNECTED" : iecErrors.topology ? domainErrorLabel(iecErrors.topology) : iecLoading ? "LOADING" : "NOT AVAILABLE"} /></div>
-            <div className="mt-3 text-sm font-semibold text-slate-950">{iecTopology?.profile.legal_name ?? subject.legal_name ?? subject.display_name}</div>
-            <div className="mt-1 text-[10px] text-slate-500">Institutional profile ID: {subject.iec_institutional_profile_id ?? "No IEC identity linked"}</div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2"><Field label="Institution type" value={iecTopology?.profile.institution_type ?? "Not available"} /><Field label="Jurisdiction" value={iecTopology?.profile.jurisdiction ?? subject.jurisdiction} /></div>
-            {iecTopology ? <p className="mt-3 text-[10px] text-slate-500">Acquisition posture: {iecTopology.acquisition_enabled ? "Enabled under IEC controls" : `Disabled${iecTopology.acquisition_disabled_reason ? ` · ${iecTopology.acquisition_disabled_reason}` : ""}`}</p> : null}
+        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Canonical IEC institutional identity</div>
+              <h3 className="mt-1 break-words text-sm font-semibold text-slate-950">{iecTopology?.profile.legal_name ?? subject.legal_name ?? subject.display_name}</h3>
+              <p className="mt-1 break-all text-[9px] text-slate-500">Institutional profile ID · {subject.iec_institutional_profile_id ?? "No IEC identity linked"}</p>
+            </div>
+            <DomainStatus status={iecTopology ? "CONNECTED" : iecErrors.topology ? domainErrorLabel(iecErrors.topology) : iecLoading ? "LOADING" : "NOT AVAILABLE"} />
           </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Registered institutional source systems</h3><DomainStatus status={iecTopology || institutionalEvidence ? "AVAILABLE" : "NOT AVAILABLE"} /></div>
-            <div className="mt-3 space-y-2">
-              {sourceConnections.map((connection, index) => <div key={`${connection.system_name}-${connection.source_role}-${index}`} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="truncate text-[11px] font-semibold text-slate-900">{connection.system_name}</div><div className="mt-0.5 text-[9px] text-slate-500">{connection.vendor_name} · {formatPtlDisplayLabel(connection.source_role)}</div></div><DomainStatus status={sourceConnectionStatusLabel(connection.state)} /></div><div className="mt-2 flex flex-wrap gap-1.5 text-[8px] font-semibold"><span className={`rounded-full border px-2 py-1 ${String(connection.environment).toUpperCase() === "TEST" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-50 text-slate-600"}`}>{formatPtlDisplayLabel(connection.environment)} environment</span><span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{formatPtlDisplayLabel(connection.transport_type)}</span><span className={`rounded-full border px-2 py-1 ${String(connection.auth_mode).toUpperCase() === "NONE" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-50 text-slate-600"}`}>Auth: {formatPtlDisplayLabel(connection.auth_mode)}</span><span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">Source node: {formatPtlDisplayLabel(connection.source_node_state)}</span></div><div className="mt-2 text-[9px] leading-4 text-slate-500">Last IEC test: {connection.last_http_status !== null ? `HTTP ${connection.last_http_status}` : "No HTTP status recorded"} · {displayDate(connection.last_test_at)} · Last capability discovery: {displayDate(connection.last_discovery_at)}</div></div>)}
-              {!sourceConnections.length ? <p className="text-[10px] text-slate-500">No system connections are available through the current institutional evidence projection.</p> : null}
-              <p className="mt-2 text-[9px] leading-4 text-slate-500">Environment, transport, authentication mode, HTTP test and capability-discovery timestamps are technical connection metadata only. They do not establish provider authority, licence validity, effective authorization, successful acquisition or operating effectiveness. The IEC acquisition posture above remains authoritative.</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            <Field label="Institution type" value={formatPtlDisplayLabel(iecTopology?.profile.institution_type)} />
+            <Field label="Jurisdiction" value={iecTopology?.profile.jurisdiction ?? subject.jurisdiction} />
+            <Field label="Acquisition posture" value={iecTopology ? (iecTopology.acquisition_enabled ? "Enabled under IEC controls" : `Disabled${iecTopology.acquisition_disabled_reason ? ` · ${iecTopology.acquisition_disabled_reason}` : ""}`) : "Not available"} />
+          </div>
+        </div>
+
+        <div className="mt-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900">IEC connectivity register</h3>
+              <p className="mt-0.5 text-[9px] text-slate-500">Inspect registered systems, declared source topology and canonical source relationships.</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[9px] font-semibold">
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{sourceConnections.length} systems</span>
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{sourceNodes.length} nodes</span>
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{sourceRelationships.length} relationships</span>
             </div>
           </div>
+
+          <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+            <div role="tablist" aria-label="IEC connectivity views" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+              {([
+                ["connections", "Source systems", sourceConnections.length],
+                ["topology", "Source topology", sourceNodes.length],
+                ["relationships", "Relationships", sourceRelationships.length],
+              ] as const).map(([view, label, count]) => (
+                <button key={view} type="button" role="tab" aria-selected={iecCollectionView === view} onClick={() => { setIecCollectionView(view); setIecCollectionShowAll(false); setExpandedIecConnection(null); }} className={`rounded-md px-3 py-2 text-[9px] font-semibold transition ${iecCollectionView === view ? "bg-white text-slate-950 shadow-sm" : "text-slate-600 hover:bg-white/70"}`}>
+                  {label} <span className="ml-1 text-slate-400">{count}</span>
+                </button>
+              ))}
+            </div>
+            <label className="relative block w-full lg:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input value={iecCollectionSearch} onChange={(event) => { setIecCollectionSearch(event.target.value); setIecCollectionShowAll(false); }} placeholder="Search this IEC view…" aria-label="Search IEC records" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-[10px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+            </label>
+          </div>
+
+          {iecCollectionView === "connections" ? (
+            <>
+              {filteredSourceConnections.length ? <div className="mt-3 max-h-[30rem] overflow-y-auto pr-1">
+                <div className="grid gap-2 md:grid-cols-2">
+                  {visibleSourceConnections.map((connection, index) => {
+                    const connectionKey = `${connection.system_name}-${connection.source_role}-${index}`;
+                    const expanded = expandedIecConnection === connectionKey;
+                    return <article key={connectionKey} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="break-words text-[10px] font-semibold leading-4 text-slate-900">{connection.system_name}</div>
+                          <div className="mt-0.5 text-[9px] text-slate-500">{connection.vendor_name} · {formatPtlDisplayLabel(connection.source_role)}</div>
+                        </div>
+                        <DomainStatus status={sourceConnectionStatusLabel(connection.state)} />
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[8px] font-semibold">
+                        <span className={`rounded-full border px-2 py-1 ${String(connection.environment).toUpperCase() === "TEST" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}>{formatPtlDisplayLabel(connection.environment)} environment</span>
+                        <span className="rounded-full border border-slate-200 bg-white px-2 py-1 text-slate-600">{formatPtlDisplayLabel(connection.transport_type)}</span>
+                        <span className={`rounded-full border px-2 py-1 ${String(connection.auth_mode).toUpperCase() === "NONE" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}>Auth: {formatPtlDisplayLabel(connection.auth_mode)}</span>
+                        <span className="rounded-full border border-slate-200 bg-white px-2 py-1 text-slate-600">Source node: {formatPtlDisplayLabel(connection.source_node_state)}</span>
+                      </div>
+                      <button type="button" aria-expanded={expanded} onClick={() => setExpandedIecConnection(expanded ? null : connectionKey)} className="mt-2 text-[9px] font-semibold text-blue-700 hover:underline">{expanded ? "Hide technical details" : "Show technical details"}</button>
+                      {expanded ? <div className="mt-2 border-t border-slate-200 pt-2 text-[9px] leading-4 text-slate-500" data-testid={`iec-connection-details-${index}`}>
+                        <div>Last IEC test: {connection.last_http_status !== null ? `HTTP ${connection.last_http_status}` : "No HTTP status recorded"} · {displayDate(connection.last_test_at)}</div>
+                        <div>Last capability discovery: {displayDate(connection.last_discovery_at)}</div>
+                      </div> : null}
+                    </article>;
+                  })}
+                </div>
+              </div> : <p className="mt-3 rounded-lg bg-slate-50 p-4 text-[10px] text-slate-500">{sourceConnections.length ? "No registered systems match this search." : "No system connections are available through the current institutional evidence projection."}</p>}
+              {filteredSourceConnections.length > 4 ? <button type="button" onClick={() => setIecCollectionShowAll((value) => !value)} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">{iecCollectionShowAll ? "Show fewer systems" : `Show all ${filteredSourceConnections.length} matching systems`}</button> : null}
+            </>
+          ) : null}
+
+          {iecCollectionView === "topology" ? (
+            <>
+              {iecErrors.topology ? <p className="mt-3 rounded-lg bg-amber-50 p-3 text-[10px] text-amber-800">IEC topology is not available to this user. The remaining profile domains are independent.</p> : filteredSourceNodes.length ? <div className="mt-3 max-h-[30rem] overflow-y-auto pr-1"><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{visibleSourceNodes.map((node) => <article key={node.source_node_id} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="flex items-start justify-between gap-2"><span className="break-words text-[10px] font-semibold text-slate-900">{node.source_label}</span><DomainStatus status={formatPtlDisplayLabel(node.state).toUpperCase()} /></div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(node.source_category)} · {node.connection_id ? "Registered connection reference present" : "No direct connection reference"}</div></article>)}</div></div> : <p className="mt-3 rounded-lg bg-slate-50 p-4 text-[10px] text-slate-500">{sourceNodes.length ? "No source nodes match this search." : "No IEC source nodes were returned for this institutional identity."}</p>}
+              {!iecErrors.topology && filteredSourceNodes.length > 6 ? <button type="button" onClick={() => setIecCollectionShowAll((value) => !value)} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">{iecCollectionShowAll ? "Show fewer nodes" : `Show all ${filteredSourceNodes.length} matching nodes`}</button> : null}
+            </>
+          ) : null}
+
+          {iecCollectionView === "relationships" ? (
+            <>
+              {filteredSourceRelationships.length ? <div className="mt-3 max-h-[30rem] overflow-y-auto pr-1"><div className="grid gap-2 md:grid-cols-2">{visibleSourceRelationships.map((relationship) => {
+                const from = sourceNodes.find((node) => node.source_node_id === relationship.source_node_id)?.source_label ?? "Source node";
+                const to = sourceNodes.find((node) => node.source_node_id === relationship.related_source_node_id)?.source_label ?? "Related source node";
+                return <article key={relationship.relationship_id} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="break-words text-[10px] font-semibold leading-4 text-slate-900">{from} → {to}</div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(relationship.relationship_type)} · Effective from {displayDate(relationship.effective_from)}</div></article>;
+              })}</div></div> : <p className="mt-3 rounded-lg bg-slate-50 p-4 text-[10px] text-slate-500">{sourceRelationships.length ? "No source relationships match this search." : "No IEC source relationships were returned for this identity."}</p>}
+              {filteredSourceRelationships.length > 6 ? <button type="button" onClick={() => setIecCollectionShowAll((value) => !value)} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">{iecCollectionShowAll ? "Show fewer relationships" : `Show all ${filteredSourceRelationships.length} matching relationships`}</button> : null}
+            </>
+          ) : null}
+          <p className="mt-3 border-t border-slate-100 pt-3 text-[9px] leading-4 text-slate-500">Environment, transport, authentication mode, HTTP test and capability-discovery timestamps are technical connection metadata only. They do not establish provider authority, licence validity, effective authorization, successful acquisition or operating effectiveness. The IEC acquisition posture above remains authoritative.</p>
         </div>
-        <div className="mt-4">
-          <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">IEC source topology</h3><span className="text-[9px] text-slate-500">{sourceNodes.length} source nodes</span></div>
-          {iecErrors.topology ? <p className="mt-2 text-[10px] text-amber-800">IEC topology is not available to this user. The remaining profile domains are independent.</p> : sourceNodes.length ? <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{sourceNodes.map((node) => <article key={node.source_node_id} className="rounded-lg border border-slate-200 p-3"><div className="flex items-center justify-between gap-2"><span className="truncate text-[10px] font-semibold text-slate-900">{node.source_label}</span><DomainStatus status={formatPtlDisplayLabel(node.state).toUpperCase()} /></div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(node.source_category)} · {node.connection_id ? "Registered connection reference present" : "No direct connection reference"}</div></article>)}</div> : <p className="mt-2 text-[10px] text-slate-500">No IEC source nodes were returned for this institutional identity.</p>}
-        </div>
-        <div className="mt-4 border-t border-slate-100 pt-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">IEC source relationships</h3><span className="text-[9px] text-slate-500">{iecTopology?.relationships.length ?? "—"} canonical links</span></div>{iecTopology?.relationships.length ? <div className="mt-2 grid gap-2 sm:grid-cols-2">{iecTopology.relationships.slice(0, 12).map((relationship) => { const from = sourceNodes.find((node) => node.source_node_id === relationship.source_node_id)?.source_label ?? "Source node"; const to = sourceNodes.find((node) => node.source_node_id === relationship.related_source_node_id)?.source_label ?? "Related source node"; return <div key={relationship.relationship_id} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[10px] font-semibold text-slate-900">{from} → {to}</div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(relationship.relationship_type)} · Effective from {displayDate(relationship.effective_from)}</div></div>; })}</div> : <p className="mt-2 text-[10px] text-slate-500">No IEC source relationships were returned for this identity.</p>}</div>
       </section> : null}
 
       <section id="relationships" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="03 · Governed entity relationships" title="Related funds and strategies" detail="The graph is derived from active, currently effective, workspace-scoped PTL relationship records. Linked DRAFT subjects remain visible with their own lifecycle state; only ACTIVE subjects can open their own full presentation. Discovery candidates are not treated as established relationships." />
+        <SectionHeading eyebrow="03 · Governed entity relationships" title="Related funds and strategies" detail="The graph is derived from active, currently effective, workspace-scoped PTL relationship records. Linked DRAFT subjects remain visible with their own lifecycle state; only ACTIVE subjects can open their own full presentation. Discovery candidates are not treated as established relationships. These records express governed institution-to-fund, institution-to-strategy and fund-to-strategy associations; they are not legal ownership, parent/subsidiary or control evidence." />
         {relationshipPathError ? <div className="mb-3"><WorkspaceRequestFailureNotice error={relationshipPathError} areaLabel="profile relationship graph" onRetry={() => setReloadToken((value) => value + 1)} /></div> : null}
         <div className="grid gap-3 lg:grid-cols-2">
           <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -1037,12 +1140,7 @@ export default function InstitutionalProfilePresentation({
       </section>
 
       <section id="profile-sections" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="04 · Profile structure" title="Configured profile sections" detail="The current configuration identifies which sections belong in the internal profile draft. It does not itself supply evidence, approval or disclosure content." />
-        {configuration ? includedSections.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {includedSections.map((section, index) => <article key={section} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><span className="text-[9px] font-bold uppercase tracking-wide text-blue-700">Section {String(index + 1).padStart(2, "0")}</span><CheckCircle2 className="h-4 w-4 text-emerald-600" /></div><div className="mt-2 text-xs font-semibold text-slate-900">{formatPtlDisplayLabel(section)}</div><p className="mt-1 text-[10px] leading-5 text-slate-500">Included in the current internal profile structure. Detailed source content is presented only when supplied by its authoritative TTL domain.</p></article>)}
-          </div>
-        ) : <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-600">No profile sections are currently configured.</p> : <p className="text-xs text-slate-500">Profile configuration has not been loaded.</p>}
+        <SectionHeading eyebrow="04 · Profile structure" title="Institutional profile structure and source coverage" detail="This read-only matrix is the single inventory of the nine institutional profile sections. Inclusion identifies a content destination; the assessment and remaining requirements show what is and is not established." />
         {isInstitution ? <InstitutionalProfileSectionCoverage
           workspaceId={workspaceId}
           includedSections={includedSections}
@@ -1056,6 +1154,7 @@ export default function InstitutionalProfilePresentation({
           hasRiskSummary={Boolean(riskPillar)}
           mappedClaimVersionCount={institutionalClaims?.total_mapped_claim_versions ?? null}
           hasTrustAssessment={Boolean(trustIntelligence)}
+          ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure") ? <PTLOwnershipStructureReadOnly workspaceId={workspaceId} subjectId={subject.subject_id} /> : null}
         /> : null}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3"><span className="text-[9px] text-slate-500">Configuration version {configuration?.version ?? "Not loaded"}</span><Link href={foundationHref} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Manage profile sections <ArrowRight className="h-3 w-3" /></Link></div>
       </section>
@@ -1100,14 +1199,12 @@ export default function InstitutionalProfilePresentation({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[9px] text-slate-500">Evidence coverage, freshness, lineage and source conditions remain owned by Evidence Registry and IEC.</p><Link href={`/workspace/${workspaceId}/evidence`} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Open Evidence Registry <ArrowRight className="h-3 w-3" /></Link></div>
       </section>
 
-      <section id="claims-tvs" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="08 · Claims and verification" title="Claims & TVS — canonical 12-pillar structure" detail="Claim counts and versions are included only when their canonical claim scope explicitly maps to the institution's IEC source connections. Verification states remain claim-owned." />
-        <div className="mb-3 flex flex-wrap items-center gap-3"><div className="rounded-lg bg-slate-950 px-4 py-3 text-white"><div className="text-[9px] font-bold uppercase tracking-wide text-blue-200">Mapped claim versions</div><div className="mt-1 text-2xl font-semibold tabular-nums">{institutionalClaims?.total_mapped_claim_versions ?? "—"}</div></div><div className="text-[10px] leading-5 text-slate-600">{institutionalClaims ? `${institutionalClaims.source_connection_count} IEC source connections · Generated ${displayDate(institutionalClaims.generated_at)}` : domainErrors.claims ? "Claims projection unavailable or restricted." : "Loading exact institution-to-claim mappings…"}</div></div>
-        {institutionalClaims ? <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{institutionalClaims.pillars.map((pillar) => <article key={pillar.pillar_number} className={`rounded-xl border p-3 ${pillar.pillar_number === 12 ? "border-violet-200 bg-violet-50" : "border-slate-200 bg-slate-50"}`}><div className="flex items-center justify-between gap-2"><span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">P{String(pillar.pillar_number).padStart(2, "0")}</span><span className="text-sm font-semibold tabular-nums text-slate-950">{pillar.mapped_claim_count}</span></div><div className="mt-1 text-xs font-semibold text-slate-900">{pillar.title}</div><div className="mt-1 text-[9px] text-slate-500">{pillar.role === "CROSS_PILLAR_SYNTHESIS" ? "Cross-pillar synthesis" : "Domain pillar"}</div>{pillar.claims.slice(0, 3).map((claim) => { const cei = claim.claim_evidence_intelligence; const ceiAvailable = cei?.availability === "CURRENT_HASH_MATCH"; return <div key={`${claim.claim_id}-${claim.version_number}`} className="mt-2 border-t border-slate-200/70 pt-2"><div className="text-[9px] font-semibold text-slate-800">{claim.name}</div><div className="mt-0.5 text-[8px] text-slate-500">{claim.claim_id ? `Claim ${claim.claim_id}` : "Claim ID unavailable"} · v{claim.version_number} · {formatPtlDisplayLabel(claim.lifecycle)}</div><div className="mt-1 flex flex-wrap items-center gap-1.5"><span className="rounded-full border border-slate-200 bg-white px-1.5 py-0.5 text-[8px] font-semibold text-slate-600">CEI · {formatPtlDisplayLabel(cei?.availability ?? "NOT_REPORTED")}</span>{ceiAvailable ? <span className="text-[8px] text-slate-500">{cei?.sections?.key_findings?.item_count ?? "Not supplied"} key findings · {cei?.sections?.weaknesses_limitations?.item_count ?? "Not supplied"} limitations · v{cei?.schema_version ?? "Not supplied"}</span> : null}</div>{!ceiAvailable ? <p className="mt-0.5 text-[8px] leading-4 text-slate-500">{cei?.notice ?? "No current hash-matched CEI summary is available for this exact claim version."}</p> : null}{ceiAvailable && cei?.decision_state ? <p className="mt-0.5 text-[8px] leading-4 text-slate-600">{formatPtlDisplayLabel(cei.decision_state)}{cei.decision_title ? ` · ${cei.decision_title}` : ""}</p> : null}</div>; })}{pillar.mapped_claim_count > 3 ? <p className="mt-1 text-[8px] text-slate-500">Showing 3 of {pillar.mapped_claim_count} mapped claims in this pillar.</p> : null}{pillar.pillar_number === 12 ? <p className="mt-2 text-[8px] font-bold uppercase tracking-wide text-violet-800">Trust Intelligence synthesizes pillars 1–11.</p> : null}</article>)}</div> : <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-600">{domainErrors.claims ? "Claim Operations cannot provide the exact institutional claim projection." : "Claims projection is not available yet."}</p>}
-        {institutionalClaims && institutionalClaims.claim_scan.may_have_more ? <p className="mt-3 text-[10px] text-amber-800">The bounded institutional claim query reached its {institutionalClaims.claim_scan.candidate_limit}-record candidate limit. The pillar totals and claim versions may be partial.</p> : null}
-        {institutionalClaims?.claim_scan.may_have_more ? <p className="mt-3 text-[10px] text-amber-800">The bounded institutional claim query may have more matching claim versions.</p> : null}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[9px] text-slate-500">This profile shows compact per-claim CEI summaries only. Full four-group CEI detail, evidence timeline and dependency inspection remain in PTL-02.</p><Link href={`/workspace/${workspaceId}/public-trust-layer/public-claims-verification-records`} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Open all claim details in PTL-02 <ArrowRight className="h-3 w-3" /></Link><Link href={`/workspace/${workspaceId}/claim-operations`} className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 hover:underline">Open Claim Operations <ArrowRight className="h-3 w-3" /></Link></div>
-      </section>
+      <InstitutionalClaimsRepresentations
+        projection={institutionalClaims}
+        workspaceId={workspaceId}
+        loading={domainLoading && !institutionalClaims}
+        error={Boolean(domainErrors.claims)}
+      />
 
       <section id="trust-intelligence" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <SectionHeading eyebrow="09 · Canonical trust assessment" title="Trust Intelligence" detail="The assessment is requested through the exact mapped P12 Trust Intelligence claim and its canonical version. Pillars 1–11 remain the lower-pillar analytical domains. Pillar 12 — Trust Intelligence — is the cross-pillar synthesis of pillars 1–11." />
@@ -1130,6 +1227,14 @@ export default function InstitutionalProfilePresentation({
             })}
           </div>
         </div>
+        {trustIntelligence && tiClaim?.claim_id && tiClaim.version_number > 0 ? (
+          <InstitutionalAssessmentInterpretation
+            workspaceId={workspaceId}
+            claimId={tiClaim.claim_id}
+            versionNumber={tiClaim.version_number}
+            projection={trustIntelligence}
+          />
+        ) : null}
       </section>
 
       <section id="iis-investigations" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">

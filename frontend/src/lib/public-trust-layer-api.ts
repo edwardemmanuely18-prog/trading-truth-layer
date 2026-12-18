@@ -65,6 +65,84 @@ export type PTLProfileConfiguration = {
   updated_at: string | null;
 };
 
+
+export type PTLOwnershipEntity = {
+  entity_ref: string;
+  entity_type: "LEGAL_ENTITY" | "NATURAL_PERSON" | "TRUST" | "OTHER";
+  display_name: string;
+  legal_name?: string | null;
+  jurisdiction?: string | null;
+  registration_authority?: string | null;
+  registration_reference?: string | null;
+  notes?: string | null;
+};
+
+export type PTLOwnershipRelationship = {
+  relationship_ref: string;
+  source_kind: "ENTITY" | "SUBJECT";
+  source_entity_ref?: string | null;
+  target_kind: "ENTITY" | "SUBJECT";
+  target_entity_ref?: string | null;
+  relationship_type: "SHAREHOLDER_OF" | "BENEFICIAL_OWNER_OF" | "CONTROLS" | "PARENT_OF" | "VOTING_RIGHTS_HOLDER_OF" | "NOMINEE_FOR" | "TRUSTEE_OF" | "SETTLOR_OF" | "BENEFICIARY_OF";
+  ownership_nature: "DIRECT" | "INDIRECT" | "NOT_APPLICABLE" | "UNKNOWN";
+  percentage_basis: "SHARE_CAPITAL" | "VOTING_RIGHTS" | "PROFIT_OR_ECONOMIC_INTEREST" | "OTHER" | "NOT_STATED";
+  percentage?: string | null;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  notes?: string | null;
+};
+
+export type PTLOwnershipEvidenceReference = {
+  canonical_evidence_id: string;
+  evidence_version: number;
+  evidence_hash: string;
+  evidentiary_role: "SUPPORTS_IDENTITY" | "SUPPORTS_OWNERSHIP" | "SUPPORTS_CONTROL" | "SUPPORTS_EFFECTIVE_PERIOD" | "OTHER";
+};
+
+export type PTLOwnershipStructurePayload = {
+  as_of_date: string;
+  entities: PTLOwnershipEntity[];
+  relationships: PTLOwnershipRelationship[];
+  evidence_references: PTLOwnershipEvidenceReference[];
+  declaration_notes?: string | null;
+};
+
+export type PTLOwnershipStructureVersion = {
+  record_id: string;
+  workspace_id: number;
+  subject_id: string;
+  record_version: number;
+  lifecycle_state: "DRAFT" | "SUBMITTED" | "WORKSPACE_REVIEWED" | "WORKSPACE_REVIEW_CONFLICTED" | "WITHDRAWN";
+  source_classification: "DRAFT_DECLARATION" | "SUBJECT_DECLARED";
+  independent_verification: "NOT_ESTABLISHED";
+  structure_payload: PTLOwnershipStructurePayload;
+  payload_sha256: string;
+  attestation: Record<string, unknown> | null;
+  review: Record<string, unknown> | null;
+  withdrawal: Record<string, unknown> | null;
+  created_by_user_id: number;
+  submitted_by_user_id: number | null;
+  reviewed_by_user_id: number | null;
+  withdrawn_by_user_id: number | null;
+  created_at: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  withdrawn_at: string | null;
+  review_notice: string;
+};
+
+export type PTLOwnershipStructureResponse = {
+  workspace_id: number;
+  subject_id: string;
+  subject_type: "INSTITUTION";
+  availability: "AVAILABLE" | "NOT_RECORDED";
+  current: PTLOwnershipStructureVersion | null;
+  history: PTLOwnershipStructureVersion[];
+  history_truncated: boolean;
+  independent_verification: "NOT_ESTABLISHED";
+  notice: string;
+};
+
 export type PTLPublicationDraft = {
   publication_id: string;
   workspace_id: number;
@@ -224,8 +302,10 @@ export type PTLClaimCEIDetail = {
   availability: string;
   authority?: "CLAIM_OPERATIONS_CEI";
   workspace_id: number;
-  claim_id: number;
-  version_number: number;
+  // Current available snapshots carry identity inside `claim`; not-found /
+  // unavailable responses carry the same identity at the root. Both are valid.
+  claim_id?: number;
+  version_number?: number;
   claim?: {
     claim_id: number;
     claim_number: number | null;
@@ -239,6 +319,7 @@ export type PTLClaimCEIDetail = {
   snapshot?: {
     snapshot_revision_id: string | null;
     composite_snapshot_id: string | null;
+    upstream_composite_snapshot_id: string | null;
     source_claim_hash: string | null;
     provenance_status: string;
     generated_at: string | null;
@@ -276,6 +357,27 @@ export type PTLClaimPortfolioSummary = {
   notice: string;
 };
 
+export type PTLInstitutionalClaimTVSAvailability =
+  | "CANONICAL_VERIFICATION_AVAILABLE"
+  | "CANONICAL_VERIFICATION_UNAVAILABLE"
+  | "NOT_IN_LOCKED_PUBLIC_SCOPE";
+
+export type PTLInstitutionalClaimTVSSummary = {
+  availability: PTLInstitutionalClaimTVSAvailability;
+  authority: "TVS";
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  verification_path: string | null;
+  snapshot: {
+    snapshot_revision_id: string | null;
+    composite_snapshot_id: string | null;
+    generated_at: string | null;
+    provenance_status: string | null;
+  } | null;
+  notice: string;
+};
+
 export type PTLInstitutionalClaim = {
   claim_id: number | null;
   claim_number: number | null;
@@ -290,6 +392,7 @@ export type PTLInstitutionalClaim = {
   published_at: string | null;
   mapped_connection_count: number;
   claim_evidence_intelligence?: PTLClaimCEISummary | null;
+  tvs_verification?: PTLInstitutionalClaimTVSSummary | null;
 };
 
 export type PTLInstitutionalClaimPillar = {
@@ -616,6 +719,60 @@ export function savePTLProfileConfiguration(
     method: "PUT",
     body: JSON.stringify(payload),
   });
+}
+
+export function getPTLOwnershipStructure(
+  workspaceId: number,
+  subjectId: string,
+): Promise<PTLOwnershipStructureResponse> {
+  return apiFetch<PTLOwnershipStructureResponse>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/ownership-structure`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function savePTLOwnershipStructureDraft(
+  workspaceId: number,
+  subjectId: string,
+  payload: PTLOwnershipStructurePayload & { expected_version: number },
+): Promise<PTLOwnershipStructureResponse> {
+  return apiFetch<PTLOwnershipStructureResponse>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/ownership-structure`,
+    { method: "PUT", body: JSON.stringify(payload) },
+  );
+}
+
+export function submitPTLOwnershipStructure(
+  workspaceId: number,
+  subjectId: string,
+  payload: { expected_version: number; attestation_confirmed: true; declarant_capacity: string; declaration_statement: string },
+): Promise<PTLOwnershipStructureResponse> {
+  return apiFetch<PTLOwnershipStructureResponse>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/ownership-structure/submit`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function reviewPTLOwnershipStructure(
+  workspaceId: number,
+  subjectId: string,
+  payload: { expected_version: number; decision: "ACCEPTED" | "CONFLICTED"; review_reason: string },
+): Promise<PTLOwnershipStructureResponse> {
+  return apiFetch<PTLOwnershipStructureResponse>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/ownership-structure/review`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function withdrawPTLOwnershipStructure(
+  workspaceId: number,
+  subjectId: string,
+  payload: { expected_version: number; reason: string },
+): Promise<PTLOwnershipStructureResponse> {
+  return apiFetch<PTLOwnershipStructureResponse>(
+    `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/ownership-structure/withdraw`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
 }
 
 export function listPTLPublicationDrafts(workspaceId: number, subjectId: string): Promise<{ items: PTLPublicationDraft[] }> {

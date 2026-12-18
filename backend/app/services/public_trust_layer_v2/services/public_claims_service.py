@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 from app.services.public_trust_layer_v2.commercial_entitlements import ptl_features_required
 from sqlalchemy import and_, case, cast, func, String, tuple_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.ucs_claim import UCSClaim
@@ -312,6 +313,18 @@ def _snapshot_public_claim_projections(
             "provenance_status": _clean_text(row[19]),
             "is_current": bool(row[20]),
             "source_claim_hash": _clean_text(row[21]),
+            # Keep the UCS current-snapshot identity separately from the
+            # available-revision row so downstream TVS availability can prove
+            # that both records identify the same current immutable snapshot.
+            "current_snapshot_revision_id": _clean_text(row[22]),
+            "current_composite_snapshot_id": _clean_text(row[23]),
+            "current_source_claim_hash": _clean_text(row[24]),
+            "current_snapshot_generated_at": (
+                row[25].isoformat()
+                if hasattr(row[25], "isoformat")
+                else _clean_text(row[25])
+            ),
+            "current_provenance_status": _clean_text(row[26]),
             "verification": dict(_mapping(directory_projection.get("verification"))),
             "certificate_id": _clean_text(directory_projection.get("certificate_id")),
             "evidence": dict(_mapping(directory_projection.get("evidence"))),
@@ -814,6 +827,207 @@ def get_public_claim_cei_detail(
     )
 
 
+def load_institutional_claim_tvs_availability_summaries(
+    db: Session,
+    *,
+    workspace_id: int,
+    claims: tuple[Mapping[str, Any], ...],
+) -> dict[tuple[int, int], dict[str, Any]]:
+    """Return TVS record availability for exact institution-mapped claim versions.
+
+    The profile receives availability and a canonical verification link only;
+    result state/band/score remain in PTL-02. Only LOCKED/PUBLIC Claim Operations
+    versions are eligible for the PTL-02 verification directory. Draft/private
+    versions are explicitly marked out of scope, never as failed verification.
+    """
+    result: dict[tuple[int, int], dict[str, Any]] = {}
+    eligible: dict[tuple[int, int], Mapping[str, Any]] = {}
+    for claim in claims:
+        try:
+            claim_id = int(claim.get("claim_id") or 0)
+            version_number = int(claim.get("version_number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if claim_id < 1 or version_number < 1:
+            continue
+        key = (claim_id, version_number)
+        lifecycle = str(claim.get("lifecycle") or "").strip().upper()
+        visibility = str(claim.get("visibility") or "").strip().upper()
+        base = {
+            "authority": "TVS",
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "verification_path": None,
+            "snapshot": None,
+        }
+        if lifecycle != "LOCKED" or visibility != "PUBLIC":
+            result[key] = {
+                **base,
+                "availability": "NOT_IN_LOCKED_PUBLIC_SCOPE",
+                "notice": (
+                    "This claim version is not LOCKED/PUBLIC and is outside the PTL-02 verification directory. "
+                    "This is not a negative TVS result; inspect the exact version in Claim Operations."
+                ),
+            }
+            continue
+        eligible[key] = claim
+
+    if not eligible:
+        return result
+
+    # Reuse the optimized compact PTL directory read model. This query is limited
+    # to the exact institution-mapped identities and never hydrates bundle_json.
+    try:
+        snapshots = _snapshot_public_claim_projections(
+            db,
+            workspace_id=workspace_id,
+            claim_versions=tuple(sorted(eligible)),
+        )
+    except (PTLClaimSourceUnavailable, SQLAlchemyError):
+        for key in eligible:
+            result[key] = {
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "authority": "TVS",
+                "workspace_id": workspace_id,
+                "claim_id": key[0],
+                "version_number": key[1],
+                "verification_path": None,
+                "snapshot": None,
+                "notice": "The bounded canonical TVS projection could not be reconciled for this exact institutional claim set. No verification result is inferred.",
+            }
+        return result
+
+    prepared: dict[tuple[int, int], tuple[Mapping[str, Any], str]] = {}
+
+    def is_sha256(value: str) -> bool:
+        return len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
+
+    for key, claim in eligible.items():
+        base = {
+            "authority": "TVS",
+            "workspace_id": workspace_id,
+            "claim_id": key[0],
+            "version_number": key[1],
+            "verification_path": None,
+            "snapshot": None,
+        }
+        projection = snapshots.get(key)
+        if not isinstance(projection, Mapping):
+            result[key] = {
+                **base,
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "notice": "No canonical verification snapshot is available for this exact claim version. No TVS result is inferred.",
+            }
+            continue
+
+        available_revision = _clean_text(projection.get("snapshot_revision_id"))
+        current_revision = _clean_text(projection.get("current_snapshot_revision_id"))
+        available_composite = _clean_text(projection.get("composite_snapshot_id"))
+        current_composite = _clean_text(projection.get("current_composite_snapshot_id"))
+        available_provenance = str(projection.get("provenance_status") or "").strip().upper()
+        current_provenance = str(projection.get("current_provenance_status") or "").strip().upper()
+        if (
+            projection.get("is_current") is not True
+            or available_provenance != "CURRENT_HASH_MATCH"
+            or current_provenance != "CURRENT_HASH_MATCH"
+            or not available_revision
+            or available_revision != current_revision
+            or not available_composite
+            or available_composite != current_composite
+        ):
+            result[key] = {
+                **base,
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "notice": "The exact available revision could not be reconciled to the current immutable UCS snapshot. TVS availability is withheld.",
+            }
+            continue
+
+        canonical_hash = str(claim.get("claim_hash") or "").strip().lower()
+        snapshot_hash = str(projection.get("source_claim_hash") or "").strip().lower()
+        current_snapshot_hash = str(projection.get("current_source_claim_hash") or "").strip().lower()
+        if (
+            not is_sha256(canonical_hash)
+            or not is_sha256(snapshot_hash)
+            or not is_sha256(current_snapshot_hash)
+            or canonical_hash != snapshot_hash
+            or canonical_hash != current_snapshot_hash
+        ):
+            result[key] = {
+                **base,
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "notice": "The exact available and current snapshot hashes do not both match the canonical claim version. TVS availability is withheld.",
+            }
+            continue
+
+        try:
+            verification_source = _mapping(projection.get("verification"))
+            verification = _normalize_verification_projection(verification_source)
+            certificate_id = _clean_text(verification.get("certificate_id"))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            certificate_id = None
+        if not certificate_id:
+            result[key] = {
+                **base,
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "notice": "No canonical TVS certificate locator is present in the exact current snapshot.",
+            }
+            continue
+        prepared[key] = (projection, certificate_id)
+
+    certificate_ids = tuple(sorted({certificate_id for _, certificate_id in prepared.values()}))
+    try:
+        locators, ambiguous_ids = _locate_public_verification_records(
+            db,
+            certificate_ids=certificate_ids,
+        ) if certificate_ids else ({}, frozenset())
+    except SQLAlchemyError:
+        for key in prepared:
+            result[key] = {
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "authority": "TVS",
+                "workspace_id": workspace_id,
+                "claim_id": key[0],
+                "version_number": key[1],
+                "verification_path": None,
+                "snapshot": None,
+                "notice": "The canonical TVS certificate locator could not be checked. Verification availability is withheld and no result is inferred.",
+            }
+        return result
+
+    for key, (projection, certificate_id) in prepared.items():
+        located = locators.get(certificate_id)
+        if certificate_id in ambiguous_ids or located != (workspace_id, key[0], key[1]):
+            result[key] = {
+                "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+                "authority": "TVS",
+                "workspace_id": workspace_id,
+                "claim_id": key[0],
+                "version_number": key[1],
+                "verification_path": None,
+                "snapshot": None,
+                "notice": "The canonical TVS locator could not be resolved uniquely to this exact workspace, claim and version. TVS availability is withheld.",
+            }
+            continue
+
+        result[key] = {
+            "availability": "CANONICAL_VERIFICATION_AVAILABLE",
+            "authority": "TVS",
+            "workspace_id": workspace_id,
+            "claim_id": key[0],
+            "version_number": key[1],
+            "verification_path": PublicClaimVerificationService.build_verification_path(certificate_id),
+            "snapshot": {
+                "snapshot_revision_id": projection.get("current_snapshot_revision_id"),
+                "composite_snapshot_id": projection.get("current_composite_snapshot_id"),
+                "generated_at": projection.get("current_snapshot_generated_at"),
+                "provenance_status": projection.get("current_provenance_status"),
+            },
+            "notice": "A canonical TVS verification record is available for this exact current, hash-matched claim version. Detailed result fields remain in PTL-02.",
+        }
+    return result
+
+
 @ptl_features_required('feature.public_trust.page.public_claims_verification_records.access')
 def list_public_claim_records(
     db: Session,
@@ -961,4 +1175,4 @@ def list_public_claim_records(
     }
 
 
-__all__ = ["PTLClaimSourceUnavailable", "list_public_claim_records", "get_public_claim_cei_detail"]
+__all__ = ["PTLClaimSourceUnavailable", "list_public_claim_records", "get_public_claim_cei_detail", "load_institutional_claim_tvs_availability_summaries"]
