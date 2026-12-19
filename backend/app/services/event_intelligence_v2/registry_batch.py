@@ -101,8 +101,10 @@ def record_evidence_registry_batch_events(
         })
         if not evidence_hashes or not canonical_ids:
             raise ValueError("Registry batch event requires canonical IDs and evidence hashes")
+        if not batch_id:
+            raise ValueError("Registry batch event requires the source-native synchronization_batch ID")
 
-        batch_material = {
+        source_identity = {
             "workspace_id": workspace_id,
             "provider_name": provider_name,
             "provider_platform": provider_platform,
@@ -111,10 +113,16 @@ def record_evidence_registry_batch_events(
             "provider_connection_id": connection_id,
             "synchronization_session": session_id,
             "synchronization_batch": batch_id,
+        }
+        # Event identity is tied to the source-native batch identity rather than
+        # this transaction's subset of rows. Replays and separately committed
+        # portions of the same source batch therefore cannot create new events.
+        batch_identity_digest = _digest(source_identity)
+        source_payload_hash = _digest({
             "canonical_evidence_ids": canonical_ids,
             "evidence_hashes": evidence_hashes,
-        }
-        batch_digest = _digest(batch_material)
+        })
+
         source_canonical_id = (
             f"workspace:{workspace_id}:provider:{provider_platform}:"
             f"{provider_name}:provider_id:{provider_id or 'unspecified'}:"
@@ -135,10 +143,9 @@ def record_evidence_registry_batch_events(
                 })
             )
 
-        batch_token = batch_id or "derived"
-        source_event_id = f"{batch_token}:sha256:{batch_digest}"
+        source_event_id = f"{batch_id}:sha256:{batch_identity_digest}"
         if len(source_event_id) > 512:
-            source_event_id = f"batch-sha256:{_digest(batch_token)}:{batch_digest}"
+            source_event_id = f"batch-sha256:{_digest(batch_id)}:{batch_identity_digest}"
 
         event_time = max(
             (_aware_utc(getattr(record, "registered_at", None)) for record in batch_records),
@@ -171,13 +178,13 @@ def record_evidence_registry_batch_events(
             "observation_time_precision": "INSTANT",
             "source_event_time": event_time,
             "source_observed_at": event_time,
-            "source_hash": batch_digest,
+            "source_hash": source_payload_hash,
             "limitations": [],
         }
         output.append(create_event_with_observation(
             db,
             workspace_id=workspace_id,
             payload=payload,
-            idempotency_key="uea-registry-batch:" + batch_digest,
+            idempotency_key="uea-registry-batch:" + batch_identity_digest,
         ))
     return tuple(output)

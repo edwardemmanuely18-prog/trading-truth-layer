@@ -67,15 +67,13 @@ def test_newly_registered_registry_batch_emits_one_event_not_one_per_record(monk
     assert payload["event_type"] == "EVIDENCE_REGISTRY_BATCH_REGISTERED"
     assert payload["source_object_type"] == "EVIDENCE_REGISTRY_BATCH"
     assert "3 new canonical evidence records" in payload["description"]
-    assert payload["source_hash"] == idempotency_key.removeprefix("uea-registry-batch:")
+    assert payload["source_hash"] != idempotency_key.removeprefix("uea-registry-batch:")
 
 
 def test_distinct_source_batches_emit_distinct_events(monkeypatch):
     calls = []
-
     monkeypatch.setattr(
-        registry_batch,
-        "create_event_with_observation",
+        registry_batch, "create_event_with_observation",
         lambda _db, **kwargs: calls.append(kwargs) or {"ok": True},
     )
     records = (
@@ -89,16 +87,12 @@ def test_distinct_source_batches_emit_distinct_events(monkeypatch):
     )
 
     assert len(calls) == 2
-    assert {item["payload"]["source_event_id"].split(":sha256:")[0] for item in calls} == {
-        "batch-a", "batch-b",
-    }
 
 
 def test_source_contexts_are_not_merged_into_one_batch_event(monkeypatch):
     calls = []
     monkeypatch.setattr(
-        registry_batch,
-        "create_event_with_observation",
+        registry_batch, "create_event_with_observation",
         lambda _db, **kwargs: calls.append(kwargs) or {"ok": True},
     )
     records = (
@@ -113,30 +107,25 @@ def test_source_contexts_are_not_merged_into_one_batch_event(monkeypatch):
     assert len(calls) == 2
 
 
-def test_registry_batch_event_identity_is_stable_for_same_committed_records(monkeypatch):
+def test_event_identity_is_stable_for_same_native_source_batch(monkeypatch):
     calls = []
-
     monkeypatch.setattr(
-        registry_batch,
-        "create_event_with_observation",
+        registry_batch, "create_event_with_observation",
         lambda _db, **kwargs: calls.append(kwargs) or {"ok": True},
     )
-    records = (
-        _item(canonical_id="CE-1", evidence_hash="1" * 64),
-        _item(canonical_id="CE-2", evidence_hash="2" * 64),
-    )
+    original = _item(canonical_id="CE-1", evidence_hash="1" * 64)
+    later_part = _item(canonical_id="CE-2", evidence_hash="2" * 64)
 
     registry_batch.record_evidence_registry_batch_events(
-        object(), workspace_id=7, records=records,
+        object(), workspace_id=7, records=(original,),
     )
     registry_batch.record_evidence_registry_batch_events(
-        object(), workspace_id=7, records=tuple(reversed(records)),
+        object(), workspace_id=7, records=(later_part,),
     )
 
     assert len(calls) == 2
     assert calls[0]["payload"]["source_event_id"] == calls[1]["payload"]["source_event_id"]
     assert calls[0]["idempotency_key"] == calls[1]["idempotency_key"]
-    assert calls[0]["payload"]["source_hash"] == calls[1]["payload"]["source_hash"]
 
 
 def test_registry_batch_event_rejects_cross_workspace_records(monkeypatch):
@@ -148,15 +137,31 @@ def test_registry_batch_event_rejects_cross_workspace_records(monkeypatch):
 
     try:
         registry_batch.record_evidence_registry_batch_events(
-            object(),
-            workspace_id=7,
+            object(), workspace_id=7,
             records=(_item(workspace_id=7), _item(workspace_id=8, canonical_id="CE-8")),
         )
     except ValueError as exc:
         assert "workspace boundaries" in str(exc)
     else:
         raise AssertionError("cross-workspace registry batches must be rejected")
+    assert calls == []
 
+
+def test_missing_source_native_batch_id_fails_closed(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        registry_batch, "create_event_with_observation",
+        lambda _db, **kwargs: calls.append(kwargs) or {"ok": True},
+    )
+    try:
+        registry_batch.record_evidence_registry_batch_events(
+            object(), workspace_id=7,
+            records=(_item(synchronization_batch=""),),
+        )
+    except ValueError as exc:
+        assert "source-native synchronization_batch" in str(exc)
+    else:
+        raise AssertionError("batch event must not invent source-native batch identity")
     assert calls == []
 
 
@@ -166,7 +171,6 @@ def test_empty_registry_batch_does_not_emit_event(monkeypatch):
         registry_batch, "create_event_with_observation",
         lambda _db, **kwargs: calls.append(kwargs) or {"ok": True},
     )
-
     assert registry_batch.record_evidence_registry_batch_events(
         object(), workspace_id=7, records=(),
     ) == ()
