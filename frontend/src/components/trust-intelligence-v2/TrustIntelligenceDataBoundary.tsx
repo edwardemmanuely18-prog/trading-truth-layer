@@ -217,7 +217,9 @@ export function useTrustIntelligenceWorkspaceProjection(workspaceId: number) {
   const request = useCallback(async (): Promise<UnknownRecord> => {
     const response = asRecord(await api.getTrustIntelligenceWorkspaceProjection(workspaceId));
     const payload = asRecord(response.payload);
-    requireWorkspaceMatch(payload, workspaceId);
+    const metadata = asRecord(response.metadata);
+    const responseWorkspaceId = payload.workspace_id ?? metadata.workspace_id;
+    requireWorkspaceMatch({ workspace_id: responseWorkspaceId }, workspaceId);
     return response;
   }, [workspaceId]);
   return useTrustIntelligenceRequest(workspaceId, "workspace-projection", request);
