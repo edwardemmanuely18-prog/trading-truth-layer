@@ -400,9 +400,21 @@ export default function TrustIntelligenceOverview({
     projectionPayload.projection_population_complete === true;
   const overviewSource = useMemo<DomainPayload>(() => {
     if (!projectionAvailable) return data;
+    const canonicalPillars = asRecord(data.pillar_intelligence);
+    const projectedPillars = asRecord(projectionPayload.pillar_intelligence);
+    const mergedPillars: UnknownRecord = { ...projectedPillars };
+    for (const [pillar, canonicalProfile] of Object.entries(canonicalPillars)) {
+      if (!isRecord(canonicalProfile)) continue;
+      const projectedProfile = asRecord(mergedPillars[pillar]);
+      mergedPillars[pillar] = {
+        ...projectedProfile,
+        canonical_ti: asRecord(canonicalProfile).canonical_ti ?? canonicalProfile,
+      };
+    }
     return {
       ...data,
       ...projectionPayload,
+      pillar_intelligence: mergedPillars,
       workspace_projection: {
         projection_status: projectionStatus,
         metadata: projectionMetadata,
