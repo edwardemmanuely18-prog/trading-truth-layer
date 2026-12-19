@@ -238,6 +238,7 @@ def test_verified_agent_command_scope_inherits_only_command_workspace():
     apply_rls_context_after_begin(unscoped, SimpleNamespace(parent=None), connection)
     assert connection.executed == []
     assert context_values(unscoped)["workspace_id"] == ""
+    assert context_values(source)["workspace_id"] == ""
 
 
 def test_agent_command_scope_rejects_existing_human_user_context():
