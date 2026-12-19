@@ -135,6 +135,8 @@ jobs:
           npx eslint \
             src/components/Navbar.tsx \
             src/components/billing/WorkspaceBillingConsole.tsx \
+            src/components/billing/PricingCatalogue.tsx \
+            src/app/workspaces/select/page.tsx \
             src/lib/active-workspace-context.ts \
             src/lib/billing-v2-api.ts \
             src/lib/billing-v2-contracts.ts \
