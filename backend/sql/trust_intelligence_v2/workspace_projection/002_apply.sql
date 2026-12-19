@@ -21,8 +21,11 @@ BEGIN
         RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_DATABASE_CONTEXT_INVALID';
     END IF;
 
+    IF to_regclass('public.workspaces') IS NULL THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_WORKSPACE_FK_PARENT_MISSING';
+    END IF;
+
     FOREACH v_name IN ARRAY ARRAY[
-      'workspaces',
       'ucs_claims',
       'ucs_claim_snapshot_revisions',
       'ucs_claim_snapshots',
