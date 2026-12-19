@@ -403,7 +403,12 @@ def test_workspace_projection_storage_compaction_round_trips_exact_public_shape(
     assert decoded["graphs"]["institutional_analytical_monitoring_timeline"] == (
         decoded["analytical_monitoring_timeline"]
     )
-    assert decoded["analytical_monitoring_timeline"]["iec_source_metrics"] == iec_source_metrics
+    assert decoded["analytical_monitoring_timeline"]["iec_source_metrics"] == (
+        decoded["analytical_intelligence"]["iec_source_metrics"]
+    )
+    assert decoded["analytical_monitoring_timeline"]["iec_source_metrics"] == (
+        normalized_expected["analytical_monitoring_timeline"]["iec_source_metrics"]
+    )
 
 
 def test_workspace_projection_decode_remains_backward_compatible_with_legacy_storage():
