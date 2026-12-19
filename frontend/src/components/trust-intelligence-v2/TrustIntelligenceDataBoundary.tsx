@@ -213,6 +213,16 @@ export function useTrustIntelligenceDomain(workspaceId: number) {
   return useTrustIntelligenceRequest(workspaceId, "overview", request);
 }
 
+export function useTrustIntelligenceWorkspaceProjection(workspaceId: number) {
+  const request = useCallback(async (): Promise<UnknownRecord> => {
+    const response = asRecord(await api.getTrustIntelligenceWorkspaceProjection(workspaceId));
+    const payload = asRecord(response.payload);
+    requireWorkspaceMatch(payload, workspaceId);
+    return response;
+  }, [workspaceId]);
+  return useTrustIntelligenceRequest(workspaceId, "workspace-projection", request);
+}
+
 export function useTrustIntelligenceSubdomain(workspaceId: number, slug: TrustIntelligenceSubdomainSlug, pageIndex = 0) {
   const request = useCallback(async () => {
     const pageSize = 100;
