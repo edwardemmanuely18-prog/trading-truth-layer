@@ -59,9 +59,9 @@ _DESKTOP_AGENT_MANAGE = require_v2_capability_and_optional_entitlement(
 
 
 _INTERNAL_VALIDATION_REPOSITORY = "edwardemmanuely18-prog/trading-truth-layer"
-_INTERNAL_VALIDATION_ARTIFACT_NAME = "TTLWindowsAgent-12"
-_INTERNAL_VALIDATION_SOURCE_SHA = "87bf9dbe2ea11bb0a9ceebf93d52000651adcde3"
-_INTERNAL_VALIDATION_ARTIFACT_DIGEST = "sha256:3ccb3d1f244a0e8dcb78aa618a6db60c0d9eacb57303ca1318e32920f8fe3101"
+_INTERNAL_VALIDATION_ARTIFACT_NAME = "TTLWindowsAgent-14"
+_INTERNAL_VALIDATION_SOURCE_SHA = "614a093314aa5354bf1f887af56df92fc42527d7"
+_INTERNAL_VALIDATION_ARTIFACT_DIGEST = "sha256:92a6a4d5aa20a5598ad3c3ad0049222f562bc53177954a75cf14a77e1eb96810"
 
 
 def _internal_validation_settings(workspace_id: int) -> tuple[str, str] | None:
