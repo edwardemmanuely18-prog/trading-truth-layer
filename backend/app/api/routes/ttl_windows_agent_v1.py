@@ -797,9 +797,10 @@ def enqueue_workspace_mt5_agent_command(
         db=db, user_id=int(access.user_id),
     )
     if operation == "acquire":
-        from app.api.acquisition_entitlement import ensure_acquisition_adapter_access
-
-        from app.api.acquisition_entitlement import MT5_WINDOWS_AGENT_ADAPTER_KEY
+        from app.api.acquisition_entitlement import (
+            MT5_WINDOWS_AGENT_ADAPTER_KEY,
+            ensure_acquisition_adapter_access,
+        )
 
         ensure_acquisition_adapter_access(
             db,
