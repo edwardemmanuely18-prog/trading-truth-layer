@@ -9,6 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_workspace_member, require_workspace_operator_or_owner
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    require_v2_domain_access,
+    require_v2_intelligence_access,
+    require_v2_optional_mapped_entitlement,
+)
 from app.core.db import get_db
 from app.models.user import User
 
@@ -28,6 +34,13 @@ from app.services.provider_source_context import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_TRUST_INTELLIGENCE_OPERATING = require_v2_domain_access("trust_intelligence", "operating")
+_MATERIAL_CHANGE_PAGE_ACCESS = require_v2_optional_mapped_entitlement(
+    "feature.trust_intelligence.page.material_change.access",
+    "subdomain",
+    "trust_intelligence:material_change",
+)
 
 
 def _record_provider_source_context_notification(
@@ -230,6 +243,9 @@ def retry_psc_event_projection(
     source_event_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _ti_access: V2WorkspaceAuthorization = Depends(_TRUST_INTELLIGENCE_OPERATING),
+    _intelligence_access: V2WorkspaceAuthorization = Depends(require_v2_intelligence_access),
+    _material_change_access: V2WorkspaceAuthorization = Depends(_MATERIAL_CHANGE_PAGE_ACCESS),
 ):
     """Retry exactly one PSC source event after a downstream projection failure."""
     _operator(workspace_id, db, current_user)
@@ -250,7 +266,6 @@ def retry_psc_event_projection(
             "psc_id": psc_id,
             "source_event_id": source_event_id,
             "projection": "REPLAYED",
-            "result": result,
         }
     except LookupError as exc:
         db.rollback()

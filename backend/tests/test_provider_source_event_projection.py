@@ -187,3 +187,7 @@ def test_provider_source_context_route_exposes_one_operator_scoped_projection_re
     )
     assert route.methods == {"POST"}
     assert "workspace_id" in route.path
+    source = __import__("inspect").getsource(route.endpoint)
+    assert "_TRUST_INTELLIGENCE_OPERATING" in source
+    assert "require_v2_intelligence_access" in source
+    assert "_MATERIAL_CHANGE_PAGE_ACCESS" in source
