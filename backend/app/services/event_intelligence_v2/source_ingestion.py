@@ -140,6 +140,7 @@ def project_provider_source_context_event(
             "source_object_type": _SOURCE_OBJECT_TYPE,
             "source_canonical_id": normalized_psc_id,
             "source_event_id": normalized_event_id,
+            "source_event_idempotency_key": idempotency_key,
             "actor_type": str(actor_type or "").strip().upper() or "UNKNOWN",
             "source_metadata": safe_metadata,
             "historical_source_record_preserved": True,
