@@ -214,3 +214,12 @@ def test_desktop_agent_binding_inventory_read_does_not_require_update_privilege(
 
     assert "FOR SHARE" not in source.upper()
     assert "FOR UPDATE" not in source.upper()
+
+def test_mt5_agent_acquisition_inventory_read_does_not_require_update_privilege():
+    """Generic MT5 synchronization must keep SELECT-only inventory reads."""
+    import inspect
+
+    source = inspect.getsource(provider_routes._enqueue_mt5_agent_acquisition)
+
+    assert "FOR SHARE" not in source.upper()
+    assert "FOR UPDATE" not in source.upper()
