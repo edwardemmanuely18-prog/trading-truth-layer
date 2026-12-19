@@ -40,13 +40,13 @@ DROP POLICY IF EXISTS ttl_ti_workspace_projection_queue_api_read_v1 ON public.uc
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer)
 FROM ttl_app_runtime, ttl_market_environment_worker;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer)
-FROM ttl_ti_workspace_projection_worker_login;
+FROM ttl_ti_workspace_projection;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_renew_v1(integer,uuid,varchar,integer)
-FROM ttl_ti_workspace_projection_worker_login;
+FROM ttl_ti_workspace_projection;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer)
-FROM ttl_ti_workspace_projection_worker_login;
+FROM ttl_ti_workspace_projection;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,jsonb,varchar,integer,integer,integer)
-FROM ttl_ti_workspace_projection_worker_login;
+FROM ttl_ti_workspace_projection;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_is_active_lease_v1(integer)
 FROM ttl_ti_workspace_projection;
 
@@ -70,11 +70,19 @@ REVOKE SELECT ON public.ucs_claims,
                  public.ucs_ti_history_projections,
                  public.market_environment_claim_context_snapshots
 FROM ttl_ti_workspace_projection;
-REVOKE USAGE ON SCHEMA public
-FROM ttl_ti_workspace_projection, ttl_ti_workspace_projection_worker_login;
+REVOKE USAGE ON SCHEMA public FROM ttl_ti_workspace_projection;
 
-REVOKE ttl_ti_workspace_projection FROM ttl_ti_workspace_projection_worker_login;
-DROP ROLE IF EXISTS ttl_ti_workspace_projection_worker_login;
+-- The managed worker login is deliberately not dropped by SQL. If one was
+-- provisioned through Neon, revoke its membership here; remove the login
+-- separately through Neon role management after the worker service is stopped.
+DO $rollback_worker_membership$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ttl_ti_workspace_projection_worker_login') THEN
+      REVOKE ttl_ti_workspace_projection FROM ttl_ti_workspace_projection_worker_login;
+    END IF;
+END
+$rollback_worker_membership$;
+
 DROP ROLE IF EXISTS ttl_ti_workspace_projection;
 
 SELECT
