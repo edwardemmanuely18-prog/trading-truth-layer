@@ -276,6 +276,7 @@ def _ensure_connection_read_access(
     connection = service.get_connection(
         workspace_id=workspace_id,
         connection_id=connection_id,
+        db=db,
     )
     engine_key = _connection_engine_key(connection)
     if not engine_key:
@@ -315,6 +316,7 @@ def _ensure_connection_engine_entitlement(
     connection = service.get_connection(
         workspace_id=workspace_id,
         connection_id=connection_id,
+        db=db,
     )
     engine_key = _connection_engine_key(connection)
     if not engine_key:
@@ -344,6 +346,7 @@ def _ensure_connection_engine(
     connection = service.get_connection(
         workspace_id=workspace_id,
         connection_id=connection_id,
+        db=db,
     )
     engine_key = _connection_engine_key(connection)
     if not engine_key:
@@ -554,6 +557,7 @@ def get_connection(
             detail = service.get_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
+                db=db,
             )
 
         # Read only the public-safe discovery projection from the canonical PSC
@@ -562,6 +566,7 @@ def get_connection(
         psc_binding = provider_source_context_service.get_connection_binding(
             workspace_id=int(workspace_id),
             provider_connection_id=str(connection_id),
+            db_session=db,
         )
         authorization = psc_binding.get("authorization") if isinstance(psc_binding, dict) else None
         agent_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
@@ -690,6 +695,7 @@ def bind_desktop_agent_connection(
         connection = service.get_connection(
             workspace_id=int(workspace_id),
             connection_id=str(connection_id),
+            db=db,
         )
         if str(connection.get("engine") or "").strip().lower() != "desktop_trading_engine":
             raise HTTPException(
@@ -748,6 +754,7 @@ def bind_desktop_agent_connection(
         context = provider_source_context_service.get_for_provider_connection(
             workspace_id=int(workspace_id),
             provider_connection_id=str(connection_id),
+            db_session=db,
         )
         if context is None:
             context = provider_source_context_service.create_from_provider_connection(
@@ -1378,6 +1385,7 @@ def synchronize_connection(
     connection_context = service.get_connection(
         workspace_id=int(workspace_id),
         connection_id=str(connection_id),
+        db=db,
     )
     operation_id = str(uuid4())
 
@@ -1529,6 +1537,7 @@ def verify_provider_connection(
         connection = service.get_connection(
             workspace_id=workspace_id,
             connection_id=connection_id,
+            db=db,
         )
         engine = str(
             connection.get(
@@ -1704,7 +1713,7 @@ def start_ctrader_oauth_authorization(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
 ):
     try:
-        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
         ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
@@ -1759,7 +1768,7 @@ def complete_ctrader_oauth_authorization(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
 ):
     try:
-        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
         ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
@@ -1807,7 +1816,7 @@ def list_ctrader_oauth_accounts(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
 ):
     try:
-        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
         ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
@@ -1842,7 +1851,7 @@ def select_ctrader_oauth_account(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
 ):
     try:
-        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id)
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
         ensure_acquisition_engine_entitlement(
             db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
         )
