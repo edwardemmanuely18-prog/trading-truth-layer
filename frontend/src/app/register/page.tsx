@@ -6,6 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { api, setStoredActiveWorkspaceId, type RegistrationRequirementsResponse } from "../../lib/api";
 import {
   PENDING_INVITE_SESSION_KEY,
+  normalizeBillingPlanKey,
+  normalizeBillingInterval,
+  normalizeSafeInternalRedirect,
   resolvePostAuthenticationDestination,
 } from "../../lib/active-workspace-context";
 import { publicLegalDocuments } from "../../lib/public-legal-documents/registry";
@@ -18,6 +21,21 @@ function RegisterPageInner() {
   const { user, workspaces, loading: authLoading, isAuthenticated } = useAuth();
   const inviteToken = useMemo(() => searchParams.get("token") || searchParams.get("invite_token") || "", [searchParams]);
   const prefilledEmail = useMemo(() => searchParams.get("email") || "", [searchParams]);
+  const requestedRedirect = useMemo(() => searchParams.get("redirect") || null, [searchParams]);
+  const selectedBillingIntent = useMemo(() => {
+    const safeRedirect = normalizeSafeInternalRedirect(requestedRedirect);
+    if (!safeRedirect) return { plan: null, interval: null };
+    try {
+      const parsed = new URL(safeRedirect, "https://ttl.invalid");
+      if (parsed.pathname !== "/pricing") return { plan: null, interval: null };
+      return {
+        plan: normalizeBillingPlanKey(parsed.searchParams.get("plan")),
+        interval: normalizeBillingInterval(parsed.searchParams.get("interval")),
+      };
+    } catch {
+      return { plan: null, interval: null };
+    }
+  }, [requestedRedirect]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
@@ -74,6 +92,8 @@ function RegisterPageInner() {
     const destination = resolvePostAuthenticationDestination(workspaces, {
       pendingInvite: Boolean(pendingInvite),
       billingOnboarding,
+      billingPlan: window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+      billingInterval: window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
     });
     if (destination.workspaceId !== null) {
       setStoredActiveWorkspaceId(destination.workspaceId);
@@ -103,6 +123,12 @@ function RegisterPageInner() {
         email: email.trim(),
         password,
         workspace_name: inviteToken ? undefined : workspaceName.trim(),
+        ...(!inviteToken && selectedBillingIntent.plan && selectedBillingIntent.interval
+          ? {
+              billing_plan_key: selectedBillingIntent.plan,
+              billing_interval: selectedBillingIntent.interval,
+            }
+          : {}),
         age_confirmed: true,
         terms_acceptance: {
           document_key: termsRequirement.document_key,
@@ -111,8 +137,23 @@ function RegisterPageInner() {
           accepted: true,
         },
       });
-      if (!inviteToken) window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true");
-      const onboardingQuery = inviteToken ? "" : "&onboarding=billing";
+      if (!inviteToken) {
+        window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true");
+        if (selectedBillingIntent.plan) {
+          window.sessionStorage.setItem("ttl_billing_onboarding_plan", selectedBillingIntent.plan);
+        }
+        if (selectedBillingIntent.interval) {
+          window.sessionStorage.setItem("ttl_billing_onboarding_interval", selectedBillingIntent.interval);
+        }
+      }
+      const onboardingQuery = inviteToken ? "" : (() => {
+        const query = new URLSearchParams({ onboarding: "billing" });
+        if (selectedBillingIntent.plan && selectedBillingIntent.interval) {
+          query.set("plan", selectedBillingIntent.plan);
+          query.set("interval", selectedBillingIntent.interval);
+        }
+        return `&${query.toString()}`;
+      })();
       router.push(`/login?email=${encodeURIComponent(email.trim())}&registered=true${onboardingQuery}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed. Please check your details and try again.");
