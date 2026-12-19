@@ -5,6 +5,9 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+from fastapi import HTTPException
+
 from app.api.routes import ttl_windows_agent_v1 as agent_routes
 
 
@@ -231,9 +234,6 @@ def test_mt5_agent_evidence_ingestion_rejects_binding_context_mismatch(monkeypat
         "evidence_payload": evidence_payload,
         "evidence_sha256": _canonical_hash(evidence_payload),
     }
-
-    from fastapi import HTTPException
-    import pytest
 
     with pytest.raises(HTTPException) as exc:
         agent_routes._ingest_mt5_agent_evidence(
