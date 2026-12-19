@@ -1229,7 +1229,9 @@ def _enqueue_mt5_agent_acquisition(
     from app.services.provider_connections.models import ConnectionStatus
 
     active_binding = provider_source_context_service.get_connection_binding(
-        workspace_id=int(workspace_id), provider_connection_id=str(connection_id)
+        workspace_id=int(workspace_id),
+        provider_connection_id=str(connection_id),
+        db_session=db,
     )
     authorization = active_binding.get("authorization") if isinstance(active_binding, dict) else None
     saved_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
@@ -1391,8 +1393,21 @@ def synchronize_connection(
 
     provider_key = str(connection_context.get("provider") or "").strip().casefold()
     if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
-        persisted_connection = service.persistence.get(
-            str(connection_id), workspace_id=int(workspace_id)
+        request_session_getter = getattr(
+            service.persistence,
+            "get_for_workspace_readonly_in_session",
+            None,
+        )
+        persisted_connection = (
+            request_session_getter(
+                db,
+                workspace_id=int(workspace_id),
+                connection_id=str(connection_id),
+            )
+            if callable(request_session_getter)
+            else service.persistence.get(
+                str(connection_id), workspace_id=int(workspace_id)
+            )
         )
         configuration = getattr(persisted_connection, "configuration", {}) or {}
         # Legacy reference-backed records retain their pre-existing compatibility
