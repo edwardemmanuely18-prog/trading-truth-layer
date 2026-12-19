@@ -41,9 +41,11 @@ REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer
 FROM ttl_app_runtime, ttl_market_environment_worker;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer)
 FROM ttl_ti_workspace_projection_worker_login;
+REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_renew_v1(integer,uuid,varchar,integer)
+FROM ttl_ti_workspace_projection_worker_login;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer)
 FROM ttl_ti_workspace_projection_worker_login;
-REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,integer,integer,integer)
+REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,jsonb,varchar,integer,integer,integer)
 FROM ttl_ti_workspace_projection_worker_login;
 REVOKE EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_is_active_lease_v1(integer)
 FROM ttl_ti_workspace_projection;
@@ -52,13 +54,24 @@ DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_trigger_enqueue_v1();
 DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_enqueue_v1(integer);
 DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_enqueue_internal_v1(integer);
 DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_claim_v1(varchar,integer);
+DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_renew_v1(integer,uuid,varchar,integer);
 DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer);
-DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,integer,integer,integer);
+DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,jsonb,varchar,integer,integer,integer);
 DROP FUNCTION IF EXISTS public.ttl_ti_workspace_projection_is_active_lease_v1(integer);
 
 DROP TABLE IF EXISTS public.ucs_ti_workspace_projection_heads;
+DROP TABLE IF EXISTS public.ucs_ti_workspace_projection_control;
 DROP TABLE IF EXISTS public.ucs_ti_workspace_projection_refresh_queue;
 DROP TABLE IF EXISTS public.ucs_ti_workspace_intelligence_projections;
+
+REVOKE SELECT ON public.ucs_claims,
+                 public.ucs_claim_snapshot_revisions,
+                 public.ucs_claim_snapshots,
+                 public.ucs_ti_history_projections,
+                 public.market_environment_claim_context_snapshots
+FROM ttl_ti_workspace_projection;
+REVOKE USAGE ON SCHEMA public
+FROM ttl_ti_workspace_projection, ttl_ti_workspace_projection_worker_login;
 
 REVOKE ttl_ti_workspace_projection FROM ttl_ti_workspace_projection_worker_login;
 DROP ROLE IF EXISTS ttl_ti_workspace_projection_worker_login;
