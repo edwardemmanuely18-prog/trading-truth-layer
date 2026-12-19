@@ -143,6 +143,20 @@ CREATE TABLE public.ucs_ti_workspace_projection_refresh_queue (
 CREATE INDEX ix_ucs_ti_workspace_projection_queue_next
     ON public.ucs_ti_workspace_projection_refresh_queue(status, next_attempt_at, lease_expires_at);
 
+-- Database-level rollout gate: triggers remain inert until the explicit backfill step.
+CREATE TABLE public.ucs_ti_workspace_projection_control (
+    control_id smallint PRIMARY KEY CHECK (control_id = 1),
+    enabled boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO public.ucs_ti_workspace_projection_control(control_id, enabled)
+VALUES (1, false);
+
+REVOKE ALL ON public.ucs_ti_workspace_projection_control
+FROM PUBLIC, ttl_app_runtime, ttl_market_environment_worker,
+     ttl_ti_workspace_projection, ttl_ti_workspace_projection_worker_login;
+
+
 ALTER TABLE public.ucs_ti_workspace_intelligence_projections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ucs_ti_workspace_projection_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ucs_ti_workspace_projection_refresh_queue ENABLE ROW LEVEL SECURITY;
@@ -249,9 +263,16 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
 DECLARE v_generation bigint;
+DECLARE v_enabled boolean;
 BEGIN
     IF p_workspace_id IS NULL OR p_workspace_id <= 0 THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_WORKSPACE_ID_INVALID';
+    END IF;
+    SELECT enabled INTO v_enabled
+      FROM public.ucs_ti_workspace_projection_control
+     WHERE control_id = 1;
+    IF NOT COALESCE(v_enabled, false) THEN
+      RETURN 0;
     END IF;
     INSERT INTO public.ucs_ti_workspace_projection_refresh_queue (
       workspace_id, requested_generation, completed_generation, status,
@@ -321,6 +342,13 @@ BEGIN
        OR p_worker_id IS NULL OR length(p_worker_id) < 1 OR length(p_worker_id) > 120
        OR p_lease_seconds < 60 OR p_lease_seconds > 1800 THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_CLAIM_NOT_AUTHORIZED';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM public.ucs_ti_workspace_projection_control
+         WHERE control_id=1 AND enabled IS TRUE
+    ) THEN
+      RETURN;
     END IF;
 
     SELECT q.workspace_id INTO v_workspace_id
