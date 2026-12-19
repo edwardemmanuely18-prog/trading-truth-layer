@@ -1,0 +1,60 @@
+from datetime import date, datetime, timezone
+
+import pytest
+
+from app.services.event_intelligence_v2.service import (
+    APPEND_ONLY_WRITE_STATEMENTS,
+    normalize_source_identity,
+    require_aware_datetime,
+    sha256_fingerprint,
+    validate_time_contract,
+)
+
+
+def test_source_native_identity_is_normalized_without_fuzzy_matching():
+    assert normalize_source_identity(
+        " market_environment ", " market_context ", " series:USDJPY ", " event-0007 "
+    ) == ("MARKET_ENVIRONMENT", "MARKET_CONTEXT", "series:USDJPY", "event-0007")
+
+
+def test_identity_fingerprint_is_stable_and_sha256_prefixed():
+    payload = {
+        "identity_basis": "SOURCE_NATIVE_ID",
+        "source_owner_domain": "MARKET_ENVIRONMENT",
+        "source_object_type": "MARKET_CONTEXT",
+        "source_canonical_id": "series:USDJPY",
+        "source_event_id": "release-2026-12",
+    }
+    assert sha256_fingerprint(payload) == sha256_fingerprint(dict(reversed(list(payload.items()))))
+    assert sha256_fingerprint(payload).startswith("sha256:")
+    assert len(sha256_fingerprint(payload)) == 71
+
+
+def test_time_precision_instant_requires_one_aware_timestamp():
+    instant = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    assert validate_time_contract("INSTANT", instant=instant) == "INSTANT"
+    with pytest.raises(ValueError):
+        validate_time_contract("INSTANT", instant=instant, date_only=date(2026, 12, 18))
+
+
+def test_time_precision_interval_requires_ordered_aware_bounds():
+    start = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc)
+    assert validate_time_contract("INTERVAL", period_start=start, period_end=end) == "INTERVAL"
+    with pytest.raises(ValueError):
+        validate_time_contract("INTERVAL", period_start=end, period_end=start)
+
+
+def test_non_null_timestamps_must_be_timezone_aware():
+    require_aware_datetime(datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc), "created_at")
+    with pytest.raises(ValueError):
+        require_aware_datetime(datetime(2026, 12, 18, 10, 0), "created_at")
+
+
+def test_runtime_write_contract_is_insert_only():
+    assert len(APPEND_ONLY_WRITE_STATEMENTS) == 4
+    for statement in APPEND_ONLY_WRITE_STATEMENTS:
+        normalized = " ".join(statement.upper().split())
+        assert normalized.lstrip().startswith("INSERT INTO")
+        assert " UPDATE " not in f" {normalized} "
+        assert " DELETE " not in f" {normalized} "

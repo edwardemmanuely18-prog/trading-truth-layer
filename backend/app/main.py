@@ -196,6 +196,7 @@ from app.api.routes.ptl_recipient_access_v2 import router as ptl_recipient_acces
 
 # BEGIN MARKET ENVIRONMENT V2 ROUTER
 from app.services.market_environment.api.routes import router as market_environment_router
+from app.api.routes.event_intelligence_v2 import router as event_intelligence_v2_router
 # END MARKET ENVIRONMENT V2 ROUTER
 
 from app.core.security import hash_password
@@ -674,6 +675,7 @@ app.include_router(artifact_integrity_assurance_v2_router, prefix="/api")
 
 # BEGIN MARKET ENVIRONMENT V2 ROUTE
 app.include_router(market_environment_router, prefix="/api")
+app.include_router(event_intelligence_v2_router, prefix="/api")
 # END MARKET ENVIRONMENT V2 ROUTEfix="/api")
 
 app.include_router(
