@@ -83,9 +83,9 @@ $preflight$;
 
 -- Login is deliberately created without an embedded password. Provision its
 -- secret through the deployment secret manager/Neon role management workflow.
+-- Neon-managed login credentials are provisioned separately after this schema
+-- transaction. This capability group owns only the narrow worker permissions.
 CREATE ROLE ttl_ti_workspace_projection NOLOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-CREATE ROLE ttl_ti_workspace_projection_worker_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2;
-GRANT ttl_ti_workspace_projection TO ttl_ti_workspace_projection_worker_login;
 
 CREATE TABLE public.ucs_ti_workspace_intelligence_projections (
     workspace_id integer NOT NULL REFERENCES public.workspaces(id) ON DELETE CASCADE,
@@ -161,7 +161,7 @@ VALUES (1, false);
 
 REVOKE ALL ON public.ucs_ti_workspace_projection_control
 FROM PUBLIC, ttl_app_runtime, ttl_market_environment_worker,
-     ttl_ti_workspace_projection, ttl_ti_workspace_projection_worker_login;
+     ttl_ti_workspace_projection;
 
 
 ALTER TABLE public.ucs_ti_workspace_intelligence_projections ENABLE ROW LEVEL SECURITY;
@@ -198,8 +198,7 @@ GRANT SELECT ON public.ucs_claims,
                 public.market_environment_claim_context_snapshots
 TO ttl_ti_workspace_projection;
 
-GRANT USAGE ON SCHEMA public TO ttl_ti_workspace_projection,
-                                ttl_ti_workspace_projection_worker_login;
+GRANT USAGE ON SCHEMA public TO ttl_ti_workspace_projection;
 
 CREATE OR REPLACE FUNCTION public.ttl_ti_workspace_projection_is_active_lease_v1(p_workspace_id integer)
 RETURNS boolean
@@ -258,7 +257,7 @@ USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::int
 REVOKE ALL ON public.ucs_ti_workspace_intelligence_projections,
               public.ucs_ti_workspace_projection_heads,
               public.ucs_ti_workspace_projection_refresh_queue
-FROM PUBLIC, ttl_app_runtime, ttl_ti_workspace_projection, ttl_ti_workspace_projection_worker_login;
+FROM PUBLIC, ttl_app_runtime, ttl_ti_workspace_projection;
 GRANT SELECT ON public.ucs_ti_workspace_intelligence_projections,
                 public.ucs_ti_workspace_projection_heads,
                 public.ucs_ti_workspace_projection_refresh_queue
@@ -635,13 +634,13 @@ REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,big
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer)
 TO ttl_app_runtime, ttl_market_environment_worker;
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer)
-TO ttl_ti_workspace_projection_worker_login;
+TO ttl_ti_workspace_projection;
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_renew_v1(integer,uuid,varchar,integer)
-TO ttl_ti_workspace_projection_worker_login;
+TO ttl_ti_workspace_projection;
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer)
-TO ttl_ti_workspace_projection_worker_login;
+TO ttl_ti_workspace_projection;
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,jsonb,varchar,integer,integer,integer)
-TO ttl_ti_workspace_projection_worker_login;
+TO ttl_ti_workspace_projection;
 
 -- API reads only the published projection contract; it cannot touch the queue
 -- except via the RLS-limited freshness metadata read.
