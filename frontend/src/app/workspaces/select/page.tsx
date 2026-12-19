@@ -22,7 +22,7 @@ export default function WorkspaceSelectionPage() {
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      router.replace(`/login?redirect=${encodeURIComponent("/workspaces/select")}`);
+      router.replace(`/login?redirect=${encodeURIComponent(typeof window !== "undefined" ? window.location.pathname + window.location.search : "/workspaces/select")}`);
       return;
     }
     if (typeof window !== "undefined" && window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY)) {
