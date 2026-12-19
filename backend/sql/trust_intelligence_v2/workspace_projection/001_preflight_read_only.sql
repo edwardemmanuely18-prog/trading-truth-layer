@@ -25,9 +25,9 @@ table_state AS (
 ),
 role_state AS (
     SELECT
-      bool_or(rolname = 'neondb_owner' AND rolsuper = false) AS owner_role_exists,
-      bool_or(rolname = 'ttl_app_runtime' AND rolcanlogin) AS api_role_exists,
-      bool_or(rolname = 'ttl_market_environment_worker' AND rolcanlogin) AS market_worker_exists,
+      bool_or(rolname = 'neondb_owner' AND rolsuper = false AND rolcreaterole) AS owner_role_can_provision,
+      bool_or(rolname = 'ttl_app_runtime' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls) AS api_role_exists,
+      bool_or(rolname = 'ttl_market_environment_worker' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls) AS market_worker_exists,
       bool_or(rolname = 'ttl_ti_workspace_projection') AS capability_role_exists,
       bool_or(rolname = 'ttl_ti_workspace_projection_worker_login') AS worker_login_exists
     FROM pg_catalog.pg_roles
@@ -61,6 +61,19 @@ SELECT
       WHEN current_setting('transaction_read_only') <> 'on' THEN 'READ_ONLY_SESSION_NOT_SET'
       WHEN to_regclass('public.workspaces') IS NULL THEN 'FAIL_WORKSPACE_FK_PARENT_MISSING'
       WHEN NOT (SELECT bool_and(relation_exists AND rls_enabled) FROM table_state) THEN 'FAIL_SOURCE_TABLE_OR_RLS'
-      ELSE 'PREFLIGHT_REQUIRES_MANUAL_REVIEW_OF_ROLE_AND_OBJECT_STATE'
+      WHEN (SELECT owner_role_can_provision FROM role_state) IS NOT TRUE THEN 'FAIL_OWNER_ROLE_CANNOT_PROVISION'
+      WHEN (SELECT api_role_exists FROM role_state) IS NOT TRUE THEN 'FAIL_API_RUNTIME_ROLE'
+      WHEN (SELECT market_worker_exists FROM role_state) IS NOT TRUE THEN 'FAIL_MARKET_WORKER_ROLE'
+      WHEN (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='public' AND c.relname IN (
+               'ucs_ti_workspace_intelligence_projections',
+               'ucs_ti_workspace_projection_heads',
+               'ucs_ti_workspace_projection_refresh_queue',
+               'ucs_ti_workspace_projection_control'
+             )) <> 0 THEN 'FAIL_PROJECTION_OBJECT_COLLISION'
+      WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname IN (
+        'ttl_ti_workspace_projection','ttl_ti_workspace_projection_worker_login'
+      )) THEN 'FAIL_PROJECTION_ROLE_COLLISION'
+      ELSE 'PREFLIGHT_PASS'
     END AS preflight_status;
 COMMIT;
