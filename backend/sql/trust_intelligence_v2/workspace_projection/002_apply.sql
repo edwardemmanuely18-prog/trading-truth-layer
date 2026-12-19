@@ -31,7 +31,6 @@ BEGIN
       'ucs_claim_snapshots',
       'ucs_ti_history_projections',
       'market_environment_claim_context_snapshots'
-      'ucs_ti_workspace_projection_control'
     ] LOOP
       SELECT c.oid INTO v_oid
         FROM pg_catalog.pg_class c
@@ -56,7 +55,8 @@ BEGIN
     FOREACH v_name IN ARRAY ARRAY[
       'ucs_ti_workspace_intelligence_projections',
       'ucs_ti_workspace_projection_heads',
-      'ucs_ti_workspace_projection_refresh_queue'
+      'ucs_ti_workspace_projection_refresh_queue',
+      'ucs_ti_workspace_projection_control'
     ] LOOP
       SELECT c.oid INTO v_oid
         FROM pg_catalog.pg_class c
