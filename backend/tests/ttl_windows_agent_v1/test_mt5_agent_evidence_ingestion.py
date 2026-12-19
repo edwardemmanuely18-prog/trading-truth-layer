@@ -65,6 +65,7 @@ def test_mt5_agent_evidence_ingestion_uses_claimed_workspace_session(monkeypatch
         "app.services.provider_source_context.service",
         psc_service_module,
     )
+    assert sys.modules["app.services.provider_source_context.service"] is psc_service_module
     connection_persistence = provider_service_module.provider_connections_service.persistence
     psc_service = psc_service_module.provider_source_context_service
     monkeypatch.setattr(
@@ -222,6 +223,7 @@ def test_mt5_agent_evidence_ingestion_rejects_binding_context_mismatch(monkeypat
         "app.services.provider_source_context.service",
         psc_service_module,
     )
+    assert sys.modules["app.services.provider_source_context.service"] is psc_service_module
     persistence = provider_service_module.provider_connections_service.persistence
     psc_service = psc_service_module.provider_source_context_service
     monkeypatch.setattr(persistence, "get_for_workspace_readonly_in_session", Mock(return_value=connection))
