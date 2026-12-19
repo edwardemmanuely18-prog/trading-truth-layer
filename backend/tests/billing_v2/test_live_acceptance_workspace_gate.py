@@ -65,7 +65,7 @@ def test_public_pricing_remains_behind_the_original_global_readiness_gate():
     public_handler = source.split('@router.get("/catalogue/public")', 1)[1].split(
         '@router.get("/workspaces/{workspace_id}/catalogue")', 1
     )[0]
-    assert "checkout_enabled = _checkout_activation_ready(paid_rows)" in public_handler
+    assert "public_readiness = _checkout_activation_diagnostics(paid_rows)" in public_handler
     assert "_workspace_checkout_readiness" not in public_handler
     assert '"restricted_live_acceptance"' not in public_handler
 
@@ -191,3 +191,51 @@ def test_checkout_readiness_diagnostics_reject_invalid_catalogue_amount_and_host
     assert result["ready"] is False
     assert "paid_catalogue_amount_invalid" in result["blocking_reasons"]
     assert "paddle_v2_host_environment_mismatch" in result["blocking_reasons"]
+
+
+
+def test_checkout_activation_diagnostics_report_public_attestation_separately_from_restricted_live():
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    restricted = checkout_activation_diagnostics(
+        _readiness_rows(), **{**options, "public_pricing_operational_attested": True}
+    )
+    public = checkout_activation_diagnostics(_readiness_rows(), **options)
+    assert restricted == {"ready": True, "blocking_reasons": []}
+    assert public == {
+        "ready": False,
+        "blocking_reasons": ["public_pricing_operational_attestation_missing"],
+    }
+
+
+def test_readiness_diagnostic_rejects_duplicate_legacy_credentials_without_disclosing_them():
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    options["public_pricing_operational_attested"] = True
+    options["legacy_paddle_api_key"] = options["paddle_api_key"]
+    options["legacy_paddle_webhook_secret"] = options["paddle_webhook_secret"]
+    diagnostic = checkout_activation_diagnostics(_readiness_rows(), **options)
+    assert diagnostic["ready"] is False
+    assert diagnostic["blocking_reasons"] == [
+        "legacy_api_key_collision",
+        "legacy_webhook_secret_collision",
+    ]
+    assert all(secret not in repr(diagnostic) for secret in (
+        options["paddle_api_key"], options["paddle_webhook_secret"]
+    ))
+
+
+def test_readiness_diagnostic_reports_host_and_catalogue_blockers_independently():
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    options["public_pricing_operational_attested"] = True
+    options["paddle_api_base_url"] = "https://sandbox-api.paddle.com"
+    rows = _readiness_rows()
+    rows[0]["amount_minor"] = "not-a-number"
+    diagnostic = checkout_activation_diagnostics(rows, **options)
+    assert diagnostic["ready"] is False
+    assert "paid_catalogue_amount_invalid" in diagnostic["blocking_reasons"]
+    assert "paddle_v2_host_environment_mismatch" in diagnostic["blocking_reasons"]
