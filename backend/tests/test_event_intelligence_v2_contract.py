@@ -6,6 +6,8 @@ from app.services.event_intelligence_v2.service import (
     APPEND_ONLY_WRITE_STATEMENTS,
     normalize_source_identity,
     require_aware_datetime,
+    validate_adjudication_revision,
+    validate_relationship_revision,
     resolve_observation_time_fields,
     sha256_fingerprint,
     validate_time_contract,
@@ -114,3 +116,77 @@ def test_interval_observation_inherits_both_canonical_bounds():
     assert precision == "INTERVAL"
     assert source_time is None and source_date is None
     assert (actual_start, actual_end) == (start, end)
+
+
+def test_relationship_revision_must_preserve_logical_source_edge():
+    predecessor = {
+        "workspace_id": 3,
+        "event_id": "00000000-0000-4000-8000-000000000001",
+        "relationship_type": "CLASSIFIED_UNDER_PILLAR",
+        "target_owner_domain": "CLAIM_OPERATIONS",
+        "target_object_type": "TRUST_PILLAR",
+        "target_canonical_id": "IDENTITY",
+    }
+    validate_relationship_revision(
+        predecessor,
+        workspace_id=3,
+        event_id=__import__("uuid").UUID(predecessor["event_id"]),
+        relationship_type="CLASSIFIED_UNDER_PILLAR",
+        target_owner_domain="CLAIM_OPERATIONS",
+        target_object_type="TRUST_PILLAR",
+        target_canonical_id="IDENTITY",
+    )
+    with pytest.raises(ValueError):
+        validate_relationship_revision(
+            predecessor,
+            workspace_id=3,
+            event_id=__import__("uuid").UUID(predecessor["event_id"]),
+            relationship_type="CLASSIFIED_UNDER_PILLAR",
+            target_owner_domain="CLAIM_OPERATIONS",
+            target_object_type="TRUST_PILLAR",
+            target_canonical_id="RISK",
+        )
+
+
+def test_relationship_revision_rejects_cross_workspace_predecessor():
+    predecessor = {
+        "workspace_id": 4,
+        "event_id": "00000000-0000-4000-8000-000000000001",
+        "relationship_type": "CLASSIFIED_UNDER_PILLAR",
+        "target_owner_domain": "CLAIM_OPERATIONS",
+        "target_object_type": "TRUST_PILLAR",
+        "target_canonical_id": "IDENTITY",
+    }
+    with pytest.raises(ValueError):
+        validate_relationship_revision(
+            predecessor,
+            workspace_id=3,
+            event_id=__import__("uuid").UUID(predecessor["event_id"]),
+            relationship_type="CLASSIFIED_UNDER_PILLAR",
+            target_owner_domain="CLAIM_OPERATIONS",
+            target_object_type="TRUST_PILLAR",
+            target_canonical_id="IDENTITY",
+        )
+
+
+def test_adjudication_revision_must_preserve_ordered_event_pair():
+    left = __import__("uuid").UUID("00000000-0000-4000-8000-000000000001")
+    right = __import__("uuid").UUID("00000000-0000-4000-8000-000000000002")
+    predecessor = {
+        "workspace_id": 3,
+        "left_event_id": left,
+        "right_event_id": right,
+    }
+    validate_adjudication_revision(
+        predecessor,
+        workspace_id=3,
+        left_event_id=left,
+        right_event_id=right,
+    )
+    with pytest.raises(ValueError):
+        validate_adjudication_revision(
+            predecessor,
+            workspace_id=3,
+            left_event_id=left,
+            right_event_id=__import__("uuid").UUID("00000000-0000-4000-8000-000000000003"),
+        )
