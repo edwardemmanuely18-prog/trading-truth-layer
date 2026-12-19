@@ -867,6 +867,16 @@ export default function Navbar({ workspaceId }: Props) {
         },
       ]
     : [];
+  // Domains can be visible because one child page is included while their
+  // legacy/default landing route is not. Route the domain entry to the first
+  // included page instead of sending a Sandbox workspace into the IEAN gate.
+  const administrationLandingHref = pageEnabled("feature.administration.iean.access")
+    ? administrationHref
+    : pageEnabled("feature.administration.page.settings.access")
+      ? settingsHref
+      : pageEnabled("feature.administration.page.billings.access")
+        ? `${base}/billing`
+        : administrationHref;
   const marketEnvironmentLinks: NavItem[] = resolvedWorkspaceId
     ? [
         { href: `${base}/market-environment`, label: "Overview", active: currentPath === `${base}/market-environment`, feature: "feature.market_environment.page.overview.access" },
@@ -1351,7 +1361,7 @@ export default function Navbar({ workspaceId }: Props) {
                     "feature.administration.page.settings.access",
                     "feature.administration.iean.access",
                   ],
-                  administrationHref,
+                  administrationLandingHref,
                   "Administration",
                   activeDomain === "admin",
                 ],
