@@ -110,6 +110,7 @@ export default function WorkspaceBillingConsole() {
   const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
   const [checkoutEnabled, setCheckoutEnabled] = useState(false);
   const [checkoutMode, setCheckoutMode] = useState<"product_wide" | "restricted_live_acceptance" | "activation_pending">("activation_pending");
+  const [processorEnvironment, setProcessorEnvironment] = useState<"sandbox" | "production" | null>(null);
   const [entitlementUnavailableMessage, setEntitlementUnavailableMessage] = useState<string | null>(null);
   const [optionalErrors, setOptionalErrors] = useState<string[]>([]);
   const [prices, setPrices] = useState<PublishedBillingPriceV2[]>([]);
@@ -176,6 +177,7 @@ export default function WorkspaceBillingConsole() {
       setPrices(Array.isArray(catalogueResult.value.plans) ? catalogueResult.value.plans : []);
       setCheckoutEnabled(catalogueResult.value.checkout_enabled === true);
       setCheckoutMode(catalogueResult.value.checkout_mode ?? "activation_pending");
+      setProcessorEnvironment(catalogueResult.value.processor_environment ?? null);
       setCatalogueUnavailable(false);
     } else {
       // Catalogue publication is independent from the workspace billing account.
@@ -183,6 +185,7 @@ export default function WorkspaceBillingConsole() {
       setPrices([]);
       setCheckoutEnabled(false);
       setCheckoutMode("activation_pending");
+      setProcessorEnvironment(null);
       setCatalogueUnavailable(true);
     }
 
@@ -414,6 +417,16 @@ export default function WorkspaceBillingConsole() {
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subscription</div>
                 <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? (subscription?.plan_label ?? summary.workspace_plan_label ?? "No plan selected") : "Unavailable"}</div>
                 <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{summary ? (workspacePlanKey === "sandbox" ? "Free Sandbox plan" : "No paid subscription recorded") : "Subscription status could not be retrieved"}</span>}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Checkout posture</div>
+                <div className="mt-2 text-lg font-semibold text-slate-950">
+                  {checkoutEnabled ? checkoutMode === "restricted_live_acceptance" ? "Restricted Live" : "Operational" : "Activation pending"}
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  {processorEnvironment === "production" ? "Paddle Live environment" : processorEnvironment === "sandbox" ? "Paddle Sandbox environment" : "Processor environment not confirmed"}
+                  {checkoutMode === "restricted_live_acceptance" ? " · this workspace only" : ""}
+                </p>
               </div>
             </div>
 
