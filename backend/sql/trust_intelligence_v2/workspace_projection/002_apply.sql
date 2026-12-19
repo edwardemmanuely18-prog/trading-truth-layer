@@ -324,6 +324,10 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
 BEGIN
+    -- Shared transaction lock serializes source writes against the explicit
+    -- backfill activation barrier without requiring a table-wide write lock.
+    PERFORM pg_advisory_xact_lock_shared(731942, 21017);
+
     IF TG_OP = 'DELETE' THEN
       PERFORM public.ttl_ti_workspace_projection_enqueue_internal_v1(OLD.workspace_id);
       RETURN OLD;
@@ -353,7 +357,7 @@ DECLARE v_workspace_id integer; v_token uuid;
 BEGIN
     IF session_user <> 'ttl_ti_workspace_projection_worker_login'
        OR p_worker_id IS NULL OR length(p_worker_id) < 1 OR length(p_worker_id) > 120
-       OR p_lease_seconds < 60 OR p_lease_seconds > 1800 THEN
+       OR p_lease_seconds IS NULL OR p_lease_seconds < 60 OR p_lease_seconds > 1800 THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_CLAIM_NOT_AUTHORIZED';
     END IF;
 
@@ -414,7 +418,8 @@ BEGIN
        OR p_workspace_id IS NULL OR p_workspace_id <= 0
        OR p_error_code IS NULL OR length(p_error_code) > 96
        OR p_worker_id IS NULL
-       OR p_retry_delay_seconds < 15 OR p_retry_delay_seconds > 3600
+       OR p_lease_token IS NULL
+       OR p_retry_delay_seconds IS NULL OR p_retry_delay_seconds < 15 OR p_retry_delay_seconds > 3600
        OR p_workspace_id::text IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id', true), '')
        OR p_worker_id IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '')
        OR p_lease_token::text IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_lease_token', true), '') THEN
