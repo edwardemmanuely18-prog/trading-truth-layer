@@ -154,7 +154,7 @@ jobs:
             [System.Text.UTF8Encoding]::new($false)
           )
 
-          $makeAppxRoot = Join-Path $env:ProgramFiles(x86) "Windows Kits\10\bin"
+          $makeAppxRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
           $makeAppx = Get-ChildItem -Path $makeAppxRoot -Filter MakeAppx.exe -Recurse -ErrorAction Stop |
             Where-Object { $_.FullName -match "\\x64\\MakeAppx\.exe$" } |
             Sort-Object FullName -Descending |
