@@ -2,8 +2,8 @@
   "schema_version": 2,
   "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets, including elevated publish dependency, are recorded; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added.",
   "router_registration_count": 65,
-  "route_registration_count": 697,
-  "unique_method_path_count": 693,
+  "route_registration_count": 713,
+  "unique_method_path_count": 709,
   "routes": [
     {
       "method": "POST",
@@ -3833,60 +3833,6 @@
       "security_class": "authenticated_user",
       "coverage_status": "legacy_authz_review_required",
       "route_id": "GET|/api/workspaces/{workspace_id}/import-batches|app.api.routes.import_batches.get_import_batches"
-    },
-    {
-      "method": "POST",
-      "path": "/api/workspaces/{workspace_id}/import-center/v2/acquire",
-      "module": "app.api.routes.import_center_v2",
-      "endpoint": "acquire_imported_artifact",
-      "router_alias": "router",
-      "source_file": "app/api/routes/import_center_v2.py",
-      "dependencies": [
-        "get_db",
-        "require_v2_workspace_operator_or_owner"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "operating",
-      "security_class": "workspace_user",
-      "coverage_status": "existing_v2_dependency_review",
-      "route_id": "POST|/api/workspaces/{workspace_id}/import-center/v2/acquire|app.api.routes.import_center_v2.acquire_imported_artifact"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}",
-      "module": "app.api.routes.import_center_v2",
-      "endpoint": "get_imported_artifact",
-      "router_alias": "router",
-      "source_file": "app/api/routes/import_center_v2.py",
-      "dependencies": [
-        "get_db",
-        "require_v2_workspace_operator_or_owner"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "workspace_user",
-      "coverage_status": "existing_v2_dependency_review",
-      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}|app.api.routes.import_center_v2.get_imported_artifact"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts",
-      "module": "app.api.routes.import_center_v2",
-      "endpoint": "list_imported_artifacts",
-      "router_alias": "router",
-      "source_file": "app/api/routes/import_center_v2.py",
-      "dependencies": [
-        "get_db",
-        "require_v2_workspace_operator_or_owner"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "workspace_user",
-      "coverage_status": "existing_v2_dependency_review",
-      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts|app.api.routes.import_center_v2.list_imported_artifacts"
     },
     {
       "method": "POST",
@@ -16611,6 +16557,504 @@
       "route_id": "POST|/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications|app.api.routes.event_intelligence_v2.append_identity_adjudication",
       "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/entitlements/v2/workspaces/{workspace_id}/navigation",
+      "module": "app.api.routes.entitlements_v2",
+      "endpoint": "get_workspace_navigation_entitlements_v2",
+      "router_alias": "router",
+      "source_file": "app/api/routes/entitlements_v2.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/entitlements/v2/workspaces/{workspace_id}/navigation|app.api.routes.entitlements_v2.get_workspace_navigation_entitlements_v2",
+      "authorization_scope": "workspace",
+      "review_note": "Actor-scoped navigation projection; verifies active workspace membership and per-domain/capability decisions. Route-level page and operation decisions remain independently enforced."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_workspace_agent_inventory",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory|app.api.routes.ttl_windows_agent_v1.get_workspace_agent_inventory",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading engine entitlement; handler checks the resolved workspace and scopes inventory by workspace and agent."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_workspace_mt5_agent_command_status",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}|app.api.routes.ttl_windows_agent_v1.get_workspace_mt5_agent_command_status",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading engine entitlement; command status is bound to workspace, user, agent and command identifiers."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "list_workspace_agents",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents|app.api.routes.ttl_windows_agent_v1.list_workspace_agents",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus identity-management capability and exact Administration Settings page entitlement; query is workspace-scoped."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/internal-validation/download",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "download_internal_validation_package",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/internal-validation/download|app.api.routes.ttl_windows_agent_v1.download_internal_validation_package",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus identity-management capability and Settings page entitlement; checks the internal-validation workspace allowlist and immutable artifact digest."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/internal-validation/status",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_internal_validation_download_status",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/internal-validation/status|app.api.routes.ttl_windows_agent_v1.get_internal_validation_download_status",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus identity-management capability and Settings page entitlement; checks internal-validation workspace allowlist and upstream artifact integrity."
+    },
+    {
+      "method": "POST",
+      "path": "/api/entitlements/v2/workspaces/{workspace_id}/reconcile",
+      "module": "app.api.routes.entitlements_v2",
+      "endpoint": "reconcile_workspace_plan_entitlements",
+      "router_alias": "router",
+      "source_file": "app/api/routes/entitlements_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_v2_capability_billing_read"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/entitlements/v2/workspaces/{workspace_id}/reconcile|app.api.routes.entitlements_v2.reconcile_workspace_plan_entitlements",
+      "dependency_aliases": [
+        "require_v2_capability(billing.read)"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_billing_read"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Requires Billing Read capability and verified workspace context; database materialization independently revalidates owner baseline, workspace mapping, active plan and actor before reconciling grants."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "enqueue_workspace_mt5_agent_command",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}|app.api.routes.ttl_windows_agent_v1.enqueue_workspace_mt5_agent_command",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading entitlement; command is tied to live Agent inventory, consented native session, Provider Connection and active Provider Source Context binding."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "revoke_workspace_agent",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke|app.api.routes.ttl_windows_agent_v1.revoke_workspace_agent",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace identity-management capability and Settings page entitlement; revocation binds workspace, agent, actor and reason."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "approve_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve|app.api.routes.ttl_windows_agent_v1.approve_device_authorization",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading entitlement; approval uses workspace/user-bound, expiring and rate-limited device authorization codes."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "lookup_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup|app.api.routes.ttl_windows_agent_v1.lookup_device_authorization",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading entitlement; lookup uses workspace/user-bound, expiring and rate-limited device authorization codes."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "create_agent_pairing_code",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes|app.api.routes.ttl_windows_agent_v1.create_agent_pairing_code",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace identity-management capability and Settings page entitlement; pairing code is a short-lived single-use secret tied to workspace and actor."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/challenge",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "issue_agent_stream_challenge",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_bearer_token",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/challenge|app.api.routes.ttl_windows_agent_v1.issue_agent_stream_challenge",
+      "authorization_scope": "agent_identity_bearer",
+      "source_guards": [
+        "_require_agent_bearer"
+      ],
+      "review_note": "Agent bearer authentication and database-backed challenge lifecycle; external review remains open for replay, expiry and agent revocation semantics."
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_next_agent_command",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_bearer_token",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next|app.api.routes.ttl_windows_agent_v1.get_next_agent_command",
+      "authorization_scope": "agent_identity_bearer",
+      "source_guards": [
+        "_require_agent_bearer"
+      ],
+      "review_note": "Agent bearer authentication and database-backed command-claim function; external review remains open for command claim, ownership and replay semantics."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "submit_agent_command_result",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_bearer_token",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result|app.api.routes.ttl_windows_agent_v1.submit_agent_command_result",
+      "authorization_scope": "agent_identity_bearer",
+      "source_guards": [
+        "_require_agent_bearer"
+      ],
+      "review_note": "Agent bearer authentication, claimed-command lookup, result contract checks and database-backed completion; external review remains open for proof-of-possession and replay acceptance."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/device-authorizations",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "begin_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_device_code",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/device-authorizations|app.api.routes.ttl_windows_agent_v1.begin_device_authorization",
+      "authorization_scope": "short_lived_device_code",
+      "source_guards": [],
+      "review_note": "Public device authorization initiation uses hashed device/user codes, requester binding, expiry and database rate-limit decisions; external enrollment-abuse review remains open."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/device-authorizations/poll",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "poll_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_device_code",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/device-authorizations/poll|app.api.routes.ttl_windows_agent_v1.poll_device_authorization",
+      "authorization_scope": "short_lived_device_code",
+      "source_guards": [],
+      "review_note": "Public device authorization polling is keyed by a hashed device code and returns a bounded authorization state; external polling-abuse and token-disclosure review remains open."
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/pair",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "redeem_agent_pairing_code",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_device_code",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/pair|app.api.routes.ttl_windows_agent_v1.redeem_agent_pairing_code",
+      "authorization_scope": "single_use_pairing_code",
+      "source_guards": [],
+      "review_note": "Public pairing redemption hashes the supplied pairing code and delegates redemption/device-key binding to a database function; external enrollment and replay review remains open."
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/provider-connections/{connection_id}/desktop-agent-binding",
+      "module": "app.api.routes.provider_connections",
+      "endpoint": "bind_desktop_agent_connection",
+      "router_alias": "router",
+      "source_file": "app/api/routes/provider_connections.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_workspace_provider_connections_desktop_create_manage"
+      ],
+      "policy_id": "workspace.provider_connections.desktop_create.manage",
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/provider-connections/{connection_id}/desktop-agent-binding|app.api.routes.provider_connections.bind_desktop_agent_connection",
+      "lifecycle_class": "canonical_v2",
+      "inventory_purpose": "Bind a workspace-authorized Windows Agent installation/account to an existing Desktop Provider Connection through canonical Provider Source Context.",
+      "review_note": "Reuses the existing desktop-create route policy; the handler is protected by the workspace RLS wrapper and Desktop Trading entitlement."
     }
   ],
   "legacy_duplicate_exemptions": [
@@ -17470,9 +17914,72 @@
       "retired_at": "2026-11-20",
       "retirement_reason": "No longer mounted in the live FastAPI application; V2 billing routes are the active registrations.",
       "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/import-center/v2/acquire",
+      "module": "app.api.routes.import_center_v2",
+      "endpoint": "acquire_imported_artifact",
+      "router_alias": "router",
+      "source_file": "app/api/routes/import_center_v2.py",
+      "dependencies": [
+        "get_db",
+        "require_v2_workspace_operator_or_owner"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "POST|/api/workspaces/{workspace_id}/import-center/v2/acquire|app.api.routes.import_center_v2.acquire_imported_artifact",
+      "retired_at": "2026-12-19",
+      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
+      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}",
+      "module": "app.api.routes.import_center_v2",
+      "endpoint": "get_imported_artifact",
+      "router_alias": "router",
+      "source_file": "app/api/routes/import_center_v2.py",
+      "dependencies": [
+        "get_db",
+        "require_v2_workspace_operator_or_owner"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}|app.api.routes.import_center_v2.get_imported_artifact",
+      "retired_at": "2026-12-19",
+      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
+      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts",
+      "module": "app.api.routes.import_center_v2",
+      "endpoint": "list_imported_artifacts",
+      "router_alias": "router",
+      "source_file": "app/api/routes/import_center_v2.py",
+      "dependencies": [
+        "get_db",
+        "require_v2_workspace_operator_or_owner"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts|app.api.routes.import_center_v2.list_imported_artifacts",
+      "retired_at": "2026-12-19",
+      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
+      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
     }
   ],
-  "retired_route_count": 15,
+  "retired_route_count": 18,
   "reconciliation_history": [
     {
       "date": "2026-11-20",
@@ -18838,6 +19345,61 @@
         "All five routes retain the existing PTL Profile Foundation page entitlement and workspace scoping.",
         "Adds an HTTP TestClient regression for route registration, read access, operating access, actor propagation and service dispatch.",
         "No runtime endpoint code, database object, production data, environment setting or deployment is changed by this patch."
+      ]
+    },
+    {
+      "date": "2026-12-19",
+      "change": "batch_d_live_route_graph_reconciliation_and_v1_import_center_retirement",
+      "source_artifact": "Batch D FastAPI route graph captured from CI acceptance run",
+      "prior_router_registration_count": 65,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 697,
+      "route_registration_count": 713,
+      "prior_unique_method_path_count": 693,
+      "unique_method_path_count": 709,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/entitlements/v2/workspaces/{workspace_id}/navigation|app.api.routes.entitlements_v2.get_workspace_navigation_entitlements_v2",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory|app.api.routes.ttl_windows_agent_v1.get_workspace_agent_inventory",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}|app.api.routes.ttl_windows_agent_v1.get_workspace_mt5_agent_command_status",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents|app.api.routes.ttl_windows_agent_v1.list_workspace_agents",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/internal-validation/download|app.api.routes.ttl_windows_agent_v1.download_internal_validation_package",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/internal-validation/status|app.api.routes.ttl_windows_agent_v1.get_internal_validation_download_status",
+        "POST|/api/entitlements/v2/workspaces/{workspace_id}/reconcile|app.api.routes.entitlements_v2.reconcile_workspace_plan_entitlements",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}|app.api.routes.ttl_windows_agent_v1.enqueue_workspace_mt5_agent_command",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke|app.api.routes.ttl_windows_agent_v1.revoke_workspace_agent",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve|app.api.routes.ttl_windows_agent_v1.approve_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup|app.api.routes.ttl_windows_agent_v1.lookup_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes|app.api.routes.ttl_windows_agent_v1.create_agent_pairing_code",
+        "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/challenge|app.api.routes.ttl_windows_agent_v1.issue_agent_stream_challenge",
+        "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next|app.api.routes.ttl_windows_agent_v1.get_next_agent_command",
+        "POST|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result|app.api.routes.ttl_windows_agent_v1.submit_agent_command_result",
+        "POST|/api/ttl-windows-agent/v1/device-authorizations|app.api.routes.ttl_windows_agent_v1.begin_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/device-authorizations/poll|app.api.routes.ttl_windows_agent_v1.poll_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/pair|app.api.routes.ttl_windows_agent_v1.redeem_agent_pairing_code",
+        "POST|/api/workspaces/{workspace_id}/provider-connections/{connection_id}/desktop-agent-binding|app.api.routes.provider_connections.bind_desktop_agent_connection"
+      ],
+      "retired_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}|app.api.routes.import_center_v2.get_imported_artifact",
+        "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts|app.api.routes.import_center_v2.list_imported_artifacts",
+        "POST|/api/workspaces/{workspace_id}/import-center/v2/acquire|app.api.routes.import_center_v2.acquire_imported_artifact"
+      ],
+      "policy_bindings": {
+        "desktop_agent_binding": {
+          "policy_id": "workspace.provider_connections.desktop_create.manage",
+          "required_domain": "evidence_acquisition",
+          "minimum_level": "operating",
+          "formal_route_policy_added": false,
+          "reuse_existing_policy": true
+        }
+      },
+      "notes": [
+        "Reconciles 19 newly discovered FastAPI routes using the exact dependency graph captured by the Batch D CI acceptance run.",
+        "Agent bearer-token and device-code endpoints remain external-contract review debt pending abuse, expiry, proof-of-possession and replay acceptance.",
+        "Workspace Agent operations reuse existing Authorization V2 capabilities and current engine/Settings entitlements; no new grants are created.",
+        "Desktop Agent binding reuses workspace.provider_connections.desktop_create.manage; no new route policy is introduced.",
+        "Three stale Import Center V1 route records are retired from active route inventory and retained as historical compatibility metadata only.",
+        "No production database, workspace data, environment variable or production deployment is changed by this inventory reconciliation."
       ]
     }
   ]
