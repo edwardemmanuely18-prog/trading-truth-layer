@@ -4282,6 +4282,8 @@ class ProviderConnectionsService:
         self,
         workspace_id: int,
         connection_id: str,
+        *,
+        db: Any | None = None,
     ):
         """
         Return the canonical operational detail for one
@@ -4294,10 +4296,22 @@ class ProviderConnectionsService:
         excluded from the response.
         """
 
-        connection = self.persistence.get(
-            connection_id,
-            workspace_id=int(workspace_id),
+        request_session_getter = getattr(
+            self.persistence,
+            "get_for_workspace_readonly_in_session",
+            None,
         )
+        if db is not None and callable(request_session_getter):
+            connection = request_session_getter(
+                db,
+                workspace_id=int(workspace_id),
+                connection_id=str(connection_id),
+            )
+        else:
+            connection = self.persistence.get(
+                connection_id,
+                workspace_id=int(workspace_id),
+            )
 
         if connection is None:
             raise KeyError(

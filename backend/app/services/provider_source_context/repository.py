@@ -244,8 +244,12 @@ class ProviderSourceContextRepository:
         self,
         workspace_id: int,
         provider_connection_id: str,
+        *,
+        db_session: Session | None = None,
     ) -> ProviderSourceContext | None:
-        db = self._session()
+        """Read a connection's PSC through the request's verified RLS session."""
+        owns_session = db_session is None
+        db = db_session if db_session is not None else self._session()
         try:
             row = (
                 db.query(ProviderSourceContextModel)
@@ -254,9 +258,9 @@ class ProviderSourceContextRepository:
                     ProviderSourceConnectionBindingModel.psc_id == ProviderSourceContextModel.psc_id,
                 )
                 .filter(
-                    ProviderSourceContextModel.workspace_id == workspace_id,
-                    ProviderSourceConnectionBindingModel.workspace_id == workspace_id,
-                    ProviderSourceConnectionBindingModel.provider_connection_id == provider_connection_id,
+                    ProviderSourceContextModel.workspace_id == int(workspace_id),
+                    ProviderSourceConnectionBindingModel.workspace_id == int(workspace_id),
+                    ProviderSourceConnectionBindingModel.provider_connection_id == str(provider_connection_id),
                     ProviderSourceConnectionBindingModel.state == BindingState.ACTIVE.value,
                 )
                 .order_by(ProviderSourceConnectionBindingModel.effective_from.desc())
@@ -264,15 +268,19 @@ class ProviderSourceContextRepository:
             )
             return self._context_from_model(row) if row else None
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def get_active_connection_binding(
         self,
         workspace_id: int,
         provider_connection_id: str,
+        *,
+        db_session: Session | None = None,
     ) -> dict[str, Any] | None:
-        """Return the active PSC binding for one connection without exposing secrets elsewhere."""
-        db = self._session()
+        """Return the active PSC binding using the supplied RLS session when available."""
+        owns_session = db_session is None
+        db = db_session if db_session is not None else self._session()
         try:
             row = (
                 db.query(ProviderSourceConnectionBindingModel)
@@ -300,7 +308,8 @@ class ProviderSourceContextRepository:
                 "notes": row.notes,
             }
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def update(self, context: ProviderSourceContext) -> None:
         db = self._session()

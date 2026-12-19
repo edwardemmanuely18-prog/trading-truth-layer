@@ -233,10 +233,12 @@ class ProviderSourceContextService:
         *,
         workspace_id: int,
         provider_connection_id: str,
+        db_session: Any | None = None,
     ) -> ProviderSourceContext | None:
         return self.repository.get_by_provider_connection_id(
             workspace_id,
             provider_connection_id,
+            db_session=db_session,
         )
 
     def get_connection_binding(
@@ -244,11 +246,13 @@ class ProviderSourceContextService:
         *,
         workspace_id: int,
         provider_connection_id: str,
+        db_session: Any | None = None,
     ) -> dict[str, Any] | None:
-        """Return the active PSC binding for one workspace connection."""
+        """Return the active PSC binding through the caller's verified RLS session."""
         return self.repository.get_active_connection_binding(
             workspace_id=int(workspace_id),
             provider_connection_id=str(provider_connection_id),
+            db_session=db_session,
         )
 
     def bind_desktop_agent_with_provenance(
