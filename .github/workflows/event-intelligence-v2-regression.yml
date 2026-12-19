@@ -89,13 +89,14 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Lint Event Intelligence files
-        run: npx eslint \
-          src/lib/event-intelligence-v2.ts \
-          src/components/Navbar.tsx \
-          src/components/trust-intelligence-v2/EventIntelligenceRegister.tsx \
-          src/components/trust-intelligence-v2/EventIntelligenceDetail.tsx \
-          src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
-          'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/**/*.tsx'
+        run: |
+          npx eslint \
+            src/lib/event-intelligence-v2.ts \
+            src/components/Navbar.tsx \
+            src/components/trust-intelligence-v2/EventIntelligenceRegister.tsx \
+            src/components/trust-intelligence-v2/EventIntelligenceDetail.tsx \
+            src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/**/*.tsx'
 
       - name: Build frontend
         run: npm run build
