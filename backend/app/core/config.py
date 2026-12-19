@@ -36,7 +36,7 @@ _SETTINGS_ENV_FILE = (
 class Settings(BaseSettings):
     DATABASE_URL: str
 
-    # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, or notifications_source_projector.
+    # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker.
     TTL_DATABASE_SERVICE: str = "api"
 
     # Dedicated Notifications V2 dispatcher. Disabled until the worker role and secret are provisioned.
