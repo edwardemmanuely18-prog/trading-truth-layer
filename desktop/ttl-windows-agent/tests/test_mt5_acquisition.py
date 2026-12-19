@@ -305,3 +305,63 @@ def test_mt5_price_scope_resolves_relevant_symbols_without_emitting_symbols(monk
 
     assert result["prices"] == [{"name": "EURUSD", "bid": 1.1}]
     assert result["symbols"] == []
+
+
+def test_selected_account_evidence_uses_masked_label_and_opaque_reference():
+    payload = {
+        "account": {
+            "login": "12345678",
+            "broker_account_id": "12345678",
+            "account_name": "Private Account Owner",
+            "account_number": "12345678",
+            "account_id": "12345678",
+            "currency": "USD",
+        }
+    }
+
+    mt5_acquisition._apply_selected_account_identity(
+        payload,
+        account_ref="b" * 64,
+        account_label="Account ••••0167",
+        account_selected=True,
+    )
+
+    assert payload["account"] == {
+        "login": "b" * 64,
+        "broker_account_id": "b" * 64,
+        "account_name": "Account ••••0167",
+        "currency": "USD",
+    }
+
+
+def test_selected_account_evidence_rejects_missing_or_unmasked_identity():
+    import pytest
+
+    with pytest.raises(mt5_acquisition.MT5AcquisitionError) as missing:
+        mt5_acquisition._apply_selected_account_identity(
+            {},
+            account_ref="b" * 64,
+            account_label="Account ••••0167",
+            account_selected=True,
+        )
+    assert missing.value.code == "mt5_account_evidence_missing"
+
+    with pytest.raises(mt5_acquisition.MT5AcquisitionError) as unmasked:
+        mt5_acquisition._apply_selected_account_identity(
+            {"account": {"account_name": "Private Account Owner"}},
+            account_ref="b" * 64,
+            account_label="Private Account Owner",
+            account_selected=True,
+        )
+    assert unmasked.value.code == "mt5_account_label_invalid"
+
+
+def test_unselected_account_evidence_is_removed():
+    payload = {"account": {"account_name": "Private Account Owner"}}
+    mt5_acquisition._apply_selected_account_identity(
+        payload,
+        account_ref="b" * 64,
+        account_label="Account ••••0167",
+        account_selected=False,
+    )
+    assert "account" not in payload
