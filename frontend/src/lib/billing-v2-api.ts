@@ -11,6 +11,7 @@ import type {
   PageAccessDecisionV2,
   QuotaProjectionV2,
   BillingIntervalV2,
+  WorkspaceNavigationEntitlementsV2,
 } from "@/lib/billing-v2-contracts";
 
 function workspacePath(workspaceId: number, suffix: string): string {
@@ -22,6 +23,18 @@ function workspacePath(workspaceId: number, suffix: string): string {
 
 export function getPublicBillingCatalogue(): Promise<PublicBillingCatalogueV2> {
   return apiFetch<PublicBillingCatalogueV2>("/billing/v2/catalogue/public");
+}
+
+export function getWorkspaceNavigationEntitlementsV2(
+  workspaceId: number,
+): Promise<WorkspaceNavigationEntitlementsV2> {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
+    throw new Error("A valid workspace ID is required.");
+  }
+  return apiFetch<WorkspaceNavigationEntitlementsV2>(
+    `/entitlements/v2/workspaces/${workspaceId}/navigation`,
+    { cache: "no-store" },
+  );
 }
 
 export function getWorkspaceBillingSummary(workspaceId: number): Promise<BillingSummaryV2> {

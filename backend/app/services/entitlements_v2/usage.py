@@ -486,10 +486,24 @@ def _window_for(
     source_reference: str | None,
     now: datetime,
     quota_key: str | None = None,
+    grant_source: str | None = None,
 ) -> tuple[datetime, datetime]:
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     if window_type == "billing_period":
+        # Sandbox is a free, contract-baseline offer rather than a Paddle
+        # subscription. Its monthly quotas use UTC calendar months so the
+        # same quota projection/enforcement path remains available without a
+        # fictitious provider billing period. Paid trialing/active subscriptions
+        # continue to use their provider-authored current period below.
+        if (
+            grant_source == "contract"
+            and billing_account_id
+            and str(source_reference or "").startswith("ttl-sandbox-v2:")
+        ):
+            current = now.astimezone(timezone.utc)
+            start = current.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            return start, _add_months_from_anchor(start, 1)
         if billing_account_id and source_reference:
             rows = db.execute(
                 _CURRENT_PERIOD_SQL,
@@ -658,6 +672,7 @@ def get_quota_projection(
         source_reference=source_reference,
         now=now,
         quota_key=quota_key,
+        grant_source=entitlement.get("grant_source"),
     )
 
     if window_type == "capacity" or (

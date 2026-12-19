@@ -125,8 +125,13 @@ export default function WorkspaceBillingConsole() {
   const [checkoutPolling, setCheckoutPolling] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
-  const publishedPlans = useMemo(() => groupPublishedPrices(prices), [prices]);
+  const publishedPlans = useMemo(
+    () => groupPublishedPrices(prices.filter((price) => price.plan_key !== "sandbox")),
+    [prices],
+  );
   const subscription = summary?.subscription ?? null;
+  const workspacePlanKey = String(summary?.workspace_plan_key ?? "").toLowerCase();
+  const isSandboxActive = workspacePlanKey === "sandbox" && !subscription;
   const subscriptionStatus = String(subscription?.subscription_status ?? "").toLowerCase();
   const checkoutBlocked = BLOCKED_CHECKOUT_STATUSES.has(subscriptionStatus) || !checkoutEnabled;
   const canCancel = Boolean(
@@ -135,7 +140,9 @@ export default function WorkspaceBillingConsole() {
     !subscription.cancel_at_period_end
   );
   const selectedPublishedPrice = prices.find(
-    (price) => price.plan_key === selectedPlan && price.billing_interval === billingInterval,
+    (price) => price.plan_key === selectedPlan
+      && price.plan_key !== "sandbox"
+      && price.billing_interval === billingInterval,
   );
 
   const load = useCallback(async () => {
@@ -291,7 +298,7 @@ export default function WorkspaceBillingConsole() {
   }, [checkoutAttemptId, checkoutPolling, load, validWorkspace, workspaceId]);
 
   const beginCheckout = async () => {
-    if (!selectedPublishedPrice || checkoutBlocked || checkoutBusy) return;
+    if (selectedPlan === "sandbox" || !selectedPublishedPrice || checkoutBlocked || checkoutBusy) return;
     setCheckoutBusy(true);
     setCheckoutMessage(null);
     setActionMessage(null);
@@ -398,8 +405,8 @@ export default function WorkspaceBillingConsole() {
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subscription</div>
-                <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? (subscription?.plan_label ?? "No paid subscription") : "Unavailable"}</div>
-                <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{summary ? "Sandbox or not subscribed" : "Subscription status could not be retrieved"}</span>}</div>
+                <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? (subscription?.plan_label ?? summary.workspace_plan_label ?? "No plan selected") : "Unavailable"}</div>
+                <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{summary ? (workspacePlanKey === "sandbox" ? "Free Sandbox plan" : "No paid subscription recorded") : "Subscription status could not be retrieved"}</span>}</div>
               </div>
             </div>
 
@@ -434,11 +441,20 @@ export default function WorkspaceBillingConsole() {
                   </div>
                 </div>
               ) : (
-                <p className="text-sm leading-6 text-slate-600">No paid subscription is currently recorded for this workspace. Sandbox access is not a Paddle subscription.</p>
+                <div className="space-y-3"><p className="text-sm leading-6 text-slate-600">{isSandboxActive ? "Sandbox is active for this workspace. It provides the free evaluation feature set and quota allowances shown below; no Paddle subscription or payment method is required." : "No paid subscription is currently recorded for this workspace. The baseline workspace plan is " + (summary?.workspace_plan_label ?? "not confirmed") + "."}</p>{isSandboxActive ? <Link href={`/workspace/${workspaceId}/dashboard`} className="inline-flex items-center justify-center rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800">Continue with Sandbox</Link> : null}</div>
               )}
             </Panel>
 
-            <Panel title="Published subscription offers">
+            <Panel title="Choose a workspace plan">
+              {isSandboxActive ? (
+                <div className="mb-5 flex flex-col gap-3 rounded-xl border border-blue-100 bg-blue-50/50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="font-semibold text-slate-950">Sandbox is available at no cost</div>
+                    <p className="mt-1 text-sm leading-6 text-slate-600">Continue with the existing Sandbox plan, or compare the paid Professional, Firm and Institutional offers below.</p>
+                  </div>
+                  <Link href={`/workspace/${workspaceId}/dashboard`} className="inline-flex shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50">Continue with Sandbox</Link>
+                </div>
+              ) : null}
               {BLOCKED_CHECKOUT_STATUSES.has(subscriptionStatus) ? (
                 <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">This workspace already has a {subscriptionStatus.replace(/_/g, " ")} subscription. A second checkout and self-service plan changes are blocked until the current subscription state has been reconciled.</div>
               ) : null}

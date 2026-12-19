@@ -5,10 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   getStoredActiveWorkspaceId,
-  getWorkspaceEntitlements,
   setStoredActiveWorkspaceId,
 } from "../lib/api";
 import { formatWorkspaceRelationship } from "../lib/active-workspace-context";
+import { getWorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-api";
 import { getMyWorkspaceAuthorizationV2 } from "../lib/active-workspace-api";
 import { useAuth } from "./AuthProvider";
 import LogoutButton from "./LogoutButton";
@@ -20,9 +20,11 @@ type Props = {
 };
 type EntitlementAccessMap = Record<string, boolean | undefined>;
 type NavbarEntitlements = {
-  navigation_items?: EntitlementAccessMap;
-  navigation_domains?: EntitlementAccessMap;
+  enabled: boolean;
   pages?: EntitlementAccessMap;
+  page_reasons?: Record<string, string | null>;
+  operations?: EntitlementAccessMap;
+  quota_limits?: Record<string, { limit: number | string; unit_label?: string | null; window_type?: string | null }>;
 };
 function normalizePath(value?: string | null) {
   return String(value || "").replace(/\/+$/, "");
@@ -160,10 +162,9 @@ export default function Navbar({ workspaceId }: Props) {
   useEffect(() => {
     setStoredWorkspaceId(getStoredActiveWorkspaceId());
   }, []);
-  const [
-    entitlements,
-    setEntitlements,
-  ] = useState<NavbarEntitlements | null>(null);
+  const [entitlements, setEntitlements] = useState<NavbarEntitlements | null>(null);
+  const [entitlementsState, setEntitlementsState] = useState<"loading" | "ready" | "disabled" | "error">("loading");
+  const [entitlementsWorkspaceId, setEntitlementsWorkspaceId] = useState<number | null>(null);
   const [
     upgradeFeature,
       setUpgradeFeature,
@@ -195,36 +196,34 @@ export default function Navbar({ workspaceId }: Props) {
     }
   }, [currentPath, workspaces]);
   useEffect(() => {
-      if (!resolvedWorkspaceId) {
-          return;
-      }
-      let mounted = true;
-      async function loadEntitlements() {
-          try {
-              if (resolvedWorkspaceId == null) {
-                  return;
-              }
-              const result =
-                  await getWorkspaceEntitlements(
-                      resolvedWorkspaceId,
-                  );
-              if (mounted) {
-                  setEntitlements(
-                      result,
-                  );
-              }
-          } catch {
-              // Leave navigation visible if
-              // entitlements cannot be loaded.
-          }
-      }
-      void loadEntitlements();
-      return () => {
-          mounted = false;
-      };
-  }, [
-      resolvedWorkspaceId,
-  ]);
+    let mounted = true;
+    if (!resolvedWorkspaceId) {
+      setEntitlements(null);
+      setEntitlementsWorkspaceId(null);
+      setEntitlementsState("error");
+      return () => { mounted = false; };
+    }
+
+    // Do not reuse the previous workspace's permissions while the new
+    // workspace projection is loading.
+    setEntitlements(null);
+    setEntitlementsWorkspaceId(resolvedWorkspaceId);
+    setEntitlementsState("loading");
+
+    void getWorkspaceNavigationEntitlementsV2(resolvedWorkspaceId)
+      .then((result) => {
+        if (!mounted) return;
+        setEntitlements(result);
+        setEntitlementsState(result.enabled === true ? "ready" : "disabled");
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setEntitlements(null);
+        setEntitlementsState("error");
+      });
+
+    return () => { mounted = false; };
+  }, [resolvedWorkspaceId]);
   // Resolve the workspace route before building Trust Intelligence hrefs.
   const base = resolvedWorkspaceId
     ? `/workspace/${resolvedWorkspaceId}`
@@ -477,37 +476,17 @@ export default function Navbar({ workspaceId }: Props) {
                               : administrationActive
                                   ? "admin"
                                   : "dashboard";
-  function pageEnabled(page: string): boolean {
-    if (!entitlements) {
-      return true;
-    }
-    if (entitlements.navigation_items?.__all__) {
-      return true;
-    }
-    if (entitlements.pages?.__all__) {
-      return true;
-    }
-    return Boolean(
-      entitlements.navigation_items?.[page] ??
-      entitlements.pages?.[page],
-    );
+  function pageEnabled(entitlementKey: string): boolean {
+    if (entitlementsWorkspaceId !== resolvedWorkspaceId) return false;
+    if (entitlementsState === "disabled") return true;
+    if (entitlementsState !== "ready" || entitlements?.enabled !== true) return false;
+    return entitlements.pages?.[entitlementKey] === true;
   }
-  function domainEnabled(...pages: string[]): boolean {
-    if (!entitlements) {
-      return true;
-    }
-    if (entitlements.navigation_domains?.__all__) {
-      return true;
-    }
-    if (entitlements.pages?.__all__) {
-      return true;
-    }
-    return pages.some((page) =>
-      Boolean(
-        entitlements.navigation_domains?.[page] ??
-        entitlements.pages?.[page],
-      ),
-    );
+  function domainEnabled(...entitlementKeys: string[]): boolean {
+    if (entitlementsWorkspaceId !== resolvedWorkspaceId) return false;
+    if (entitlementsState === "disabled") return true;
+    if (entitlementsState !== "ready" || entitlements?.enabled !== true) return false;
+    return entitlementKeys.some((key) => entitlements.pages?.[key] === true);
   }
   function navClass(active: boolean) {
     return active
@@ -565,6 +544,7 @@ export default function Navbar({ workspaceId }: Props) {
           href,
           label: route.label,
           active: route.path ? currentPath === href : currentPath === dashboardHref,
+          feature: route.slug === "claims-verification-oversight" ? "feature.dashboard.analytics.advanced" : "feature.dashboard.analytics.core",
         };
       })
     : [];
@@ -574,7 +554,7 @@ export default function Navbar({ workspaceId }: Props) {
             {
                 href: `${base}/evidence-acquisition`,
                 label: "Overview",
-                feature: "evidence_acquisition",
+                feature: "feature.evidence.acquisition.access",
                 active: startsWithPath(
                     currentPath,
                     `${base}/evidence-acquisition`
@@ -583,7 +563,7 @@ export default function Navbar({ workspaceId }: Props) {
             {
                 href: `${base}/institutional-evidence-connectivity`,
                 label: "Institutional Connectivity",
-                feature: "evidence_acquisition",
+                feature: "feature.evidence.acquisition.institutional_connectivity.access",
                 active: startsWithPath(
                     currentPath,
                     `${base}/institutional-evidence-connectivity`,
@@ -592,7 +572,7 @@ export default function Navbar({ workspaceId }: Props) {
             {
                 href: `${base}/sources`,
                 label: "Sources",
-                feature: "sources",
+                feature: "feature.evidence.acquisition.sources.read",
                 active: startsWithPath(
                     currentPath,
                     `${base}/sources`
@@ -601,7 +581,7 @@ export default function Navbar({ workspaceId }: Props) {
             {
                 href: `${base}/provider-connections`,
                 label: "Provider Connections",
-                feature: "provider_connections",
+                feature: "feature.evidence.acquisition.provider_connections.access",
                 active: startsWithPath(
                     currentPath,
                     `${base}/provider-connections`,
@@ -610,13 +590,13 @@ export default function Navbar({ workspaceId }: Props) {
             {
                 href: `${base}/provider-connections/windows-agent`,
                 label: "Windows Agent",
-                feature: "provider_connections",
+                feature: "feature.evidence.acquisition.provider_connections.access",
                 active: currentPath === `${base}/provider-connections/windows-agent`,
             },
             {
                 href: `${base}/adapter-registry`,
                 label: "Adapter Registry",
-                feature: "adapter_registry",
+                feature: "feature.evidence.acquisition.adapter_registry.read",
                 active: startsWithPath(
                     currentPath,
                     `${base}/adapter-registry`
@@ -625,7 +605,7 @@ export default function Navbar({ workspaceId }: Props) {
             {
                 href: `${base}/diagnostics`,
                 label: "Diagnostics",
-                feature: "diagnostics",
+                feature: "feature.evidence.acquisition.diagnostics.read",
                 active: startsWithPath(
                     currentPath,
                     `${base}/diagnostics`
@@ -642,7 +622,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/evidence-explorer`
           ),
-          feature: "evidence_explorer",
+          feature: "feature.evidence.registry.page.evidence_explorer.access",
         },
         {
           href: `${base}/trading-records`,
@@ -651,7 +631,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/trading-records`
           ),
-          feature: "trading_records",
+          feature: "feature.evidence.registry.page.trading_records.access",
         },
         {
           href: `${base}/account-records`,
@@ -660,7 +640,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/account-records`
           ),
-          feature: "account_records",
+          feature: "feature.evidence.registry.page.account_records.access",
         },
         {
           href: `${base}/document-records`,
@@ -669,7 +649,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/document-records`
           ),
-          feature: "document_records",
+          feature: "feature.evidence.registry.page.document_records.access",
         },
         {
           href: `${base}/system-records`,
@@ -678,7 +658,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/system-records`
           ),
-          feature: "system_records",
+          feature: "feature.evidence.registry.page.system_records.access",
         },
         {
           href: `${base}/evidence-packages`,
@@ -687,7 +667,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/evidence-packages`
           ),
-          feature: "evidence_packages",
+          feature: "feature.evidence.registry.page.evidence_package.access",
         },
         {
           href: `${base}/audit-integrity`,
@@ -696,7 +676,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/audit-integrity`
           ),
-          feature: "audit_integrity",
+          feature: "feature.evidence.registry.page.audit_integrity.access",
         },
         {
           href: `${base}/artifact-integrity-assurance`,
@@ -705,7 +685,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             `${base}/artifact-integrity-assurance`
           ),
-          feature: "audit_integrity",
+          feature: "feature.evidence.registry.page.audit_integrity.access",
         },
       ]
     : [];
@@ -715,6 +695,7 @@ export default function Navbar({ workspaceId }: Props) {
           href: claimOperationsHref,
           label: "Overview",
           active: currentPath === claimOperationsHref,
+          feature: "feature.claim_operations.page.overview.access",
         },
         {
           href: claimBuilderHref,
@@ -723,7 +704,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             claimBuilderHref
           ),
-          feature: "claim_builder",
+          feature: "feature.claim_operations.page.claim_builder.access",
         },
         {
           href: claimLibraryHref,
@@ -732,7 +713,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             claimLibraryHref
           ),
-          feature: "claims",
+          feature: "feature.claim_operations.page.claim_library.access",
         },
         {
           href: claimEvidenceReviewHref,
@@ -741,7 +722,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             claimEvidenceReviewHref
           ),
-          feature: "claim_review",
+          feature: "feature.claim_operations.page.evidence_review.access",
         },
         {
           href: claimSchemaRegistryHref,
@@ -750,7 +731,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             claimSchemaRegistryHref
           ),
-          feature: "schema_registry",
+          feature: "feature.claim_operations.page.schema_registry.access",
         },
         {
           href: claimTemplatesHref,
@@ -759,7 +740,7 @@ export default function Navbar({ workspaceId }: Props) {
             currentPath,
             claimTemplatesHref
           ),
-          feature: "templates",
+          feature: "feature.claim_operations.page.templates.access",
         },
       ]
     : [];
@@ -777,7 +758,15 @@ export default function Navbar({ workspaceId }: Props) {
           href,
           label: route.label,
           active,
-          feature: "trust_intelligence_v2",
+          feature: route.slug === "overview" ? "feature.trust_intelligence.page.overview.access" :
+            route.slug === "cross-pillar-state" ? "feature.trust_intelligence.page.cross_pillar_state.access" :
+            route.slug === "institutional-state" ? "feature.trust_intelligence.page.institutional_trust_state.access" :
+            route.slug === "composition-drivers" ? "feature.trust_intelligence.page.composition_readiness.access" :
+            route.slug === "coverage-confidence-readiness" ? "feature.trust_intelligence.advanced" :
+            route.slug === "stability-trend" ? "feature.trust_intelligence.page.stability_trend.access" :
+            route.slug === "material-change" ? "feature.trust_intelligence.page.material_change.access" :
+            route.slug === "revalidation" ? "feature.trust_intelligence.page.revalidation.access" :
+            "feature.trust_intelligence.page.decision_context.access",
         };
       })
     : [];
@@ -788,13 +777,13 @@ export default function Navbar({ workspaceId }: Props) {
           href: `${base}/institutional-investigation-v2`,
           label: "Case portfolio",
           active: currentPath === `${base}/institutional-investigation-v2`,
-          feature: "investigations",
+          feature: "feature.iis.page.case_portfolio.access",
         },
         {
           href: `${base}/institutional-investigation-v2/intake`,
           label: "Intake & Triage",
           active: startsWithPath(currentPath, `${base}/institutional-investigation-v2/intake`),
-          feature: "investigations",
+          feature: "feature.iis.page.activity_scope.access",
         },
       ]
     : [];
@@ -803,11 +792,22 @@ export default function Navbar({ workspaceId }: Props) {
         const href = route.slug === "overview"
           ? caseWorkspaceBaseHref
           : `${caseWorkspaceBaseHref}/${route.slug}`;
+        const routeEntitlement: Record<string, string> = {
+          overview: "feature.iis.page.overview.access",
+          "scope-plan": "feature.iis.page.activity_scope.access",
+          "governance-access": "feature.iis.page.governance_access.access",
+          "evidence-coordination": "feature.iis.page.evidence_coordination.access",
+          "temporal-reconstruction": "feature.iis.page.temporal_reconstruction.access",
+          "investigative-analysis": "feature.iis.page.investigative_analysis.access",
+          "findings-conclusions": "feature.iis.page.findings_conclusion.access",
+          "recommendations-actions": "feature.iis.page.recommendation.access",
+          "reporting-closure": "feature.iis.access",
+        };
         return {
           href,
           label: route.label,
           active: currentPath === href || (route.slug !== "overview" && startsWithPath(currentPath, href)),
-          feature: "investigations",
+          feature: routeEntitlement[route.slug] ?? "feature.iis.access",
         };
       })
     : [];
@@ -816,10 +816,20 @@ export default function Navbar({ workspaceId }: Props) {
         const href = route.path
           ? `${publicClaimsHref}/${route.path}`
           : publicClaimsHref;
+        const publicTrustEntitlement: Record<string, string> = {
+          overview: "feature.public_trust.page.fund_institution_strategy_profile.access",
+          "fund-institution-strategy-profile": "feature.public_trust.page.fund_institution_strategy_profile.access",
+          "public-claims-verification-records": "feature.public_trust.page.public_claims_verification_records.access",
+          "evidence-transparency-provenance": "feature.public_trust.page.evidence_transparency_provenance.access",
+          "trust-intelligence-disclosure": "feature.public_trust.page.trust_intelligence_disclosure.access",
+          "institutional-reports-certificates-evidence-packages": "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access",
+          "publication-sharing-disclosure-governance": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+        };
         return {
           href,
           label: route.label,
           active: route.path ? currentPath === href : currentPath === publicClaimsHref,
+          feature: publicTrustEntitlement[route.slug],
         };
       })
     : [];
@@ -829,47 +839,48 @@ export default function Navbar({ workspaceId }: Props) {
           href: administrationHref,
           label: "IEAN",
           active: ieanActive,
+          feature: "feature.administration.iean.access",
         },
         {
           href: membersHref,
           label: "Members",
           active: membersActive,
-          feature: "members",
+          feature: "feature.administration.page.members.access",
         },
         {
           href: `${base}/roles`,
           label: "Roles & Permissions",
           active: startsWithPath(currentPath, `${base}/roles`),
-          feature: "roles",
+          feature: "feature.administration.page.roles_permissions.access",
         },
         {
           href: `${base}/billing`,
           label: "Billings",
           active: startsWithPath(currentPath, `${base}/billing`),
-          feature: "billing",
+          feature: "feature.administration.page.billings.access",
         },
         {
           href: settingsHref,
           label: "Settings",
           active: settingsActive,
-          feature: "settings",
+          feature: "feature.administration.page.settings.access",
         },
       ]
     : [];
   const marketEnvironmentLinks: NavItem[] = resolvedWorkspaceId
     ? [
-        { href: `${base}/market-environment`, label: "Overview", active: currentPath === `${base}/market-environment` },
-        { href: `${base}/market-environment/sources`, label: "Sources", active: startsWithPath(currentPath, `${base}/market-environment/sources`) },
-        { href: `${base}/market-environment/connectors`, label: "Connectors", active: startsWithPath(currentPath, `${base}/market-environment/connectors`) },
-        { href: `${base}/market-environment/datasets`, label: "Datasets", active: startsWithPath(currentPath, `${base}/market-environment/datasets`) },
-        { href: `${base}/market-environment/series`, label: "Series", active: startsWithPath(currentPath, `${base}/market-environment/series`) },
-        { href: `${base}/market-environment/observations`, label: "Observations", active: startsWithPath(currentPath, `${base}/market-environment/observations`) },
-        { href: `${base}/market-environment/releases`, label: "Releases", active: startsWithPath(currentPath, `${base}/market-environment/releases`) },
-        { href: `${base}/market-environment/analytics`, label: "Analytics", active: startsWithPath(currentPath, `${base}/market-environment/analytics`) },
-        { href: `${base}/market-environment/states`, label: "Dimension States", active: startsWithPath(currentPath, `${base}/market-environment/states`) },
-        { href: `${base}/market-environment/acquisition`, label: "Acquisition", active: startsWithPath(currentPath, `${base}/market-environment/acquisition`) },
-        { href: `${base}/market-environment/claim-context`, label: "Claim Context", active: startsWithPath(currentPath, `${base}/market-environment/claim-context`) },
-        { href: `${base}/market-environment/audit`, label: "Audit Events", active: startsWithPath(currentPath, `${base}/market-environment/audit`) },
+        { href: `${base}/market-environment`, label: "Overview", active: currentPath === `${base}/market-environment`, feature: "feature.market_environment.page.overview.access" },
+        { href: `${base}/market-environment/sources`, label: "Sources", active: startsWithPath(currentPath, `${base}/market-environment/sources`), feature: "feature.market_environment.page.sources.access" },
+        { href: `${base}/market-environment/connectors`, label: "Connectors", active: startsWithPath(currentPath, `${base}/market-environment/connectors`), feature: "feature.market_environment.page.connectors.access" },
+        { href: `${base}/market-environment/datasets`, label: "Datasets", active: startsWithPath(currentPath, `${base}/market-environment/datasets`), feature: "feature.market_environment.page.datasets.access" },
+        { href: `${base}/market-environment/series`, label: "Series", active: startsWithPath(currentPath, `${base}/market-environment/series`), feature: "feature.market_environment.page.series.access" },
+        { href: `${base}/market-environment/observations`, label: "Observations", active: startsWithPath(currentPath, `${base}/market-environment/observations`), feature: "feature.market_environment.page.observation.access" },
+        { href: `${base}/market-environment/releases`, label: "Releases", active: startsWithPath(currentPath, `${base}/market-environment/releases`), feature: "feature.market_environment.page.releases.access" },
+        { href: `${base}/market-environment/analytics`, label: "Analytics", active: startsWithPath(currentPath, `${base}/market-environment/analytics`), feature: "feature.market_environment.page.analytics.access" },
+        { href: `${base}/market-environment/states`, label: "Dimension States", active: startsWithPath(currentPath, `${base}/market-environment/states`), feature: "feature.market_environment.page.dimension_states.access" },
+        { href: `${base}/market-environment/acquisition`, label: "Acquisition", active: startsWithPath(currentPath, `${base}/market-environment/acquisition`), feature: "feature.market_environment.page.acquisition.access" },
+        { href: `${base}/market-environment/claim-context`, label: "Claim Context", active: startsWithPath(currentPath, `${base}/market-environment/claim-context`), feature: "feature.market_environment.page.claim_context.access" },
+        { href: `${base}/market-environment/audit`, label: "Audit Events", active: startsWithPath(currentPath, `${base}/market-environment/audit`), feature: "feature.market_environment.page.audit_events.access" },
       ]
     : [];
   const contextualLinks: NavItem[] =
@@ -1274,13 +1285,15 @@ export default function Navbar({ workspaceId }: Props) {
               className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9"
             >
               {[
-                [["dashboard"], dashboardHref, "Dashboard", activeDomain === "dashboard"],
+                [["feature.dashboard.access"], dashboardHref, "Dashboard", activeDomain === "dashboard"],
                 [
                   [
-                    "evidence_acquisition",
-                    "broker_connections",
-                    "provider_connections",
-                    "adapter_registry",
+                    "feature.evidence.acquisition.access",
+                    "feature.evidence.acquisition.sources.read",
+                    "feature.evidence.acquisition.provider_connections.access",
+                    "feature.evidence.acquisition.institutional_connectivity.access",
+                    "feature.evidence.acquisition.adapter_registry.read",
+                    "feature.evidence.acquisition.diagnostics.read",
                   ],
                   importHref,
                   "Evidence Acquisition",
@@ -1288,57 +1301,55 @@ export default function Navbar({ workspaceId }: Props) {
                 ],
                 [
                   [
-                    "evidence_explorer",
-                    "trading_records",
-                    "account_records",
-                    "document_records",
-                    "system_records",
-                    "evidence_packages",
-                    "audit_integrity",
+                    "feature.evidence.registry.core",
+                    "feature.evidence.registry.page.evidence_explorer.access",
+                    "feature.evidence.registry.page.trading_records.access",
+                    "feature.evidence.registry.page.account_records.access",
+                    "feature.evidence.registry.page.document_records.access",
+                    "feature.evidence.registry.page.system_records.access",
+                    "feature.evidence.registry.page.evidence_package.access",
+                    "feature.evidence.registry.page.audit_integrity.access",
                   ],
                   evidenceExplorerHref,
                   "Evidence Registry",
                   activeDomain === "registry",
                 ],
                 [
-                  ["claims", "claim_builder", "claim_review", "schema_registry", "templates"],
+                  ["feature.claim_operations.access", "feature.claim_operations.page.overview.access", "feature.claim_operations.page.claim_builder.access", "feature.claim_operations.page.claim_library.access", "feature.claim_operations.page.evidence_review.access", "feature.claim_operations.page.schema_registry.access", "feature.claim_operations.page.templates.access"],
                   claimOperationsHref,
                   "Claim Operations",
                   activeDomain === "claims",
                 ],                [
-                  ["market_environment_v2"],
+                  ["feature.market_environment.access", "feature.market_environment.page.overview.access", "feature.market_environment.page.sources.access", "feature.market_environment.page.connectors.access", "feature.market_environment.page.datasets.access", "feature.market_environment.page.series.access", "feature.market_environment.page.observation.access", "feature.market_environment.page.releases.access", "feature.market_environment.page.analytics.access", "feature.market_environment.page.dimension_states.access", "feature.market_environment.page.acquisition.access", "feature.market_environment.page.claim_context.access", "feature.market_environment.page.audit_events.access"],
                   `${base}/market-environment`,
                   "Market Environment",
                   activeDomain === "market",
-                  true,
                 ],
                 [
-                  ["trust_intelligence_v2"],
+                  ["feature.trust_intelligence.page.overview.access", "feature.trust_intelligence.page.cross_pillar_state.access", "feature.trust_intelligence.page.institutional_trust_state.access", "feature.trust_intelligence.page.composition_readiness.access", "feature.trust_intelligence.advanced", "feature.trust_intelligence.page.stability_trend.access", "feature.trust_intelligence.page.material_change.access", "feature.trust_intelligence.page.revalidation.access", "feature.trust_intelligence.page.decision_context.access"],
                   trustIntelligenceCurrentHref,
                   "Trust Intelligence",
                   activeDomain === "trust",
                 ],
                 [
-                  ["investigations"],
+                  ["feature.iis.access", "feature.iis.page.case_portfolio.access", "feature.iis.page.overview.access", "feature.iis.page.activity_scope.access", "feature.iis.page.governance_access.access", "feature.iis.page.evidence_coordination.access", "feature.iis.page.temporal_reconstruction.access", "feature.iis.page.investigative_analysis.access", "feature.iis.page.findings_conclusion.access", "feature.iis.page.recommendation.access"],
                   `${base}/institutional-investigation-v2`,
                   "Investigation Centre",
                   activeDomain === "investigation",
                 ],
                 [
-                  ["public_trust_layer"],
+                  ["feature.public_trust.page.fund_institution_strategy_profile.access", "feature.public_trust.page.public_claims_verification_records.access", "feature.public_trust.page.evidence_transparency_provenance.access", "feature.public_trust.page.trust_intelligence_disclosure.access", "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access", "feature.public_trust.page.publication_sharing_disclosure_governance.access"],
                   publicClaimsHref,
                   "Public Trust Layer",
                   activeDomain === "public",
                 ],
                 [
                   [
-                    "members",
-                    "roles",
-                    "billing",
-                    "settings",
-                    "iean",
-                    "iean_participants",
-                    "iean_evidence_requests",
+                    "feature.administration.page.members.access",
+                    "feature.administration.page.roles_permissions.access",
+                    "feature.administration.page.billings.access",
+                    "feature.administration.page.settings.access",
+                    "feature.administration.iean.access",
                   ],
                   administrationHref,
                   "Administration",

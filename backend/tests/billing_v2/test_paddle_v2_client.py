@@ -53,6 +53,93 @@ def test_client_accepts_official_sandbox_host():
     client.close()
 
 
+
+def test_get_price_reads_the_exact_canonical_price():
+    captured = {}
+
+    def handler(request):
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        return httpx.Response(200, json={"data": {"id": "pri_" + "f" * 26}})
+
+    client, http = _client(handler)
+    try:
+        response = client.get_price("pri_" + "f" * 26)
+        assert response["data"]["id"] == "pri_" + "f" * 26
+        assert captured["method"] == "GET"
+        assert captured["url"].endswith("/prices/" + "pri_" + "f" * 26)
+    finally:
+        client.close()
+        http.close()
+
+
+def test_update_price_trial_sets_free_30_day_payment_method_required_trial():
+    captured = {}
+
+    def handler(request):
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["payload"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "id": "pri_" + "g" * 26,
+                    "trial_period": {
+                        "interval": "day",
+                        "frequency": 30,
+                        "requires_payment_method": True,
+                        "unit_price": None,
+                    },
+                }
+            },
+        )
+
+    client, http = _client(handler)
+    try:
+        response = client.update_price_trial(paddle_price_id="pri_" + "g" * 26)
+        assert response["data"]["id"] == "pri_" + "g" * 26
+        assert captured["method"] == "PATCH"
+        assert captured["url"].endswith("/prices/" + "pri_" + "g" * 26)
+        assert captured["payload"] == {
+            "trial_period": {
+                "interval": "day",
+                "frequency": 30,
+                "requires_payment_method": True,
+                "unit_price": None,
+            }
+        }
+        # Explicit null means a free trial; recurring price fields remain untouched.
+        assert captured["payload"]["trial_period"]["unit_price"] is None
+        assert "billing_cycle" not in captured["payload"]
+    finally:
+        client.close()
+        http.close()
+
+
+@pytest.mark.parametrize(
+    "price_id,interval,frequency",
+    [
+        ("not-a-price-id", "day", 30),
+        ("pri_" + "h" * 26, "minute", 30),
+        ("pri_" + "h" * 26, "day", 0),
+        ("pri_" + "h" * 26, "day", 366),
+    ],
+)
+def test_update_price_trial_rejects_invalid_ids_or_trial_periods(price_id, interval, frequency):
+    client, http = _client(lambda _request: pytest.fail("Invalid trial input must not call Paddle."))
+    try:
+        with pytest.raises(ValueError):
+            client.update_price_trial(
+                paddle_price_id=price_id,
+                interval=interval,
+                frequency=frequency,
+            )
+    finally:
+        client.close()
+        http.close()
+
+
 def test_checkout_transaction_sets_checkout_enablement_and_ttl_correlation():
     captured = {}
 

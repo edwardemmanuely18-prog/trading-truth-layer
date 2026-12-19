@@ -10,6 +10,7 @@ from app.api.authorization_v2_deps import (
 )
 from app.core.db import get_db
 from app.core.config import settings
+from app.models.workspace import Workspace
 from app.services.billing_v2.billing_account_service import get_active_billing_account
 from app.services.billing_v2.catalogue_service import (
     list_public_catalogue_prices,
@@ -169,8 +170,29 @@ def get_billing_summary(
     except BillingV2Error as exc:
         _raise_billing_error(exc)
     subscription = get_latest_subscription(db, account["billing_account_id"])
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    # The active Billing V2 subscription is authoritative for paid plans.
+    # workspace.plan_code is the pre-subscription Sandbox/legacy baseline only.
+    plan_key = (
+        str(subscription.get("plan_key") or "").strip().lower()
+        if subscription
+        else str(getattr(workspace, "plan_code", "") or "").strip().lower() or None
+    )
+    plan_labels = {
+        "sandbox": "Sandbox",
+        "professional": "Professional",
+        "firm": "Firm",
+        "institutional": "Institutional",
+    }
+    plan_label = (
+        str(subscription.get("plan_label") or plan_labels.get(plan_key) or plan_key)
+        if subscription
+        else plan_labels.get(plan_key, plan_key.replace("_", " ").title() if plan_key else None)
+    )
     return {
         "workspace_id": workspace_id,
+        "workspace_plan_key": plan_key,
+        "workspace_plan_label": plan_label,
         "billing_account_type": account["account_type"],
         "billing_account_status": account["account_status"],
         "subscription": subscription,
