@@ -271,6 +271,16 @@ INSERT INTO public.ttl_event_identity_adjudications_v2 (
 RETURNING *
 """)
 
+
+LIST_IDENTITY_ADJUDICATIONS = text("""
+SELECT *
+FROM public.ttl_event_identity_adjudications_v2
+WHERE workspace_id=:workspace_id
+  AND (:decision_state IS NULL OR decision_state=:decision_state)
+ORDER BY decided_at DESC NULLS LAST, adjudication_id DESC
+LIMIT :limit
+""")
+
 APPEND_ONLY_WRITE_STATEMENTS = (
     EVENT_INSERT.text, OBSERVATION_INSERT.text,
     RELATIONSHIP_INSERT.text, ADJUDICATION_INSERT.text,
@@ -432,6 +442,24 @@ def get_event_detail(db: Session, *, workspace_id: int, event_id: UUID) -> dict[
     }
 
 
+def list_identity_adjudications(
+    db: Session,
+    *,
+    workspace_id: int,
+    decision_state: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    normalized_state = str(decision_state).strip().upper() if decision_state else None
+    if normalized_state and normalized_state not in ADJUDICATION_STATES:
+        raise ValueError("decision_state is unsupported")
+    rows = db.execute(LIST_IDENTITY_ADJUDICATIONS, {
+        "workspace_id": int(workspace_id),
+        "decision_state": normalized_state,
+        "limit": max(1, min(int(limit), 200)),
+    }).mappings().all()
+    return [dict(row) for row in rows]
+
+
 def validate_relationship_revision(
     predecessor: dict[str, Any] | None,
     *,
@@ -552,7 +580,11 @@ def create_relationship(
 
 
 def create_identity_adjudication(
-    db: Session, *, workspace_id: int, payload: dict[str, Any]
+    db: Session,
+    *,
+    workspace_id: int,
+    payload: dict[str, Any],
+    adjudicator_reference: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     left = UUID(str(payload.get("left_event_id")))
     right = UUID(str(payload.get("right_event_id")))
@@ -569,11 +601,8 @@ def create_identity_adjudication(
         raise ValueError("rationale must contain 12 to 4000 characters")
 
     canonical = payload.get("canonical_event_id")
-    actor_owner = _trim(payload.get("adjudicator_owner_domain"))
-    actor_type = _trim(payload.get("adjudicator_object_type"))
-    actor_id = _trim(payload.get("adjudicator_canonical_id"))
-    decided_at = payload.get("decided_at")
-    require_aware_datetime(decided_at, "decided_at")
+    actor_owner = actor_type = actor_id = None
+    decided_at = None
     if state == "APPROVED" and decision == "SAME_OCCURRENCE":
         canonical = UUID(str(canonical)) if canonical else None
         if canonical not in {left, right}:
@@ -581,13 +610,15 @@ def create_identity_adjudication(
     else:
         canonical = None
     if state != "PROPOSED":
+        if not isinstance(adjudicator_reference, dict):
+            raise ValueError("Final adjudication requires an authenticated adjudicator")
+        actor_owner = _trim(adjudicator_reference.get("adjudicator_owner_domain"))
+        actor_type = _trim(adjudicator_reference.get("adjudicator_object_type"))
+        actor_id = _trim(adjudicator_reference.get("adjudicator_canonical_id"))
         if not all((actor_owner, actor_type, actor_id)):
-            raise ValueError("Final adjudication requires an adjudicator canonical reference")
+            raise ValueError("Authenticated adjudicator reference is incomplete")
         actor_owner, actor_type = actor_owner.upper(), actor_type.upper()
-        decided_at = decided_at or utc_now()
-    else:
-        actor_owner = actor_type = actor_id = None
-        decided_at = None
+        decided_at = utc_now()
     supersedes_adjudication_id = payload.get("supersedes_adjudication_id")
     if supersedes_adjudication_id is not None:
         predecessor = _first_dict(db.execute(ADJUDICATION_REVISION_READ, {

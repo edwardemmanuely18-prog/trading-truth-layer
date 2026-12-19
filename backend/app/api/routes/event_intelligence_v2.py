@@ -10,8 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.authorization_v2_deps import V2WorkspaceAuthorization, require_v2_domain_access
-from app.api.authorization_v2_deps import require_v2_intelligence_access
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    require_v2_domain_access,
+    require_v2_intelligence_access,
+    require_v2_optional_mapped_entitlement,
+)
 from app.core.db import get_db
 from app.services.event_intelligence_v2.service import (
     create_event_with_observation,
@@ -19,6 +23,7 @@ from app.services.event_intelligence_v2.service import (
     create_relationship,
     get_event_detail,
     list_events,
+    list_identity_adjudications,
 )
 
 router = APIRouter(
@@ -27,6 +32,11 @@ router = APIRouter(
 )
 _READ_DOMAIN = require_v2_domain_access("trust_intelligence", "read_only")
 _WRITE_DOMAIN = require_v2_domain_access("trust_intelligence", "operating")
+_ADVANCED_ACCESS = require_v2_optional_mapped_entitlement(
+    "feature.trust_intelligence.advanced",
+    "operation",
+    "feature.trust_intelligence.advanced",
+)
 
 
 class EventCreate(BaseModel):
@@ -112,24 +122,36 @@ class IdentityAdjudicationCreate(BaseModel):
         "HUMAN_REVIEW", "INDEPENDENT_CORROBORATION",
     ]
     rationale: str = Field(min_length=12, max_length=4000)
-    decided_at: datetime | None = None
-    adjudicator_owner_domain: str | None = Field(default=None, max_length=96)
-    adjudicator_object_type: str | None = Field(default=None, max_length=64)
-    adjudicator_canonical_id: str | None = Field(default=None, max_length=512)
     supersedes_adjudication_id: UUID | None = None
 
 
 def _authorized_read(
     access: V2WorkspaceAuthorization = Depends(_READ_DOMAIN),
     _intelligence: V2WorkspaceAuthorization = Depends(require_v2_intelligence_access),
+    _advanced: V2WorkspaceAuthorization = Depends(_ADVANCED_ACCESS),
 ) -> V2WorkspaceAuthorization:
     return access
 
 
 def _authorized_write(
     access: V2WorkspaceAuthorization = Depends(_WRITE_DOMAIN),
+    _intelligence: V2WorkspaceAuthorization = Depends(require_v2_intelligence_access),
+    _advanced: V2WorkspaceAuthorization = Depends(_ADVANCED_ACCESS),
 ) -> V2WorkspaceAuthorization:
     return access
+
+
+def _authenticated_adjudicator_reference(
+    access: V2WorkspaceAuthorization,
+) -> dict[str, str]:
+    """Build the audit actor reference from the authenticated V2 principal."""
+    principal = access.context.principal
+    principal_kind = getattr(principal.kind, "value", principal.kind)
+    return {
+        "adjudicator_owner_domain": "AUTHORIZATION_V2",
+        "adjudicator_object_type": str(principal_kind).upper(),
+        "adjudicator_canonical_id": str(principal.principal_id),
+    }
 
 
 def _raise_conflict(db: Session, exc: IntegrityError) -> None:
@@ -228,6 +250,29 @@ def append_event_relationship(
         _raise_conflict(db, exc)
 
 
+
+@router.get("/identity-adjudications")
+def read_identity_adjudications(
+    workspace_id: int,
+    decision_state: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    access: V2WorkspaceAuthorization = Depends(_authorized_read),
+    db: Session = Depends(get_db),
+):
+    try:
+        return {
+            "workspace_id": int(access.workspace_id),
+            "items": list_identity_adjudications(
+                db,
+                workspace_id=workspace_id,
+                decision_state=decision_state,
+                limit=limit,
+            ),
+        }
+    except ValueError as exc:
+        _raise_validation(exc)
+
+
 @router.post("/identity-adjudications", status_code=201)
 def append_identity_adjudication(
     workspace_id: int,
@@ -236,8 +281,17 @@ def append_identity_adjudication(
     db: Session = Depends(get_db),
 ):
     try:
+        decision_payload = payload.model_dump()
+        adjudicator_reference = (
+            None
+            if decision_payload["decision_state"] == "PROPOSED"
+            else _authenticated_adjudicator_reference(access)
+        )
         result = create_identity_adjudication(
-            db, workspace_id=workspace_id, payload=payload.model_dump(),
+            db,
+            workspace_id=workspace_id,
+            payload=decision_payload,
+            adjudicator_reference=adjudicator_reference,
         )
         db.commit()
         return result
