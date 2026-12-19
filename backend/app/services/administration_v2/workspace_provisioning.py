@@ -94,8 +94,8 @@ def provision_workspace_with_owner(
     """Create one workspace and its owner baseline atomically in the caller's transaction.
 
     ``workspace_overrides`` is reserved for fixed, server-authored compatibility
-    defaults on the authenticated workspace-creation route. Registration passes
-    no overrides and retains the database function's established defaults.
+    defaults on controlled workspace creation, including registration's Sandbox
+    baseline. Callers cannot supply these values directly from browser input.
     Callers cannot choose a baseline or any elevated permission through this
     interface: initial access is always ``customer_pre_subscription_v2``.
     """
@@ -172,6 +172,13 @@ def provision_workspace_with_owner(
 
     for field, value in overrides.items():
         setattr(workspace, field, value)
+
+    # The materializer reads plan_code and limits through SQL. Persist the
+    # server-authored workspace defaults first; SQLAlchemy autoflush is disabled
+    # on the runtime sessions, so relying on an implicit flush would materialize
+    # the SECURITY DEFINER's legacy starter defaults instead of Sandbox.
+    if overrides:
+        db.flush()
 
     assignment = ensure_initial_membership_assignment(
         db,

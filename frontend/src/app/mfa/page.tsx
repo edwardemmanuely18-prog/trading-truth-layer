@@ -142,12 +142,21 @@ export default function MFAAuthenticationPage() {
     }
     try {
       const me = await api.getMe();
+      const billingOnboarding = window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
       const destination = resolvePostAuthenticationDestination(me.workspaces || [], {
+        billingOnboarding,
+        billingPlan: window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+        billingInterval: window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
         redirect: readPostAuthRedirect(window.sessionStorage),
       });
       clearPostAuthRedirect(window.sessionStorage);
       if (destination.workspaceId !== null) {
         setStoredActiveWorkspaceId(destination.workspaceId);
+      }
+      if (destination.reason === "billing_onboarding") {
+        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
       }
       router.replace(destination.href);
       return;

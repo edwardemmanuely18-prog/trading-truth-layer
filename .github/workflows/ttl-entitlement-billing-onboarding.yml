@@ -1,0 +1,137 @@
+name: TTL entitlement and billing onboarding validation
+
+on:
+  push:
+    branches:
+      - fix/product-wide-entitlement-billing-onboarding-20261218
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/auth.py"
+      - "backend/app/api/routes/billing_v2.py"
+      - "backend/app/api/routes/entitlements_v2.py"
+      - "backend/app/api/routes/event_intelligence_v2.py"
+      - "backend/app/services/event_intelligence_v2/**"
+      - "backend/app/services/authorization_v2/page_access_inventory.json"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_event_intelligence_v2_contract.py"
+      - "backend/tests/test_event_intelligence_v2_route_wiring.py"
+      - "frontend/src/app/workspace/**/trust-intelligence/event-intelligence/**"
+      - "frontend/src/components/trust-intelligence-v2/EventIntelligence*.tsx"
+      - "frontend/src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx"
+      - "frontend/src/lib/event-intelligence-v2.ts"
+      - "backend/app/services/administration_v2/workspace_provisioning.py"
+      - "backend/app/services/billing_v2/paddle/client.py"
+      - "backend/app/services/entitlements_v2/**"
+      - "backend/scripts/configure_ttl_billing_v2_free_trials.py"
+      - "backend/tests/billing_v2/test_paddle_v2_client.py"
+      - "backend/tests/billing_v2_batch_2_2/test_usage_enforcement.py"
+      - "backend/tests/test_workspace_provisioning_service.py"
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/src/components/billing/WorkspaceBillingConsole.tsx"
+      - "frontend/src/lib/active-workspace-context.ts"
+      - "frontend/src/lib/api.ts"
+      - "frontend/src/lib/billing-v2-api.ts"
+      - "frontend/src/lib/billing-v2-contracts.ts"
+      - "frontend/src/app/register/**"
+      - "frontend/src/app/login/**"
+      - "frontend/src/app/mfa/**"
+      - "frontend/src/app/verify-email/**"
+      - "frontend/src/app/workspace/**/dashboard/investigation-action-oversight/**"
+      - "frontend/src/app/workspace/**/dashboard/operational-health-control-posture/**"
+      - "frontend/src/app/workspace/**/diagnostics/**"
+      - "frontend/src/app/workspace/**/public-trust-layer/**"
+      - ".github/workflows/ttl-entitlement-billing-onboarding.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-focused-regressions:
+    name: Backend entitlement and billing regressions
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./ttl-entitlement-billing-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-entitlement-billing-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED: "true"
+      TTL_USAGE_METERING_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Run focused entitlement, quota, Paddle and workspace tests
+        run: |
+          python -m pytest -q \
+            tests/test_workspace_provisioning_service.py \
+            tests/billing_v2/test_paddle_v2_client.py \
+            tests/billing_v2_batch_2_2/test_usage_enforcement.py \
+            tests/test_event_intelligence_v2_contract.py \
+            tests/test_event_intelligence_v2_route_wiring.py
+
+  frontend-typecheck-and-lint:
+    name: Frontend type-check and lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint changed billing and navigation surfaces
+        run: |
+          npx eslint \
+            src/components/Navbar.tsx \
+            src/components/billing/WorkspaceBillingConsole.tsx \
+            src/lib/active-workspace-context.ts \
+            src/lib/billing-v2-api.ts \
+            src/lib/billing-v2-contracts.ts \
+            src/app/register/page.tsx \
+            src/app/login/page.tsx \
+            src/app/mfa/page.tsx \
+            src/app/verify-email/page.tsx \
+            'src/app/workspace/[workspaceId]/dashboard/investigation-action-oversight/page.tsx' \
+            'src/app/workspace/[workspaceId]/dashboard/operational-health-control-posture/page.tsx' \
+            'src/app/workspace/[workspaceId]/diagnostics/layout.tsx' \
+            'src/app/workspace/[workspaceId]/public-trust-layer/page.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/layout.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/page.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/identity-adjudications/page.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/events/[eventId]/page.tsx' \
+            src/components/trust-intelligence-v2/EventIntelligenceRegister.tsx \
+            src/components/trust-intelligence-v2/EventIntelligenceDetail.tsx \
+            src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
+            src/lib/event-intelligence-v2.ts

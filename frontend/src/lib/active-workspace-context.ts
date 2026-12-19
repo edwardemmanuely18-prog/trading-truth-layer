@@ -10,10 +10,25 @@ export type ActiveWorkspaceSummary = {
 export type PostAuthenticationDestination = {
   href: string;
   workspaceId: number | null;
-  reason: "pending_invitation" | "explicit_redirect" | "single_workspace" | "workspace_selection" | "no_workspace";
+  reason: "pending_invitation" | "billing_onboarding" | "explicit_redirect" | "single_workspace" | "workspace_selection" | "no_workspace";
 };
 
 export type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export type BillingPlanKey = "professional" | "firm" | "institutional";
+export type BillingIntervalKey = "month" | "year";
+
+export function normalizeBillingPlanKey(value: string | null | undefined): BillingPlanKey | null {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "professional" || normalized === "firm" || normalized === "institutional"
+    ? normalized
+    : null;
+}
+
+export function normalizeBillingInterval(value: string | null | undefined): BillingIntervalKey | null {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "month" || normalized === "year" ? normalized : null;
+}
 
 /** Accept same-origin application paths only; this is navigation hygiene, not authorization. */
 export function normalizeSafeInternalRedirect(value: string | null | undefined): string | null {
@@ -47,10 +62,29 @@ export function clearPostAuthRedirect(storage: SessionStorageLike): void {
 
 export function resolvePostAuthenticationDestination(
   workspaces: readonly ActiveWorkspaceSummary[] | null | undefined,
-  options?: { pendingInvite?: boolean; redirect?: string | null },
+  options?: { pendingInvite?: boolean; billingOnboarding?: boolean; billingPlan?: string | null; billingInterval?: string | null; redirect?: string | null },
 ): PostAuthenticationDestination {
   if (options?.pendingInvite) {
     return { href: "/invites/accept", workspaceId: null, reason: "pending_invitation" };
+  }
+
+  const eligible = (Array.isArray(workspaces) ? workspaces : []).filter(
+    (item) => Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0,
+  );
+
+  if (options?.billingOnboarding && eligible.length > 0) {
+    const workspaceId = eligible[0].workspace_id;
+    const plan = normalizeBillingPlanKey(options?.billingPlan);
+    const interval = normalizeBillingInterval(options?.billingInterval);
+    const query = new URLSearchParams();
+    if (plan) query.set("plan", plan);
+    if (interval) query.set("interval", interval);
+    const queryString = query.toString();
+    return {
+      href: `/workspace/${workspaceId}/billing${queryString ? `?${queryString}` : ""}`,
+      workspaceId,
+      reason: "billing_onboarding",
+    };
   }
 
   const redirect = normalizeSafeInternalRedirect(options?.redirect);
@@ -58,9 +92,6 @@ export function resolvePostAuthenticationDestination(
     return { href: redirect, workspaceId: null, reason: "explicit_redirect" };
   }
 
-  const eligible = (Array.isArray(workspaces) ? workspaces : []).filter(
-    (item) => Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0,
-  );
   if (eligible.length === 1) {
     const workspaceId = eligible[0].workspace_id;
     return {

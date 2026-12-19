@@ -64,6 +64,48 @@ def test_monthly_window_uses_actual_paddle_subscription_period():
     assert db.calls[0][1]["source_reference"] == "sub_123"
 
 
+
+def test_sandbox_contract_window_uses_utc_calendar_month_without_provider_lookup():
+    db = FakeDB(lambda _sql, _params: pytest.fail("Sandbox baseline must not require a Paddle subscription lookup."))
+    local_now = datetime(2026, 12, 19, 9, 7, tzinfo=timezone(timedelta(hours=3)))
+
+    actual = usage._window_for(
+        db,
+        window_type="billing_period",
+        workspace_id=2,
+        billing_account_id="00000000-0000-0000-0000-000000000002",
+        source_reference="ttl-sandbox-v2:workspace-2",
+        grant_source="contract",
+        now=local_now,
+        quota_key="quota.claims.monthly",
+    )
+
+    assert actual == (
+        datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc),
+        datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc),
+    )
+    assert db.calls == []
+
+
+def test_non_sandbox_contract_monthly_quota_still_requires_provider_period():
+    db = FakeDB(lambda _sql, _params: Result(rows=[]))
+
+    with pytest.raises(Exception, match="subscription_period_unavailable"):
+        usage._window_for(
+            db,
+            window_type="billing_period",
+            workspace_id=21,
+            billing_account_id="00000000-0000-0000-0000-000000000021",
+            source_reference="ttl-professional-contract:workspace-21",
+            grant_source="contract",
+            now=datetime(2026, 12, 19, tzinfo=timezone.utc),
+            quota_key="quota.claims.monthly",
+        )
+
+    assert len(db.calls) == 1
+    assert db.calls[0][1]["source_reference"] == "ttl-professional-contract:workspace-21"
+
+
 def test_monthly_window_fails_closed_when_provider_period_missing():
     db = FakeDB(lambda _sql, _params: Result(rows=[]))
     with pytest.raises(Exception, match="subscription_period_unavailable"):
