@@ -16,7 +16,8 @@ table_checks AS (
   FROM (VALUES
     ('ucs_ti_workspace_intelligence_projections'),
     ('ucs_ti_workspace_projection_heads'),
-    ('ucs_ti_workspace_projection_refresh_queue')
+    ('ucs_ti_workspace_projection_refresh_queue'),
+    ('ucs_ti_workspace_projection_control')
   ) AS x(table_name)
   LEFT JOIN pg_catalog.pg_class c ON c.relname=x.table_name
   LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace AND n.nspname='public'
@@ -54,22 +55,30 @@ control_check AS (
       (SELECT enabled FROM public.ucs_ti_workspace_projection_control WHERE control_id=1),
       true
     ) AS control_enabled,
-    NOT pg_catalog.has_table_privilege('ttl_app_runtime','public.ucs_ti_workspace_projection_control','SELECT') AS api_select_denied,
-    NOT pg_catalog.has_table_privilege('ttl_ti_workspace_projection_worker_login','public.ucs_ti_workspace_projection_control','SELECT') AS worker_select_denied
+    CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ttl_app_runtime')
+      THEN NOT pg_catalog.has_table_privilege('ttl_app_runtime','public.ucs_ti_workspace_projection_control','SELECT')
+      ELSE false END AS api_select_denied,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ttl_ti_workspace_projection_worker_login')
+      THEN NOT pg_catalog.has_table_privilege('ttl_ti_workspace_projection_worker_login','public.ucs_ti_workspace_projection_control','SELECT')
+      ELSE false END AS worker_select_denied
 ),
 worker_functions AS (
   SELECT
     to_regprocedure('public.ttl_ti_workspace_projection_renew_v1(integer,uuid,character varying,integer)') IS NOT NULL AS lease_renew_function_exists,
-    pg_catalog.has_function_privilege(
-      'ttl_ti_workspace_projection_worker_login',
-      'public.ttl_ti_workspace_projection_renew_v1(integer,uuid,character varying,integer)',
-      'EXECUTE'
-    ) AS worker_can_renew_lease,
-    pg_catalog.pg_has_role(
-      'ttl_ti_workspace_projection_worker_login',
-      'ttl_ti_workspace_projection',
-      'MEMBER'
-    ) AS worker_inherits_source_capability
+    CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ttl_ti_workspace_projection_worker_login')
+      THEN pg_catalog.has_function_privilege(
+        'ttl_ti_workspace_projection_worker_login',
+        'public.ttl_ti_workspace_projection_renew_v1(integer,uuid,character varying,integer)',
+        'EXECUTE'
+      )
+      ELSE false END AS worker_can_renew_lease,
+    CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='ttl_ti_workspace_projection_worker_login')
+      THEN pg_catalog.pg_has_role(
+        'ttl_ti_workspace_projection_worker_login',
+        'ttl_ti_workspace_projection',
+        'MEMBER'
+      )
+      ELSE false END AS worker_inherits_source_capability
 ),
 triggers AS (
   SELECT count(*) AS trigger_count
@@ -101,7 +110,7 @@ SELECT
     WHEN current_database()<>'neondb' THEN 'FAIL_DATABASE_NAME'
     WHEN current_user<>'neondb_owner' OR session_user<>'neondb_owner' THEN 'FAIL_OPERATOR_ROLE'
     WHEN current_setting('transaction_read_only')<>'on' THEN 'FAIL_NOT_READ_ONLY'
-    WHEN (SELECT table_count FROM table_checks)<>3 OR (SELECT rls_table_count FROM table_checks)<>3 THEN 'FAIL_PROJECTION_TABLES_OR_RLS'
+    WHEN (SELECT table_count FROM table_checks)<>4 OR (SELECT rls_table_count FROM table_checks)<>4 THEN 'FAIL_PROJECTION_TABLES_OR_RLS'
     WHEN (SELECT capability_role_safe FROM roles)<>1 OR (SELECT login_role_safe FROM roles)<>1 THEN 'FAIL_WORKER_ROLES'
     WHEN (SELECT policy_count FROM source_policies)<>5 THEN 'FAIL_SOURCE_POLICIES'
     WHEN (SELECT policy_count FROM api_policies)<>3 THEN 'FAIL_API_POLICIES'
