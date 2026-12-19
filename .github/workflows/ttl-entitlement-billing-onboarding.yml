@@ -131,10 +131,6 @@ jobs:
             'src/app/workspace/[workspaceId]/dashboard/operational-health-control-posture/page.tsx' \
             'src/app/workspace/[workspaceId]/diagnostics/layout.tsx' \
             'src/app/workspace/[workspaceId]/public-trust-layer/page.tsx' \
-            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/layout.tsx' \
-            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/page.tsx' \
-            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/identity-adjudications/page.tsx' \
-            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/events/[eventId]/page.tsx' \
             src/components/trust-intelligence-v2/EventIntelligenceRegister.tsx \
             src/components/trust-intelligence-v2/EventIntelligenceDetail.tsx \
             src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
