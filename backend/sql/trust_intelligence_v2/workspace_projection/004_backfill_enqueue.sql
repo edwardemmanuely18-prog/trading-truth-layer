@@ -25,8 +25,20 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.ucs_ti_workspace_projection_refresh_queue) THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_BACKFILL_ALREADY_STARTED';
     END IF;
+    IF EXISTS (
+      SELECT 1 FROM public.ucs_ti_workspace_projection_control
+       WHERE control_id=1 AND enabled IS TRUE
+    ) THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_CONTROL_ALREADY_ENABLED';
+    END IF;
 END
 $backfill_guard$;
+
+-- The exclusive advisory lock waits for source transactions that already
+-- passed the trigger barrier and blocks new writes at their trigger until this
+-- transaction commits. Therefore the initial population scan cannot miss a
+-- write that was committed under the previous disabled state.
+SELECT pg_advisory_xact_lock(731942, 21017);
 
 -- Explicit operator-controlled activation. Until this transaction, all source
 -- triggers and worker claims are no-ops even though the trigger objects exist.
