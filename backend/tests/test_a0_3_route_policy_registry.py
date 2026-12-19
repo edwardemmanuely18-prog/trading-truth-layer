@@ -354,12 +354,23 @@ def test_dashboard_v2_child_pages_have_workspace_read_only_policies():
 def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # Import registers routers only. The test command must set DATABASE_URL=sqlite://;
     # it does not invoke startup handlers or connect to Neon.
+    import json
     from app.main import app
-    from app.services.authorization_v2.route_coverage_validator import validate_route_coverage
+    from app.services.authorization_v2.route_coverage_validator import (
+        collect_fastapi_route_records,
+        validate_route_coverage,
+    )
 
     report = validate_route_coverage(app)
     if report.missing_from_inventory:
-        print("BATCH_D_MISSING_ROUTE_IDS=" + "|".join(report.missing_from_inventory))
+        actual = {row["route_id"]: row for row in collect_fastapi_route_records(app)}
+        print("BATCH_D_MISSING_ROUTE_RECORDS=" + json.dumps(
+            [actual[route_id] for route_id in report.missing_from_inventory],
+            default=str,
+            sort_keys=True,
+        ))
+    if report.stale_inventory_entries:
+        print("BATCH_D_STALE_ROUTE_IDS=" + "|".join(report.stale_inventory_entries))
     assert report.coverage_complete, report.as_dict()
     assert report.inventory_route_count == 697
     assert report.discovered_route_count == 697
