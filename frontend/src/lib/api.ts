@@ -10852,6 +10852,17 @@ export const api = {
       },
     );
   },
+  getTrustIntelligenceWorkspaceMarketContext: async (
+    workspaceId: number,
+  ): Promise<Record<string, unknown>> => {
+    return apiFetch<Record<string, unknown>>(
+      `/workspaces/${workspaceId}/trust-intelligence/workspace-market-context`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
   getTrustIntelligenceWorkspaceClaimPage: async (
     workspaceId: number,
     params: { limit?: number; cursorPillar?: string; cursorSeriesId?: number } = {},
