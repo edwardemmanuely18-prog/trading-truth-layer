@@ -1,0 +1,92 @@
+# TTL Windows Agent — Microsoft Store MSIX Distribution v1
+
+## Decision
+
+Use a packaged Win32 desktop application (MSIX) and publish it through the Microsoft Store. The Store becomes the customer installation, signing, hosting and update channel. The existing Inno Setup EXE workflow remains an engineering-only/legacy path until a separately funded Authenticode signing route is approved.
+
+Microsoft signs MSIX packages after Store certification. A Store submission therefore does not require TTL to hold a CA-trusted Authenticode certificate, PFX file, USB token or HSM. An unsigned MSIX built for Store submission must not be distributed directly or sideloaded; it becomes a customer install only after the Store has certified and published it.
+
+## Current implementation boundary
+
+The MSIX workflow:
+
+- Builds the existing Agent entry point as a windowed x64 executable.
+- Builds a small startup-task launcher that invokes the main Agent using `run --tray --background`.
+- Packages the existing Agent binaries and the current TTL Desktop icon assets in an MSIX.
+- Validates the package by building and unpacking it with the Windows SDK `MakeAppx.exe`.
+- Produces an unsigned Store-submission package when explicitly requested.
+- Labels pull-request packages as internal validation only.
+
+The existing Python Agent, MT5 native adapter, consent flow, DPAPI identity store, transport and backend contracts are not reimplemented by the packaging layer.
+
+## Package identity
+
+A real Store package must match the identity values shown on the Partner Center Product identity page. The workflow requires these repository variables for a manual `store_submission` build:
+
+- `TTL_MSIX_PACKAGE_NAME`
+- `TTL_MSIX_PUBLISHER`
+- `TTL_MSIX_PUBLISHER_DISPLAY_NAME`
+- `TTL_MSIX_DISPLAY_NAME`
+
+Do not guess these values or copy an identity from another application. The internal PR build uses a separate test identity and is not eligible for Store submission. The Store display name reserved in Partner Center must match the manifest display name.
+
+The Agent version in `pyproject.toml` must be a stable `major.minor.patch` value. It is converted to the required four-part MSIX version `major.minor.patch.0`. Increment the version before each Store submission/update.
+
+## Startup and first-run behaviour
+
+- The Store launch opens the existing windowed Agent executable. Its current frozen-entry behaviour starts the interactive tray/dashboard path and first-run activation when no paired identity exists.
+- The package declares a Windows startup task with `Enabled="false"`. Startup is therefore not enabled silently or by default.
+- After the customer has launched the Agent once, Windows exposes the task in Startup Apps/Task Manager. The customer can explicitly enable or disable it there.
+- If enabled, Windows launches the packaged startup wrapper. The wrapper starts the main Agent with `run --tray --background`; an unpaired device exits quietly and does not show the activation prompt at sign-in.
+- The legacy EXE installer continues to use its existing opt-in HKCU Run entry. The MSIX package uses the Windows package startup-task mechanism instead.
+
+The existing product does not yet provide an in-dashboard switch for the MSIX startup task. Do not describe that as an in-app setting until a dedicated WinRT StartupTask control is implemented and accepted.
+
+## Full-trust capability rationale
+
+The manifest declares the restricted `runFullTrust` capability because this is a packaged Win32 desktop Agent, not an AppContainer/UWP application. The Agent needs standard user-session interoperability to discover locally installed/running desktop trading terminals, attach read-only to an already-running MT5 terminal after explicit consent, render its local dashboard/tray, and establish outbound HTTPS/WSS connectivity. It does not elevate, install a service, read broker passwords, submit orders, or execute arbitrary remote commands.
+
+Do not add `broadFileSystemAccess`, administrator privileges, or additional capabilities without a documented requirement and separate review.
+
+## Data and upgrade acceptance
+
+The Agent currently stores its operational state and DPAPI-protected device identity beneath the user's Local AppData path:
+
+`%LOCALAPPDATA%\Trading Truth Layer\Windows Agent`
+
+Keep this path unchanged during the initial MSIX packaging pass to avoid an unnecessary identity migration. Before production publication, validate on a clean Windows 10/11 x64 machine that:
+
+1. A pre-existing per-user Agent identity can still be read after installing the Store package.
+2. A new user can complete activation and pairing, then restart the machine and reuse the same identity.
+3. MT5 terminal discovery and read-only acquisition still work from the packaged process after explicit user consent.
+4. Upgrade preserves the Agent identity, logs, and local consent state.
+5. Uninstall removes the package and startup task without deleting the user's existing Agent data unexpectedly.
+6. Reinstall restores the expected identity behaviour and does not leave a stale HKCU Run entry from the legacy EXE installer.
+7. Windows Startup Apps can disable the task, and a background sign-in launch never opens the interactive activation flow.
+
+Treat these as live acceptance gates; a successful package build or unpack test is not proof of Store certification or real terminal compatibility.
+
+## Store submission procedure
+
+1. Complete the Microsoft Store developer account verification.
+2. Reserve the exact product display name and retrieve the package identity values from Partner Center.
+3. Add the four identity values above as repository variables.
+4. Run **TTL Windows Agent MSIX** manually with `package_target=store_submission`.
+5. Download the artifact only after the workflow succeeds; check `BUILD-TYPE.txt` is `store-submission-unsigned` and verify the adjacent SHA-256 file.
+6. Upload the generated `.msix` in the Partner Center submission package page.
+7. Complete the listing, privacy, support, capability justification, age rating, markets, and certification questionnaire.
+8. Submit to Microsoft certification. Do not expose a customer download link until the listing is published.
+9. Complete the live Windows/MT5 acceptance tests against the Store-installed package before enabling the download/Store link in TTL.
+
+## Account type guidance
+
+Use a Company developer account when the Store publication is related to the Trading Truth Layer business or will be published under the registered business/organization name. Company verification requires official business details and an organization-domain work email; a D-U-N-S number can help. An Individual account is for publishing under the developer's personal name for distribution unrelated to the person's business, trade or profession. Microsoft states that an Individual account cannot later be converted into a Company account, so choose before completing onboarding.
+
+## Release restrictions
+
+- Do not create a Store submission package until Partner Center has supplied the exact product identity.
+- Do not upload the internal test package to Partner Center.
+- Do not distribute an unsigned package by direct link or instruct customers to enable sideloading.
+- Do not create a version tag or draft customer release for the existing unsigned Inno Setup installer.
+- Do not change backend, Neon, Vercel or Render configuration as part of this packaging task.
+- Do not enable the MT5 production certification gate merely because MSIX packaging passes.
