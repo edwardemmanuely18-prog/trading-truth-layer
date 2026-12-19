@@ -18,11 +18,21 @@ BEGIN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_BACKFILL_DATABASE_CONTEXT_INVALID';
     END IF;
     IF to_regclass('public.ucs_ti_workspace_projection_refresh_queue') IS NULL
+       OR to_regclass('public.ucs_ti_workspace_projection_control') IS NULL
        OR to_regprocedure('public.ttl_ti_workspace_projection_enqueue_v1(integer)') IS NULL THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_SCHEMA_NOT_INSTALLED';
     END IF;
+    IF EXISTS (SELECT 1 FROM public.ucs_ti_workspace_projection_refresh_queue) THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_BACKFILL_ALREADY_STARTED';
+    END IF;
 END
 $backfill_guard$;
+
+-- Explicit operator-controlled activation. Until this transaction, all source
+-- triggers and worker claims are no-ops even though the trigger objects exist.
+UPDATE public.ucs_ti_workspace_projection_control
+   SET enabled=true, updated_at=now()
+ WHERE control_id=1 AND enabled=false;
 
 DO $enqueue_existing_workspaces$
 DECLARE
