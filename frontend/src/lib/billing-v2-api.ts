@@ -8,6 +8,7 @@ import type {
   BillingTransactionV2,
   EffectiveEntitlementProjectionV2,
   PublicBillingCatalogueV2,
+  WorkspaceBillingCatalogueV2,
   PageAccessDecisionV2,
   QuotaProjectionV2,
   BillingIntervalV2,
@@ -23,6 +24,10 @@ function workspacePath(workspaceId: number, suffix: string): string {
 
 export function getPublicBillingCatalogue(): Promise<PublicBillingCatalogueV2> {
   return apiFetch<PublicBillingCatalogueV2>("/billing/v2/catalogue/public");
+}
+
+export function getWorkspaceBillingCatalogue(workspaceId: number): Promise<WorkspaceBillingCatalogueV2> {
+  return apiFetch<WorkspaceBillingCatalogueV2>(workspacePath(workspaceId, "/catalogue"), { cache: "no-store" });
 }
 
 export function getWorkspaceNavigationEntitlementsV2(
