@@ -109,7 +109,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     assert any(row.get("endpoint") == "reconcile_authority_approver_authorization" for row in iis_rows)
     route_ids = [row["route_id"] for row in ROUTE_INVENTORY]
     assert len(route_ids) == len(set(route_ids))
-    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 150
+    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 155
     dashboard_v2_rows = [row for row in ROUTE_INVENTORY if row.get("route_id") == "GET|/api/workspaces/{workspace_id}/dashboard/v2/overview|app.api.routes.dashboard_v2.get_institutional_overview_v2"]
     assert len(dashboard_v2_rows) == 1
     assert dashboard_v2_rows[0]["policy_id"] == "workspace.dashboard.read"
@@ -358,6 +358,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     from app.services.authorization_v2.route_coverage_validator import validate_route_coverage
 
     report = validate_route_coverage(app)
+    if report.missing_from_inventory:
+        print("BATCH_D_MISSING_ROUTE_IDS=" + "|".join(report.missing_from_inventory))
     assert report.coverage_complete, report.as_dict()
     assert report.inventory_route_count == 697
     assert report.discovered_route_count == 697

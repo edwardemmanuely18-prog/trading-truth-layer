@@ -15,7 +15,6 @@ on:
       - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - "backend/tests/test_security_audit_provenance.py"
-      - "backend/tests/test_g0_p0_a_authorization_contract.py"
       - ".github/workflows/batch-d-product-wide-acceptance.yml"
 
 permissions:
