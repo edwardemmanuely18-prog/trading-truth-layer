@@ -26,6 +26,8 @@ import {
 } from "./TrustIntelligenceUtils";
 import {
   useTrustIntelligenceWorkspaceClaims,
+  useTrustIntelligenceWorkspaceProjection,
+  useTrustIntelligenceWorkspaceMarketContext,
   type DomainPayload,
 } from "./TrustIntelligenceDataBoundary";
 const LOWER_PILLARS = [
@@ -388,21 +390,60 @@ export default function TrustIntelligenceOverview({
 }) {
   const presentation = useTIWorkspacePresentation();
   const workspaceId = Number(data.workspace_id);
+  const workspaceProjection = useTrustIntelligenceWorkspaceProjection(workspaceId);
+  const workspaceMarketContextQuery = useTrustIntelligenceWorkspaceMarketContext(workspaceId);
+  const projectionResponse = asRecord(workspaceProjection.data);
+  const projectionPayload = asRecord(projectionResponse.payload);
+  const projectionMetadata = asRecord(projectionResponse.metadata);
+  const projectionStatus = String(projectionResponse.projection_status ?? "NOT_BUILT").toUpperCase();
+  const projectionAvailable =
+    ["CURRENT", "STALE", "REFRESHING"].includes(projectionStatus) &&
+    Number(projectionPayload.workspace_id) === workspaceId &&
+    projectionPayload.projection_population_complete === true;
+  const overviewSource = useMemo<DomainPayload>(() => {
+    if (!projectionAvailable) return data;
+    const canonicalPillars = asRecord(data.pillar_intelligence);
+    const projectedPillars = asRecord(projectionPayload.pillar_intelligence);
+    const mergedPillars: Record<string, unknown> = { ...projectedPillars };
+    for (const [pillar, canonicalProfile] of Object.entries(canonicalPillars)) {
+      if (!isRecord(canonicalProfile)) continue;
+      const projectedProfile = asRecord(mergedPillars[pillar]);
+      mergedPillars[pillar] = {
+        ...projectedProfile,
+        canonical_ti: asRecord(canonicalProfile).canonical_ti ?? canonicalProfile,
+      };
+    }
+    return {
+      ...data,
+      ...projectionPayload,
+      pillar_intelligence: mergedPillars,
+      graphs: {
+        ...asRecord(data.graphs),
+        ...asRecord(projectionPayload.graphs),
+      },
+      workspace_projection: {
+        projection_status: projectionStatus,
+        metadata: projectionMetadata,
+      },
+    };
+  }, [data, projectionAvailable, projectionPayload, projectionStatus, projectionMetadata]);
+  const projectionResolved = !workspaceProjection.loading;
   const workspaceHistory = useTrustIntelligenceWorkspaceClaims(workspaceId);
   const loadFirstWorkspaceHistoryPage = workspaceHistory.loadFirstPage;
-  const inlineMonitoring = asRecord(data.workspace_claim_monitoring);
+  const inlineMonitoring = asRecord(overviewSource.workspace_claim_monitoring);
   const inlineHistoryComplete =
+    projectionAvailable ||
     inlineMonitoring.projection_population_complete === true ||
     String(inlineMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE";
   useEffect(() => {
-    if (!inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
-  }, [inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
+    if (projectionResolved && !inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
+  }, [projectionResolved, inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
 
-  // Continue through the bounded cursor pages in the background. Every page
-  // contributes to the same canonical workspace population; users never have
-  // to trigger pagination to restore the complete Overview.
+  // Fallback only: until a complete durable projection is available, retain
+  // the existing bounded keyset history path without changing its semantics.
   useEffect(() => {
     if (
+      projectionResolved &&
       !inlineHistoryComplete &&
       workspaceHistory.loaded &&
       workspaceHistory.hasMore &&
@@ -412,6 +453,7 @@ export default function TrustIntelligenceOverview({
       void workspaceHistory.loadMore();
     }
   }, [
+    projectionResolved,
     inlineHistoryComplete,
     workspaceHistory.loaded,
     workspaceHistory.hasMore,
@@ -465,22 +507,43 @@ export default function TrustIntelligenceOverview({
     workspaceClaimMonitoring.owner === "CLAIM_OPERATIONS" &&
     workspaceClaimMonitoring.population_scope === "WORKSPACE_CANONICAL_CLAIM_POPULATION";
   const overviewData = useMemo<DomainPayload>(() => {
-    if (inlineHistoryComplete) return data;
-    if (!workspaceHistory.loaded) return data;
+    if (inlineHistoryComplete) return overviewSource;
+    if (!workspaceHistory.loaded) return overviewSource;
     return {
-      ...data,
+      ...overviewSource,
       pillar_intelligence: workspaceHistory.pillarIntelligence,
       workspace_claim_monitoring: workspaceClaimMonitoring,
       analytical_intelligence: workspaceHistory.analyticalIntelligence,
     };
   }, [
-    data,
+    overviewSource,
     inlineHistoryComplete,
     workspaceClaimMonitoring,
     workspaceHistory.analyticalIntelligence,
     workspaceHistory.loaded,
     workspaceHistory.pillarIntelligence,
   ]);
+  const workspaceProjectionState = asRecord(overviewData.workspace_projection);
+  const workspaceProjectionMeta = asRecord(workspaceProjectionState.metadata);
+  const workspaceProjectionFreshness = String(
+    workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
+  ).toUpperCase();
+  const marketContextResponse = asRecord(workspaceMarketContextQuery.data);
+  const marketContextSummary = asRecord(marketContextResponse.market_context);
+  const marketContextStatuses = asRecord(marketContextSummary.status_counts);
+  const marketContextStatus = String(
+    marketContextSummary.status ??
+      (workspaceMarketContextQuery.loading
+        ? "CHECKING_ACCESS"
+        : workspaceMarketContextQuery.error?.kind === "authorization" ||
+            workspaceMarketContextQuery.error?.kind === "access"
+          ? "ACCESS_NOT_GRANTED"
+          : workspaceMarketContextQuery.error?.kind === "plan"
+            ? "FEATURE_NOT_AVAILABLE"
+            : workspaceMarketContextQuery.error?.kind === "service"
+              ? "TEMPORARILY_UNAVAILABLE"
+              : "NOT_MATERIALIZED"),
+  ).toUpperCase();
   const state = asRecord(overviewData.state);
   const canonicalState = asRecord(overviewData.canonical_state);
   const subdomains = asRecord(overviewData.subdomains);
@@ -640,6 +703,58 @@ export default function TrustIntelligenceOverview({
             detail="Directional context supported by history"
           />
         </div>
+        <div className="mt-4 grid gap-3 xl:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">Workspace projection</div>
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">{titleCase(workspaceProjectionFreshness)}</span>
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <Field label="Published generation" value={workspaceProjectionMeta.generation ?? "Not built"} />
+              <Field label="Last prepared at" value={workspaceProjectionMeta.built_at ?? "Not available"} />
+            </div>
+            <p className="mt-2 text-[10px] leading-4 text-slate-500">
+              The Overview uses the last complete workspace generation. A stale or refreshing generation remains readable while a newer one is prepared; canonical claim records are not changed.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">Market Context availability</div>
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">{titleCase(marketContextStatus)}</span>
+            </div>
+            {marketContextResponse.market_context && Object.keys(marketContextSummary).length ? (
+              <>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  <Field label="Claim versions with snapshots" value={marketContextSummary.claim_version_count_with_snapshot ?? 0} />
+                  <Field label="Available/partial snapshots" value={marketContextSummary.available_snapshot_count ?? 0} />
+                  <Field label="Observation references" value={marketContextSummary.observation_reference_count ?? 0} />
+                </div>
+                {Object.keys(marketContextStatuses).length ? (
+                  <p className="mt-2 text-[10px] text-slate-500">
+                    Snapshot statuses: {Object.entries(marketContextStatuses).map(([status, count]) => `${titleCase(status)} ${Number(count).toLocaleString("en-US")}`).join(" · ")}
+                  </p>
+                ) : null}
+                <p className="mt-2 text-[10px] leading-4 text-slate-500">Owned by Market Environment. Context does not verify claims, establish causality, or alter canonical posture, confidence, trend or revalidation rules.</p>
+              </>
+            ) : (
+              <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                {workspaceMarketContextQuery.loading
+                  ? "Checking Market Environment and Claim Operations access…"
+                  : workspaceMarketContextQuery.error?.kind === "authorization" || workspaceMarketContextQuery.error?.kind === "access"
+                    ? "Market Context details are restricted by the current workspace access grants."
+                    : workspaceMarketContextQuery.error?.kind === "plan"
+                      ? "Market Context is not included in the active workspace feature grant."
+                      : workspaceMarketContextQuery.error?.kind === "service"
+                        ? "Market Context metadata is temporarily unavailable. The canonical Trust Intelligence projection is unaffected."
+                        : "No Market Context snapshot population has been materialized for this workspace."}
+              </p>
+            )}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] leading-4 text-slate-500">Observation details, publication vintages and point-in-time eligibility remain owned by Market Environment.</p>
+              <a href={`/workspace/${workspaceId}/market-environment/claim-context`} className="shrink-0 text-[10px] font-semibold text-cyan-800 underline underline-offset-2">Open Claim Context</a>
+            </div>
+          </div>
+        </div>
         <details className="mt-4 rounded-xl border border-slate-200 bg-white">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
             <div><div className="text-[12px] font-semibold text-slate-900">Institutional determination reference</div><div className="mt-0.5 text-[11px] text-slate-600">Explore the canonical classifications and the meaning of each available position.</div></div>
@@ -696,7 +811,7 @@ export default function TrustIntelligenceOverview({
       <TrustIntelligenceGraphGallery
         graphs={graphs}
         workspaceClaimMonitoring={workspaceClaimMonitoringForGraphs}
-        analytical={workspaceHistory.loaded && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
+        analytical={workspaceHistoryLoaded && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
         data={overviewData}
         overviewMode
         title="Institutional monitoring"

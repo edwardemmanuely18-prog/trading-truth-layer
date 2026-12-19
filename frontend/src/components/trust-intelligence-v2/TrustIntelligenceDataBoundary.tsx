@@ -213,6 +213,27 @@ export function useTrustIntelligenceDomain(workspaceId: number) {
   return useTrustIntelligenceRequest(workspaceId, "overview", request);
 }
 
+export function useTrustIntelligenceWorkspaceProjection(workspaceId: number) {
+  const request = useCallback(async (): Promise<UnknownRecord> => {
+    const response = asRecord(await api.getTrustIntelligenceWorkspaceProjection(workspaceId));
+    const payload = asRecord(response.payload);
+    const metadata = asRecord(response.metadata);
+    const responseWorkspaceId = payload.workspace_id ?? metadata.workspace_id;
+    requireWorkspaceMatch({ workspace_id: responseWorkspaceId }, workspaceId);
+    return response;
+  }, [workspaceId]);
+  return useTrustIntelligenceRequest(workspaceId, "workspace-projection", request);
+}
+
+export function useTrustIntelligenceWorkspaceMarketContext(workspaceId: number) {
+  const request = useCallback(async (): Promise<UnknownRecord> => {
+    const response = asRecord(await api.getTrustIntelligenceWorkspaceMarketContext(workspaceId));
+    requireWorkspaceMatch(response, workspaceId);
+    return response;
+  }, [workspaceId]);
+  return useTrustIntelligenceRequest(workspaceId, "workspace-market-context", request);
+}
+
 export function useTrustIntelligenceSubdomain(workspaceId: number, slug: TrustIntelligenceSubdomainSlug, pageIndex = 0) {
   const request = useCallback(async () => {
     const pageSize = 100;
