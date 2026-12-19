@@ -104,6 +104,8 @@ export type RegisterPayload = {
   name: string;
   password: string;
   workspace_name?: string;
+  billing_plan_key?: "professional" | "firm" | "institutional";
+  billing_interval?: "month" | "year";
   age_confirmed: true;
   terms_acceptance: RegisterTermsAcceptancePayload;
 };

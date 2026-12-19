@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import OperationalHealthControlPostureClient from "@/components/dashboard-v2/OperationalHealthControlPostureClient";
+import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 
 export default async function OperationalHealthControlPosturePage({
   params,
@@ -13,5 +14,12 @@ export default async function OperationalHealthControlPosturePage({
     notFound();
   }
 
-  return <OperationalHealthControlPostureClient workspaceId={workspaceId} />;
+  return (
+    <EntitlementPageGate
+      entitlementKey="feature.dashboard.analytics.core"
+      featureLabel="Operational Health and Control Posture"
+    >
+      <OperationalHealthControlPostureClient workspaceId={workspaceId} />
+    </EntitlementPageGate>
+  );
 }

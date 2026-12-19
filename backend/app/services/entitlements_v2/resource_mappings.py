@@ -395,6 +395,28 @@ EVIDENCE_REGISTRY_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
     ),
 }
 
+# All active quota definitions with exact, source-backed adapters. These
+# resources are the authoritative mapping crosswalk for quota projections and
+# UI usage disclosure; they do not themselves grant a quota.
+QUOTA_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
+    "quota.accounts": ("operation", "broker_accounts.active_canonical_trading_accounts"),
+    "quota.api_requests.monthly": ("operation", "api_client.external_api.accepted_request"),
+    "quota.claims.monthly": ("operation", "ucs_claim_snapshots.successful_materialization"),
+    "quota.external_requests.monthly": ("operation", "provider_dispatch.external_request"),
+    "quota.iean.external_requests.monthly": ("operation", "iean_evidence_requests.first_provider_accepted_dispatch"),
+    "quota.iec.active_grants": ("operation", "iec_authorization_grants.effective_read_only_grant_count"),
+    "quota.iec.institutions": ("operation", "iec_institutional_profiles.registered_institution_count"),
+    "quota.iec.internal_systems": ("operation", "iec_institutional_system_connections.registered_system_count"),
+    "quota.iec.provider_sources": ("operation", "iec_source_nodes.registered_provider_source_node_count"),
+    "quota.investigations.active": ("operation", "ttl_investigation_cases_v2.active_case_count"),
+    "quota.provider_connections": ("provider", "provider_connections"),
+    "quota.records.monthly": ("operation", "v2_evidence_registry.newly_inserted_canonical_record"),
+    "quota.seats": ("operation", "workspace_memberships.active_membership_count"),
+    "quota.storage.bytes": ("operation", "ttl_artifact_integrity_records_v2.retained_workspace_bytes"),
+    "quota.workspaces": ("operation", "ttl_entitlements_v22_count_account_workspaces"),
+}
+
+
 # Canonical lookup consumed by the shared optional-entitlement dependencies.
 # It intentionally includes only source-backed, exact code-side contracts.
 KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
@@ -413,6 +435,7 @@ KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
     **EVIDENCE_REGISTRY_ENTITLEMENT_RESOURCE_MAPPINGS,
     **BATCH1_FEATURE_OPERATION_ENTITLEMENT_RESOURCE_MAPPINGS,
     **BATCH1_FEATURE_SUBDOMAIN_ENTITLEMENT_RESOURCE_MAPPINGS,
+    **QUOTA_ENTITLEMENT_RESOURCE_MAPPINGS,
 }
 
 
@@ -481,6 +504,7 @@ __all__ = [
     "MARKET_ENVIRONMENT_ENTITLEMENT_RESOURCE_MAPPINGS",
     "PROVIDER_CONNECTIONS_ENTITLEMENT_RESOURCE_MAPPINGS",
     "EVIDENCE_REGISTRY_ENTITLEMENT_RESOURCE_MAPPINGS",
+    "QUOTA_ENTITLEMENT_RESOURCE_MAPPINGS",
     "KNOWN_ENTITLEMENT_RESOURCE_MAPPINGS",
     "require_validated_resource_mapping",
 ]
