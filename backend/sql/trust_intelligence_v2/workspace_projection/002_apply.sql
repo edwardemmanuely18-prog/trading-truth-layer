@@ -611,7 +611,7 @@ AFTER INSERT ON public.ucs_claim_snapshot_revisions
 FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
 
 CREATE TRIGGER trg_ttl_ti_workspace_projection_legacy_snapshots
-AFTER INSERT OR UPDATE ON public.ucs_claim_snapshots
+AFTER INSERT OR UPDATE OR DELETE ON public.ucs_claim_snapshots
 FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
 
 CREATE TRIGGER trg_ttl_ti_workspace_projection_history_sidecars
