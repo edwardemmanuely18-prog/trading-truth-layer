@@ -10,6 +10,9 @@ on:
     paths:
       - "backend/app/api/routes/auth.py"
       - "backend/app/api/routes/billing_v2.py"
+      - "backend/app/core/config.py"
+      - "backend/app/services/billing_v2/live_acceptance.py"
+      - "backend/tests/billing_v2/test_live_acceptance_workspace_gate.py"
       - "backend/app/api/routes/entitlements_v2.py"
       - "backend/app/api/routes/event_intelligence_v2.py"
       - "backend/app/services/event_intelligence_v2/**"
@@ -84,6 +87,7 @@ jobs:
           python -m pytest -q \
             tests/test_workspace_provisioning_service.py \
             tests/billing_v2/test_paddle_v2_client.py \
+            tests/billing_v2/test_live_acceptance_workspace_gate.py \
             tests/billing_v2_batch_2_2/test_usage_enforcement.py \
             tests/test_event_intelligence_v2_contract.py \
             tests/test_event_intelligence_v2_route_wiring.py
