@@ -424,7 +424,244 @@ BEGIN
        OR p_uncompressed_bytes IS NULL
        OR p_compressed_bytes <= 0 OR p_uncompressed_bytes <= 0
        OR p_compressed_bytes > 16777216 OR p_uncompressed_bytes > 67108864
-       OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}       OR p_lease_token IS NULL
+       OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}
+       OR p_lease_token::text IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_lease_token', true), '')
+       OR p_workspace_id::text IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id', true), '')
+       OR NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '') IS NULL THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_PUBLISH_NOT_AUTHORIZED';
+    END IF;
+
+    SELECT q.* INTO v_queue
+      FROM public.ucs_ti_workspace_projection_refresh_queue q
+     WHERE q.workspace_id=p_workspace_id
+       AND q.status='RUNNING'
+       AND q.lease_token=p_lease_token
+       AND q.lease_owner=NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '')
+       AND q.lease_expires_at > now()
+     FOR UPDATE;
+
+    IF NOT FOUND OR v_queue.requested_generation < p_generation THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_LEASE_OR_GENERATION_STALE';
+    END IF;
+
+    INSERT INTO public.ucs_ti_workspace_intelligence_projections (
+      workspace_id, generation, projection_schema_version, payload_zlib,
+      payload_sha256, payload_uncompressed_bytes, payload_compressed_bytes,
+      source_claim_inventory_count, source_projection_count, built_at
+    )
+    VALUES (
+      p_workspace_id, p_generation, 1, p_payload_zlib, p_payload_sha256,
+      p_uncompressed_bytes, p_compressed_bytes, p_inventory_count,
+      p_projection_count, now()
+    )
+    ON CONFLICT (workspace_id, generation) DO NOTHING;
+
+    IF EXISTS (
+      SELECT 1
+        FROM public.ucs_ti_workspace_intelligence_projections p
+       WHERE p.workspace_id=p_workspace_id AND p.generation=p_generation
+         AND p.payload_sha256 <> p_payload_sha256
+    ) THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_GENERATION_HASH_CONFLICT';
+    END IF;
+
+    INSERT INTO public.ucs_ti_workspace_projection_heads (
+      workspace_id, generation, projection_schema_version, payload_sha256,
+      source_claim_inventory_count, source_projection_count, built_at, updated_at
+    )
+    VALUES (
+      p_workspace_id, p_generation, 1, p_payload_sha256,
+      p_inventory_count, p_projection_count, now(), now()
+    )
+    ON CONFLICT (workspace_id) DO UPDATE
+      SET generation=EXCLUDED.generation,
+          projection_schema_version=EXCLUDED.projection_schema_version,
+          payload_sha256=EXCLUDED.payload_sha256,
+          source_claim_inventory_count=EXCLUDED.source_claim_inventory_count,
+          source_projection_count=EXCLUDED.source_projection_count,
+          built_at=EXCLUDED.built_at,
+          updated_at=now()
+      WHERE public.ucs_ti_workspace_projection_heads.generation < EXCLUDED.generation;
+
+    UPDATE public.ucs_ti_workspace_projection_refresh_queue q
+       SET completed_generation=GREATEST(q.completed_generation,p_generation),
+           status=CASE WHEN q.requested_generation>p_generation THEN 'PENDING' ELSE 'READY' END,
+           lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
+           attempt_count=0,
+           last_error_code=NULL, completed_at=now(), next_attempt_at=now(), updated_at=now()
+     WHERE q.workspace_id=p_workspace_id AND q.lease_token=p_lease_token
+       AND q.lease_owner=NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '');
+    RETURN true;
+END
+$function$;
+
+-- Trigger changes refresh requests inside the same source transaction.
+CREATE TRIGGER trg_ttl_ti_workspace_projection_claims
+AFTER INSERT OR UPDATE OR DELETE ON public.ucs_claims
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_snapshot_revisions
+AFTER INSERT ON public.ucs_claim_snapshot_revisions
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_legacy_snapshots
+AFTER INSERT OR UPDATE ON public.ucs_claim_snapshots
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_history_sidecars
+AFTER INSERT ON public.ucs_ti_history_projections
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_market_context
+AFTER INSERT ON public.market_environment_claim_context_snapshots
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+-- Runtime roles cannot mutate queue, payload, or head tables directly.
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_enqueue_internal_v1(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,integer,integer,integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer)
+TO ttl_app_runtime, ttl_market_environment_worker;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer)
+TO ttl_ti_workspace_projection_worker_login;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer)
+TO ttl_ti_workspace_projection_worker_login;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,integer,integer,integer)
+TO ttl_ti_workspace_projection_worker_login;
+
+-- API reads only the published projection contract; it cannot touch the queue
+-- except via the RLS-limited freshness metadata read.
+GRANT SELECT ON public.ucs_ti_workspace_intelligence_projections,
+                public.ucs_ti_workspace_projection_heads,
+                public.ucs_ti_workspace_projection_refresh_queue
+TO ttl_app_runtime;
+
+COMMIT;
+
+       OR p_inventory_count IS NULL OR p_projection_count IS NULL
+       OR p_inventory_count < 0 OR p_projection_count < 0
+       OR p_lease_token::text <> NULLIF(current_setting('ttl.ti_workspace_projection_lease_token', true), '')
+       OR p_workspace_id::text <> NULLIF(current_setting('ttl.workspace_id', true), '')
+       OR NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '') IS NULL THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_PUBLISH_NOT_AUTHORIZED';
+    END IF;
+
+    SELECT q.* INTO v_queue
+      FROM public.ucs_ti_workspace_projection_refresh_queue q
+     WHERE q.workspace_id=p_workspace_id
+       AND q.status='RUNNING'
+       AND q.lease_token=p_lease_token
+       AND q.lease_owner=NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '')
+       AND q.lease_expires_at > now()
+     FOR UPDATE;
+
+    IF NOT FOUND OR v_queue.requested_generation < p_generation THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_LEASE_OR_GENERATION_STALE';
+    END IF;
+
+    INSERT INTO public.ucs_ti_workspace_intelligence_projections (
+      workspace_id, generation, projection_schema_version, payload_zlib,
+      payload_sha256, payload_uncompressed_bytes, payload_compressed_bytes,
+      source_claim_inventory_count, source_projection_count, built_at
+    )
+    VALUES (
+      p_workspace_id, p_generation, 1, p_payload_zlib, p_payload_sha256,
+      p_uncompressed_bytes, p_compressed_bytes, p_inventory_count,
+      p_projection_count, now()
+    )
+    ON CONFLICT (workspace_id, generation) DO NOTHING;
+
+    IF EXISTS (
+      SELECT 1
+        FROM public.ucs_ti_workspace_intelligence_projections p
+       WHERE p.workspace_id=p_workspace_id AND p.generation=p_generation
+         AND p.payload_sha256 <> p_payload_sha256
+    ) THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_GENERATION_HASH_CONFLICT';
+    END IF;
+
+    INSERT INTO public.ucs_ti_workspace_projection_heads (
+      workspace_id, generation, projection_schema_version, payload_sha256,
+      source_claim_inventory_count, source_projection_count, built_at, updated_at
+    )
+    VALUES (
+      p_workspace_id, p_generation, 1, p_payload_sha256,
+      p_inventory_count, p_projection_count, now(), now()
+    )
+    ON CONFLICT (workspace_id) DO UPDATE
+      SET generation=EXCLUDED.generation,
+          projection_schema_version=EXCLUDED.projection_schema_version,
+          payload_sha256=EXCLUDED.payload_sha256,
+          source_claim_inventory_count=EXCLUDED.source_claim_inventory_count,
+          source_projection_count=EXCLUDED.source_projection_count,
+          built_at=EXCLUDED.built_at,
+          updated_at=now()
+      WHERE public.ucs_ti_workspace_projection_heads.generation < EXCLUDED.generation;
+
+    UPDATE public.ucs_ti_workspace_projection_refresh_queue q
+       SET completed_generation=GREATEST(q.completed_generation,p_generation),
+           status=CASE WHEN q.requested_generation>p_generation THEN 'PENDING' ELSE 'READY' END,
+           lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
+           attempt_count=CASE WHEN q.requested_generation>p_generation THEN q.attempt_count ELSE 0 END,
+           last_error_code=NULL, completed_at=now(), next_attempt_at=now(), updated_at=now()
+     WHERE q.workspace_id=p_workspace_id AND q.lease_token=p_lease_token
+       AND q.lease_owner=NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '');
+    RETURN true;
+END
+$function$;
+
+-- Trigger changes refresh requests inside the same source transaction.
+CREATE TRIGGER trg_ttl_ti_workspace_projection_claims
+AFTER INSERT OR UPDATE OR DELETE ON public.ucs_claims
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_snapshot_revisions
+AFTER INSERT ON public.ucs_claim_snapshot_revisions
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_legacy_snapshots
+AFTER INSERT OR UPDATE ON public.ucs_claim_snapshots
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_history_sidecars
+AFTER INSERT ON public.ucs_ti_history_projections
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+CREATE TRIGGER trg_ttl_ti_workspace_projection_market_context
+AFTER INSERT ON public.market_environment_claim_context_snapshots
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
+
+-- Runtime roles cannot mutate queue, payload, or head tables directly.
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_enqueue_internal_v1(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,integer,integer,integer) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer)
+TO ttl_app_runtime, ttl_market_environment_worker;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer)
+TO ttl_ti_workspace_projection_worker_login;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer)
+TO ttl_ti_workspace_projection_worker_login;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,integer,integer,integer)
+TO ttl_ti_workspace_projection_worker_login;
+
+-- API reads only the published projection contract; it cannot touch the queue
+-- except via the RLS-limited freshness metadata read.
+GRANT SELECT ON public.ucs_ti_workspace_intelligence_projections,
+                public.ucs_ti_workspace_projection_heads,
+                public.ucs_ti_workspace_projection_refresh_queue
+TO ttl_app_runtime;
+
+COMMIT;
+
+       OR p_lease_token IS NULL
        OR p_lease_token::text IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_lease_token', true), '')
        OR p_workspace_id::text IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id', true), '')
        OR NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '') IS NULL THEN
