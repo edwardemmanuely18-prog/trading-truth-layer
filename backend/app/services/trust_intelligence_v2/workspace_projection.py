@@ -635,9 +635,9 @@ def publish_workspace_projection(
                 :payload_zlib,
                 :payload_sha256,
                 :uncompressed_bytes,
-                :compressed_bytes,
                 CAST(:market_context_json AS jsonb),
                 :market_context_sha256,
+                :compressed_bytes,
                 :inventory_count,
                 :projection_count
             )
