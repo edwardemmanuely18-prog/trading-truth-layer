@@ -322,15 +322,20 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
-DECLARE v_workspace_id integer;
 BEGIN
-    IF TG_OP='DELETE' THEN
-      v_workspace_id := OLD.workspace_id;
-    ELSE
-      v_workspace_id := NEW.workspace_id;
+    IF TG_OP = 'DELETE' THEN
+      PERFORM public.ttl_ti_workspace_projection_enqueue_internal_v1(OLD.workspace_id);
+      RETURN OLD;
+    ELSIF TG_OP = 'UPDATE' THEN
+      PERFORM public.ttl_ti_workspace_projection_enqueue_internal_v1(OLD.workspace_id);
+      IF NEW.workspace_id IS DISTINCT FROM OLD.workspace_id THEN
+        PERFORM public.ttl_ti_workspace_projection_enqueue_internal_v1(NEW.workspace_id);
+      END IF;
+      RETURN NEW;
     END IF;
-    PERFORM public.ttl_ti_workspace_projection_enqueue_internal_v1(v_workspace_id);
-    IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+
+    PERFORM public.ttl_ti_workspace_projection_enqueue_internal_v1(NEW.workspace_id);
+    RETURN NEW;
 END
 $function$;
 
