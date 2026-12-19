@@ -34,42 +34,23 @@ def workspace_projection_enabled() -> bool:
 
 
 def request_workspace_projection_refresh(db: Session, *, workspace_id: int) -> int | None:
-    """Coalesce a workspace refresh request in the caller's transaction.
+    """Coalesce a workspace refresh request through the controlled database API.
 
-    The caller must be an already-authorized workspace transaction. With the
-    feature flag off, canonical writes remain completely independent of the
-    optional projection schema during staged rollout.
+    The caller must already have an authorized workspace transaction. When the
+    runtime flag is off, canonical source writes remain independent of the new
+    projection schema during the staged rollout.
     """
-    if int(workspace_id) < 1:
+    normalized_workspace_id = int(workspace_id)
+    if normalized_workspace_id < 1:
         raise ValueError("workspace_id must be positive.")
     if not workspace_projection_enabled():
         return None
     result = db.execute(
-        text(
-            """
-            INSERT INTO public.ucs_ti_workspace_projection_refresh_queue (
-                workspace_id, requested_generation, completed_generation,
-                status, attempt_count, requested_at, updated_at, next_attempt_at
-            )
-            VALUES (:workspace_id, 1, 0, 'PENDING', 0, now(), now(), now())
-            ON CONFLICT (workspace_id) DO UPDATE
-            SET requested_generation =
-                    public.ucs_ti_workspace_projection_refresh_queue.requested_generation + 1,
-                status = CASE
-                    WHEN public.ucs_ti_workspace_projection_refresh_queue.status = 'RUNNING'
-                        THEN 'RUNNING'
-                    ELSE 'PENDING'
-                END,
-                next_attempt_at = now(),
-                last_error_code = NULL,
-                requested_at = now(),
-                updated_at = now()
-            RETURNING requested_generation
-            """
-        ),
-        {"workspace_id": int(workspace_id)},
+        text("SELECT public.ttl_ti_workspace_projection_enqueue_v1(:workspace_id)"),
+        {"workspace_id": normalized_workspace_id},
     )
-    return int(result.scalar_one())
+    value = result.scalar_one()
+    return int(value) if value is not None else None
 
 
 def _latest_market_context_references(
@@ -420,100 +401,34 @@ def publish_workspace_projection(
     lease_token: str,
     payload: Mapping[str, Any],
 ) -> None:
+    """Publish through a lease-fenced SECURITY DEFINER database function."""
     compressed, digest, uncompressed_bytes = encode_workspace_projection(payload)
     diagnostics = payload.get("build_diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
-
     db.execute(
         text(
             """
-            INSERT INTO public.ucs_ti_workspace_intelligence_projections (
-                workspace_id, generation, projection_schema_version,
-                payload_zlib, payload_sha256, payload_uncompressed_bytes,
-                payload_compressed_bytes, source_claim_inventory_count,
-                source_projection_count, built_at
+            SELECT public.ttl_ti_workspace_projection_publish_v1(
+                :workspace_id,
+                :generation,
+                CAST(:lease_token AS uuid),
+                :payload_zlib,
+                :payload_sha256,
+                :uncompressed_bytes,
+                :compressed_bytes,
+                :inventory_count,
+                :projection_count
             )
-            VALUES (
-                :workspace_id, :generation, :schema_version,
-                :payload_zlib, :payload_sha256, :uncompressed_bytes,
-                :compressed_bytes, :inventory_count, :projection_count, now()
-            )
-            """
-        ),
-        {
-            "workspace_id": int(workspace_id),
-            "generation": int(generation),
-            "schema_version": PROJECTION_SCHEMA_VERSION,
-            "payload_zlib": compressed,
-            "payload_sha256": digest,
-            "uncompressed_bytes": uncompressed_bytes,
-            "compressed_bytes": len(compressed),
-            "inventory_count": int(diagnostics.get("canonical_claim_inventory_count") or 0),
-            "projection_count": int(diagnostics.get("compact_snapshot_projection_count") or 0),
-        },
-    )
-
-    completed = db.execute(
-        text(
-            """
-            UPDATE public.ucs_ti_workspace_projection_refresh_queue
-            SET completed_generation = GREATEST(completed_generation, :generation),
-                status = CASE
-                    WHEN requested_generation > :generation THEN 'PENDING'
-                    ELSE 'READY'
-                END,
-                lease_token = NULL,
-                lease_owner = NULL,
-                lease_expires_at = NULL,
-                attempt_count = CASE
-                    WHEN requested_generation > :generation THEN attempt_count
-                    ELSE 0
-                END,
-                last_error_code = NULL,
-                next_attempt_at = now(),
-                updated_at = now()
-            WHERE workspace_id = :workspace_id
-              AND status = 'RUNNING'
-              AND lease_token = CAST(:lease_token AS uuid)
             """
         ),
         {
             "workspace_id": int(workspace_id),
             "generation": int(generation),
             "lease_token": str(lease_token),
-        },
-    )
-    if completed.rowcount != 1:
-        raise RuntimeError("TTL_TI_WORKSPACE_PROJECTION_LEASE_LOST")
-
-    db.execute(
-        text(
-            """
-            INSERT INTO public.ucs_ti_workspace_projection_heads (
-                workspace_id, generation, projection_schema_version,
-                payload_sha256, source_claim_inventory_count,
-                source_projection_count, built_at, updated_at
-            )
-            VALUES (
-                :workspace_id, :generation, :schema_version,
-                :payload_sha256, :inventory_count, :projection_count, now(), now()
-            )
-            ON CONFLICT (workspace_id) DO UPDATE
-            SET generation = EXCLUDED.generation,
-                projection_schema_version = EXCLUDED.projection_schema_version,
-                payload_sha256 = EXCLUDED.payload_sha256,
-                source_claim_inventory_count = EXCLUDED.source_claim_inventory_count,
-                source_projection_count = EXCLUDED.source_projection_count,
-                built_at = EXCLUDED.built_at,
-                updated_at = now()
-            WHERE public.ucs_ti_workspace_projection_heads.generation < EXCLUDED.generation
-            """
-        ),
-        {
-            "workspace_id": int(workspace_id),
-            "generation": int(generation),
-            "schema_version": PROJECTION_SCHEMA_VERSION,
+            "payload_zlib": compressed,
             "payload_sha256": digest,
+            "uncompressed_bytes": uncompressed_bytes,
+            "compressed_bytes": len(compressed),
             "inventory_count": int(diagnostics.get("canonical_claim_inventory_count") or 0),
             "projection_count": int(diagnostics.get("compact_snapshot_projection_count") or 0),
         },
