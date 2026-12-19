@@ -3,7 +3,7 @@
 import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api, setStoredActiveWorkspaceId } from "../../lib/api";
+import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId } from "../../lib/api";
 import {
   clearPostAuthRedirect,
   normalizeBillingPlanKey,
@@ -71,6 +71,7 @@ function LoginPageInner() {
       billingOnboarding: billingOnboardingPending,
       billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
       billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+      preferredWorkspaceId: getStoredActiveWorkspaceId(),
       redirect: safeRedirect,
     });
     if (destination.workspaceId !== null) {
@@ -109,6 +110,7 @@ function LoginPageInner() {
         billingOnboarding: billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true",
         billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
         billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+        preferredWorkspaceId: getStoredActiveWorkspaceId(),
         redirect: safeRedirect,
       });
       clearPostAuthRedirect(window.sessionStorage);
