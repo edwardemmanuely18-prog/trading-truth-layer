@@ -20,7 +20,7 @@ class FakeUcs:
         self.persistence = SimpleNamespace(db=object())
         self._claims = claims
         self._projections = projections or {}
-        self.calls: list[tuple[str, Any]] = []
+        self.calls: list[tuple[Any, ...]] = []
 
     def list_claim_inventory(self, *, workspace_id: int):
         self.calls.append(("inventory", workspace_id))
@@ -251,8 +251,6 @@ def test_workspace_projection_excludes_trust_intelligence_claim_from_lower_pilla
     )
     ucs = FakeUcs(claims, {(77, 1): {"analytics": {"available": True}}})
     captured: list[tuple[tuple[int, int], ...]] = []
-
-    original = projection.build_workspace_pillar_claim_history
 
     def capture(*, claims, projections):
         captured.append(tuple(sorted(projections.keys())))
