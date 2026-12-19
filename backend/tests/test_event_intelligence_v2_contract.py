@@ -58,3 +58,58 @@ def test_runtime_write_contract_is_insert_only():
         assert normalized.lstrip().startswith("INSERT INTO")
         assert " UPDATE " not in f" {normalized} "
         assert " DELETE " not in f" {normalized} "
+
+
+def test_observation_time_defaults_to_matching_canonical_precision():
+    instant = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    precision, source_time, source_date, start, end = resolve_observation_time_fields(
+        {"occurred_at": instant, "observation_time_precision": None},
+        "INSTANT",
+    )
+    assert precision == "INSTANT"
+    assert source_time == instant
+    assert source_date is None
+    assert start is None and end is None
+
+
+def test_explicit_date_only_observation_does_not_inherit_canonical_instant():
+    instant = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    observed_date = date(2026, 12, 18)
+    precision, source_time, source_date, start, end = resolve_observation_time_fields(
+        {
+            "occurred_at": instant,
+            "source_event_date": observed_date,
+            "observation_time_precision": "DATE_ONLY",
+        },
+        "INSTANT",
+    )
+    assert precision == "DATE_ONLY"
+    assert source_time is None
+    assert source_date == observed_date
+    assert start is None and end is None
+
+
+def test_explicit_unknown_observation_does_not_inherit_canonical_time():
+    instant = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    precision, source_time, source_date, start, end = resolve_observation_time_fields(
+        {"occurred_at": instant, "observation_time_precision": "UNKNOWN"},
+        "INSTANT",
+    )
+    assert precision == "UNKNOWN"
+    assert all(value is None for value in (source_time, source_date, start, end))
+
+
+def test_interval_observation_inherits_both_canonical_bounds():
+    start = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc)
+    precision, source_time, source_date, actual_start, actual_end = resolve_observation_time_fields(
+        {
+            "period_start": start,
+            "period_end": end,
+            "observation_time_precision": None,
+        },
+        "INTERVAL",
+    )
+    assert precision == "INTERVAL"
+    assert source_time is None and source_date is None
+    assert (actual_start, actual_end) == (start, end)
