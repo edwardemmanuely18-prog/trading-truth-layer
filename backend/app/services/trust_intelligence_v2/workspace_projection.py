@@ -93,9 +93,11 @@ def _latest_market_context_references(
     ).scalars().all()
 
     status_counts: dict[str, int] = {}
-    snapshot_refs: list[dict[str, Any]] = []
     observed_reference_count = 0
     state_reference_count = 0
+    available_snapshot_count = 0
+    unavailable_snapshot_count = 0
+    dimension_counts: dict[str, int] = {}
     latest_materialized_at: datetime | None = None
 
     for row in latest_rows:
@@ -112,39 +114,32 @@ def _latest_market_context_references(
             latest_materialized_at is None or created_at > latest_materialized_at
         ):
             latest_materialized_at = created_at
-        snapshot_refs.append(
-            {
-                "workspace_id": int(row.workspace_id),
-                "claim_id": claim_id,
-                "version_number": version_number,
-                "snapshot_id": str(row.id),
-                "snapshot_version": int(row.snapshot_version),
-                "snapshot_hash": str(row.snapshot_hash),
-                "context_status": status,
-                "market_scope_code": str(row.market_scope_code or "UNKNOWN"),
-                "period_start": row.scope_period_start.isoformat() if row.scope_period_start else None,
-                "period_end": row.scope_period_end.isoformat() if row.scope_period_end else None,
-                "dimension_codes": list(row.dimension_codes or []),
-                "observation_reference_count": len(observations),
-                "environment_state_reference_count": len(states),
-                "materialized_at": created_at.isoformat() if created_at else None,
-                "owner": "MARKET_ENVIRONMENT",
-                "source_of_truth": "MARKET_ENVIRONMENT_CLAIM_CONTEXT_SNAPSHOT",
-            }
-        )
+        if status in {"AVAILABLE", "PARTIAL", "CONTEXTUAL"}:
+            available_snapshot_count += 1
+        else:
+            unavailable_snapshot_count += 1
+        for dimension_code in row.dimension_codes or []:
+            dimension = str(dimension_code or "").strip().upper()
+            if dimension:
+                dimension_counts[dimension] = dimension_counts.get(dimension, 0) + 1
 
+    snapshot_count = sum(status_counts.values())
     return {
         "owner": "MARKET_ENVIRONMENT",
-        "status": "AVAILABLE" if snapshot_refs else "NOT_MATERIALIZED",
-        "snapshot_count": len(snapshot_refs),
-        "claim_version_count_with_snapshot": len(snapshot_refs),
+        "status": "AVAILABLE" if available_snapshot_count else (
+            "NOT_MATERIALIZED" if snapshot_count == 0 else "PARTIAL"
+        ),
+        "snapshot_count": snapshot_count,
+        "claim_version_count_with_snapshot": snapshot_count,
+        "available_snapshot_count": available_snapshot_count,
+        "unavailable_or_incomplete_snapshot_count": unavailable_snapshot_count,
         "status_counts": dict(sorted(status_counts.items())),
+        "dimension_reference_counts": dict(sorted(dimension_counts.items())),
         "observation_reference_count": observed_reference_count,
         "environment_state_reference_count": state_reference_count,
         "latest_materialized_at": (
             latest_materialized_at.isoformat() if latest_materialized_at else None
         ),
-        "snapshots": snapshot_refs,
         "publication_boundary": {
             "ti08_publication_owner": "PUBLIC_TRUST_LAYER",
             "ti08_direct_market_acquisition": False,
