@@ -26,6 +26,7 @@ import {
 } from "./TrustIntelligenceUtils";
 import {
   useTrustIntelligenceWorkspaceClaims,
+  useTrustIntelligenceWorkspaceProjection,
   type DomainPayload,
 } from "./TrustIntelligenceDataBoundary";
 const LOWER_PILLARS = [
@@ -388,21 +389,43 @@ export default function TrustIntelligenceOverview({
 }) {
   const presentation = useTIWorkspacePresentation();
   const workspaceId = Number(data.workspace_id);
+  const workspaceProjection = useTrustIntelligenceWorkspaceProjection(workspaceId);
+  const projectionResponse = asRecord(workspaceProjection.data);
+  const projectionPayload = asRecord(projectionResponse.payload);
+  const projectionMetadata = asRecord(projectionResponse.metadata);
+  const projectionStatus = String(projectionResponse.projection_status ?? "NOT_BUILT").toUpperCase();
+  const projectionAvailable =
+    ["CURRENT", "STALE", "REFRESHING"].includes(projectionStatus) &&
+    Number(projectionPayload.workspace_id) === workspaceId &&
+    projectionPayload.projection_population_complete === true;
+  const overviewSource = useMemo<DomainPayload>(() => {
+    if (!projectionAvailable) return data;
+    return {
+      ...data,
+      ...projectionPayload,
+      workspace_projection: {
+        projection_status: projectionStatus,
+        metadata: projectionMetadata,
+      },
+    };
+  }, [data, projectionAvailable, projectionPayload, projectionStatus, projectionMetadata]);
+  const projectionResolved = !workspaceProjection.loading;
   const workspaceHistory = useTrustIntelligenceWorkspaceClaims(workspaceId);
   const loadFirstWorkspaceHistoryPage = workspaceHistory.loadFirstPage;
-  const inlineMonitoring = asRecord(data.workspace_claim_monitoring);
+  const inlineMonitoring = asRecord(overviewSource.workspace_claim_monitoring);
   const inlineHistoryComplete =
+    projectionAvailable ||
     inlineMonitoring.projection_population_complete === true ||
     String(inlineMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE";
   useEffect(() => {
-    if (!inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
-  }, [inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
+    if (projectionResolved && !inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
+  }, [projectionResolved, inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
 
-  // Continue through the bounded cursor pages in the background. Every page
-  // contributes to the same canonical workspace population; users never have
-  // to trigger pagination to restore the complete Overview.
+  // Fallback only: until a complete durable projection is available, retain
+  // the existing bounded keyset history path without changing its semantics.
   useEffect(() => {
     if (
+      projectionResolved &&
       !inlineHistoryComplete &&
       workspaceHistory.loaded &&
       workspaceHistory.hasMore &&
@@ -412,6 +435,7 @@ export default function TrustIntelligenceOverview({
       void workspaceHistory.loadMore();
     }
   }, [
+    projectionResolved,
     inlineHistoryComplete,
     workspaceHistory.loaded,
     workspaceHistory.hasMore,
@@ -465,16 +489,16 @@ export default function TrustIntelligenceOverview({
     workspaceClaimMonitoring.owner === "CLAIM_OPERATIONS" &&
     workspaceClaimMonitoring.population_scope === "WORKSPACE_CANONICAL_CLAIM_POPULATION";
   const overviewData = useMemo<DomainPayload>(() => {
-    if (inlineHistoryComplete) return data;
-    if (!workspaceHistory.loaded) return data;
+    if (inlineHistoryComplete) return overviewSource;
+    if (!workspaceHistory.loaded) return overviewSource;
     return {
-      ...data,
+      ...overviewSource,
       pillar_intelligence: workspaceHistory.pillarIntelligence,
       workspace_claim_monitoring: workspaceClaimMonitoring,
       analytical_intelligence: workspaceHistory.analyticalIntelligence,
     };
   }, [
-    data,
+    overviewSource,
     inlineHistoryComplete,
     workspaceClaimMonitoring,
     workspaceHistory.analyticalIntelligence,
