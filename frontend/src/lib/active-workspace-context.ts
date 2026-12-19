@@ -91,7 +91,7 @@ export function clearPostAuthRedirect(storage: SessionStorageLike): void {
 
 export function resolvePostAuthenticationDestination(
   workspaces: readonly ActiveWorkspaceSummary[] | null | undefined,
-  options?: { pendingInvite?: boolean; billingOnboarding?: boolean; billingPlan?: string | null; billingInterval?: string | null; redirect?: string | null },
+  options?: { pendingInvite?: boolean; billingOnboarding?: boolean; billingPlan?: string | null; billingInterval?: string | null; preferredWorkspaceId?: number | null; redirect?: string | null },
 ): PostAuthenticationDestination {
   if (options?.pendingInvite) {
     return { href: "/invites/accept", workspaceId: null, reason: "pending_invitation" };
@@ -102,18 +102,29 @@ export function resolvePostAuthenticationDestination(
   );
 
   if (options?.billingOnboarding && eligible.length > 0) {
-    const workspaceId = eligible[0].workspace_id;
+    const workspace = resolveBillingWorkspace(eligible, options?.preferredWorkspaceId);
     const plan = normalizeBillingPlanKey(options?.billingPlan);
     const interval = normalizeBillingInterval(options?.billingInterval);
     const query = new URLSearchParams();
     if (plan) query.set("plan", plan);
     if (interval) query.set("interval", interval);
-    const queryString = query.toString();
-    return {
-      href: `/workspace/${workspaceId}/billing${queryString ? `?${queryString}` : ""}`,
-      workspaceId,
-      reason: "billing_onboarding",
-    };
+    if (workspace.workspaceId !== null) {
+      const queryString = query.toString();
+      return {
+        href: `/workspace/${workspace.workspaceId}/billing${queryString ? `?${queryString}` : ""}`,
+        workspaceId: workspace.workspaceId,
+        reason: "billing_onboarding",
+      };
+    }
+    if (workspace.reason === "workspace_selection") {
+      if (plan) query.set("billing_plan", plan);
+      if (interval) query.set("billing_interval", interval);
+      return {
+        href: `/workspaces/select${query.size ? `?${query.toString()}` : ""}`,
+        workspaceId: null,
+        reason: "workspace_selection",
+      };
+    }
   }
 
   const redirect = normalizeSafeInternalRedirect(options?.redirect);
