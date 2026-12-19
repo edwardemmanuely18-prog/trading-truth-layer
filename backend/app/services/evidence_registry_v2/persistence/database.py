@@ -132,11 +132,15 @@ class DatabaseEvidenceRegistryPersistence(
         session_factory=SessionLocal,
         *,
         governance_resolver: Callable[..., Mapping[str, Any]] | None = None,
+        registry_batch_event_writer: Callable[..., Any] | None = None,
     ) -> None:
         self.session_factory = session_factory
         # Optional injection exists for deterministic persistence tests. The
         # production singleton uses the canonical DG V2 record-path resolver.
         self._governance_resolver = governance_resolver
+        # Optional injection exposes the same transaction boundary to tests.
+        # Production uses the canonical Event Intelligence batch-event adapter.
+        self._registry_batch_event_writer = registry_batch_event_writer
         # A ContextVar scopes reuse to one synchronous UEA batch/task. It avoids
         # a shared mutable Session on the persistence singleton, so concurrent
         # requests never borrow each other's transaction/session.
@@ -144,6 +148,22 @@ class DatabaseEvidenceRegistryPersistence(
             f"ttl_evidence_registry_batch_session_{id(self)}",
             default=None,
         )
+
+    def _write_registry_batch_events(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        records: Iterable[EvidenceRegistryPersistenceItem],
+    ) -> None:
+        """Write batch-level Event Intelligence rows in the Registry transaction."""
+        writer = self._registry_batch_event_writer
+        if writer is None:
+            from app.services.event_intelligence_v2.registry_batch import (
+                record_evidence_registry_batch_events,
+            )
+            writer = record_evidence_registry_batch_events
+        writer(db, workspace_id=int(workspace_id), records=tuple(records))
 
     # ========================================================
     # Session
@@ -869,6 +889,20 @@ class DatabaseEvidenceRegistryPersistence(
                         workspace_id=int(batch_workspace_id),
                         records=list(returned_receipts.values()),
                     )
+                    inserted_hashes = set(returned_receipts)
+                    inserted_items = [
+                        item for item in eligible_items
+                        if str(item.record.evidence_hash or "").strip() in inserted_hashes
+                    ]
+                    if inserted_items and (
+                        self._registry_batch_event_writer is not None
+                        or dialect_name == "postgresql"
+                    ):
+                        self._write_registry_batch_events(
+                            db,
+                            workspace_id=int(batch_workspace_id),
+                            records=inserted_items,
+                        )
                 # Expose none of the RETURNING projections until commit succeeds.
                 db.commit()
                 receipts.update(returned_receipts)
@@ -925,6 +959,12 @@ class DatabaseEvidenceRegistryPersistence(
                             "registered_at": model.registered_at,
                         } for model in models],
                     )
+                    if self._registry_batch_event_writer is not None:
+                        self._write_registry_batch_events(
+                            db,
+                            workspace_id=int(batch_workspace_id),
+                            records=eligible_items,
+                        )
                 db.commit()
                 inserted_row_count = len(models)
                 for receipt in pending_receipts:

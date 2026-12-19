@@ -10,6 +10,8 @@ on:
     paths:
       - "backend/app/api/routes/event_intelligence_v2.py"
       - "backend/app/services/event_intelligence_v2/**"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
+      - "backend/app/services/institutional_evidence_connectivity/tests/test_registry_commit_receipts.py"
       - "backend/tests/test_event_intelligence_v2_*.py"
       - "backend/app/main.py"
       - ".github/workflows/event-intelligence-v2-regression.yml"
@@ -63,7 +65,9 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_event_intelligence_v2_contract.py \
-            tests/test_event_intelligence_v2_route_wiring.py
+            tests/test_event_intelligence_v2_route_wiring.py \
+            tests/test_event_intelligence_v2_registry_batch.py \
+            app/services/institutional_evidence_connectivity/tests/test_registry_commit_receipts.py
 
   event-intelligence-frontend:
     name: Event Intelligence V2 frontend typecheck, lint and build
