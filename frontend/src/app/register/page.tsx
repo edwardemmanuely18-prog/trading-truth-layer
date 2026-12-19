@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api, setStoredActiveWorkspaceId, type RegistrationRequirementsResponse } from "../../lib/api";
+import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId, type RegistrationRequirementsResponse } from "../../lib/api";
 import {
   PENDING_INVITE_SESSION_KEY,
   normalizeBillingPlanKey,
@@ -102,6 +102,7 @@ function RegisterPageInner() {
       billingOnboarding,
       billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
       billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+      preferredWorkspaceId: getStoredActiveWorkspaceId(),
     });
     if (destination.workspaceId !== null) {
       setStoredActiveWorkspaceId(destination.workspaceId);

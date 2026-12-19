@@ -15,7 +15,17 @@ assert.match(pricing, /commercialStatus === "operational"/);
 assert.match(pricing, /"Published offers — activation pending"/);
 assert.match(pricing, /"Local preview only"/);
 assert.match(pricing, /price\.source !== "published"/);
-assert.match(pricing, /!checkoutEnabled/);
+assert.match(pricing, /Review offer in workspace billing/);
+assert.match(pricing, /resolveBillingWorkspace/);
+assert.doesNotMatch(
+  pricing.match(/disabled=\{([^}]+)\}/)?.[1] ?? "",
+  /checkoutEnabled/,
+  "Public pricing navigation must remain available for a published offer even when the global checkout flag is off; the workspace API enforces restricted acceptance."
+);
+assert.match(billing, /getWorkspaceNavigationEntitlementsV2/);
+assert.match(billing, /processorEnvironment/);
+assert.match(billing, /Restricted Live acceptance/);
+assert.match(billing, /30-day free trial/);
 assert.match(pricing, /Retry pricing/);
 
 assert.match(billing, /getApiErrorCode/);

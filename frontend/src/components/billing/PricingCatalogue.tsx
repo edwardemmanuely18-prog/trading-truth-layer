@@ -5,6 +5,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { getPublicBillingCatalogue } from "@/lib/billing-v2-api";
+import { getStoredActiveWorkspaceId } from "@/lib/api";
+import { resolveBillingWorkspace } from "@/lib/active-workspace-context";
 import { formatMinorAmount, type PublishedBillingPriceV2 } from "@/lib/billing-v2-contracts";
 import publicPricingContent from "@/data/public-pricing-content.json";
 
@@ -165,17 +167,26 @@ export default function PricingCatalogue() {
       ? "Checking published pricing…"
       : "Pricing has not been published yet";
 
+  const resolveWorkspaceDestination = () => resolveBillingWorkspace(
+    workspaces,
+    getStoredActiveWorkspaceId(),
+  );
+
   const openWorkspace = () => {
     if (!user) {
       router.push(`/register?redirect=${encodeURIComponent("/pricing")}`);
       return;
     }
-    const workspace = workspaces[0];
-    if (!workspace) {
-      setMessage("No workspace is associated with this account. Create or join a workspace to continue.");
+    const destination = resolveWorkspaceDestination();
+    if (destination.reason === "no_workspace") {
+      setMessage("No active workspace is associated with this account. Create or join a workspace to continue.");
       return;
     }
-    router.push(`/workspace/${workspace.workspace_id}/dashboard`);
+    if (destination.reason === "workspace_selection") {
+      router.push("/workspaces/select");
+      return;
+    }
+    router.push(`/workspace/${destination.workspaceId}/dashboard`);
   };
 
   const openPlanBilling = (plan: PlanName) => {
@@ -185,20 +196,28 @@ export default function PricingCatalogue() {
       return;
     }
 
-    const workspace = workspaces[0];
-    if (!workspace) {
-      setMessage("No workspace is associated with this account. Create or join a workspace to continue.");
+    const destination = resolveWorkspaceDestination();
+    if (destination.reason === "no_workspace") {
+      setMessage("No active workspace is associated with this account. Create or join a workspace to continue.");
+      return;
+    }
+    if (destination.reason === "workspace_selection") {
+      const query = new URLSearchParams({
+        billing_plan: PLAN_KEYS[plan],
+        billing_interval: interval,
+      });
+      router.push(`/workspaces/select?${query.toString()}`);
       return;
     }
 
-    router.push(`/workspace/${workspace.workspace_id}/billing?plan=${PLAN_KEYS[plan]}&interval=${interval}`);
+    router.push(`/workspace/${destination.workspaceId}/billing?plan=${PLAN_KEYS[plan]}&interval=${interval}`);
   };
   return (
     <div className="mt-9 space-y-8">
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between" aria-label="Billing interval selection">
         <div>
           <h2 className="text-base font-semibold text-slate-950">Choose your billing interval</h2>
-          <p className="mt-1 text-sm text-slate-600">Published prices appear when the corresponding commercial terms are available.</p>
+          <p className="mt-1 text-sm text-slate-600">Published prices appear when the corresponding commercial terms are available. Paid plans include a 30-day free trial; a payment method is required. Any subscription is activated for the workspace you select.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 sm:ml-auto">
           <span
@@ -287,12 +306,12 @@ export default function PricingCatalogue() {
                 ) : (
                   <button
                     type="button"
-                    disabled={!price || price.source !== "published" || !checkoutEnabled || authLoading}
+                    disabled={!price || price.source !== "published" || authLoading}
                     onClick={() => openPlanBilling(planName)}
                     className={`w-full rounded-xl px-5 py-3 text-sm font-semibold transition ${price?.source === "published" ? "bg-slate-950 text-white hover:bg-slate-800" : "cursor-not-allowed bg-slate-200 text-slate-500"}`}
-                    aria-disabled={!price || price.source !== "published" || !checkoutEnabled || authLoading}
+                    aria-disabled={!price || price.source !== "published" || authLoading}
                   >
-                    {authLoading ? "Loading account…" : price?.source === "published" && checkoutEnabled ? "Review plan in workspace billing" : price?.source === "local_preview" ? "Published offer required" : price?.source === "published" ? "Checkout activation pending" : "Unavailable until published"}
+                    {authLoading ? "Loading account…" : price?.source === "published" ? "Review offer in workspace billing" : price?.source === "local_preview" ? "Published offer required" : "Unavailable until published"}
                   </button>
                 )}
               </div>

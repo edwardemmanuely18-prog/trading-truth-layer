@@ -31,6 +31,10 @@ check(helper.indexOf("if (options?.pendingInvite)") < helper.indexOf("const redi
 check(helper.includes('reason: "workspace_selection"'), "multiple workspaces route to explicit selector");
 check(helper.includes('reason: "single_workspace"'), "single workspace retains direct entry");
 check(helper.includes("formatWorkspaceRelationship"), "workspace relationship display formatter exists");
+check(helper.includes("resolveBillingWorkspace"), "billing navigation uses a verified active-workspace resolver");
+check(helper.includes('reason: "active_workspace"'), "saved workspace wins only when it remains an active membership");
+check(helper.includes('reason: "workspace_selection"'), "multiple memberships require explicit billing workspace selection");
+check(helper.includes("preferredWorkspaceId"), "post-authentication billing intent accepts a selected workspace preference");
 check(workspaceApi.includes("getMyWorkspaceAuthorizationV2"), "frontend exposes existing V2 current-context endpoint in an isolated client");
 check(workspaceApi.includes("/authorization/me") && !workspaceApi.includes("/members/authorization/me"), "V2 context method uses the exact existing read-only authorization endpoint");
 check(workspaceApi.includes("context.workspace_id !== workspaceId") && workspaceApi.includes("context.assignment_id < 1"), "workspace activation requires matching workspace and active V2 assignment context");
@@ -55,6 +59,15 @@ check(navbar.includes("Workspace relationship only."), "navbar explains relation
 check(selector.includes("getMyWorkspaceAuthorizationV2(workspaceId)"), "selector requires V2 preflight before workspace activation");
 check(selector.includes("setStoredActiveWorkspaceId(workspaceId)"), "selector writes last-used workspace only after successful preflight");
 check(selector.includes("PENDING_INVITE_SESSION_KEY"), "selector respects pending invitation flow");
+check(selector.includes('params.get("billing_plan")'), "workspace selector restores the intended billing plan");
+check(selector.includes('params.get("billing_interval")'), "workspace selector restores the intended billing interval");
+const pricing = read("src/components/billing/PricingCatalogue.tsx");
+check(pricing.includes("resolveBillingWorkspace"), "public pricing resolves the active workspace rather than selecting the first membership");
+check(!pricing.includes("workspaces[0]"), "public pricing never defaults to the first workspace");
+check(pricing.includes('router.push(`/workspaces/select?${query.toString()}`)'), "plan selection is preserved when explicit workspace choice is needed");
+for (const route of [login, mfa, register]) {
+  check(route.includes("preferredWorkspaceId: getStoredActiveWorkspaceId()"), "authentication and registration preserve the selected workspace preference");
+}
 check(!read("src/components/AuthProvider.tsx").includes("POST_AUTH_REDIRECT_SESSION_KEY"), "AuthProvider session/security lifecycle remains untouched");
 
 console.log(`TTL active-workspace context source regression: PASS (${checks} assertions)`);

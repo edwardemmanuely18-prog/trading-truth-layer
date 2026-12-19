@@ -36,6 +36,11 @@ on:
       - "backend/tests/test_workspace_provisioning_service.py"
       - "frontend/src/components/Navbar.tsx"
       - "frontend/src/components/billing/WorkspaceBillingConsole.tsx"
+      - "frontend/src/components/billing/PricingCatalogue.tsx"
+      - "frontend/src/app/workspaces/select/**"
+      - "frontend/tests/activeWorkspaceContext.regression.mjs"
+      - "frontend/tests/publicPricingProjection.regression.mjs"
+      - "frontend/tests/billingV2AvailabilityState.regression.mjs"
       - "frontend/src/lib/active-workspace-context.ts"
       - "frontend/src/lib/api.ts"
       - "frontend/src/lib/billing-v2-api.ts"
@@ -119,11 +124,19 @@ jobs:
       - name: Type-check frontend
         run: npx tsc --noEmit --pretty false
 
+      - name: Run focused billing and workspace-routing regressions
+        run: |
+          node tests/activeWorkspaceContext.regression.mjs
+          node tests/publicPricingProjection.regression.mjs
+          node tests/billingV2AvailabilityState.regression.mjs
+
       - name: Lint changed billing and navigation surfaces
         run: |
           npx eslint \
             src/components/Navbar.tsx \
             src/components/billing/WorkspaceBillingConsole.tsx \
+            src/components/billing/PricingCatalogue.tsx \
+            src/app/workspaces/select/page.tsx \
             src/lib/active-workspace-context.ts \
             src/lib/billing-v2-api.ts \
             src/lib/billing-v2-contracts.ts \
