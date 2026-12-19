@@ -9,7 +9,7 @@ import { getApiErrorCode } from "@/lib/api";
 import {
   createWorkspaceCheckout,
   getEffectiveEntitlementProjection,
-  getPublicBillingCatalogue,
+  getWorkspaceBillingCatalogue,
   getWorkspaceBillingInvoices,
   getWorkspaceBillingSummary,
   getWorkspaceBillingTransactions,
@@ -107,6 +107,7 @@ export default function WorkspaceBillingConsole() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
   const [checkoutEnabled, setCheckoutEnabled] = useState(false);
+  const [checkoutMode, setCheckoutMode] = useState<"product_wide" | "restricted_live_acceptance" | "activation_pending">("activation_pending");
   const [entitlementUnavailableMessage, setEntitlementUnavailableMessage] = useState<string | null>(null);
   const [optionalErrors, setOptionalErrors] = useState<string[]>([]);
   const [prices, setPrices] = useState<PublishedBillingPriceV2[]>([]);
@@ -157,7 +158,7 @@ export default function WorkspaceBillingConsole() {
     setOptionalErrors([]);
 
     const [catalogueResult, summaryResult, invoiceResult, transactionResult, entitlementResult] = await Promise.allSettled([
-      getPublicBillingCatalogue(),
+      getWorkspaceBillingCatalogue(workspaceId),
       getWorkspaceBillingSummary(workspaceId),
       getWorkspaceBillingInvoices(workspaceId),
       getWorkspaceBillingTransactions(workspaceId),
@@ -170,12 +171,14 @@ export default function WorkspaceBillingConsole() {
     if (catalogueResult.status === "fulfilled") {
       setPrices(Array.isArray(catalogueResult.value.plans) ? catalogueResult.value.plans : []);
       setCheckoutEnabled(catalogueResult.value.checkout_enabled === true);
+      setCheckoutMode(catalogueResult.value.checkout_mode ?? "activation_pending");
       setCatalogueUnavailable(false);
     } else {
       // Catalogue publication is independent from the workspace billing account.
       // A catalogue outage must not hide a successfully retrieved account/subscription.
       setPrices([]);
       setCheckoutEnabled(false);
+      setCheckoutMode("activation_pending");
       setCatalogueUnavailable(true);
     }
 
@@ -460,6 +463,11 @@ export default function WorkspaceBillingConsole() {
               ) : null}
               {publishedPlans.length > 0 && !checkoutEnabled && !catalogueUnavailable ? (
                 <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">Published offers may be displayed for reference, but checkout is not operational until the commercial catalogue, entitlement and usage controls, Paddle processor configuration and controlled activation are accepted.</div>
+              ) : null}
+              {checkoutEnabled && checkoutMode === "restricted_live_acceptance" ? (
+                <div role="status" className="mb-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-950">
+                  <strong>Restricted Live acceptance:</strong> checkout is enabled only for this approved test workspace. Public pricing and checkout remain disabled for other workspaces.
+                </div>
               ) : null}
               {publishedPlans.length === 0 ? (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">{catalogueUnavailable ? "Published subscription offers could not be retrieved. No checkout can be started from this page until billing information is available." : "There are currently no paid subscription offers available to purchase. Only offers that have completed publication are displayed here."} Review the <Link href="/pricing" className="font-semibold text-blue-800 underline">pricing page</Link> for the current publication state.</div>
