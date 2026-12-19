@@ -64,7 +64,9 @@ type TrustIntelligenceRoute = {
     | "stability-trend"
     | "material-change"
     | "revalidation"
-    | "decision-context";
+    | "decision-context"
+    | "event-intelligence"
+    | "identity-adjudications";
   label: string;
   path?: string;
 };
@@ -109,6 +111,16 @@ const TRUST_INTELLIGENCE_ROUTES: readonly TrustIntelligenceRoute[] = [
     slug: "decision-context",
     label: "Decision Context",
     path: "decision-context",
+  },
+  {
+    slug: "event-intelligence",
+    label: "Event Intelligence",
+    path: "event-intelligence",
+  },
+  {
+    slug: "identity-adjudications",
+    label: "Identity Adjudications",
+    path: "event-intelligence/identity-adjudications",
   },
 ];
 type IISCaseWorkspaceRoute = {
@@ -766,6 +778,7 @@ export default function Navbar({ workspaceId }: Props) {
             route.slug === "stability-trend" ? "feature.trust_intelligence.page.stability_trend.access" :
             route.slug === "material-change" ? "feature.trust_intelligence.page.material_change.access" :
             route.slug === "revalidation" ? "feature.trust_intelligence.page.revalidation.access" :
+            route.slug === "event-intelligence" || route.slug === "identity-adjudications" ? "feature.trust_intelligence.advanced" :
             "feature.trust_intelligence.page.decision_context.access",
         };
       })
