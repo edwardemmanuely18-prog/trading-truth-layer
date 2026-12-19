@@ -13339,6 +13339,82 @@ export type TTLWindowsAgentInventoryProvider = {
     readiness?: TTLWindowsAgentProviderReadiness | null;
     accounts?: TTLWindowsAgentInventoryAccount[];
 };
+export type TTLWindowsAgentMT5CommandOperation = "verify" | "acquire";
+export type TTLWindowsAgentMT5CommandRequest = {
+    installation_id: string;
+    account_ref: string;
+    inventory_sha256: string;
+    environment: "demo" | "live";
+    evidence_categories: string[];
+    history_days?: number;
+    provider_connection_id?: string;
+};
+export type TTLWindowsAgentMT5CommandReceipt = {
+    command_id: string;
+    command_type: "mt5.verify" | "mt5.acquire";
+    status: "pending" | "claimed" | "completed" | "failed" | "expired";
+    expires_at: string;
+    agent_id: string;
+};
+export type TTLWindowsAgentMT5CommandStatus = {
+    command_id: string;
+    command_type: "mt5.verify" | "mt5.acquire";
+    status: "pending" | "claimed" | "completed" | "failed" | "expired";
+    created_at: string | null;
+    completed_at: string | null;
+    error_code: string | null;
+    result: null | {
+        success?: boolean;
+        operation?: "verify" | "acquire";
+        verified?: boolean;
+        account_ref?: string;
+        account_label?: string;
+        broker_name?: string | null;
+        server_name?: string | null;
+        environment?: string;
+        currency?: string | null;
+        terminal_version?: string | null;
+        checks?: Array<{ name: string; passed: boolean }>;
+        evidence_bytes?: number;
+        evidence_sha256?: string;
+        ingestion_summary?: {
+            synchronization_id: string;
+            raw_evidence_count: number;
+            registered: number;
+            duplicates: number;
+            failed: number;
+            provider_source_context_id: string;
+        };
+    };
+};
+
+export async function enqueueTTLWindowsAgentMT5Command(
+    workspaceId: number,
+    agentId: string,
+    operation: TTLWindowsAgentMT5CommandOperation,
+    payload: TTLWindowsAgentMT5CommandRequest,
+): Promise<TTLWindowsAgentMT5CommandReceipt> {
+    return apiFetch<TTLWindowsAgentMT5CommandReceipt>(
+        "/ttl-windows-agent/v1/workspaces/" + workspaceId + "/agents/" + encodeURIComponent(agentId) + "/mt5-commands/" + operation,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+            cache: "no-store",
+        },
+    );
+}
+
+export async function getTTLWindowsAgentMT5CommandStatus(
+    workspaceId: number,
+    agentId: string,
+    commandId: string,
+): Promise<TTLWindowsAgentMT5CommandStatus> {
+    return apiFetch<TTLWindowsAgentMT5CommandStatus>(
+        "/ttl-windows-agent/v1/workspaces/" + workspaceId + "/agents/" + encodeURIComponent(agentId) + "/mt5-commands/" + encodeURIComponent(commandId),
+        { cache: "no-store" },
+    );
+}
+
 export type TTLWindowsAgentInventoryResponse = {
     available: boolean;
     inventory: null | {
