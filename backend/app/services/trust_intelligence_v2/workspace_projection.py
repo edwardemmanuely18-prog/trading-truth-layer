@@ -471,9 +471,279 @@ def build_workspace_projection_payload(
     }
 
 
+
+_STORAGE_MARKER = "__ttl_workspace_projection_storage__"
+_STORAGE_FORMAT = "TTL_TI_WORKSPACE_PROJECTION_COMPACT_V1"
+_VERSION_REFS_KEY = "__ttl_version_refs"
+_CURRENT_REF_KEY = "__ttl_current_ref"
+
+
+def _compact_workspace_projection_for_storage(
+    payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Remove repeated object copies from the persisted representation only.
+
+    Canonical claim/version rows remain stored once in each pillar's claims
+    collection. Claim-series versions and current members become integer
+    references to those rows. Repeated timeline and IEC summary aliases are
+    also stored once. The read boundary expands these references back into the
+    established response contract.
+    """
+    if _STORAGE_MARKER in payload:
+        raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_MARKER_RESERVED")
+
+    compact = dict(payload)
+    metadata: dict[str, Any] = {
+        "format": _STORAGE_FORMAT,
+        "compacted_pillars": [],
+        "analytical_timeline_alias": False,
+        "graph_timeline_alias": False,
+        "timeline_iec_source_metrics_alias": False,
+    }
+
+    profiles = compact.get("pillar_intelligence")
+    if isinstance(profiles, Mapping):
+        compact_profiles: dict[str, Any] = dict(profiles)
+        for pillar, profile_value in profiles.items():
+            if not isinstance(profile_value, Mapping):
+                continue
+            claims = profile_value.get("claims")
+            series_values = profile_value.get("claim_series")
+            if not isinstance(claims, (list, tuple)) or not isinstance(series_values, (list, tuple)):
+                continue
+            if not series_values:
+                continue
+
+            claim_indexes: dict[tuple[str, str], int] = {}
+            valid_claim_population = True
+            for index, claim in enumerate(claims):
+                if not isinstance(claim, Mapping):
+                    valid_claim_population = False
+                    break
+                claim_id = claim.get("claim_id")
+                version_number = claim.get("version_number")
+                if claim_id is None or version_number is None:
+                    valid_claim_population = False
+                    break
+                identity = (str(claim_id), str(version_number))
+                if identity in claim_indexes:
+                    valid_claim_population = False
+                    break
+                claim_indexes[identity] = index
+
+            if not valid_claim_population:
+                continue
+
+            compact_series: list[dict[str, Any]] = []
+            valid_series_population = True
+            for series_value in series_values:
+                if not isinstance(series_value, Mapping):
+                    valid_series_population = False
+                    break
+                if _VERSION_REFS_KEY in series_value or _CURRENT_REF_KEY in series_value:
+                    raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_KEY_RESERVED")
+
+                versions = series_value.get("versions")
+                current = series_value.get("current")
+                if not isinstance(versions, (list, tuple)) or not isinstance(current, Mapping):
+                    valid_series_population = False
+                    break
+
+                version_refs: list[int] = []
+                for version in versions:
+                    if not isinstance(version, Mapping):
+                        valid_series_population = False
+                        break
+                    identity = (
+                        str(version.get("claim_id")),
+                        str(version.get("version_number")),
+                    )
+                    index = claim_indexes.get(identity)
+                    if index is None or dict(claims[index]) != dict(version):
+                        valid_series_population = False
+                        break
+                    version_refs.append(index)
+                if not valid_series_population:
+                    break
+
+                current_identity = (
+                    str(current.get("claim_id")),
+                    str(current.get("version_number")),
+                )
+                current_ref = claim_indexes.get(current_identity)
+                if current_ref is None or dict(claims[current_ref]) != dict(current):
+                    valid_series_population = False
+                    break
+
+                compact_item = dict(series_value)
+                compact_item.pop("versions", None)
+                compact_item.pop("current", None)
+                compact_item[_VERSION_REFS_KEY] = version_refs
+                compact_item[_CURRENT_REF_KEY] = current_ref
+                compact_series.append(compact_item)
+
+            if valid_series_population:
+                compact_profile = dict(profile_value)
+                compact_profile["claim_series"] = compact_series
+                compact_profiles[str(pillar)] = compact_profile
+                metadata["compacted_pillars"].append(str(pillar))
+
+        if metadata["compacted_pillars"]:
+            compact["pillar_intelligence"] = compact_profiles
+
+    # These paths are aliases of the same derived timeline. Store the timeline
+    # once and restore the two established aliases when reading the projection.
+    timeline = compact.get("analytical_monitoring_timeline")
+    analytical_value = compact.get("analytical_intelligence")
+    graphs_value = compact.get("graphs")
+    if isinstance(timeline, Mapping):
+        analytical_copy = dict(analytical_value) if isinstance(analytical_value, Mapping) else None
+        graphs_copy = dict(graphs_value) if isinstance(graphs_value, Mapping) else None
+
+        if analytical_copy is not None and analytical_copy.get("monitoring_timeline") == timeline:
+            analytical_copy.pop("monitoring_timeline", None)
+            metadata["analytical_timeline_alias"] = True
+
+        if graphs_copy is not None and graphs_copy.get("institutional_analytical_monitoring_timeline") == timeline:
+            graphs_copy.pop("institutional_analytical_monitoring_timeline", None)
+            metadata["graph_timeline_alias"] = True
+
+        timeline_copy = dict(timeline)
+        analytical_iec = (
+            analytical_copy.get("iec_source_metrics")
+            if analytical_copy is not None
+            else None
+        )
+        if (
+            "iec_source_metrics" in timeline_copy
+            and isinstance(analytical_iec, Mapping)
+            and timeline_copy.get("iec_source_metrics") == analytical_iec
+        ):
+            timeline_copy.pop("iec_source_metrics", None)
+            metadata["timeline_iec_source_metrics_alias"] = True
+
+        if any((
+            metadata["analytical_timeline_alias"],
+            metadata["graph_timeline_alias"],
+            metadata["timeline_iec_source_metrics_alias"],
+        )):
+            compact["analytical_monitoring_timeline"] = timeline_copy
+            if analytical_copy is not None:
+                compact["analytical_intelligence"] = analytical_copy
+            if graphs_copy is not None:
+                compact["graphs"] = graphs_copy
+
+    compact[_STORAGE_MARKER] = metadata
+    return compact
+
+
+def _expand_workspace_projection_from_storage(
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Restore the public workspace projection shape after checksum validation."""
+    metadata = payload.pop(_STORAGE_MARKER, None)
+    if metadata is None:
+        # Backward compatibility with projections written before compact storage.
+        return payload
+    if not isinstance(metadata, Mapping) or metadata.get("format") != _STORAGE_FORMAT:
+        raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_FORMAT_INVALID")
+
+    profiles = payload.get("pillar_intelligence")
+    compacted_pillars = metadata.get("compacted_pillars") or ()
+    if compacted_pillars:
+        if not isinstance(profiles, Mapping):
+            raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_PROFILES_INVALID")
+        expanded_profiles = dict(profiles)
+        for pillar in compacted_pillars:
+            profile_value = expanded_profiles.get(str(pillar))
+            if not isinstance(profile_value, Mapping):
+                raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_PILLAR_INVALID")
+            claims = profile_value.get("claims")
+            series_values = profile_value.get("claim_series")
+            if not isinstance(claims, list) or not isinstance(series_values, list):
+                raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_SERIES_INVALID")
+
+            expanded_series: list[dict[str, Any]] = []
+            for series_value in series_values:
+                if not isinstance(series_value, Mapping):
+                    raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_SERIES_INVALID")
+                version_refs = series_value.get(_VERSION_REFS_KEY)
+                current_ref = series_value.get(_CURRENT_REF_KEY)
+                if not isinstance(version_refs, list):
+                    raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_VERSION_REFS_INVALID")
+                if (
+                    isinstance(current_ref, bool)
+                    or not isinstance(current_ref, int)
+                    or current_ref < 0
+                    or current_ref >= len(claims)
+                ):
+                    raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_CURRENT_REF_INVALID")
+
+                versions: list[Mapping[str, Any]] = []
+                for index in version_refs:
+                    if (
+                        isinstance(index, bool)
+                        or not isinstance(index, int)
+                        or index < 0
+                        or index >= len(claims)
+                        or not isinstance(claims[index], Mapping)
+                    ):
+                        raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_VERSION_REF_INVALID")
+                    versions.append(claims[index])
+
+                current_row = claims[current_ref]
+                if not isinstance(current_row, Mapping):
+                    raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_CURRENT_ROW_INVALID")
+
+                expanded_item = dict(series_value)
+                expanded_item.pop(_VERSION_REFS_KEY, None)
+                expanded_item.pop(_CURRENT_REF_KEY, None)
+                expanded_item["versions"] = versions
+                expanded_item["current"] = current_row
+                expanded_series.append(expanded_item)
+
+            expanded_profile = dict(profile_value)
+            expanded_profile["claim_series"] = expanded_series
+            expanded_profiles[str(pillar)] = expanded_profile
+        payload["pillar_intelligence"] = expanded_profiles
+
+    # Restore aliases only after the underlying timeline has been validated
+    # and expanded. All aliases point to the same in-memory object.
+    timeline_value = payload.get("analytical_monitoring_timeline")
+    analytical_value = payload.get("analytical_intelligence")
+    graphs_value = payload.get("graphs")
+    if isinstance(timeline_value, Mapping):
+        timeline = dict(timeline_value)
+        if metadata.get("timeline_iec_source_metrics_alias") is True:
+            if not isinstance(analytical_value, Mapping) or not isinstance(
+                analytical_value.get("iec_source_metrics"), Mapping
+            ):
+                raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_IEC_SUMMARY_MISSING")
+            timeline["iec_source_metrics"] = analytical_value["iec_source_metrics"]
+
+        payload["analytical_monitoring_timeline"] = timeline
+
+        if metadata.get("analytical_timeline_alias") is True:
+            if not isinstance(analytical_value, Mapping):
+                raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_ANALYTICAL_MISSING")
+            analytical_copy = dict(analytical_value)
+            analytical_copy["monitoring_timeline"] = timeline
+            payload["analytical_intelligence"] = analytical_copy
+
+        if metadata.get("graph_timeline_alias") is True:
+            if not isinstance(graphs_value, Mapping):
+                raise ValueError("TTL_TI_WORKSPACE_PROJECTION_STORAGE_GRAPHS_MISSING")
+            graphs_copy = dict(graphs_value)
+            graphs_copy["institutional_analytical_monitoring_timeline"] = timeline
+            payload["graphs"] = graphs_copy
+
+    return payload
+
+
 def encode_workspace_projection(payload: Mapping[str, Any]) -> tuple[bytes, str, int]:
+    storage_payload = _compact_workspace_projection_for_storage(payload)
     raw = json.dumps(
-        payload,
+        storage_payload,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -499,7 +769,7 @@ def decode_workspace_projection(payload_zlib: bytes, expected_sha256: str) -> di
     decoded = json.loads(raw.decode("utf-8"))
     if not isinstance(decoded, dict):
         raise ValueError("TTL_TI_WORKSPACE_PROJECTION_PAYLOAD_NOT_OBJECT")
-    return decoded
+    return _expand_workspace_projection_from_storage(decoded)
 
 
 def load_workspace_projection(
