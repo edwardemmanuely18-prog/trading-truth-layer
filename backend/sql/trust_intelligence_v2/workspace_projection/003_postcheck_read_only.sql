@@ -47,6 +47,30 @@ api_policies AS (
      )
      AND p.polname LIKE 'ttl_ti_workspace_projection%api_read_v1'
 ),
+control_check AS (
+  SELECT
+    to_regclass('public.ucs_ti_workspace_projection_control') IS NOT NULL AS control_table_exists,
+    COALESCE(
+      (SELECT enabled FROM public.ucs_ti_workspace_projection_control WHERE control_id=1),
+      true
+    ) AS control_enabled,
+    NOT pg_catalog.has_table_privilege('ttl_app_runtime','public.ucs_ti_workspace_projection_control','SELECT') AS api_select_denied,
+    NOT pg_catalog.has_table_privilege('ttl_ti_workspace_projection_worker_login','public.ucs_ti_workspace_projection_control','SELECT') AS worker_select_denied
+),
+worker_functions AS (
+  SELECT
+    to_regprocedure('public.ttl_ti_workspace_projection_renew_v1(integer,uuid,character varying,integer)') IS NOT NULL AS lease_renew_function_exists,
+    pg_catalog.has_function_privilege(
+      'ttl_ti_workspace_projection_worker_login',
+      'public.ttl_ti_workspace_projection_renew_v1(integer,uuid,character varying,integer)',
+      'EXECUTE'
+    ) AS worker_can_renew_lease,
+    pg_catalog.pg_has_role(
+      'ttl_ti_workspace_projection_worker_login',
+      'ttl_ti_workspace_projection',
+      'MEMBER'
+    ) AS worker_inherits_source_capability
+),
 triggers AS (
   SELECT count(*) AS trigger_count
     FROM pg_catalog.pg_trigger t
@@ -70,6 +94,8 @@ SELECT
   to_jsonb(table_checks) AS table_checks,
   to_jsonb(source_policies) AS source_policy_checks,
   to_jsonb(api_policies) AS api_policy_checks,
+  to_jsonb(control_check) AS rollout_control_checks,
+  to_jsonb(worker_functions) AS worker_function_checks,
   to_jsonb(triggers) AS trigger_checks,
   CASE
     WHEN current_database()<>'neondb' THEN 'FAIL_DATABASE_NAME'
@@ -79,6 +105,13 @@ SELECT
     WHEN (SELECT capability_role_safe FROM roles)<>1 OR (SELECT login_role_safe FROM roles)<>1 THEN 'FAIL_WORKER_ROLES'
     WHEN (SELECT policy_count FROM source_policies)<>5 THEN 'FAIL_SOURCE_POLICIES'
     WHEN (SELECT policy_count FROM api_policies)<>3 THEN 'FAIL_API_POLICIES'
+    WHEN (SELECT control_table_exists FROM control_check) IS NOT TRUE THEN 'FAIL_CONTROL_TABLE_MISSING'
+    WHEN (SELECT control_enabled FROM control_check) IS NOT FALSE THEN 'FAIL_CONTROL_NOT_CLOSED'
+    WHEN (SELECT api_select_denied FROM control_check) IS NOT TRUE
+      OR (SELECT worker_select_denied FROM control_check) IS NOT TRUE THEN 'FAIL_CONTROL_TABLE_PRIVILEGE'
+    WHEN (SELECT lease_renew_function_exists FROM worker_functions) IS NOT TRUE
+      OR (SELECT worker_can_renew_lease FROM worker_functions) IS NOT TRUE
+      OR (SELECT worker_inherits_source_capability FROM worker_functions) IS NOT TRUE THEN 'FAIL_WORKER_FUNCTIONS_OR_ROLE'
     WHEN (SELECT trigger_count FROM triggers)<>5 THEN 'FAIL_SOURCE_TRIGGERS'
-    ELSE 'SCHEMA_POSTCHECK_PASS_REQUIRES_WORKER_SECRET_AND_RUNTIME_ACCEPTANCE'
+    ELSE 'SCHEMA_POSTCHECK_PASS_CONTROL_CLOSED_AWAITING_BACKFILL_AND_RUNTIME_ACCEPTANCE'
   END AS postcheck_status;
