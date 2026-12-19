@@ -9,6 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_workspace_member, require_workspace_operator_or_owner
+from app.api.authorization_v2_deps import (
+    V2WorkspaceAuthorization,
+    require_v2_domain_access,
+    require_v2_intelligence_access,
+    require_v2_optional_mapped_entitlement,
+)
 from app.core.db import get_db
 from app.models.user import User
 
@@ -28,6 +34,13 @@ from app.services.provider_source_context import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_TRUST_INTELLIGENCE_OPERATING = require_v2_domain_access("trust_intelligence", "operating")
+_MATERIAL_CHANGE_PAGE_ACCESS = require_v2_optional_mapped_entitlement(
+    "feature.trust_intelligence.page.material_change.access",
+    "subdomain",
+    "trust_intelligence:material_change",
+)
 
 
 def _record_provider_source_context_notification(
@@ -220,6 +233,53 @@ def discover_psc(
         return _serialize(context)
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{psc_id}/events/{source_event_id}/retry-projection")
+@with_workspace_rls_context
+def retry_psc_event_projection(
+    workspace_id: int,
+    psc_id: str,
+    source_event_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _ti_access: V2WorkspaceAuthorization = Depends(_TRUST_INTELLIGENCE_OPERATING),
+    _intelligence_access: V2WorkspaceAuthorization = Depends(require_v2_intelligence_access),
+    _material_change_access: V2WorkspaceAuthorization = Depends(_MATERIAL_CHANGE_PAGE_ACCESS),
+):
+    """Retry exactly one PSC source event after a downstream projection failure."""
+    _operator(workspace_id, db, current_user)
+    try:
+        from app.services.event_intelligence_v2.source_ingestion import (
+            retry_provider_source_context_event_projection,
+        )
+
+        result = retry_provider_source_context_event_projection(
+            db,
+            workspace_id=workspace_id,
+            psc_id=psc_id,
+            source_event_id=source_event_id,
+        )
+        db.commit()
+        return {
+            "workspace_id": workspace_id,
+            "psc_id": psc_id,
+            "source_event_id": source_event_id,
+            "projection": "REPLAYED",
+        }
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        db.rollback()
+        _LOGGER.exception(
+            "Provider Source Context event projection retry failed: workspace_id=%s psc_id=%s event_id=%s",
+            workspace_id, psc_id, source_event_id,
+        )
+        raise HTTPException(status_code=503, detail="Source event projection retry failed.") from exc
 
 
 @router.get("/{psc_id}/capabilities")

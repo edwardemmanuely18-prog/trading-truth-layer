@@ -861,6 +861,7 @@ class TemporalTrustService:
         after_state: Mapping[str, Any] | None = None,
         metadata: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
+        idempotency_event_prefix: str = "tevt:iec:",
     ) -> TemporalEventResult:
         """Record one temporal change and create deterministic targeted revalidation.
 
@@ -883,18 +884,25 @@ class TemporalTrustService:
         effective = _iso(effective_at)
         observed_at = _iso(None)
         normalized_idempotency_key = str(idempotency_key or "").strip() or None
+        if idempotency_event_prefix not in {"tevt:iec:", "tevt:src:"}:
+            raise TemporalTrustError("Unsupported idempotency event ID prefix.")
         event_id = (
-            "tevt:iec:" + hashlib.sha256(normalized_idempotency_key.encode("utf-8")).hexdigest()[:48]
+            idempotency_event_prefix + hashlib.sha256(normalized_idempotency_key.encode("utf-8")).hexdigest()[:48]
             if normalized_idempotency_key
             else f"tevt:{uuid4().hex}"
         )
 
         base_metadata = dict(metadata or {})
         if normalized_idempotency_key:
-            existing_iec_event_id = str(base_metadata.get("iec_event_id") or "").strip()
-            if existing_iec_event_id and existing_iec_event_id != normalized_idempotency_key:
-                raise TemporalTrustError("idempotency key does not match IEC source event identity")
-            base_metadata["iec_event_id"] = normalized_idempotency_key
+            idempotency_metadata_key = (
+                "iec_event_id"
+                if idempotency_event_prefix == "tevt:iec:"
+                else "source_event_idempotency_key"
+            )
+            existing_source_event_id = str(base_metadata.get(idempotency_metadata_key) or "").strip()
+            if existing_source_event_id and existing_source_event_id != normalized_idempotency_key:
+                raise TemporalTrustError("idempotency key does not match the source event identity")
+            base_metadata[idempotency_metadata_key] = normalized_idempotency_key
         affected_bindings = self._find_affected_bindings(
             workspace_id=workspace_id,
             dependency_key=dependency_key,
