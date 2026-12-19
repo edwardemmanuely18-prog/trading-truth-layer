@@ -207,12 +207,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    rows = _load_catalogue()
-    client = _client()
+    # Validate the isolated worker identity and Paddle API credentials before
+    # opening any database connection. This prevents accidental use of the API
+    # service's general runtime database identity for provider-price changes.
+    try:
+        client = _client()
+    except (PaddleV2APIError, PaddleV2ConfigurationError, RuntimeError) as exc:
+        print(f"TRIAL_CONFIGURATION_RESULT=BLOCKED|reason={type(exc).__name__}:{exc}")
+        return 2
+
     pending: list[dict[str, Any]] = []
     completed: list[str] = []
 
     try:
+        rows = _load_catalogue()
         # Phase 1: read and validate all six provider prices before making a write.
         for row in rows:
             response = client.get_price(row["paddle_price_id"])
