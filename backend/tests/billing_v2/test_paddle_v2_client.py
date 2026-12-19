@@ -106,10 +106,11 @@ def test_update_price_trial_sets_free_30_day_payment_method_required_trial():
                 "interval": "day",
                 "frequency": 30,
                 "requires_payment_method": True,
+                "unit_price": None,
             }
         }
-        # The update must not touch the recurring amount, currency or cycle.
-        assert "unit_price" not in captured["payload"]["trial_period"]
+        # Explicit null means a free trial; recurring price fields remain untouched.
+        assert captured["payload"]["trial_period"]["unit_price"] is None
         assert "billing_cycle" not in captured["payload"]
     finally:
         client.close()
