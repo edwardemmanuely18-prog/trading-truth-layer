@@ -143,6 +143,9 @@ class Settings(BaseSettings):
     # Explicit release attestation. Enable only after commercial approval, worker
     # acceptance, Paddle sandbox/live verification and controlled rollout sign-off.
     TTL_BILLING_PUBLIC_PRICING_OPERATIONAL: bool = False
+    # Temporary Live acceptance gate. It authorizes one exact workspace only and never changes public pricing readiness.
+    TTL_BILLING_LIVE_ACCEPTANCE_MODE_ENABLED: bool = False
+    TTL_BILLING_LIVE_ACCEPTANCE_WORKSPACE_ID: str = ""
     # Payment recovery grace is configurable; default is 72 hours for acceptance.
     # Production value must be explicitly reviewed during Batch 5 promotion.
     TTL_BILLING_PAST_DUE_GRACE_HOURS: int = 0
