@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import PlanComparison from "@/components/billing/PlanComparison";
 import { getApiErrorCode } from "@/lib/api";
+import { useAuth } from "@/components/AuthProvider";
 import {
   createWorkspaceCheckout,
   getEffectiveEntitlementProjection,
@@ -14,7 +15,7 @@ import {
   getWorkspaceBillingSummary,
   getWorkspaceBillingTransactions,
   getWorkspaceCheckoutStatus,
-  getWorkspaceQuotaProjection,
+  getWorkspaceNavigationEntitlementsV2,
   requestWorkspaceSubscriptionCancellation,
 } from "@/lib/billing-v2-api";
 import {
@@ -30,7 +31,7 @@ import {
   type BillingTransactionV2,
   type EffectiveEntitlementProjectionV2,
   type PublishedBillingPriceV2,
-  type QuotaProjectionV2,
+  type WorkspaceNavigationEntitlementsV2,
 } from "@/lib/billing-v2-contracts";
 
 const BLOCKED_CHECKOUT_STATUSES = new Set(["pending", "trialing", "active", "past_due", "paused"]);
@@ -100,6 +101,7 @@ function Panel({ title, children, action }: { title: string; children: React.Rea
 
 export default function WorkspaceBillingConsole() {
   const params = useParams<{ workspaceId: string }>();
+  const { workspaces } = useAuth();
   const workspaceId = Number(params.workspaceId);
   const validWorkspace = Number.isSafeInteger(workspaceId) && workspaceId > 0;
 
@@ -108,6 +110,7 @@ export default function WorkspaceBillingConsole() {
   const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
   const [checkoutEnabled, setCheckoutEnabled] = useState(false);
   const [checkoutMode, setCheckoutMode] = useState<"product_wide" | "restricted_live_acceptance" | "activation_pending">("activation_pending");
+  const [processorEnvironment, setProcessorEnvironment] = useState<"sandbox" | "production" | null>(null);
   const [entitlementUnavailableMessage, setEntitlementUnavailableMessage] = useState<string | null>(null);
   const [optionalErrors, setOptionalErrors] = useState<string[]>([]);
   const [prices, setPrices] = useState<PublishedBillingPriceV2[]>([]);
@@ -115,7 +118,7 @@ export default function WorkspaceBillingConsole() {
   const [invoices, setInvoices] = useState<BillingInvoiceV2[]>([]);
   const [transactions, setTransactions] = useState<BillingTransactionV2[]>([]);
   const [entitlements, setEntitlements] = useState<EffectiveEntitlementProjectionV2 | null>(null);
-  const [quotas, setQuotas] = useState<Record<string, QuotaProjectionV2>>({});
+  const [quotaProjection, setQuotaProjection] = useState<Pick<WorkspaceNavigationEntitlementsV2, "quota_limits" | "quota_usage">>({ quota_limits: {}, quota_usage: {} });
   const [selectedPlan, setSelectedPlan] = useState("professional");
   const [billingInterval, setBillingInterval] = useState<BillingIntervalV2>("month");
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -130,6 +133,7 @@ export default function WorkspaceBillingConsole() {
     () => groupPublishedPrices(prices.filter((price) => price.plan_key !== "sandbox")),
     [prices],
   );
+  const currentWorkspace = workspaces.find((workspace) => workspace.workspace_id === workspaceId) ?? null;
   const subscription = summary?.subscription ?? null;
   const workspacePlanKey = String(summary?.workspace_plan_key ?? "").toLowerCase();
   const isSandboxActive = workspacePlanKey === "sandbox" && !subscription;
@@ -157,12 +161,13 @@ export default function WorkspaceBillingConsole() {
     setLoadError(null);
     setOptionalErrors([]);
 
-    const [catalogueResult, summaryResult, invoiceResult, transactionResult, entitlementResult] = await Promise.allSettled([
+    const [catalogueResult, summaryResult, invoiceResult, transactionResult, entitlementResult, navigationResult] = await Promise.allSettled([
       getWorkspaceBillingCatalogue(workspaceId),
       getWorkspaceBillingSummary(workspaceId),
       getWorkspaceBillingInvoices(workspaceId),
       getWorkspaceBillingTransactions(workspaceId),
       getEffectiveEntitlementProjection(workspaceId),
+      getWorkspaceNavigationEntitlementsV2(workspaceId),
     ]);
 
     const coreErrors: string[] = [];
@@ -172,6 +177,7 @@ export default function WorkspaceBillingConsole() {
       setPrices(Array.isArray(catalogueResult.value.plans) ? catalogueResult.value.plans : []);
       setCheckoutEnabled(catalogueResult.value.checkout_enabled === true);
       setCheckoutMode(catalogueResult.value.checkout_mode ?? "activation_pending");
+      setProcessorEnvironment(catalogueResult.value.processor_environment ?? null);
       setCatalogueUnavailable(false);
     } else {
       // Catalogue publication is independent from the workspace billing account.
@@ -179,6 +185,7 @@ export default function WorkspaceBillingConsole() {
       setPrices([]);
       setCheckoutEnabled(false);
       setCheckoutMode("activation_pending");
+      setProcessorEnvironment(null);
       setCatalogueUnavailable(true);
     }
 
@@ -202,34 +209,29 @@ export default function WorkspaceBillingConsole() {
     }
 
     if (entitlementResult.status === "fulfilled") {
-      const projection = entitlementResult.value;
-      setEntitlements(projection);
+      setEntitlements(entitlementResult.value);
       setEntitlementUnavailableMessage(null);
-      const quotaKeys = Object.entries(projection.entitlements ?? {})
-        .filter(([, row]) => row?.entitlement_type === "quota" || row?.enforcement_class === "quota")
-        .map(([key]) => key);
-      const quotaResults = await Promise.allSettled(
-        quotaKeys.map((key) => getWorkspaceQuotaProjection(workspaceId, key)),
-      );
-      const nextQuotas: Record<string, QuotaProjectionV2> = {};
-      quotaResults.forEach((result, index) => {
-        if (result.status === "fulfilled") nextQuotas[quotaKeys[index]] = result.value;
+    } else {
+      setEntitlements(null);
+      setEntitlementUnavailableMessage(entitlementReadErrorMessage(entitlementResult.reason));
+      secondaryErrors.push("Effective plan access could not be retrieved.");
+    }
+
+    if (navigationResult.status === "fulfilled") {
+      setQuotaProjection({
+        quota_limits: navigationResult.value.quota_limits ?? {},
+        quota_usage: navigationResult.value.quota_usage ?? {},
       });
-      setQuotas(nextQuotas);
-      if (quotaResults.some((result) => result.status === "rejected")) {
-        const usageMeteringDisabled = quotaResults.some(
-          (result) => result.status === "rejected" && getApiErrorCode(result.reason) === "usage_metering_v2_disabled",
-        );
+      const unavailableQuotaCount = Object.values(navigationResult.value.quota_usage ?? {})
+        .filter((projection) => projection.status !== "available").length;
+      if (unavailableQuotaCount > 0) {
         secondaryErrors.push(
-          usageMeteringDisabled
-            ? "Usage information is not currently available. Workspace access permissions remain in effect."
-            : "Some usage limits could not be displayed. Your workspace access controls remain enforced.",
+          `${unavailableQuotaCount} usage projection(s) are not currently available. Where a source mapping is not validated, TTL will show the reason rather than an inferred usage value.`,
         );
       }
     } else {
-      setEntitlements(null);
-      setQuotas({});
-      setEntitlementUnavailableMessage(entitlementReadErrorMessage(entitlementResult.reason));
+      setQuotaProjection({ quota_limits: {}, quota_usage: {} });
+      secondaryErrors.push("Workspace usage projections are temporarily unavailable. Workspace access controls remain enforced.");
     }
 
     setOptionalErrors(secondaryErrors);
@@ -371,15 +373,20 @@ export default function WorkspaceBillingConsole() {
   return (
     <>
       <Navbar workspaceId={workspaceId} />
-      <main className="mx-auto w-full max-w-7xl space-y-7 px-4 py-8 sm:px-6 lg:px-8">
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <main className="mx-auto w-full max-w-[1440px] space-y-7 px-4 py-8 sm:px-6 lg:px-9">
+        <header className="relative isolate overflow-hidden rounded-[26px] border border-slate-800 bg-[#07172d] px-6 py-7 text-white shadow-[0_18px_50px_rgba(2,8,23,0.14)] sm:px-8 sm:py-9"><div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 -z-10 h-64 w-64 rounded-full bg-blue-500/15 blur-3xl" /><div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <div className="text-xs font-bold uppercase tracking-[0.2em] text-blue-800">Administration</div>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Billings</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Manage the workspace commercial subscription, review processor activity, and review the plan access and usage allowances available to this workspace.</p>
+            <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-blue-200">Administration · Commercial authority</div>
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Workspace billing</h1>
+            <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-300">Govern subscriptions, Paddle payment activity, plan entitlements and metered workspace capacity from one authoritative commercial record.</p>
+            <div className="mt-5 flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-slate-100">{currentWorkspace?.workspace_name || `Workspace #${workspaceId}`}</span>
+              <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-slate-100">Workspace ID {workspaceId}</span>
+              <span className={`rounded-lg px-3 py-1.5 font-semibold ${checkoutEnabled ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-300/15 text-amber-100"}`}>{checkoutEnabled ? checkoutMode === "restricted_live_acceptance" ? "Restricted Live acceptance" : "Checkout operational" : "Checkout activation pending"}</span>
+            </div>
           </div>
-          <Link href="/pricing" className="inline-flex w-fit items-center rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">View published plans</Link>
-        </header>
+          <Link href="/pricing" className="inline-flex w-fit items-center rounded-xl border border-white/25 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10">View published plans</Link>
+        </div></header>
 
         {loadError ? (
           <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
@@ -395,7 +402,7 @@ export default function WorkspaceBillingConsole() {
           <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-600">Loading workspace billing and access information…</div>
         ) : (
           <>
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-4">
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Billing authority</div>
                 <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? "Trading Truth Layer" : "Unavailable"}</div>
@@ -410,6 +417,16 @@ export default function WorkspaceBillingConsole() {
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subscription</div>
                 <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? (subscription?.plan_label ?? summary.workspace_plan_label ?? "No plan selected") : "Unavailable"}</div>
                 <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{summary ? (workspacePlanKey === "sandbox" ? "Free Sandbox plan" : "No paid subscription recorded") : "Subscription status could not be retrieved"}</span>}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Checkout posture</div>
+                <div className="mt-2 text-lg font-semibold text-slate-950">
+                  {checkoutEnabled ? checkoutMode === "restricted_live_acceptance" ? "Restricted Live" : "Operational" : "Activation pending"}
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  {processorEnvironment === "production" ? "Paddle Live environment" : processorEnvironment === "sandbox" ? "Paddle Sandbox environment" : "Processor environment not confirmed"}
+                  {checkoutMode === "restricted_live_acceptance" ? " · this workspace only" : ""}
+                </p>
               </div>
             </div>
 
@@ -447,6 +464,17 @@ export default function WorkspaceBillingConsole() {
                 <div className="space-y-3"><p className="text-sm leading-6 text-slate-600">{isSandboxActive ? "Sandbox is active for this workspace. It provides the free evaluation feature set and quota allowances shown below; no Paddle subscription or payment method is required." : "No paid subscription is currently recorded for this workspace. The baseline workspace plan is " + (summary?.workspace_plan_label ?? "not confirmed") + "."}</p>{isSandboxActive ? <Link href={`/workspace/${workspaceId}/dashboard`} className="inline-flex items-center justify-center rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800">Continue with Sandbox</Link> : null}</div>
               )}
             </Panel>
+
+            <section className="rounded-2xl border border-blue-100 bg-blue-50/70 p-4 sm:p-5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-[0.16em] text-blue-900">New paid subscriptions</div>
+                  <h2 className="mt-1 text-base font-semibold text-slate-950">30-day free trial on Professional, Firm and Institutional</h2>
+                  <p className="mt-1 text-sm leading-6 text-slate-700">A valid payment method is required at checkout. No subscription charge applies during the 30-day trial; the selected recurring price applies after the trial unless the subscription is cancelled under the applicable terms.</p>
+                </div>
+                <span className="w-fit shrink-0 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-900">30 days · card required</span>
+              </div>
+            </section>
 
             <Panel title="Choose a workspace plan">
               {isSandboxActive ? (
@@ -513,9 +541,10 @@ export default function WorkspaceBillingConsole() {
             <Panel title="Plan access and usage">
               <p className="mb-4 text-sm leading-6 text-slate-600">This view summarizes the effective plan capabilities and usage limits for this workspace. Access checks and usage enforcement are applied by the platform.</p>
               {!entitlements ? <p className="text-sm text-slate-500">{entitlementUnavailableMessage ?? "Plan access details are not currently available. Please try again later."}</p> : Object.keys(entitlements.entitlements ?? {}).length === 0 ? <p className="text-sm text-slate-500">No additional plan capabilities are currently assigned to this workspace.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Capability</th><th className="pb-3 pr-4">Access type</th><th className="pb-3 pr-4">Plan value</th><th className="pb-3 pr-4">Application</th><th className="pb-3">Usage</th></tr></thead><tbody className="divide-y divide-slate-100">{Object.entries(entitlements.entitlements).sort(([a], [b]) => a.localeCompare(b)).map(([key, row]) => {
-                  const quota = quotas[key];
+                  const quota = quotaProjection.quota_usage[key];
+                   const quotaLimit = quotaProjection.quota_limits[key];
                   const value = typeof row.value === "boolean" ? (row.value ? "Granted" : "Not granted") : typeof row.value === "object" ? JSON.stringify(row.value) : String(row.value);
-                  return <tr key={key}><td className="py-3 pr-4 text-slate-700">{displayLabel(key.replace(/^(feature|quota)\./, ""))}</td><td className="py-3 pr-4 capitalize text-slate-600">{row.entitlement_type === "quota" || row.enforcement_class === "quota" ? "Usage limit" : "Capability"}</td><td className="py-3 pr-4 text-slate-900">{value} {row.unit_label ?? ""}</td><td className="py-3 pr-4 text-slate-600">{displayLabel(row.enforcement_class)}</td><td className="py-3 text-slate-600">{quota ? `${quota.used} used · ${quota.reserved} reserved · ${quota.remaining} remaining of ${quota.limit} ${quota.unit_label}` : row.enforcement_class === "quota" || row.entitlement_type === "quota" ? "Usage projection unavailable" : "—"}</td></tr>;
+                  return <tr key={key}><td className="py-3 pr-4 text-slate-700">{displayLabel(key.replace(/^(feature|quota)\./, ""))}</td><td className="py-3 pr-4 capitalize text-slate-600">{row.entitlement_type === "quota" || row.enforcement_class === "quota" ? "Usage limit" : "Capability"}</td><td className="py-3 pr-4 text-slate-900">{value} {row.unit_label ?? ""}</td><td className="py-3 pr-4 text-slate-600">{displayLabel(row.enforcement_class)}</td><td className="py-3 text-slate-600">{quota?.status === "available" && quotaLimit ? `${quota.used ?? "0"} used · ${quota.reserved ?? "0"} reserved · ${quota.remaining ?? "—"} remaining of ${quotaLimit.limit} ${quotaLimit.unit_label ?? row.unit_label ?? ""}` : quota?.reason ? displayLabel(quota.reason) : row.enforcement_class === "quota" || row.entitlement_type === "quota" ? "Usage projection unavailable" : "—"}</td></tr>;
                 })}</tbody></table></div>}
               {entitlements && Object.keys(entitlements.blocked_entitlements ?? {}).length > 0 ? <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-sm font-semibold text-amber-950">Some capabilities are unavailable</h3><p className="mt-2 text-xs leading-5 text-amber-900">One or more capabilities could not be included in the effective plan. Contact your administrator for assistance.</p></div> : null}
               {entitlements?.snapshot ? <p className="mt-4 text-xs text-slate-500">Plan access information last updated {formatDate(entitlements.snapshot.created_at)}.</p> : null}
