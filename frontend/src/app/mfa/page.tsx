@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, setStoredActiveWorkspaceId } from "../../lib/api";
+import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId } from "../../lib/api";
 import {
   clearPostAuthRedirect,
   PENDING_INVITE_SESSION_KEY,
@@ -147,6 +147,7 @@ export default function MFAAuthenticationPage() {
         billingOnboarding,
         billingPlan: window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
         billingInterval: window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+        preferredWorkspaceId: getStoredActiveWorkspaceId(),
         redirect: readPostAuthRedirect(window.sessionStorage),
       });
       clearPostAuthRedirect(window.sessionStorage);
