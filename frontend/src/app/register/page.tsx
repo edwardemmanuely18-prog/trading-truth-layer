@@ -112,7 +112,7 @@ function RegisterPageInner() {
       window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
     }
     router.replace(destination.href);
-  }, [authLoading, isAuthenticated, user, workspaces, router]);
+  }, [authLoading, isAuthenticated, user, workspaces, router, selectedBillingIntent]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
