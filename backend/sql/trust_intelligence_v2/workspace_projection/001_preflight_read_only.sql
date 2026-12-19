@@ -13,7 +13,7 @@ WITH expected_tables(table_name) AS (
 ),
 table_state AS (
     SELECT e.table_name,
-           c.oid IS NOT NULL AS exists,
+           c.oid IS NOT NULL AS relation_exists,
            COALESCE(c.relrowsecurity, false) AS rls_enabled,
            COALESCE(c.relforcerowsecurity, false) AS force_rls
       FROM expected_tables e
@@ -40,7 +40,7 @@ SELECT
     (current_user = 'neondb_owner' AND session_user = 'neondb_owner') AS operator_identity_ok,
     current_setting('server_version') AS postgres_version,
     (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.table_name) FROM table_state t) AS source_table_state,
-    (SELECT bool_and(exists AND rls_enabled) FROM table_state) AS all_source_tables_rls_enabled,
+    (SELECT bool_and(relation_exists AND rls_enabled) FROM table_state) AS all_source_tables_rls_enabled,
     (to_regclass('public.workspaces') IS NOT NULL) AS workspace_fk_parent_exists,
     (SELECT to_jsonb(r) FROM role_state r) AS role_state,
     (
@@ -60,7 +60,7 @@ SELECT
       WHEN current_user <> 'neondb_owner' OR session_user <> 'neondb_owner' THEN 'FAIL_OPERATOR_ROLE'
       WHEN current_setting('transaction_read_only') <> 'on' THEN 'READ_ONLY_SESSION_NOT_SET'
       WHEN to_regclass('public.workspaces') IS NULL THEN 'FAIL_WORKSPACE_FK_PARENT_MISSING'
-      WHEN NOT (SELECT bool_and(exists AND rls_enabled) FROM table_state) THEN 'FAIL_SOURCE_TABLE_OR_RLS'
+      WHEN NOT (SELECT bool_and(relation_exists AND rls_enabled) FROM table_state) THEN 'FAIL_SOURCE_TABLE_OR_RLS'
       ELSE 'PREFLIGHT_REQUIRES_MANUAL_REVIEW_OF_ROLE_AND_OBJECT_STATE'
     END AS preflight_status;
 COMMIT;
