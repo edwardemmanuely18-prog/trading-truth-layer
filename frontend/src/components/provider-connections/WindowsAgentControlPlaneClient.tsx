@@ -287,7 +287,7 @@ export default function WindowsAgentControlPlaneClient({
                                     This download is available only to authorized members of the designated internal validation workspace. It is an unsigned test build and must not be distributed to customers.
                                 </p>
                                 <p className="mt-2 text-[10px] leading-5 text-slate-600">
-                                    Build 0.4.0 · main · commit 87bf9db. TTL checks your workspace permissions again before sending the package.
+                                    Build 0.4.0 · main · commit 614a093. TTL checks your workspace permissions again before sending the package.
                                 </p>
                             </div>
                             {internalValidationAvailable ? (
