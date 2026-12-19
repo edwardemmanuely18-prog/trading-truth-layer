@@ -1,5 +1,6 @@
 -- TTL Trust Intelligence Workspace Projection v1
 -- READ-ONLY STATUS. Run after backfill enqueue and during acceptance.
+BEGIN READ ONLY;
 SELECT
     q.workspace_id,
     q.requested_generation,
@@ -25,3 +26,4 @@ FROM public.ucs_ti_workspace_projection_refresh_queue q
 LEFT JOIN public.ucs_ti_workspace_projection_heads h
   ON h.workspace_id=q.workspace_id
 ORDER BY q.workspace_id;
+COMMIT;
