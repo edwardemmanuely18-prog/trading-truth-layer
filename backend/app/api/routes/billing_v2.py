@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -22,7 +24,7 @@ from app.services.billing_v2.contracts import CancellationRequest, CheckoutInten
 from app.services.billing_v2.errors import BillingV2Error
 from app.services.billing_v2.invoice_service import list_invoices
 from app.services.billing_v2.live_acceptance import live_acceptance_workspace_allowed
-from app.services.billing_v2.readiness import checkout_activation_ready
+from app.services.billing_v2.readiness import checkout_activation_diagnostics
 from app.services.billing_v2.paddle.webhooks import (
     PaddleWebhookError,
     parse_verified_event,
@@ -31,6 +33,8 @@ from app.services.billing_v2.paddle.webhooks import (
 from app.services.billing_v2.subscription_service import get_latest_subscription
 from app.services.billing_v2.transaction_service import list_transactions
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/billing/v2", tags=["billing-v2"])
 
@@ -53,16 +57,16 @@ def _ensure_v2_enabled() -> None:
         )
 
 
-def _checkout_activation_ready(
+def _checkout_activation_diagnostics(
     rows: list[dict],
     *,
     public_pricing_operational_attested: bool | None = None,
-) -> bool:
+) -> dict:
     if public_pricing_operational_attested is None:
         public_pricing_operational_attested = bool(
             getattr(settings, "TTL_BILLING_PUBLIC_PRICING_OPERATIONAL", False)
         )
-    return checkout_activation_ready(
+    return checkout_activation_diagnostics(
         rows,
         billing_v2_enabled=bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)),
         entitlements_v2_enabled=bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)),
@@ -80,6 +84,23 @@ def _checkout_activation_ready(
     )
 
 
+def _checkout_activation_ready(
+    rows: list[dict],
+    *,
+    public_pricing_operational_attested: bool | None = None,
+) -> bool:
+    diagnostics = _checkout_activation_diagnostics(
+        rows,
+        public_pricing_operational_attested=public_pricing_operational_attested,
+    )
+    if not diagnostics["ready"]:
+        logger.warning(
+            "Billing V2 checkout readiness blocked: reasons=%s",
+            ",".join(diagnostics["blocking_reasons"]),
+        )
+    return bool(diagnostics["ready"])
+
+
 def _workspace_checkout_readiness(rows: list[dict], workspace_id: int) -> tuple[bool, str]:
     """Return workspace checkout readiness without changing public catalogue readiness."""
     if _checkout_activation_ready(rows):
@@ -95,6 +116,11 @@ def _workspace_checkout_readiness(rows: list[dict], workspace_id: int) -> tuple[
         rows, public_pricing_operational_attested=True
     ):
         return True, "restricted_live_acceptance"
+    logger.warning(
+        "Billing V2 workspace checkout gate blocked: workspace_id=%s reason=%s",
+        workspace_id,
+        "live_acceptance_not_allowed" if not acceptance_allowed else "runtime_readiness_failed",
+    )
     return False, "activation_pending"
 
 
