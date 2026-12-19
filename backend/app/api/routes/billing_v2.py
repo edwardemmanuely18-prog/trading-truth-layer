@@ -93,17 +93,13 @@ def _checkout_activation_ready(
         rows,
         public_pricing_operational_attested=public_pricing_operational_attested,
     )
-    if not diagnostics["ready"]:
-        logger.warning(
-            "Billing V2 checkout readiness blocked: reasons=%s",
-            ",".join(diagnostics["blocking_reasons"]),
-        )
     return bool(diagnostics["ready"])
 
 
 def _workspace_checkout_readiness(rows: list[dict], workspace_id: int) -> tuple[bool, str]:
     """Return workspace checkout readiness without changing public catalogue readiness."""
-    if _checkout_activation_ready(rows):
+    product_diagnostics = _checkout_activation_diagnostics(rows)
+    if product_diagnostics["ready"]:
         return True, "product_wide"
 
     acceptance_allowed = live_acceptance_workspace_allowed(
@@ -112,15 +108,23 @@ def _workspace_checkout_readiness(rows: list[dict], workspace_id: int) -> tuple[
         paddle_environment=str(getattr(settings, "TTL_PADDLE_V2_ENVIRONMENT", "sandbox")),
         configured_workspace_id=getattr(settings, "TTL_BILLING_LIVE_ACCEPTANCE_WORKSPACE_ID", ""),
     )
-    if acceptance_allowed and _checkout_activation_ready(
-        rows, public_pricing_operational_attested=True
-    ):
-        return True, "restricted_live_acceptance"
-    logger.warning(
-        "Billing V2 workspace checkout gate blocked: workspace_id=%s reason=%s",
-        workspace_id,
-        "live_acceptance_not_allowed" if not acceptance_allowed else "runtime_readiness_failed",
-    )
+    if acceptance_allowed:
+        restricted_diagnostics = _checkout_activation_diagnostics(
+            rows, public_pricing_operational_attested=True
+        )
+        if restricted_diagnostics["ready"]:
+            return True, "restricted_live_acceptance"
+        logger.warning(
+            "Billing V2 workspace checkout readiness blocked: workspace_id=%s reasons=%s",
+            workspace_id,
+            ",".join(restricted_diagnostics["blocking_reasons"]),
+        )
+    else:
+        logger.warning(
+            "Billing V2 workspace checkout gate blocked: workspace_id=%s reason=%s",
+            workspace_id,
+            "live_acceptance_not_allowed",
+        )
     return False, "activation_pending"
 
 
@@ -165,7 +169,13 @@ def get_public_billing_catalogue(db: Session = Depends(get_db)):
         {field: row[field] for field in public_fields if field in row}
         for row in rows
     ]
-    checkout_enabled = _checkout_activation_ready(paid_rows)
+    public_readiness = _checkout_activation_diagnostics(paid_rows)
+    checkout_enabled = bool(public_readiness["ready"])
+    if not checkout_enabled:
+        logger.warning(
+            "Billing V2 public checkout readiness blocked: reasons=%s",
+            ",".join(public_readiness["blocking_reasons"]),
+        )
     required_prices = {
         (plan_key, interval)
         for plan_key in ("professional", "firm", "institutional")
