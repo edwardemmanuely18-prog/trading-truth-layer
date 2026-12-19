@@ -145,7 +145,7 @@ def test_generic_provider_synchronize_mt5_path_obeys_adapter_certification_gate(
         )
 
     assert exc_info.value.status_code == 503
-    assert gate_calls == [(db, 41, "desktop_trading", "mt5")]
+    assert gate_calls == [(db, 41, "desktop_trading", "mt5", "mt5_windows_agent_native")]
     assert db.commits == 0
 
 
