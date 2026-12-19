@@ -217,7 +217,7 @@ export default function PricingCatalogue() {
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between" aria-label="Billing interval selection">
         <div>
           <h2 className="text-base font-semibold text-slate-950">Choose your billing interval</h2>
-          <p className="mt-1 text-sm text-slate-600">Published prices appear when the corresponding commercial terms are available. Billing is always opened in the active workspace you selected.</p>
+          <p className="mt-1 text-sm text-slate-600">Published prices appear when the corresponding commercial terms are available. Paid plans include a 30-day free trial; a payment method is required. Any subscription is activated for the workspace you select.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 sm:ml-auto">
           <span
@@ -306,12 +306,12 @@ export default function PricingCatalogue() {
                 ) : (
                   <button
                     type="button"
-                    disabled={!price || price.source !== "published" || !checkoutEnabled || authLoading}
+                    disabled={!price || price.source !== "published" || authLoading}
                     onClick={() => openPlanBilling(planName)}
                     className={`w-full rounded-xl px-5 py-3 text-sm font-semibold transition ${price?.source === "published" ? "bg-slate-950 text-white hover:bg-slate-800" : "cursor-not-allowed bg-slate-200 text-slate-500"}`}
-                    aria-disabled={!price || price.source !== "published" || !checkoutEnabled || authLoading}
+                    aria-disabled={!price || price.source !== "published" || authLoading}
                   >
-                    {authLoading ? "Loading account…" : price?.source === "published" && checkoutEnabled ? "Review plan in workspace billing" : price?.source === "local_preview" ? "Published offer required" : price?.source === "published" ? "Checkout activation pending" : "Unavailable until published"}
+                    {authLoading ? "Loading account…" : price?.source === "published" ? "Review offer in workspace billing" : price?.source === "local_preview" ? "Published offer required" : "Unavailable until published"}
                   </button>
                 )}
               </div>
