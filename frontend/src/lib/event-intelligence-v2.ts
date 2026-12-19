@@ -107,6 +107,30 @@ export type EventIdentityAdjudicationV2 = {
   adjudicator_canonical_id?: string | null;
 };
 
+
+
+export type EventIdentityCandidateV2 = {
+  left_event_id: string;
+  right_event_id: string;
+  event_type: string;
+  title: string;
+  left_source_owner_domain: string;
+  left_source_object_type: string;
+  left_source_canonical_id: string;
+  left_identity_state: EventIdentityState;
+  right_source_owner_domain: string;
+  right_source_object_type: string;
+  right_source_canonical_id: string;
+  right_identity_state: EventIdentityState;
+  time_precision: EventTimePrecision;
+  occurred_at?: string | null;
+  occurrence_date?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  match_signals: string[];
+  review_state: "AWAITING_HUMAN_REVIEW";
+};
+
 export type EventCreateResult = {
   event: CanonicalEventV2;
   observation: EventSourceObservationV2;
@@ -259,5 +283,18 @@ export async function createEventIdentityAdjudication(
   return apiFetch<EventIdentityAdjudicationV2>(
     eventBase(workspaceId) + "/identity-adjudications",
     { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+
+export async function listEventIdentityCandidates(
+  workspaceId: number,
+  limit = 50,
+): Promise<WorkspaceItems<EventIdentityCandidateV2>> {
+  const query = new URLSearchParams();
+  query.set("limit", String(Math.max(1, Math.min(limit, 200))));
+  return apiFetch<WorkspaceItems<EventIdentityCandidateV2>>(
+    eventBase(workspaceId) + "/identity-candidates?" + query.toString(),
+    { cache: "no-store" },
   );
 }

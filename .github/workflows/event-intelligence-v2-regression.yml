@@ -100,6 +100,7 @@ jobs:
             src/components/trust-intelligence-v2/EventIntelligenceRegister.tsx \
             src/components/trust-intelligence-v2/EventIntelligenceDetail.tsx \
             src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
+            src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
 
       - name: Build frontend
         run: npm run build
