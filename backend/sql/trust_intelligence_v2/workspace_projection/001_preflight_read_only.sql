@@ -1,6 +1,7 @@
 -- TTL Trust Intelligence Workspace Projection v1
 -- READ-ONLY PREFLIGHT. Run first against the intended non-production Neon branch.
 -- Expected operator identity: neondb_owner. No objects or settings are changed.
+BEGIN READ ONLY;
 
 WITH expected_tables(table_name) AS (
     VALUES
@@ -62,3 +63,4 @@ SELECT
       WHEN NOT (SELECT bool_and(exists AND rls_enabled) FROM table_state) THEN 'FAIL_SOURCE_TABLE_OR_RLS'
       ELSE 'PREFLIGHT_REQUIRES_MANUAL_REVIEW_OF_ROLE_AND_OBJECT_STATE'
     END AS preflight_status;
+COMMIT;
