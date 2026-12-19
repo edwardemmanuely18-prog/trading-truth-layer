@@ -730,7 +730,6 @@ def _mt5_command_selection(
             JOIN public.ttl_windows_agent_inventory_v2 i
               ON i.workspace_id=a.workspace_id AND i.agent_id=a.agent_id
             WHERE a.workspace_id=:workspace_id AND a.agent_id=:agent_id
-            FOR SHARE OF a,i
             """
         ),
         {"workspace_id": workspace_id, "agent_id": str(agent_id)},

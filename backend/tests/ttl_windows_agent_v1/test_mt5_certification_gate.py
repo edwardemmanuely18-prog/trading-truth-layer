@@ -155,3 +155,71 @@ def test_backend_mt5_category_contract_contains_exactly_fifteen_supported_catego
     assert len(MT5_EVIDENCE_CATEGORIES) == 15
     assert "user" not in MT5_EVIDENCE_CATEGORIES
     assert "activity" not in MT5_EVIDENCE_CATEGORIES
+
+
+def test_mt5_command_selection_uses_select_only_agent_table_privileges(monkeypatch):
+    """The runtime role must not need UPDATE just to queue a verification command."""
+
+    class _MappingResult:
+        def mappings(self):
+            return self
+
+        def first(self):
+            return {
+                "agent_id": uuid4(),
+                "agent_label": "Approved computer",
+                "agent_status": "active",
+                "last_seen_at": datetime.now(timezone.utc),
+                "inventory_sha256": "c" * 64,
+                "collected_at": datetime.now(timezone.utc),
+                "received_at": datetime.now(timezone.utc),
+                "inventory_payload": {"providers": []},
+            }
+
+    class _SelectOnlyDb:
+        statement = ""
+
+        def execute(self, statement, _parameters):
+            self.statement = str(statement)
+            return _MappingResult()
+
+    monkeypatch.setattr(
+        agent_routes,
+        "build_desktop_agent_binding",
+        lambda **_kwargs: {
+            "provider_readiness": {"status": "native_session_attached"},
+            "account": {"connection_state": "connected"},
+        },
+    )
+    db = _SelectOnlyDb()
+
+    selection = agent_routes._mt5_command_selection(
+        workspace_id=41,
+        agent_id=uuid4(),
+        payload=_payload(provider_connection_id=None),
+        db=db,
+        user_id=7,
+    )
+
+    assert selection["provider_key"] == "mt5"
+    assert "FOR SHARE" not in db.statement.upper()
+    assert "FOR UPDATE" not in db.statement.upper()
+
+
+def test_desktop_agent_binding_inventory_read_does_not_require_update_privilege():
+    """Binding must keep the same least-privilege SELECT-only database contract."""
+    import inspect
+
+    source = inspect.getsource(provider_routes.bind_desktop_agent_connection)
+
+    assert "FOR SHARE" not in source.upper()
+    assert "FOR UPDATE" not in source.upper()
+
+def test_mt5_agent_acquisition_inventory_read_does_not_require_update_privilege():
+    """Generic MT5 synchronization must keep SELECT-only inventory reads."""
+    import inspect
+
+    source = inspect.getsource(provider_routes._enqueue_mt5_agent_acquisition)
+
+    assert "FOR SHARE" not in source.upper()
+    assert "FOR UPDATE" not in source.upper()
