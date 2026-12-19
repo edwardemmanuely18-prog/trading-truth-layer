@@ -160,7 +160,12 @@ def _validate_remote_price(row: dict[str, Any], price: dict[str, Any]) -> str:
         provider_amount = Decimal(str(unit.get("amount")))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise RuntimeError(f"TRIAL_PREFLIGHT_BLOCKED: recurring amount is invalid for {price_id}.") from exc
-    if provider_amount != Decimal(row["amount_minor"]):
+    # TTL stores catalogue amounts in minor currency units; Paddle's
+    # price resource returns the major-unit decimal string (for USD, cents
+    # become dollars). Compare like-for-like without float conversion.
+    minor_unit_scale = Decimal("100") if row["currency"] in {"USD", "EUR", "GBP"} else Decimal("1")
+    expected_provider_amount = Decimal(row["amount_minor"]) / minor_unit_scale
+    if provider_amount != expected_provider_amount:
         raise RuntimeError(f"TRIAL_PREFLIGHT_BLOCKED: recurring amount mismatch for {price_id}.")
 
     if str(price.get("status") or "").strip().lower() != "active":
