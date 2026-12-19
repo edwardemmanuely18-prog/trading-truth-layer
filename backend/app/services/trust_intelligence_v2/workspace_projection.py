@@ -423,7 +423,11 @@ def load_workspace_projection(db: Session, *, workspace_id: int) -> dict[str, An
     if int(workspace_id) < 1:
         raise ValueError("workspace_id must be positive.")
     if not workspace_projection_enabled():
-        return {"projection_status": "NOT_CONFIGURED", "payload": None, "metadata": {}}
+        return {
+            "projection_status": "NOT_CONFIGURED",
+            "payload": None,
+            "metadata": {"workspace_id": int(workspace_id)},
+        }
 
     row = db.execute(
         text(
@@ -452,7 +456,11 @@ def load_workspace_projection(db: Session, *, workspace_id: int) -> dict[str, An
         {"workspace_id": int(workspace_id)},
     ).mappings().first()
     if row is None:
-        return {"projection_status": "NOT_BUILT", "payload": None, "metadata": {}}
+        return {
+            "projection_status": "NOT_BUILT",
+            "payload": None,
+            "metadata": {"workspace_id": int(workspace_id)},
+        }
 
     payload = decode_workspace_projection(row["payload_zlib"], row["payload_sha256"])
     requested = int(row["requested_generation"] or row["generation"])
