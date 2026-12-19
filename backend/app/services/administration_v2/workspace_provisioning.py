@@ -197,11 +197,10 @@ def provision_workspace_with_owner(
             ),
         )
 
-    materialization_enabled = (
-        bool(getattr(settings, "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED", False))
-        or bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False))
-    )
-    if materialize_entitlements and materialization_enabled:
+    if (
+        materialize_entitlements
+        and bool(getattr(settings, "TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED", False))
+    ):
         materialize_workspace_entitlements(
             db,
             workspace_id=workspace_id,
