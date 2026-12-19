@@ -76,7 +76,11 @@ function LoginPageInner() {
     if (destination.workspaceId !== null) {
       setStoredActiveWorkspaceId(destination.workspaceId);
     }
-    if (destination.reason === "billing_onboarding") window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+    if (destination.reason === "billing_onboarding") {
+      window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+      window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+      window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+    }
     router.replace(destination.href);
   }, [authLoading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
 
