@@ -340,6 +340,79 @@ def test_provisioner_materializes_entitlements_only_when_flag_and_call_opt_in_ar
     assert db.events[-1] == "flush"
 
 
+
+def test_registration_sandbox_defaults_flush_before_entitlement_materialization(monkeypatch):
+    workspace, membership = _valid_rows()
+    db = _DB(workspace=workspace, membership=membership)
+    events = []
+    materialized = []
+
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "settings",
+        SimpleNamespace(
+            TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED=False,
+            TTL_ENTITLEMENTS_V2_ENABLED=True,
+        ),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "set_rls_user_context",
+        lambda _db, user_id: events.append(("user_scope", user_id)),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "set_rls_workspace_context",
+        lambda _db, user_id, workspace_id: events.append(("workspace_scope", user_id, workspace_id)),
+    )
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "ensure_initial_membership_assignment",
+        lambda _db, **_kwargs: SimpleNamespace(
+            baseline_code=CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE
+        ),
+    )
+
+    def materialize(_db, **kwargs):
+        # The server-authored Workspace override values must already be visible
+        # to the SECURITY DEFINER materializer; autoflush is disabled.
+        assert db.flush_count == 1
+        assert workspace.plan_code == "sandbox"
+        assert workspace.claim_limit == 3
+        assert workspace.member_limit == 1
+        materialized.append(dict(kwargs))
+        return {"workspace_id": kwargs["workspace_id"], "materialized_grants": 15}
+
+    monkeypatch.setattr(
+        workspace_provisioning,
+        "materialize_workspace_entitlements",
+        materialize,
+    )
+
+    workspace_provisioning.provision_workspace_with_owner(
+        db,
+        user_id=12003,
+        workspace_name="New Sandbox Workspace",
+        workspace_overrides={
+            "plan_code": "sandbox",
+            "billing_status": "inactive",
+            "claim_limit": 3,
+            "trade_limit": 1000,
+            "member_limit": 1,
+            "storage_limit_mb": 100,
+        },
+        materialize_entitlements=True,
+    )
+
+    assert materialized == [{"workspace_id": 12001, "actor_user_id": 12003}]
+    assert db.flush_count == 2
+    assert events == [
+        ("user_scope", 12003),
+        ("workspace_scope", 12003, 12001),
+    ]
+
+
+
 def test_provisioner_does_not_materialize_when_rollout_flag_is_disabled(monkeypatch):
     workspace, membership = _valid_rows()
     db = _DB(workspace=workspace, membership=membership)
