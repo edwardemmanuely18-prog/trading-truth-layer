@@ -17,6 +17,11 @@ export type PublicBillingCatalogueV2 = {
   processor_environment?: "sandbox" | "production" | null;
 };
 
+export type WorkspaceBillingCatalogueV2 = PublicBillingCatalogueV2 & {
+  workspace_id: number;
+  checkout_mode: "product_wide" | "restricted_live_acceptance" | "activation_pending";
+};
+
 export type EffectiveEntitlementV2 = {
   value: unknown;
   entitlement_type: string;
