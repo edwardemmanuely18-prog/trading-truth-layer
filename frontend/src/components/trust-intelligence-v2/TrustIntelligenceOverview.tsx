@@ -505,6 +505,16 @@ export default function TrustIntelligenceOverview({
     workspaceHistory.loaded,
     workspaceHistory.pillarIntelligence,
   ]);
+  const workspaceProjectionState = asRecord(overviewData.workspace_projection);
+  const workspaceProjectionMeta = asRecord(workspaceProjectionState.metadata);
+  const workspaceProjectionFreshness = String(
+    workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
+  ).toUpperCase();
+  const marketContextSummary = asRecord(overviewData.market_context);
+  const marketContextStatuses = asRecord(marketContextSummary.status_counts);
+  const marketContextStatus = String(
+    marketContextSummary.status ?? "NOT_MATERIALIZED",
+  ).toUpperCase();
   const state = asRecord(overviewData.state);
   const canonicalState = asRecord(overviewData.canonical_state);
   const subdomains = asRecord(overviewData.subdomains);
@@ -663,6 +673,41 @@ export default function TrustIntelligenceOverview({
             accent="amber"
             detail="Directional context supported by history"
           />
+        </div>
+        <div className="mt-4 grid gap-3 xl:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">Workspace projection</div>
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">{titleCase(workspaceProjectionFreshness)}</span>
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <Field label="Published generation" value={workspaceProjectionMeta.generation ?? "Not built"} />
+              <Field label="Last prepared at" value={workspaceProjectionMeta.built_at ?? "Not available"} />
+            </div>
+            <p className="mt-2 text-[10px] leading-4 text-slate-500">
+              The Overview uses the last complete workspace generation. A stale or refreshing generation remains readable while a newer one is prepared; canonical claim records are not changed.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">Market Context availability</div>
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">{titleCase(marketContextStatus)}</span>
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              <Field label="Claim versions with snapshots" value={marketContextSummary.claim_version_count_with_snapshot ?? 0} />
+              <Field label="Eligible/available snapshots" value={marketContextSummary.available_snapshot_count ?? 0} />
+              <Field label="Observation references" value={marketContextSummary.observation_reference_count ?? 0} />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] leading-4 text-slate-500">Owned by Market Environment. Context does not verify claims, establish causality, or alter canonical posture, confidence, trend or revalidation rules.</p>
+              <a href={`/workspace/${workspaceId}/market-environment/claim-context`} className="shrink-0 text-[10px] font-semibold text-cyan-800 underline underline-offset-2">Open Claim Context</a>
+            </div>
+            {Object.keys(marketContextStatuses).length ? (
+              <p className="mt-2 text-[10px] text-slate-500">
+                Snapshot statuses: {Object.entries(marketContextStatuses).map(([status, count]) => `${titleCase(status)} ${Number(count).toLocaleString("en-US")}`).join(" · ")}
+              </p>
+            ) : null}
+          </div>
         </div>
         <details className="mt-4 rounded-xl border border-slate-200 bg-white">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
