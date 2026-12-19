@@ -11,6 +11,16 @@ on:
       - "backend/app/api/routes/auth.py"
       - "backend/app/api/routes/billing_v2.py"
       - "backend/app/api/routes/entitlements_v2.py"
+      - "backend/app/api/routes/event_intelligence_v2.py"
+      - "backend/app/services/event_intelligence_v2/**"
+      - "backend/app/services/authorization_v2/page_access_inventory.json"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_event_intelligence_v2_contract.py"
+      - "backend/tests/test_event_intelligence_v2_route_wiring.py"
+      - "frontend/src/app/workspace/**/trust-intelligence/event-intelligence/**"
+      - "frontend/src/components/trust-intelligence-v2/EventIntelligence*.tsx"
+      - "frontend/src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx"
+      - "frontend/src/lib/event-intelligence-v2.ts"
       - "backend/app/services/administration_v2/workspace_provisioning.py"
       - "backend/app/services/billing_v2/paddle/client.py"
       - "backend/app/services/entitlements_v2/**"
@@ -74,7 +84,9 @@ jobs:
           python -m pytest -q \
             tests/test_workspace_provisioning_service.py \
             tests/billing_v2/test_paddle_v2_client.py \
-            tests/billing_v2_batch_2_2/test_usage_enforcement.py
+            tests/billing_v2_batch_2_2/test_usage_enforcement.py \
+            tests/test_event_intelligence_v2_contract.py \
+            tests/test_event_intelligence_v2_route_wiring.py
 
   frontend-typecheck-and-lint:
     name: Frontend type-check and lint
@@ -114,4 +126,12 @@ jobs:
             'src/app/workspace/[workspaceId]/dashboard/investigation-action-oversight/page.tsx' \
             'src/app/workspace/[workspaceId]/dashboard/operational-health-control-posture/page.tsx' \
             'src/app/workspace/[workspaceId]/diagnostics/layout.tsx' \
-            'src/app/workspace/[workspaceId]/public-trust-layer/page.tsx'
+            'src/app/workspace/[workspaceId]/public-trust-layer/page.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/layout.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/page.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/identity-adjudications/page.tsx' \
+            'src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/events/[eventId]/page.tsx' \
+            src/components/trust-intelligence-v2/EventIntelligenceRegister.tsx \
+            src/components/trust-intelligence-v2/EventIntelligenceDetail.tsx \
+            src/components/trust-intelligence-v2/EventIdentityAdjudications.tsx \
+            src/lib/event-intelligence-v2.ts
