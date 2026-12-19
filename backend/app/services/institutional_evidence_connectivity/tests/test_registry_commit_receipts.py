@@ -40,11 +40,14 @@ def _item(canonical_id: str, evidence_hash: str, *, workspace_id: int = 7, evide
     )
 
 
-def _persistence():
+def _persistence(*, registry_batch_event_writer=None):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     EvidenceRegistryModel.__table__.create(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
-    return engine, DatabaseEvidenceRegistryPersistence(session_factory=session_factory)
+    return engine, DatabaseEvidenceRegistryPersistence(
+        session_factory=session_factory,
+        registry_batch_event_writer=registry_batch_event_writer,
+    )
 
 
 def test_save_many_with_receipts_avoids_preinsert_select_for_new_rows():
@@ -270,3 +273,54 @@ def test_synchronize_batch_enters_registry_batch_scope(monkeypatch):
 
     assert result == ("processed", ("one", "two"))
     assert calls == ["enter", "exit"]
+
+
+
+def test_registry_batch_event_writer_receives_only_rows_inserted_by_this_transaction():
+    captured = []
+
+    def capture(_db, *, workspace_id, records):
+        captured.append((workspace_id, tuple(records)))
+
+    engine, persistence = _persistence(registry_batch_event_writer=capture)
+    try:
+        persistence.save_many_with_receipts([
+            _item("CE-BATCH-A", "a" * 64),
+            _item("CE-BATCH-B", "b" * 64),
+        ])
+        assert len(captured) == 1
+        assert captured[0][0] == 7
+        assert {
+            item.record.canonical_evidence_id for item in captured[0][1]
+        } == {"CE-BATCH-A", "CE-BATCH-B"}
+
+        # An idempotent retry returns existing durable receipts but has no
+        # INSERT-returned rows, so it must not emit another batch event.
+        retry = persistence.save_many_with_receipts([
+            _item("CE-BATCH-A-RETRY", "a" * 64),
+            _item("CE-BATCH-B-RETRY", "b" * 64),
+        ])
+        assert set(retry) == {"a" * 64, "b" * 64}
+        assert len(captured) == 1
+    finally:
+        engine.dispose()
+
+
+def test_event_write_failure_rolls_back_the_registry_batch():
+    def fail(_db, *, workspace_id, records):
+        raise RuntimeError("event write rejected")
+
+    engine, persistence = _persistence(registry_batch_event_writer=fail)
+    try:
+        try:
+            persistence.save_many_with_receipts([
+                _item("CE-ROLLBACK-A", "c" * 64),
+            ])
+        except RuntimeError as exc:
+            assert "event write rejected" in str(exc)
+        else:
+            raise AssertionError("failed Event Intelligence write must abort Registry transaction")
+
+        assert persistence.workspace_records(7) == []
+    finally:
+        engine.dispose()
