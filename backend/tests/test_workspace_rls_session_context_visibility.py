@@ -14,6 +14,7 @@ from app.core.rls_context import (
     set_rls_context,
     set_rls_workspace_context,
     verified_workspace_rls_scope,
+    verified_agent_command_workspace_rls_scope,
 )
 
 
@@ -218,3 +219,49 @@ def test_workspace_visibility_routes_are_wrapped_and_have_request_sessions():
             assert "db" in parameter_names, (
                 f"{filename}:{handler.name} does not expose its verified request Session"
             )
+
+def test_verified_agent_command_scope_inherits_only_command_workspace():
+    source = _FakeSession()
+
+    with verified_agent_command_workspace_rls_scope(source, workspace_id=1):
+        target, settings = _new_independent_session()
+        assert settings["workspace_id"] == "1"
+        assert settings["user_id"] == ""
+        assert settings["api_client_id"] == ""
+        assert context_values(target)["workspace_id"] == "1"
+        assert context_values(target)["user_id"] == ""
+
+    # Once the command-result handler exits, a fresh repository session must
+    # not inherit the command workspace.
+    unscoped = _FakeSession()
+    connection = _FakeConnection()
+    apply_rls_context_after_begin(unscoped, SimpleNamespace(parent=None), connection)
+    assert connection.executed == []
+    assert context_values(unscoped)["workspace_id"] == ""
+
+
+def test_agent_command_scope_rejects_existing_human_user_context():
+    source = _FakeSession()
+    set_rls_workspace_context(source, user_id=17, workspace_id=1)
+
+    with pytest.raises(
+        RuntimeError,
+        match="AGENT_COMMAND_RLS_SCOPE_REQUIRES_NO_USER_OR_ELEVATED_CONTEXT",
+    ):
+        with verified_agent_command_workspace_rls_scope(source, workspace_id=1):
+            pass
+
+    assert context_values(source)["user_id"] == "17"
+    assert context_values(source)["workspace_id"] == "1"
+
+
+def test_agent_command_scope_rejects_mismatched_existing_workspace():
+    source = _FakeSession()
+    set_rls_context(source, user_id=None, workspace_id=2)
+
+    with pytest.raises(RuntimeError, match="AGENT_COMMAND_RLS_CONTEXT_WORKSPACE_MISMATCH"):
+        with verified_agent_command_workspace_rls_scope(source, workspace_id=1):
+            pass
+
+    assert context_values(source)["workspace_id"] == "2"
+
