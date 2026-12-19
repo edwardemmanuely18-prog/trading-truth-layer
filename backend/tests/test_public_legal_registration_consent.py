@@ -28,7 +28,7 @@ API = (FRONTEND / "lib" / "api.ts").read_text(encoding="utf-8")
 
 
 def test_frontend_terms_json_hash_matches_server_registry():
-    terms_file = FRONTEND / "content" / "public-legal-documents" / "terms_of_service" / "v1.0.2.json"
+    terms_file = FRONTEND / "content" / "public-legal-documents" / "terms_of_service" / "v1.0.3.json"
     manifest_file = FRONTEND / "content" / "public-legal-documents" / "content-hashes.json"
     actual = hashlib.sha256(terms_file.read_bytes()).hexdigest()
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -37,12 +37,12 @@ def test_frontend_terms_json_hash_matches_server_registry():
 
 
 def test_server_registry_points_to_the_owner_issued_effective_terms():
-    assert '"version": "1.0.2"' in REGISTRY
+    assert '"version": "1.0.3"' in REGISTRY
     assert '"lifecycle_status": "EFFECTIVE"' in REGISTRY
     assert '"jurisdiction_scope": "GLOBAL_PLATFORM_SCOPE"' in REGISTRY
-    assert '"published_at": "2026-11-18T07:36:10Z"' in REGISTRY
-    assert '"effective_at": "2026-11-18T07:36:10Z"' in REGISTRY
-    assert '"approval_reference": "TTL-OWNER-PUBLICATION-DECISION-2026-11-18-PADDLE-DISCLOSURE-UPDATE-01"' in REGISTRY
+    assert '"published_at": "2026-12-07T16:50:00Z"' in REGISTRY
+    assert '"effective_at": "2026-12-07T16:50:00Z"' in REGISTRY
+    assert '"approval_reference": "TTL-OWNER-PUBLICATION-DECISION-2026-12-07-PUBLIC-LEGAL-CONTENT-UPGRADE-01"' in REGISTRY
     assert "status_code=503" in REGISTRY
 
 
@@ -54,10 +54,10 @@ def test_effective_terms_require_approval_jurisdiction_and_ordered_dates():
 
 
 def test_effective_terms_enable_registration_at_runtime():
-    result = registration_requirements(now=datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc))
+    result = registration_requirements(now=datetime(2026, 12, 7, 17, 0, tzinfo=timezone.utc))
     assert result["registration_enabled"] is True
     assert result["blocked_reason_code"] is None
-    assert result["required_acceptances"][0]["version"] == "1.0.2"
+    assert result["required_acceptances"][0]["version"] == "1.0.3"
 
 
 def test_terms_cannot_be_accepted_while_document_is_explicitly_draft():
@@ -207,11 +207,11 @@ def test_all_four_public_documents_are_effective_and_hash_aligned():
     root = FRONTEND / "content" / "public-legal-documents"
     manifest = json.loads((root / "content-hashes.json").read_text(encoding="utf-8"))
     for key in ("terms_of_service", "privacy_notice", "risk_disclosure", "refund_policy"):
-        path = root / key / "v1.0.2.json"
+        path = root / key / "v1.0.3.json"
         raw = path.read_bytes()
         doc = json.loads(raw.decode("utf-8"))
         assert hashlib.sha256(raw).hexdigest() == manifest["documents"][key]
-        assert doc["version"] == "1.0.2"
+        assert doc["version"] == "1.0.3"
         assert doc["lifecycleStatus"] == "EFFECTIVE"
         assert doc["publishedAt"] and doc["effectiveAt"] and doc["lastUpdatedAt"]
         assert doc["jurisdictionScope"] == "GLOBAL_PLATFORM_SCOPE"
@@ -220,14 +220,14 @@ def test_all_four_public_documents_are_effective_and_hash_aligned():
 
 
 def test_privacy_notice_discloses_data_roles_and_operational_storage():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "privacy_notice" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "privacy_notice" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for expected in ("controller", "processor", "session cookies", "local storage", "neon", "resend", "retention", "international"):
         assert expected in text
 
 
 def test_risk_disclosure_explains_hash_and_verification_boundaries():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "risk_disclosure" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "risk_disclosure" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     assert "does not independently prove the truth of the content" in text
     assert "not a guarantee that every related trading event" in text
@@ -235,7 +235,7 @@ def test_risk_disclosure_explains_hash_and_verification_boundaries():
 
 
 def test_refund_policy_preserves_the_existing_fourteen_day_commitment():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "refund_policy" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "refund_policy" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     assert "fourteen (14) days" in text
     assert "original payment method" in text
@@ -244,7 +244,7 @@ def test_refund_policy_preserves_the_existing_fourteen_day_commitment():
 
 
 def test_terms_discloses_paddle_as_ttl_v2_seller_of_record_provider():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "terms_of_service" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "terms_of_service" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for term in ("paddle", "merchant of record", "seller of record", "verified provider records", "does not buy a more favourable"):
         assert term in text
@@ -252,36 +252,36 @@ def test_terms_discloses_paddle_as_ttl_v2_seller_of_record_provider():
 
 
 def test_privacy_notice_identifies_paddle_and_billing_data_categories():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "privacy_notice" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "privacy_notice" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for term in ("paddle", "customer", "subscription", "transaction", "invoice", "refund", "independent controllers", "paddle.com/legal/privacy"):
         assert term in text
 
 
 def test_risk_disclosure_covers_paddle_payment_and_event_dependency():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "risk_disclosure" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "risk_disclosure" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for term in ("paddle", "payment authorisation", "provider events", "paid entitlement"):
         assert term in text
 
 
 def test_refund_policy_routes_paddle_refunds_and_cancellations_to_paddle():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "refund_policy" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "refund_policy" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for term in ("paddle", "https://paddle.net", "seller of record", "fourteen (14) days", "original payment method", "paddle's buyer terms"):
         assert term in text
     assert "ttl does not pay the transaction refund directly to the buyer" in text
 
 
-def test_paddle_disclosure_patch_is_non_reacceptance_successor_and_history_is_preserved():
+def test_public_legal_v103_is_non_reacceptance_successor_and_history_is_preserved():
     root = FRONTEND / "content" / "public-legal-documents"
     for key in ("terms_of_service", "privacy_notice", "risk_disclosure", "refund_policy"):
-        latest = json.loads((root / key / "v1.0.2.json").read_text(encoding="utf-8"))
-        previous = json.loads((root / key / "v1.0.1.json").read_text(encoding="utf-8"))
-        assert latest["version"] == "1.0.2"
-        assert latest["supersedesVersion"] == "1.0.1"
+        latest = json.loads((root / key / "v1.0.3.json").read_text(encoding="utf-8"))
+        previous = json.loads((root / key / "v1.0.2.json").read_text(encoding="utf-8"))
+        assert latest["version"] == "1.0.3"
+        assert latest["supersedesVersion"] == "1.0.2"
         assert latest["requiresReacceptance"] is False
-        assert previous["version"] == "1.0.1"
+        assert previous["version"] == "1.0.2"
         assert previous["lifecycleStatus"] == "EFFECTIVE"
 
 def test_batch2_scope_does_not_include_billing_entitlements_or_other_public_pages():
@@ -301,7 +301,7 @@ def test_batch2_scope_does_not_include_billing_entitlements_or_other_public_page
 
 
 def test_terms_distinguishes_nine_domains_from_supporting_systems():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "terms_of_service" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "terms_of_service" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for name in ("evidence acquisition", "evidence registry", "claim operations", "market environment", "trust intelligence", "institutional investigation centre", "public trust layer", "administration", "dashboard"):
         assert name in text
@@ -310,14 +310,14 @@ def test_terms_distinguishes_nine_domains_from_supporting_systems():
     assert "does not buy a more favourable" in text
 
 def test_privacy_notice_maps_processing_to_nine_domain_architecture():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "privacy_notice" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "privacy_notice" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for term in ("institutional evidence connectivity", "institutional evidence attestation network", "trading verification system", "public trust layer", "institutional investigation centre"):
         assert term in text
     assert "does not automatically make that participant a workspace member" in text
 
 def test_risk_disclosure_covers_twelve_pillars_and_cross_domain_boundaries():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "risk_disclosure" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "risk_disclosure" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     for pillar in ("identity", "infrastructure", "financial", "trading", "risk", "due diligence", "governance", "transparency", "compliance", "integrity", "reputation", "trust intelligence"):
         assert pillar in text
@@ -325,7 +325,7 @@ def test_risk_disclosure_covers_twelve_pillars_and_cross_domain_boundaries():
     assert "does not establish" in text
 
 def test_refund_policy_explains_subscription_scope_without_promising_outputs():
-    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "refund_policy" / "v1.0.2.json").read_text(encoding="utf-8"))
+    doc = json.loads((FRONTEND / "content" / "public-legal-documents" / "refund_policy" / "v1.0.3.json").read_text(encoding="utf-8"))
     text = json.dumps(doc, ensure_ascii=False).lower()
     assert "fourteen (14) days" in text
     assert "does not guarantee that a particular claim" in text
