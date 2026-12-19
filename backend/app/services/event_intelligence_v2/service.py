@@ -109,6 +109,42 @@ def require_aware_datetime(value: datetime | None, label: str) -> None:
         raise ValueError(f"{label} must be timezone-aware")
 
 
+def resolve_observation_time_fields(
+    payload: dict[str, Any], canonical_precision: str
+) -> tuple[str, datetime | None, date | None, datetime | None, datetime | None]:
+    """Resolve the observation's own time contract without mixing precisions.
+
+    When observation precision is omitted, inherit the canonical event's
+    precision and its matching value(s). When it is explicit, use only the
+    observation-specific time value(s); never leak a canonical INSTANT into a
+    DATE_ONLY observation or an interval into another precision.
+    """
+    explicit_precision = payload.get("observation_time_precision")
+    precision = str(explicit_precision or canonical_precision).strip().upper()
+    inherit = explicit_precision is None
+
+    if precision == "INSTANT":
+        instant = payload.get("source_event_time")
+        if instant is None and inherit:
+            instant = payload.get("occurred_at")
+        return precision, instant, None, None, None
+    if precision == "DATE_ONLY":
+        occurrence_date = payload.get("source_event_date")
+        if occurrence_date is None and inherit:
+            occurrence_date = payload.get("occurrence_date")
+        return precision, None, occurrence_date, None, None
+    if precision == "INTERVAL":
+        start = payload.get("source_period_start")
+        end = payload.get("source_period_end")
+        if inherit:
+            start = start or payload.get("period_start")
+            end = end or payload.get("period_end")
+        return precision, None, None, start, end
+    if precision == "UNKNOWN":
+        return precision, None, None, None, None
+    raise ValueError("observation time_precision is unsupported")
+
+
 def _trim(value: Any) -> str | None:
     normalized = str(value or "").strip()
     return normalized or None
@@ -296,13 +332,9 @@ def create_event_with_observation(
     epistemic = str(payload.get("epistemic_status") or "OBSERVED_IN_SOURCE").strip().upper()
     if epistemic not in EPISTEMIC_STATES:
         raise ValueError("epistemic_status is unsupported")
-    observation_precision = payload.get("observation_time_precision") or precision
-    # Pydantic model_dump includes optional keys with None; use truthy fallback
-    # so observation precision inherits the canonical event's matching time field.
-    source_time = payload.get("source_event_time") or payload.get("occurred_at")
-    source_date = payload.get("source_event_date") or payload.get("occurrence_date")
-    source_start = payload.get("source_period_start") or payload.get("period_start")
-    source_end = payload.get("source_period_end") or payload.get("period_end")
+    observation_precision, source_time, source_date, source_start, source_end = (
+        resolve_observation_time_fields(payload, precision)
+    )
     observation_precision = validate_time_contract(
         observation_precision, instant=source_time, date_only=source_date,
         period_start=source_start, period_end=source_end, label="source observation",
