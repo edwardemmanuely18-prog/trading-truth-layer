@@ -606,7 +606,23 @@ def publish_workspace_projection(
     payload: Mapping[str, Any],
 ) -> None:
     """Publish through a lease-fenced SECURITY DEFINER database function."""
-    compressed, digest, uncompressed_bytes = encode_workspace_projection(payload)
+    # Persist the Market Environment-owned summary in a separate compact
+    # JSONB sidecar. The compressed TI Overview blob never duplicates it.
+    market_context = payload.get("market_context")
+    if not isinstance(market_context, Mapping):
+        market_context = {}
+    market_context_raw = json.dumps(
+        dict(market_context),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    market_context_sha256 = hashlib.sha256(market_context_raw).hexdigest()
+
+    ti_payload = dict(payload)
+    ti_payload.pop("market_context", None)
+    compressed, digest, uncompressed_bytes = encode_workspace_projection(ti_payload)
     diagnostics = payload.get("build_diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
     db.execute(
@@ -620,6 +636,8 @@ def publish_workspace_projection(
                 :payload_sha256,
                 :uncompressed_bytes,
                 :compressed_bytes,
+                CAST(:market_context_json AS jsonb),
+                :market_context_sha256,
                 :inventory_count,
                 :projection_count
             )
@@ -633,6 +651,8 @@ def publish_workspace_projection(
             "payload_sha256": digest,
             "uncompressed_bytes": uncompressed_bytes,
             "compressed_bytes": len(compressed),
+            "market_context_json": market_context_raw.decode("utf-8"),
+            "market_context_sha256": market_context_sha256,
             "inventory_count": int(diagnostics.get("canonical_claim_inventory_count") or 0),
             "projection_count": int(diagnostics.get("compact_snapshot_projection_count") or 0),
         },
@@ -644,21 +664,84 @@ def load_workspace_market_context_projection(
     *,
     workspace_id: int,
 ) -> dict[str, Any]:
-    """Return only Market Context metadata after the API has enforced ME access."""
-    result = load_workspace_projection(
-        db,
-        workspace_id=workspace_id,
-        include_market_context=True,
-    )
-    payload = result.get("payload")
-    market_context = (
-        payload.get("market_context")
-        if isinstance(payload, Mapping)
-        else None
-    )
+    """Read the compact Market Context sidecar without decoding TI history."""
+    normalized_workspace_id = int(workspace_id)
+    if normalized_workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+    if not workspace_projection_enabled():
+        return {
+            "workspace_id": normalized_workspace_id,
+            "projection_status": "NOT_CONFIGURED",
+            "market_context": None,
+            "metadata": {"workspace_id": normalized_workspace_id},
+        }
+    row = db.execute(
+        text(
+            """
+            SELECT
+                h.generation,
+                h.built_at,
+                p.market_context_json,
+                p.market_context_sha256,
+                q.requested_generation,
+                q.completed_generation,
+                q.status AS queue_status,
+                q.last_error_code
+            FROM public.ucs_ti_workspace_projection_heads h
+            JOIN public.ucs_ti_workspace_intelligence_projections p
+              ON p.workspace_id = h.workspace_id
+             AND p.generation = h.generation
+            LEFT JOIN public.ucs_ti_workspace_projection_refresh_queue q
+              ON q.workspace_id = h.workspace_id
+            WHERE h.workspace_id = :workspace_id
+            """
+        ),
+        {"workspace_id": normalized_workspace_id},
+    ).mappings().first()
+    if row is None:
+        return {
+            "workspace_id": normalized_workspace_id,
+            "projection_status": "NOT_BUILT",
+            "market_context": None,
+            "metadata": {"workspace_id": normalized_workspace_id},
+        }
+
+    market_context = row["market_context_json"]
+    market_context = dict(market_context) if isinstance(market_context, Mapping) else {}
+    raw = json.dumps(
+        market_context,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    actual = hashlib.sha256(raw).hexdigest()
+    expected = str(row["market_context_sha256"] or "").lower()
+    if actual != expected:
+        raise ValueError("TTL_TI_WORKSPACE_MARKET_CONTEXT_HASH_MISMATCH")
+
+    requested = int(row["requested_generation"] or row["generation"])
+    completed = int(row["completed_generation"] or row["generation"])
+    queue_status = str(row["queue_status"] or "READY").upper()
+    if requested > completed or queue_status in {"PENDING", "RUNNING", "FAILED"}:
+        freshness = "STALE"
+        projection_status = "REFRESHING" if queue_status in {"PENDING", "RUNNING"} else "STALE"
+    else:
+        freshness = "CURRENT"
+        projection_status = "CURRENT"
     return {
-        "workspace_id": int(workspace_id),
-        "projection_status": result.get("projection_status", "NOT_BUILT"),
-        "market_context": market_context if isinstance(market_context, Mapping) else None,
-        "metadata": result.get("metadata", {}),
+        "workspace_id": normalized_workspace_id,
+        "projection_status": projection_status,
+        "market_context": market_context,
+        "metadata": {
+            "workspace_id": normalized_workspace_id,
+            "generation": int(row["generation"]),
+            "requested_generation": requested,
+            "completed_generation": completed,
+            "built_at": row["built_at"].isoformat() if row["built_at"] else None,
+            "market_context_sha256": actual,
+            "freshness": freshness,
+            "queue_status": queue_status,
+            "last_error_code": row["last_error_code"],
+        },
     }
