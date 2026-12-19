@@ -24,6 +24,14 @@ TTL Windows Agent is the customer-side Windows runtime for read-only discovery o
 7. Keep the Agent activation window open. It will receive the approval and save its device identity locally using Windows DPAPI.
 8. Once the first discovery scan has completed, refresh the discovered application inventory in the TTL page.
 
+
+### Agent desktop window and MT5 consent
+- Opening the Start-menu or desktop shortcut opens the TTL Windows Agent dashboard. If the Agent is already running in the tray, a second shortcut launch signals the existing process to reveal its window instead of silently exiting.
+- Closing the dashboard hides it to the tray; **Exit Agent** stops runtime and cloud synchronization. The tray menu includes **Open TTL Windows Agent** and **Run discovery now**.
+- MT5 session/account discovery remains disabled by default. The dashboard presents an explicit, revocable local consent control with a plain-language disclosure before enabling read-only attachment.
+- After consent is granted, the Agent immediately scans MT5 and displays only masked account previews, broker/server names, environment and connection state. No raw login, password, terminal path or process identifier is displayed in the dashboard.
+- Consent is stored in the existing per-user Agent state file; no database backfill or server-side migration is required to enable it.
+
 ### Background startup and identity reuse
 - The optional sign-in setting writes a per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry; no administrator privileges or Windows service are required.
 - On Windows sign-in, the Agent starts in the tray with a background flag. A paired Agent reuses the existing DPAPI-protected device identity, reconnects to TTL, and resumes heartbeat and inventory synchronization without generating a new activation code.

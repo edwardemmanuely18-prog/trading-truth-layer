@@ -18,6 +18,11 @@ class AgentPaths:
         return self.root / "agent-state.json"
 
     @property
+    def open_request_file(self) -> Path:
+        """Local marker used by a second shortcut launch to reveal the live UI."""
+        return self.root / "open-dashboard.request"
+
+    @property
     def identity_file(self) -> Path:
         return self.root / "device-identity.dpapi.json"
 

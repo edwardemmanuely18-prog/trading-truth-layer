@@ -29,7 +29,7 @@ from .startup import StartupRegistrationError, install_startup, remove_startup
 from .state import AgentStateStore
 from .support import create_support_bundle
 from .provider_plugins import configure_mt5_local_session_discovery
-from .tray import SystemTrayController, TrayUnavailableError
+from .dashboard import AgentDashboard, request_existing_agent_window
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -148,7 +148,12 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
     state_store = AgentStateStore(paths.state_file)
     instance_lock = AgentInstanceLock(paths.lock_file)
     if not instance_lock.acquire():
-        print("TTL Windows Agent is already running for this Windows user session.")
+        if request_existing_agent_window(paths):
+            print("TTL Windows Agent is already running. Opening its existing window.")
+        else:
+            message = "TTL Windows Agent is already running, but its window could not be opened. Use the Agent tray menu to reopen it."
+            _show_user_error("TTL Windows Agent", message)
+            print(message, file=sys.stderr)
         return 0
 
     runtime = AgentRuntime(state_store=state_store, logger=logger)
@@ -236,19 +241,24 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
             logger.info("Paired Agent outbound transport started")
 
         if use_tray:
-            controller = SystemTrayController(
-                request_scan=runtime.request_scan,
-                stop_agent=request_stop,
-                log_file=paths.log_file,
-                logger=logger,
-            )
             try:
-                controller.run()
-            except TrayUnavailableError as exc:
-                logger.error("Tray UI unavailable: %s", type(exc).__name__)
+                dashboard = AgentDashboard(
+                    paths=paths,
+                    state_store=state_store,
+                    runtime=runtime,
+                    stop_agent=request_stop,
+                    logger=logger,
+                    start_hidden=background,
+                )
+                dashboard.run()
+            except Exception as exc:
+                logger.exception("Agent dashboard could not start; error_type=%s", type(exc).__name__)
                 request_stop()
                 worker.join(timeout=15)
-                print(str(exc), file=sys.stderr)
+                _show_user_error(
+                    "TTL Windows Agent",
+                    "The Agent dashboard could not open. Restart TTL Windows Agent or contact TTL support if this continues.",
+                )
                 return 2
         else:
             worker.join()

@@ -17,7 +17,9 @@
 - [x] Immediate and periodic read-only discovery.
 - [x] Local operational heartbeat and atomic health-state persistence.
 - [x] Graceful stop and process signal handling.
-- [x] Windows system-tray controls for scan, logs and exit.
+- [x] Windows system-tray controls for opening the Agent dashboard, running discovery, opening logs and exiting.
+- [x] Customer-facing dashboard opens from the Start-menu/desktop shortcut; a second launch reveals the existing instance rather than silently exiting.
+- [x] Dashboard exposes explicit, revocable local MT5 read-only session/account consent and masked account previews.
 - [x] Opt-in HKCU Run startup registration; no automatic enrollment.
 - [x] Customer installer Finish-page launch enabled by default.
 - [x] Optional, unchecked per-user Windows sign-in startup task with upgrade preference preservation and uninstall cleanup.
