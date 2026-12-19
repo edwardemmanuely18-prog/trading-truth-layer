@@ -266,6 +266,28 @@ class DatabaseConnectionPersistence(BaseConnectionPersistence):
         )
         return self._to_domain(record) if record is not None else None
 
+    def get_for_workspace_readonly_in_session(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        connection_id: str,
+    ) -> Optional[ProviderConnection]:
+        """Read one connection through the caller's verified workspace RLS session.
+
+        Unlike the lifecycle lookup, this method does not acquire a row lock or
+        require UPDATE privileges. The request session owns the RLS context.
+        """
+        record = (
+            db.query(ProviderConnectionModel)
+            .filter(
+                ProviderConnectionModel.id == str(connection_id),
+                ProviderConnectionModel.workspace_id == self._require_workspace_id(workspace_id),
+            )
+            .first()
+        )
+        return self._to_domain(record) if record is not None else None
+
     def save_in_session(
         self,
         db: Session,
