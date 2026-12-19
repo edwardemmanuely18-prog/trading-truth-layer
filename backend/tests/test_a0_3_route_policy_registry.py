@@ -85,8 +85,8 @@ def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
     assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 65
-    assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == 686
-    assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == 682
+    assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == 697
+    assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == 693
     b3_routes = [
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.ptl_entity_discovery_v2"
@@ -359,8 +359,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
 
     report = validate_route_coverage(app)
     assert report.coverage_complete, report.as_dict()
-    assert report.inventory_route_count == 686
-    assert report.discovered_route_count == 686
+    assert report.inventory_route_count == 697
+    assert report.discovered_route_count == 697
     assert len(report.duplicate_method_paths) == 4  # physical legacy collisions remain visible
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
@@ -398,13 +398,13 @@ def test_reconciled_inventory_preserves_retired_v1_billing_routes_and_adds_live_
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
     payload = json.loads(inventory_path.read_text(encoding="utf-8"))
     assert payload["schema_version"] == 2
-    assert payload["route_registration_count"] == 686
-    assert payload["unique_method_path_count"] == 682
+    assert payload["route_registration_count"] == 697
+    assert payload["unique_method_path_count"] == 693
     assert payload["retired_route_count"] == 15
     assert len(payload["retired_routes"]) == 15
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
-    assert len(active_ids) == 686
+    assert len(active_ids) == 697
     assert len(retired_ids) == 15
     assert not (active_ids & retired_ids)
     assert all(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"])
@@ -426,8 +426,8 @@ def test_reconciled_inventory_preserves_retired_v1_billing_routes_and_adds_live_
     }
     assert dsh01h_event["preexisting_inventory_baseline_delta"]["actual_active_row_count_before"] == 652
     assert dsh01h_event["preexisting_inventory_baseline_delta"]["treatment"].startswith("preserved_existing_row")
-    assert payload["route_registration_count"] == len(active_ids) == 686
-    assert payload["unique_method_path_count"] == 682
+    assert payload["route_registration_count"] == len(active_ids) == 697
+    assert payload["unique_method_path_count"] == 693
 
 
 
@@ -465,8 +465,8 @@ def test_members_v2_ptl_self_elevated_permission_routes_are_inventoried_under_ex
         assert required_dependencies.issubset(set(row["dependencies"]))
         assert row["route_id"] in {"GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2", "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2"}
     assert payload["router_registration_count"] == 65
-    assert payload["route_registration_count"] == len(payload["routes"]) == 686
-    assert payload["unique_method_path_count"] == 682
+    assert payload["route_registration_count"] == len(payload["routes"]) == 697
+    assert payload["unique_method_path_count"] == 693
     event = next(
         item for item in reversed(payload["reconciliation_history"])
         if item.get("change") == "members_v2_ptl_self_elevated_permission_route_inventory_reconciliation"
@@ -713,8 +713,8 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
 
     payload_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
-    assert payload["route_registration_count"] == len(payload["routes"]) == 686
-    assert payload["unique_method_path_count"] == 682
+    assert payload["route_registration_count"] == len(payload["routes"]) == 697
+    assert payload["unique_method_path_count"] == 693
     assert payload["router_registration_count"] == 65
     event = next(
         item for item in reversed(payload["reconciliation_history"])

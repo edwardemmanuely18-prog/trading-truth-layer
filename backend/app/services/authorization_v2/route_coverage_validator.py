@@ -336,30 +336,6 @@ def validate_route_coverage(
         + dependency_alias_guarded
         + deferred_administration_integration
     )
-    # The authenticated-user bootstrap is a distinct identity-bound surface:
-    # there is no existing workspace scope against which a workspace route
-    # policy could be evaluated. Its dependency graph is checked below. Any
-    # commercial quota/account lifecycle gates remain separately reported.
-    platform_owner_guarded = (
-        sum(1 for row in expected_records if row.get("coverage_status") == "platform_owner_guard_verified")
-        - len(platform_owner_guard_bindings_missing)
-    )
-    public_verification_access_gated = (
-        sum(1 for row in expected_records if row.get("coverage_status") == "public_verification_access_gate_verified")
-        - len(public_verification_access_gate_bindings_missing)
-    )
-    reviewed_or_not = (
-        len(expected_records)
-        - inventory_policy_count
-        - existing_v2_legacy_review
-        - account_session_guarded
-        - authenticated_user_bootstrap
-        - legacy_compatibility
-        - platform_owner_guarded
-        - public_verification_access_gated
-        - sum(1 for row in expected_records if row.get("coverage_status") == "public_bearer_contract_verified")
-    )
-
     actual_by_id = {row["route_id"]: row for row in actual_records}
     policy_bindings_missing: list[str] = []
     dependency_alias_bindings_missing: list[str] = []
@@ -477,6 +453,30 @@ def validate_route_coverage(
             policy_bindings_missing.append(row["route_id"])
         else:
             policy_enforced += 1
+
+    # The authenticated-user bootstrap is a distinct identity-bound surface:
+    # there is no existing workspace scope against which a workspace route
+    # policy could be evaluated. Its dependency graph is checked below. Any
+    # commercial quota/account lifecycle gates remain separately reported.
+    platform_owner_guarded = (
+        sum(1 for row in expected_records if row.get("coverage_status") == "platform_owner_guard_verified")
+        - len(platform_owner_guard_bindings_missing)
+    )
+    public_verification_access_gated = (
+        sum(1 for row in expected_records if row.get("coverage_status") == "public_verification_access_gate_verified")
+        - len(public_verification_access_gate_bindings_missing)
+    )
+    reviewed_or_not = (
+        len(expected_records)
+        - inventory_policy_count
+        - existing_v2_legacy_review
+        - account_session_guarded
+        - authenticated_user_bootstrap
+        - legacy_compatibility
+        - platform_owner_guarded
+        - public_verification_access_gated
+        - sum(1 for row in expected_records if row.get("coverage_status") == "public_bearer_contract_verified")
+    )
 
     report = RouteCoverageReport(
         inventory_route_count=len(expected_records),
