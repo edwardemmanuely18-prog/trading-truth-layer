@@ -9,7 +9,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -112,10 +114,101 @@ _CLAIM_COMMAND_SQL = text(
 )
 
 
+_PROCESSOR_SESSION_FACTORY = None
+_PROCESSOR_ENGINE = None
+_EMBEDDED_PROCESSOR_ACTIVE = False
+
+
+def configure_embedded_processor_database(database_url: str):
+    """Create a separately authenticated processor pool inside the API process."""
+    global _PROCESSOR_SESSION_FACTORY, _PROCESSOR_ENGINE, _EMBEDDED_PROCESSOR_ACTIVE
+
+    service = str(getattr(settings, "TTL_DATABASE_SERVICE", "api") or "api").strip().lower()
+    if service != "api":
+        raise RuntimeError("BILLING_EMBEDDED_PROCESSOR_REQUIRES_API_HOST_PROCESS")
+    if not bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)):
+        raise RuntimeError("BILLING_PROCESSOR_BLOCKED: TTL_BILLING_V2_ENABLED is false")
+    if not bool(getattr(settings, "TTL_BILLING_PROCESSOR_ENABLED", False)):
+        raise RuntimeError("BILLING_PROCESSOR_BLOCKED: TTL_BILLING_PROCESSOR_ENABLED is false")
+    if _PROCESSOR_ENGINE is not None:
+        return _PROCESSOR_ENGINE
+
+    url = make_url(str(database_url).strip())
+    if url.drivername in {"postgres", "postgresql", "postgresql+psycopg2"}:
+        url = url.set(drivername="postgresql+psycopg")
+    if not url.drivername.startswith("postgresql"):
+        raise RuntimeError("BILLING_PROCESSOR_DATABASE_MUST_BE_POSTGRESQL")
+
+    engine = create_engine(
+        url,
+        connect_args={
+            "connect_timeout": 10,
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+            "application_name": "ttl-billing-v2-embedded-processor",
+        },
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_reset_on_return="rollback",
+        pool_size=1,
+        max_overflow=1,
+        pool_timeout=10,
+        pool_use_lifo=True,
+        future=True,
+    )
+
+    def verify_processor_role(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SELECT current_user")
+            row = cursor.fetchone()
+            actual_role = str(row[0]) if row else ""
+        finally:
+            cursor.close()
+            dbapi_connection.rollback()
+        if actual_role != "ttl_billing_processor_worker":
+            raise RuntimeError("BILLING_PROCESSOR_DATABASE_ROLE_MISMATCH")
+
+    event.listen(engine, "connect", verify_processor_role)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception:
+        engine.dispose()
+        raise
+
+    _PROCESSOR_ENGINE = engine
+    _PROCESSOR_SESSION_FACTORY = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+        bind=engine,
+    )
+    _EMBEDDED_PROCESSOR_ACTIVE = True
+    logger.info("Billing V2 embedded processor database verified with its dedicated role.")
+    return engine
+
+
+def dispose_embedded_processor_database() -> None:
+    global _PROCESSOR_SESSION_FACTORY, _PROCESSOR_ENGINE, _EMBEDDED_PROCESSOR_ACTIVE
+    _EMBEDDED_PROCESSOR_ACTIVE = False
+    _PROCESSOR_SESSION_FACTORY = None
+    engine = _PROCESSOR_ENGINE
+    _PROCESSOR_ENGINE = None
+    if engine is not None:
+        engine.dispose()
+
+
 def _require_processor_process() -> None:
     service = str(getattr(settings, "TTL_DATABASE_SERVICE", "api") or "api").strip().lower()
-    if service != "billing_processor":
-        raise RuntimeError("BILLING_PROCESSOR_REQUIRES_TTL_DATABASE_SERVICE=billing_processor")
+    if service != "billing_processor" and not (
+        service == "api" and _EMBEDDED_PROCESSOR_ACTIVE
+    ):
+        raise RuntimeError(
+            "BILLING_PROCESSOR_REQUIRES_DEDICATED_DATABASE_ROLE_OR_VERIFIED_EMBEDDED_RUNTIME"
+        )
     if not bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)):
         raise RuntimeError("BILLING_PROCESSOR_BLOCKED: TTL_BILLING_V2_ENABLED is false")
     if not bool(getattr(settings, "TTL_BILLING_PROCESSOR_ENABLED", False)):
@@ -143,7 +236,8 @@ def _backoff_seconds(attempt: int) -> int:
 
 
 def _session():
-    return SessionLocal()
+    factory = _PROCESSOR_SESSION_FACTORY or SessionLocal
+    return factory()
 
 
 def _close_session(db) -> None:
@@ -2203,10 +2297,18 @@ def run_batch(
     }
 
 
-def run_forever(*, worker_id: str | None = None, poll_seconds: float | None = None) -> None:
+def run_forever(
+    *,
+    worker_id: str | None = None,
+    poll_seconds: float | None = None,
+    stop_event=None,
+) -> None:
     _require_processor_process()
     poll = max(1.0, min(float(poll_seconds or getattr(settings, "TTL_BILLING_PROCESSOR_POLL_SECONDS", 5.0)), 60.0))
-    while True:
+    while stop_event is None or not stop_event.is_set():
         result = run_batch(worker_id=worker_id)
         if result["processed"] == 0:
-            time.sleep(poll)
+            if stop_event is None:
+                time.sleep(poll)
+            else:
+                stop_event.wait(poll)
