@@ -616,11 +616,11 @@ AFTER INSERT OR UPDATE ON public.ucs_claim_snapshots
 FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
 
 CREATE TRIGGER trg_ttl_ti_workspace_projection_history_sidecars
-AFTER INSERT ON public.ucs_ti_history_projections
+AFTER INSERT OR UPDATE OR DELETE ON public.ucs_ti_history_projections
 FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
 
 CREATE TRIGGER trg_ttl_ti_workspace_projection_market_context
-AFTER INSERT ON public.market_environment_claim_context_snapshots
+AFTER INSERT OR UPDATE OR DELETE ON public.market_environment_claim_context_snapshots
 FOR EACH ROW EXECUTE FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1();
 
 -- Runtime roles cannot mutate queue, payload, or head tables directly.
