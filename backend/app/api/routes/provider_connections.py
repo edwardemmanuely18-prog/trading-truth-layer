@@ -718,7 +718,6 @@ def bind_desktop_agent_connection(
                  AND i.agent_id = a.agent_id
                 WHERE a.workspace_id = :workspace_id
                   AND a.agent_id = :agent_id
-                FOR SHARE OF a, i
                 """
             ),
             {
@@ -782,8 +781,10 @@ def bind_desktop_agent_connection(
             replace_existing=payload.replace_existing,
             db_session=db,
         )
-        # Release the inventory row lock only after the PSC version/event/binding
-        # transaction has committed successfully.
+        # The runtime role has SELECT-only access to Agent identity/inventory.
+        # The opaque account/install references and inventory digest are validated
+        # above; acquisition revalidates the active binding against the fresh Agent
+        # snapshot before any evidence is accepted.
         db.commit()
         return {
             "connection_id": str(connection_id),
