@@ -49,24 +49,40 @@ def test_mt5_agent_evidence_ingestion_uses_claimed_workspace_session(monkeypatch
         updated_at=None,
     )
 
-    connection_persistence = agent_routes.provider_connections_service.persistence
-    psc_service = agent_routes.provider_source_context_service
-    connection_persistence.get_for_workspace_readonly_in_session = Mock(return_value=connection)
-    connection_persistence.update_in_session = Mock()
-    connection_persistence.get = Mock(side_effect=AssertionError("must not open a new persistence session"))
+    from app.services.provider_connections import service as provider_service_module
+    from app.services.provider_source_context import service as psc_service_module
 
-    psc_service.get_connection_binding = Mock(return_value={
-        "psc_id": psc_id,
-        "authorization": {
-            "desktop_agent_binding": {
-                "agent": {"agent_id": agent_id},
-                "installation": {"installation_id": installation_id},
-                "account": {"account_ref": account_ref},
-            }
-        },
-    })
-    psc_service.get_for_provider_connection = Mock(
-        return_value=SimpleNamespace(psc_id=psc_id)
+    connection_persistence = provider_service_module.provider_connections_service.persistence
+    psc_service = psc_service_module.provider_source_context_service
+    monkeypatch.setattr(
+        connection_persistence,
+        "get_for_workspace_readonly_in_session",
+        Mock(return_value=connection),
+    )
+    monkeypatch.setattr(connection_persistence, "update_in_session", Mock())
+    monkeypatch.setattr(
+        connection_persistence,
+        "get",
+        Mock(side_effect=AssertionError("must not open a new persistence session")),
+    )
+    monkeypatch.setattr(
+        psc_service,
+        "get_connection_binding",
+        Mock(return_value={
+            "psc_id": psc_id,
+            "authorization": {
+                "desktop_agent_binding": {
+                    "agent": {"agent_id": agent_id},
+                    "installation": {"installation_id": installation_id},
+                    "account": {"account_ref": account_ref},
+                }
+            },
+        }),
+    )
+    monkeypatch.setattr(
+        psc_service,
+        "get_for_provider_connection",
+        Mock(return_value=SimpleNamespace(psc_id=psc_id)),
     )
 
     package = SimpleNamespace(name="canonical-mt5-package")
@@ -184,10 +200,13 @@ def test_mt5_agent_evidence_ingestion_rejects_binding_context_mismatch(monkeypat
         configuration={"evidence_categories": ["account"]},
     )
 
-    persistence = agent_routes.provider_connections_service.persistence
-    psc_service = agent_routes.provider_source_context_service
-    persistence.get_for_workspace_readonly_in_session = Mock(return_value=connection)
-    psc_service.get_connection_binding = Mock(return_value={
+    from app.services.provider_connections import service as provider_service_module
+    from app.services.provider_source_context import service as psc_service_module
+
+    persistence = provider_service_module.provider_connections_service.persistence
+    psc_service = psc_service_module.provider_source_context_service
+    monkeypatch.setattr(persistence, "get_for_workspace_readonly_in_session", Mock(return_value=connection))
+    monkeypatch.setattr(psc_service, "get_connection_binding", Mock(return_value={
         "psc_id": "psc:expected",
         "authorization": {
             "desktop_agent_binding": {
@@ -196,9 +215,11 @@ def test_mt5_agent_evidence_ingestion_rejects_binding_context_mismatch(monkeypat
                 "account": {"account_ref": account_ref},
             }
         },
-    })
-    psc_service.get_for_provider_connection = Mock(
-        return_value=SimpleNamespace(psc_id="psc:other")
+    }))
+    monkeypatch.setattr(
+        psc_service,
+        "get_for_provider_connection",
+        Mock(return_value=SimpleNamespace(psc_id="psc:other")),
     )
 
     evidence_payload = {
