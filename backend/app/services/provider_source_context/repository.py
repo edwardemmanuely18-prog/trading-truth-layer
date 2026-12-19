@@ -402,7 +402,40 @@ class ProviderSourceContextRepository:
                     occurred_at=occurred_at,
                 )
             )
+            # Commit the authoritative source event first. Projection is
+            # isolated and cannot roll back the provider lifecycle write.
             db.commit()
+            try:
+                from app.services.event_intelligence_v2.source_ingestion import (
+                    project_provider_source_context_event,
+                )
+
+                project_provider_source_context_event(
+                    db,
+                    workspace_id=int(workspace_id),
+                    psc_id=str(psc_id),
+                    event_id=str(event_id),
+                    event_type=str(event_type),
+                    old_state=old_state,
+                    new_state=new_state,
+                    before_hash=before_hash,
+                    after_hash=after_hash,
+                    actor_type=actor_type.value,
+                    actor_id=actor_id,
+                    reason=reason,
+                    metadata=metadata,
+                    occurred_at=occurred_at,
+                )
+            except Exception:
+                db.rollback()
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Provider Source Context lifecycle event persisted but canonical projection failed: "
+                    "workspace_id=%s psc_id=%s event_id=%s",
+                    int(workspace_id),
+                    str(psc_id),
+                    str(event_id),
+                )
         except Exception:
             db.rollback()
             raise

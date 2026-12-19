@@ -861,6 +861,7 @@ class TemporalTrustService:
         after_state: Mapping[str, Any] | None = None,
         metadata: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
+        idempotency_event_prefix: str = "tevt:iec:",
     ) -> TemporalEventResult:
         """Record one temporal change and create deterministic targeted revalidation.
 
@@ -883,8 +884,10 @@ class TemporalTrustService:
         effective = _iso(effective_at)
         observed_at = _iso(None)
         normalized_idempotency_key = str(idempotency_key or "").strip() or None
+        if idempotency_event_prefix not in {"tevt:iec:", "tevt:src:"}:
+            raise TemporalTrustError("Unsupported idempotency event ID prefix.")
         event_id = (
-            "tevt:iec:" + hashlib.sha256(normalized_idempotency_key.encode("utf-8")).hexdigest()[:48]
+            idempotency_event_prefix + hashlib.sha256(normalized_idempotency_key.encode("utf-8")).hexdigest()[:48]
             if normalized_idempotency_key
             else f"tevt:{uuid4().hex}"
         )

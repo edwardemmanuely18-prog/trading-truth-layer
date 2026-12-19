@@ -10,6 +10,9 @@ on:
     paths:
       - "backend/app/api/routes/event_intelligence_v2.py"
       - "backend/app/services/event_intelligence_v2/**"
+      - "backend/app/services/provider_source_context/repository.py"
+      - "backend/app/services/temporal_trust_v2/service.py"
+      - "backend/tests/test_provider_source_event_projection.py"
       - "backend/tests/test_event_intelligence_v2_*.py"
       - "backend/app/main.py"
       - ".github/workflows/event-intelligence-v2-regression.yml"
