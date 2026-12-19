@@ -29,6 +29,7 @@ from app.api.routes.claim_operations_v2 import (
 from app.api.authorization_v2_deps import (
 
     require_v2_intelligence_access,
+    require_v2_domain_access,
     require_v2_operating_domain_access,
     require_v2_optional_entitlement,
     require_v2_optional_mapped_entitlement,
@@ -66,7 +67,11 @@ from app.services.trust_intelligence_v2.domain_contract import (
 )
 
 from app.services.trust_intelligence_v2.commercial_projection import build_core_ti_overview_projection
-from app.services.trust_intelligence_v2.workspace_projection import load_workspace_projection
+from app.services.trust_intelligence_v2.workspace_projection import (
+    load_workspace_market_context_projection,
+    load_workspace_projection,
+)
+from app.services.market_environment.api.dependencies import require_market_environment_page_access
 
 from app.services.trust_intelligence_v2.domain_resolver import (
     load_workspace_claim_inventory,
@@ -1808,6 +1813,13 @@ _TI_TRUST_EVENTS_MAPPED_ACCESS = require_v2_optional_mapped_entitlement(
 )
 
 
+_TI_MARKET_CONTEXT_PAGE_ACCESS = require_market_environment_page_access(
+    "claim_context",
+    operation_entitlements=("feature.market_environment.claim_context.read",),
+    requires_market_data=True,
+    requires_advanced_mode=False,
+)
+
 def _has_advanced_ti_entitlement(*, workspace_id: int, db: Session) -> bool:
     """Return the advanced-tier decision without changing canonical TI state.
 
@@ -1992,6 +2004,36 @@ def get_trust_intelligence_workspace_projection(
         raise HTTPException(
             status_code=503,
             detail="Trust Intelligence workspace projection is temporarily unavailable.",
+        ) from exc
+
+
+@router.get("/workspace-market-context")
+def get_trust_intelligence_workspace_market_context(
+    workspace_id: int,
+    access: Any = Depends(require_v2_intelligence_access),
+    claim_operations_access: Any = Depends(require_v2_domain_access("claim_operations", "read_only")),
+    market_context_access: Any = Depends(_TI_MARKET_CONTEXT_PAGE_ACCESS),
+    commercial_access: Any = Depends(_TI_CORE_MAPPED_ACCESS),
+    db: Session = Depends(get_db),
+):
+    """Read compact Market Context metadata only under its own domain boundary.
+
+    Market Environment retains ownership of observations, scope, snapshots,
+    point-in-time eligibility and limitations. TI does not bypass the Market
+    Environment page/operation entitlements or Claim Operations access.
+    """
+    try:
+        return load_workspace_market_context_projection(db, workspace_id=workspace_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "Trust Intelligence workspace Market Context read failed",
+            extra={"workspace_id": workspace_id, "exception_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Market Context metadata is temporarily unavailable.",
         ) from exc
 
 
