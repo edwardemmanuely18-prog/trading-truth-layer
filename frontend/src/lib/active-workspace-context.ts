@@ -18,6 +18,35 @@ export type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeIt
 export type BillingPlanKey = "professional" | "firm" | "institutional";
 export type BillingIntervalKey = "month" | "year";
 
+export type BillingWorkspaceResolution = {
+  workspaceId: number | null;
+  reason: "active_workspace" | "single_workspace" | "workspace_selection" | "no_workspace";
+};
+
+/** Resolve a billing destination from verified memberships and the user's last active workspace preference. */
+export function resolveBillingWorkspace(
+  workspaces: readonly ActiveWorkspaceSummary[] | null | undefined,
+  preferredWorkspaceId: number | null | undefined,
+): BillingWorkspaceResolution {
+  const eligible = (Array.isArray(workspaces) ? workspaces : []).filter(
+    (item) => Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0,
+  );
+  if (
+    Number.isSafeInteger(preferredWorkspaceId) &&
+    Number(preferredWorkspaceId) > 0 &&
+    eligible.some((item) => item.workspace_id === preferredWorkspaceId)
+  ) {
+    return { workspaceId: Number(preferredWorkspaceId), reason: "active_workspace" };
+  }
+  if (eligible.length === 1) {
+    return { workspaceId: eligible[0].workspace_id, reason: "single_workspace" };
+  }
+  if (eligible.length > 1) {
+    return { workspaceId: null, reason: "workspace_selection" };
+  }
+  return { workspaceId: null, reason: "no_workspace" };
+}
+
 export function normalizeBillingPlanKey(value: string | null | undefined): BillingPlanKey | null {
   const normalized = String(value ?? "").trim().toLowerCase();
   return normalized === "professional" || normalized === "firm" || normalized === "institutional"
