@@ -5394,9 +5394,7 @@ export async function testPairedDesktopConnection(
     connectionId: string,
 ): Promise<TestPairedDesktopConnectionResponse> {
     return apiFetch<TestPairedDesktopConnectionResponse>(
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
-            connectionId,
-        )}/verify`,
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}/verify`,
         {
             method: "POST",
             body: JSON.stringify({}),
@@ -5411,9 +5409,7 @@ export async function downloadDesktopBridge(
 ): Promise<void> {
     const path =
         bridgeDownloadUrl ||
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
-            connectionId,
-        )}/bridge/download`;
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}/bridge/download`;
 
     await apiDownload(
         path,
@@ -6378,12 +6374,26 @@ export async function getProviderConnectionActivity(
 
 }
 
+function encodeProviderConnectionIdPathSegment(connectionId: string): string {
+    const raw = String(connectionId ?? "");
+    let decoded = raw;
+    try {
+        // Next route params can already contain a percent-encoded segment.
+        // Decode once before encoding so a literal "%3A" is not sent as "%253A".
+        decoded = decodeURIComponent(raw);
+    } catch {
+        // Preserve malformed/literal percent input; encodeURIComponent below
+        // will escape it safely and the backend will return a normal 404 if invalid.
+    }
+    return encodeURIComponent(decoded);
+}
+
 export async function getProviderConnection(
     workspaceId: number,
     connectionId: string,
 ): Promise<ProviderConnectionDetail> {
     return apiFetch<ProviderConnectionDetail>(
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}`,
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}`,
         {
             cache: "no-store",
         },
@@ -6409,7 +6419,7 @@ export async function deleteProviderConnection(
     connectionId: string,
 ): Promise<ProviderConnectionDeleteResult> {
     return apiFetch<ProviderConnectionDeleteResult>(
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}`,
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}`,
         { method: "DELETE" },
     );
 }
@@ -6419,9 +6429,7 @@ export async function synchronizeProviderConnection(
     connectionId: string,
 ) {
     return apiFetch(
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(
-            connectionId,
-        )}/synchronize`,
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}/synchronize`,
         {
             method: "POST",
         },
@@ -6433,7 +6441,7 @@ export async function verifyProviderConnection(
     connectionId: string,
 ): Promise<DesktopConnectionVerificationResponse> {
     return apiFetch<DesktopConnectionVerificationResponse>(
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}/verify`,
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}/verify`,
         {
             method: "POST",
         },
@@ -13262,7 +13270,7 @@ export async function bindDesktopAgentToProviderConnection(
     payload: DesktopAgentConnectionBindingRequest,
 ): Promise<DesktopAgentConnectionBindingResponse> {
     return apiFetch<DesktopAgentConnectionBindingResponse>(
-        `/api/workspaces/${workspaceId}/provider-connections/${encodeURIComponent(connectionId)}/desktop-agent-binding`,
+        `/api/workspaces/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(connectionId)}/desktop-agent-binding`,
         {
             method: "POST",
             body: JSON.stringify(payload),
