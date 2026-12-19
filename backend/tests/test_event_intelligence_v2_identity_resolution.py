@@ -202,6 +202,7 @@ def test_postgresql_adjudication_uses_transaction_scoped_pair_lock():
         db, workspace_id=7, payload=_payload(),
     )
 
-    assert result["adjudication_id"] == "new-adjudication"
+    assert isinstance(result["adjudication_id"], UUID)
+    assert result["workspace_id"] == 7
     assert db.calls[0][0] == service.ADJUDICATION_PAIR_TRANSACTION_LOCK.text
     assert isinstance(db.calls[0][1]["lock_key"], int)
