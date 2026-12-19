@@ -79,7 +79,28 @@ def _latest_market_context_references(
         .subquery()
     )
     latest_rows = db.execute(
-        select(MarketEnvironmentClaimContextSnapshot)
+        select(
+            MarketEnvironmentClaimContextSnapshot.id.label("id"),
+            MarketEnvironmentClaimContextSnapshot.workspace_id.label("workspace_id"),
+            MarketEnvironmentClaimContextSnapshot.claim_id.label("claim_id"),
+            MarketEnvironmentClaimContextSnapshot.version_number.label("version_number"),
+            MarketEnvironmentClaimContextSnapshot.snapshot_version.label("snapshot_version"),
+            MarketEnvironmentClaimContextSnapshot.scope_period_start.label("scope_period_start"),
+            MarketEnvironmentClaimContextSnapshot.scope_period_end.label("scope_period_end"),
+            MarketEnvironmentClaimContextSnapshot.market_scope_code.label("market_scope_code"),
+            MarketEnvironmentClaimContextSnapshot.context_status.label("context_status"),
+            MarketEnvironmentClaimContextSnapshot.dimension_codes.label("dimension_codes"),
+            MarketEnvironmentClaimContextSnapshot.snapshot_hash.label("snapshot_hash"),
+            MarketEnvironmentClaimContextSnapshot.created_at.label("created_at"),
+            func.coalesce(
+                func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.observation_references),
+                0,
+            ).label("observation_reference_count"),
+            func.coalesce(
+                func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.environment_state_references),
+                0,
+            ).label("environment_state_reference_count"),
+        )
         .join(
             latest_versions,
             (MarketEnvironmentClaimContextSnapshot.workspace_id == latest_versions.c.workspace_id)
@@ -89,10 +110,11 @@ def _latest_market_context_references(
         )
         .where(MarketEnvironmentClaimContextSnapshot.workspace_id == int(workspace_id))
         .order_by(
+            MarketEnvironmentClaimContextSnapshot.created_at.desc(),
             MarketEnvironmentClaimContextSnapshot.claim_id.asc(),
             MarketEnvironmentClaimContextSnapshot.version_number.asc(),
         )
-    ).scalars().all()
+    ).mappings().all()
 
     status_counts: dict[str, int] = {}
     observed_reference_count = 0
@@ -101,17 +123,19 @@ def _latest_market_context_references(
     unavailable_snapshot_count = 0
     dimension_counts: dict[str, int] = {}
     latest_materialized_at: datetime | None = None
+    snapshot_refs: list[dict[str, Any]] = []
+    snapshot_reference_limit = 250
 
     for row in latest_rows:
-        claim_id = int(row.claim_id)
-        version_number = int(row.version_number)
-        status = str(row.context_status or "UNKNOWN").strip().upper() or "UNKNOWN"
+        claim_id = int(row["claim_id"])
+        version_number = int(row["version_number"])
+        status = str(row["context_status"] or "UNKNOWN").strip().upper() or "UNKNOWN"
         status_counts[status] = status_counts.get(status, 0) + 1
-        observations = row.observation_references if isinstance(row.observation_references, list) else []
-        states = row.environment_state_references if isinstance(row.environment_state_references, list) else []
-        observed_reference_count += len(observations)
-        state_reference_count += len(states)
-        created_at = row.created_at
+        observation_count = int(row["observation_reference_count"] or 0)
+        state_count = int(row["environment_state_reference_count"] or 0)
+        observed_reference_count += observation_count
+        state_reference_count += state_count
+        created_at = row["created_at"]
         if created_at is not None and (
             latest_materialized_at is None or created_at > latest_materialized_at
         ):
@@ -120,10 +144,36 @@ def _latest_market_context_references(
             available_snapshot_count += 1
         else:
             unavailable_snapshot_count += 1
-        for dimension_code in row.dimension_codes or []:
-            dimension = str(dimension_code or "").strip().upper()
-            if dimension:
-                dimension_counts[dimension] = dimension_counts.get(dimension, 0) + 1
+        dimension_codes = [
+            str(code).strip().upper()
+            for code in (row["dimension_codes"] or [])
+            if str(code).strip()
+        ]
+        for dimension in dimension_codes:
+            dimension_counts[dimension] = dimension_counts.get(dimension, 0) + 1
+        if len(snapshot_refs) < snapshot_reference_limit:
+            period_start = row["scope_period_start"]
+            period_end = row["scope_period_end"]
+            snapshot_refs.append(
+                {
+                    "workspace_id": int(row["workspace_id"]),
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "snapshot_id": str(row["id"]),
+                    "snapshot_version": int(row["snapshot_version"]),
+                    "snapshot_hash": str(row["snapshot_hash"]),
+                    "context_status": status,
+                    "market_scope_code": str(row["market_scope_code"] or "UNKNOWN"),
+                    "period_start": period_start.isoformat() if period_start else None,
+                    "period_end": period_end.isoformat() if period_end else None,
+                    "dimension_codes": dimension_codes,
+                    "observation_reference_count": observation_count,
+                    "environment_state_reference_count": state_count,
+                    "materialized_at": created_at.isoformat() if created_at else None,
+                    "owner": "MARKET_ENVIRONMENT",
+                    "source_of_truth": "MARKET_ENVIRONMENT_CLAIM_CONTEXT_SNAPSHOT",
+                }
+            )
 
     snapshot_count = sum(status_counts.values())
     return {
@@ -142,6 +192,10 @@ def _latest_market_context_references(
         "latest_materialized_at": (
             latest_materialized_at.isoformat() if latest_materialized_at else None
         ),
+        "snapshot_reference_limit": snapshot_reference_limit,
+        "snapshot_references_returned": len(snapshot_refs),
+        "snapshot_references_truncated": snapshot_count > len(snapshot_refs),
+        "snapshot_references": snapshot_refs,
         "publication_boundary": {
             "ti08_publication_owner": "PUBLIC_TRUST_LAYER",
             "ti08_direct_market_acquisition": False,
@@ -149,11 +203,12 @@ def _latest_market_context_references(
         },
         "limitations": [
             "Snapshot presence is not a measure of market-data sufficiency or claim support.",
-            "The projection carries exact Market Environment snapshot references and hashes; it does not copy raw market observations.",
+            "The projection carries bounded exact Market Environment snapshot references and hashes; raw market observations remain in Market Environment.",
             "Publication into TI-08 remains owned by the authorized Public Trust Layer path.",
             "Unknown publication timestamps and point-in-time eligibility limitations remain source-owned and must not be inferred from ingestion time.",
         ],
     }
+
 
 
 def build_workspace_projection_payload(
