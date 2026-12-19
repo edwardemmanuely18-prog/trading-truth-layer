@@ -236,9 +236,10 @@ def test_connection_detail_read_access_does_not_require_operational_adapter(monk
     }
 
     class _Service:
-        def get_connection(self, *, workspace_id, connection_id):
+        def get_connection(self, *, workspace_id, connection_id, db=None):
             assert workspace_id == 41
             assert connection_id == "mt4-1"
+            assert db is not None
             return connection
 
     monkeypatch.setattr(provider_routes, "entitlements_v2_enabled", lambda: True)
