@@ -88,17 +88,29 @@ function RegisterPageInner() {
   useEffect(() => {
     if (authLoading || !isAuthenticated || !user) return;
     const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
-    const billingOnboarding = window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
+    const billingOnboarding = (
+      selectedBillingIntent.plan !== null
+      && selectedBillingIntent.interval !== null
+    ) || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
+    if (billingOnboarding) {
+      window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true");
+      if (selectedBillingIntent.plan) window.sessionStorage.setItem("ttl_billing_onboarding_plan", selectedBillingIntent.plan);
+      if (selectedBillingIntent.interval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", selectedBillingIntent.interval);
+    }
     const destination = resolvePostAuthenticationDestination(workspaces, {
       pendingInvite: Boolean(pendingInvite),
       billingOnboarding,
-      billingPlan: window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-      billingInterval: window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+      billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+      billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
     });
     if (destination.workspaceId !== null) {
       setStoredActiveWorkspaceId(destination.workspaceId);
     }
-    if (destination.reason === "billing_onboarding") window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+    if (destination.reason === "billing_onboarding") {
+      window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+      window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+      window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+    }
     router.replace(destination.href);
   }, [authLoading, isAuthenticated, user, workspaces, router]);
 
