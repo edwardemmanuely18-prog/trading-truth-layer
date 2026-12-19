@@ -270,3 +270,75 @@ def test_mt5_agent_evidence_ingestion_rejects_binding_context_mismatch(monkeypat
 
     assert exc.value.status_code == 409
     assert exc.value.detail["code"] == "mt5_agent_binding_context_mismatch"
+
+
+def test_agent_mt5_account_payload_uses_real_desktop_translation_and_raw_adapter():
+    """Exercise the real Agent-shaped payload through the canonical desktop boundary."""
+    from app.mt5_evidence_scope import apply_mt5_evidence_scope
+    from app.services.evidence_acquisition.desktop_trading_engine.raw_evidence_adapter import (
+        DesktopPackageRawEvidenceAdapter,
+    )
+    from app.services.evidence_acquisition.desktop_trading_engine.translators import (
+        DesktopTranslator,
+    )
+    from app.services.evidence_acquisition.desktop_trading_engine.validators import (
+        validate_package,
+    )
+    from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
+        EvidenceType,
+    )
+
+    workspace_id = 41
+    account_ref = "b" * 64
+    psc_id = "psc:mt5-agent-integration-contract"
+    agent_payload = {
+        "connector_name": "MetaTrader 5",
+        "connector_version": "5.0.6231",
+        "schema_version": "1.0",
+        "connection_context": {
+            "environment": "demo",
+            "account_ref": account_ref,
+        },
+        "account": {
+            "login": account_ref,
+            "broker_account_id": account_ref,
+            "currency": "USD",
+        },
+        "financial": {},
+        "terminal": None,
+        "user": None,
+        "broker": None,
+        "server": None,
+        "symbols": [],
+        "prices": [],
+        "orders": [],
+        "executions": [],
+        "deals": [],
+        "trades": [],
+        "positions": [],
+        "history": [],
+        "activity": [],
+    }
+
+    package = DesktopTranslator().translate(agent_payload)
+    scoped = apply_mt5_evidence_scope(package, {"account"})
+    validate_package(scoped)
+
+    raw_evidence = DesktopPackageRawEvidenceAdapter().adapt(
+        scoped,
+        workspace_id=workspace_id,
+        provider_source_context_id=psc_id,
+    )
+
+    assert len(raw_evidence) == 1
+    item = raw_evidence[0]
+    assert item.evidence_type == EvidenceType.ACCOUNT
+    assert item.provider_ids.external_id == account_ref
+    assert item.metadata.account.broker_account_id == account_ref
+    assert item.metadata.workspace.workspace_id == workspace_id
+    assert item.custom_fields["source_engine"] == "DESKTOP_TRADING_ENGINE"
+    assert item.custom_fields["provider_source_context_id"] == psc_id
+    assert item.raw_payload["broker_account_id"] == account_ref
+    assert item.raw_payload["account_name"] is None
+    assert item.metadata.transport.payload_hash
+    assert item.metadata.transport.evidence_hash == item.metadata.transport.payload_hash
