@@ -13,10 +13,13 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy.types import JSON
 from sqlalchemy.types import LargeBinary
 
 from app.core.db import Base
+
+_JSON_DOCUMENT = JSON().with_variant(JSONB, "postgresql")
 
 
 class UCSWorkspaceIntelligenceProjection(Base):
@@ -28,6 +31,7 @@ class UCSWorkspaceIntelligenceProjection(Base):
         CheckConstraint("generation > 0", name="ck_ucs_ti_workspace_projection_generation_positive"),
         CheckConstraint("projection_schema_version > 0", name="ck_ucs_ti_workspace_projection_schema_positive"),
         CheckConstraint("length(payload_sha256) = 64", name="ck_ucs_ti_workspace_projection_hash_length"),
+        CheckConstraint("length(market_context_sha256) = 64", name="ck_ucs_ti_workspace_projection_market_context_hash_length"),
         CheckConstraint("payload_uncompressed_bytes > 0", name="ck_ucs_ti_workspace_projection_uncompressed_positive"),
         CheckConstraint("payload_compressed_bytes > 0", name="ck_ucs_ti_workspace_projection_compressed_positive"),
         CheckConstraint("source_claim_inventory_count >= 0", name="ck_ucs_ti_workspace_projection_inventory_nonnegative"),
@@ -40,6 +44,8 @@ class UCSWorkspaceIntelligenceProjection(Base):
     projection_schema_version = Column(SmallInteger, nullable=False, default=1)
     payload_zlib = Column(LargeBinary, nullable=False)
     payload_sha256 = Column(String(64), nullable=False)
+    market_context_json = Column(_JSON_DOCUMENT, nullable=False, default=dict)
+    market_context_sha256 = Column(String(64), nullable=False)
     payload_uncompressed_bytes = Column(Integer, nullable=False)
     payload_compressed_bytes = Column(Integer, nullable=False)
     source_claim_inventory_count = Column(Integer, nullable=False, default=0)
