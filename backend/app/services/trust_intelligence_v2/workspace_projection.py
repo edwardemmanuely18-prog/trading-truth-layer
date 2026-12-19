@@ -16,9 +16,11 @@ from app.services.trust_intelligence_v2.analytical_projection import (
     build_workspace_analytical_summary,
 )
 from app.services.trust_intelligence_v2.pillar_intelligence import (
+    TRUST_INTELLIGENCE_PILLARS,
     build_workspace_claim_series_directory,
     build_workspace_pillar_claim_history,
 )
+from app.services.trust_intelligence_v2.service import TrustIntelligenceService
 from app.services.market_environment.models.claim_context import (
     MarketEnvironmentClaimContextSnapshot,
 )
@@ -159,7 +161,12 @@ def build_workspace_projection_payload(
     workspace_id: int,
     ucs: Any,
 ) -> dict[str, Any]:
-    """Build the complete Overview read model from canonical Claim Operations data."""
+    """Build the complete Overview read model from canonical Claim Operations data.
+
+    This runs in the dedicated background worker, never in an API/materialization
+    request. It uses the same source builders and population reconciliation as
+    the existing paginated Overview path.
+    """
     normalized_workspace_id = int(workspace_id)
     if normalized_workspace_id < 1:
         raise ValueError("workspace_id must be positive.")
@@ -172,10 +179,51 @@ def build_workspace_projection_payload(
     if not isinstance(projections, Mapping):
         raise TypeError("Claim Operations workspace TI projections must be a mapping.")
 
-    pillar_profiles, monitoring_raw = build_workspace_pillar_claim_history(
+    pillar_profiles_value, monitoring_value = build_workspace_pillar_claim_history(
         claims=claims,
         projections=projections,
     )
+    if not isinstance(pillar_profiles_value, Mapping):
+        raise TypeError("Canonical workspace history builder returned invalid pillar profiles.")
+    if not isinstance(monitoring_value, Mapping):
+        raise TypeError("Canonical workspace history builder returned invalid monitoring metadata.")
+
+    pillar_profiles = dict(pillar_profiles_value)
+    monitoring_raw = dict(monitoring_value)
+    required_monitoring = {
+        "total_workspace_claims",
+        "lower_pillar_claim_versions",
+        "claim_series_count",
+        "materialized_claim_versions",
+        "unresolved_claim_versions",
+    }
+    if not required_monitoring.issubset(monitoring_raw):
+        raise ValueError("Canonical workspace history builder omitted required population counters.")
+    if not all(isinstance(pillar_profiles.get(pillar), Mapping) for pillar in TRUST_INTELLIGENCE_PILLARS):
+        raise ValueError("Canonical workspace history builder did not return all eleven lower-pillar populations.")
+
+    # Require the same population reconciliation as the existing Overview.
+    total_claims = int(monitoring_raw["total_workspace_claims"])
+    lower_version_count = int(monitoring_raw["lower_pillar_claim_versions"])
+    profile_version_count = sum(
+        int(pillar_profiles[pillar].get("version_count") or 0)
+        for pillar in TRUST_INTELLIGENCE_PILLARS
+    )
+    profile_series_count = sum(
+        int(pillar_profiles[pillar].get("claim_series_count") or 0)
+        for pillar in TRUST_INTELLIGENCE_PILLARS
+    )
+    materialized_count = int(monitoring_raw["materialized_claim_versions"])
+    unresolved_count = int(monitoring_raw["unresolved_claim_versions"])
+    if total_claims != len(claims):
+        raise ValueError("Workspace claim total does not match canonical inventory.")
+    if profile_version_count != lower_version_count:
+        raise ValueError("Lower-pillar version profiles do not reconcile to canonical workspace totals.")
+    if profile_series_count != int(monitoring_raw["claim_series_count"]):
+        raise ValueError("Pillar claim-series profiles do not reconcile to workspace series total.")
+    if materialized_count + unresolved_count != lower_version_count:
+        raise ValueError("Materialized and unresolved counts do not reconcile to lower-pillar version population.")
+
     directory = build_workspace_claim_series_directory(claims=claims)
     directory_monitoring = directory.get("monitoring") if isinstance(directory, Mapping) else {}
     directory_monitoring = directory_monitoring if isinstance(directory_monitoring, Mapping) else {}
@@ -199,8 +247,65 @@ def build_workspace_projection_payload(
                 profile[key] = int(global_counts.get(key) or 0)
         normalized_profiles[str(pillar)] = profile
 
-    monitoring = dict(monitoring_raw)
-    monitoring.update(
+    # The original live Overview passes the raw canonical pillar profiles and
+    # the canonical history monitoring envelope into its analytics builders.
+    # Reproduce those exact inputs before adding UI/read-model metadata.
+    monitoring_for_derived = dict(monitoring_raw)
+    monitoring_for_derived["pillar_intelligence"] = pillar_profiles
+    monitoring_for_derived["mode"] = "LIVE_WORKSPACE_CANONICAL_CLAIM_MONITORING"
+
+    analytical_status = "AVAILABLE"
+    try:
+        analytical = build_workspace_analytical_summary(
+            pillar_profiles,
+            monitoring=monitoring_for_derived,
+        )
+        timeline = build_workspace_analytical_monitoring_timeline(
+            pillar_profiles,
+            monitoring=monitoring_for_derived,
+        )
+        if not isinstance(analytical, Mapping) or not isinstance(timeline, Mapping):
+            raise TypeError("Canonical workspace analytics builders returned invalid data.")
+        analytical = dict(analytical)
+        timeline = dict(timeline)
+        analytical["monitoring_timeline"] = timeline
+    except Exception as exc:
+        analytical_status = "UNAVAILABLE"
+        analytical = {
+            "status": "UNAVAILABLE",
+            "population_scope": "WORKSPACE_LOWER_PILLAR_CLAIM_VERSIONS",
+            "projection_population_complete": True,
+            "error_code": "WORKSPACE_ANALYTICS_UNAVAILABLE",
+            "error": "The canonical workspace hierarchy is available, but its analytical summary could not be prepared.",
+        }
+        timeline = {
+            "status": "UNAVAILABLE",
+            "population_scope": "WORKSPACE_LOWER_PILLAR_CLAIM_VERSIONS",
+            "projection_population_complete": True,
+            "points": [],
+            "pillars": [],
+            "error_code": "WORKSPACE_ANALYTICS_UNAVAILABLE",
+            "error": "The workspace analytical monitoring timeline is temporarily unavailable.",
+        }
+
+    graphs: dict[str, Any] = {}
+    graph_errors: dict[str, str] = {}
+    for graph_key, graph_builder in (
+        ("workspace_claim_lineage_graph", TrustIntelligenceService.workspace_claim_lineage_graph),
+        ("pillar_trust_state_evolution_graph", TrustIntelligenceService.pillar_trust_state_evolution_graph),
+    ):
+        try:
+            graph_value = graph_builder(monitoring_for_derived)
+            if not isinstance(graph_value, Mapping):
+                raise TypeError("Canonical workspace graph builder returned invalid data.")
+            graphs[graph_key] = dict(graph_value)
+        except Exception:
+            graph_errors[graph_key] = "WORKSPACE_GRAPH_UNAVAILABLE"
+    if analytical_status == "AVAILABLE":
+        graphs["institutional_analytical_monitoring_timeline"] = timeline
+
+    response_monitoring = dict(monitoring_raw)
+    response_monitoring.update(
         {
             "workspace_id": normalized_workspace_id,
             "source": "CANONICAL_UCS_WORKSPACE_CLAIM_PROJECTION",
@@ -211,41 +316,27 @@ def build_workspace_projection_payload(
             "population_scope": "WORKSPACE_CANONICAL_CLAIM_POPULATION",
             "projection_population_status": "COMPLETE",
             "projection_population_complete": True,
-            "claim_series_count": int(directory_monitoring.get("claim_series_count") or 0),
-            "linked_succession_series_count": int(
-                directory_monitoring.get("linked_succession_series_count") or 0
-            ),
-            "independent_series_count": int(
-                directory_monitoring.get("independent_series_count") or 0
-            ),
+            "claim_series_count": int(monitoring_raw.get("claim_series_count") or 0),
+            "linked_succession_series_count": int(monitoring_raw.get("linked_succession_series_count") or 0),
+            "independent_series_count": int(monitoring_raw.get("independent_series_count") or 0),
             "unmapped_claim_count": int(directory_monitoring.get("unmapped_claim_count") or 0),
-            "page_series_count": int(directory_monitoring.get("claim_series_count") or 0),
-            "page_version_count": int(directory_monitoring.get("lower_pillar_claim_versions") or 0),
-            "page_claim_count": int(directory_monitoring.get("lower_pillar_claim_versions") or 0),
-            "pillar_intelligence": normalized_profiles,
+            "page_series_count": int(monitoring_raw.get("claim_series_count") or 0),
+            "page_version_count": lower_version_count,
+            "page_materialized_claim_versions": materialized_count,
+            "page_unresolved_claim_versions": unresolved_count,
+            "page_revalidation_required_claim_versions": int(
+                monitoring_raw.get("revalidation_required_claim_versions") or 0
+            ),
+            "page_latest_observed_at": monitoring_raw.get("latest_observed_at"),
+            "graph_projection_status": "PARTIALLY_UNAVAILABLE" if graph_errors else "AVAILABLE",
+            "analytical_projection_status": analytical_status,
         }
     )
-    monitoring["page_materialized_claim_versions"] = int(
-        monitoring.get("materialized_claim_versions") or 0
-    )
-    monitoring["page_unresolved_claim_versions"] = int(
-        monitoring.get("unresolved_claim_versions") or 0
-    )
-    monitoring["page_revalidation_required_claim_versions"] = int(
-        monitoring.get("revalidation_required_claim_versions") or 0
-    )
-    monitoring["page_latest_observed_at"] = monitoring.get("latest_observed_at")
-
-    analytical = build_workspace_analytical_summary(
-        normalized_profiles,
-        monitoring=monitoring,
-    )
-    timeline = build_workspace_analytical_monitoring_timeline(
-        normalized_profiles,
-        monitoring=monitoring,
-    )
-    analytical = dict(analytical or {})
-    analytical["monitoring_timeline"] = timeline
+    if graph_errors:
+        response_monitoring["graph_projection_errors"] = graph_errors
+    response_monitoring.pop("pillar_intelligence", None)
+    response_monitoring.pop("analytical_intelligence", None)
+    response_monitoring.pop("analytical_monitoring_timeline", None)
 
     persistence = getattr(ucs, "persistence", None)
     db = getattr(persistence, "db", None)
@@ -256,14 +347,22 @@ def build_workspace_projection_payload(
         workspace_id=normalized_workspace_id,
     )
 
-    series_count = int(directory_monitoring.get("claim_series_count") or 0)
-    version_count = int(directory_monitoring.get("lower_pillar_claim_versions") or 0)
+    series_count = int(monitoring_raw.get("claim_series_count") or 0)
+    version_count = lower_version_count
+    unique_claim_ids = {
+        int(row.get("claim_id"))
+        for profile in normalized_profiles.values()
+        for row in (profile.get("claims") or [])
+        if isinstance(row, Mapping) and row.get("claim_id") is not None
+    }
+
     return {
         "workspace_id": normalized_workspace_id,
         "pillar_intelligence": normalized_profiles,
-        "workspace_claim_monitoring": monitoring,
+        "workspace_claim_monitoring": response_monitoring,
         "analytical_intelligence": analytical,
         "analytical_monitoring_timeline": timeline,
+        "graphs": graphs,
         "market_context": market_context,
         "page": {
             "limit": series_count,
@@ -290,6 +389,7 @@ def build_workspace_projection_payload(
             "compact_snapshot_projection_count": len(projections),
             "claim_series_count": series_count,
             "claim_version_count": version_count,
+            "unique_lower_pillar_claim_count": len(unique_claim_ids),
             "market_context_snapshot_count": int(market_context["snapshot_count"]),
             "build_seconds": round(perf_counter() - started, 6),
         },
