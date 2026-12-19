@@ -6,6 +6,7 @@ from app.services.event_intelligence_v2.service import (
     APPEND_ONLY_WRITE_STATEMENTS,
     normalize_source_identity,
     require_aware_datetime,
+    resolve_observation_time_fields,
     sha256_fingerprint,
     validate_time_contract,
 )
