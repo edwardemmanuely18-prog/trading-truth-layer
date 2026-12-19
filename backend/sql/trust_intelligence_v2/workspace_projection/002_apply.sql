@@ -309,10 +309,23 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
+DECLARE v_context_workspace_id integer;
 BEGIN
     IF session_user NOT IN ('ttl_app_runtime','ttl_market_environment_worker','neondb_owner') THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_ENQUEUE_NOT_AUTHORIZED';
     END IF;
+
+    -- Shared runtime roles may enqueue only the workspace explicitly bound to
+    -- this transaction's existing TTL RLS context. The migration owner may
+    -- enqueue any workspace only for the controlled initial backfill.
+    IF session_user IN ('ttl_app_runtime','ttl_market_environment_worker') THEN
+      v_context_workspace_id :=
+        NULLIF(current_setting('ttl.workspace_id', true), '')::integer;
+      IF v_context_workspace_id IS NULL OR p_workspace_id IS DISTINCT FROM v_context_workspace_id THEN
+        RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_ENQUEUE_WORKSPACE_SCOPE_MISMATCH';
+      END IF;
+    END IF;
+
     RETURN public.ttl_ti_workspace_projection_enqueue_internal_v1(p_workspace_id);
 END
 $function$;
