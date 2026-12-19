@@ -219,9 +219,9 @@ BEGIN
   END IF;
   IF p_success IS NULL OR v_command.command_status<>'claimed' OR v_command.expires_at<=v_now OR p_result_sha256 IS NULL OR p_result_sha256 !~ '^[0-9a-f]{64}$'
      OR jsonb_typeof(p_result_payload)<>'object' OR pg_column_size(p_result_payload)>3670016
-     OR p_result_payload->>'success' IS DISTINCT FROM CASE WHEN p_success THEN 'true' ELSE 'false' END
+     OR p_result_payload->>'success' IS DISTINCT FROM (CASE WHEN p_success THEN 'true' ELSE 'false' END)
      OR p_result_payload->>'account_ref' IS DISTINCT FROM v_command.command_payload->>'account_ref'
-     OR p_result_payload->>'operation' IS DISTINCT FROM CASE WHEN v_command.command_type='mt5.verify' THEN 'verify' ELSE 'acquire' END THEN
+     OR p_result_payload->>'operation' IS DISTINCT FROM (CASE WHEN v_command.command_type='mt5.verify' THEN 'verify' ELSE 'acquire' END) THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='TTL Windows Agent command result invalid or expired';
   END IF;
   UPDATE public.ttl_windows_agent_commands_v2 c SET
