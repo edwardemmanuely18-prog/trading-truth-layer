@@ -24,6 +24,7 @@ from app.services.event_intelligence_v2.service import (
     get_event_detail,
     list_events,
     list_identity_adjudications,
+    list_identity_candidates,
 )
 
 router = APIRouter(
@@ -147,6 +148,14 @@ def _authenticated_adjudicator_reference(
     """Build the audit actor reference from the authenticated V2 principal."""
     principal = access.context.principal
     principal_kind = getattr(principal.kind, "value", principal.kind)
+    if str(principal_kind).upper() != "INTERNAL_USER":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "human_adjudicator_required",
+                "message": "Final identity adjudications require an authenticated internal reviewer.",
+            },
+        )
     return {
         "adjudicator_owner_domain": "AUTHORIZATION_V2",
         "adjudicator_object_type": str(principal_kind).upper(),
@@ -249,6 +258,26 @@ def append_event_relationship(
     except IntegrityError as exc:
         _raise_conflict(db, exc)
 
+
+
+@router.get("/identity-candidates")
+def read_identity_candidates(
+    workspace_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    access: V2WorkspaceAuthorization = Depends(_authorized_read),
+    db: Session = Depends(get_db),
+):
+    try:
+        return {
+            "workspace_id": int(access.workspace_id),
+            "items": list_identity_candidates(
+                db,
+                workspace_id=workspace_id,
+                limit=limit,
+            ),
+        }
+    except ValueError as exc:
+        _raise_validation(exc)
 
 
 @router.get("/identity-adjudications")
