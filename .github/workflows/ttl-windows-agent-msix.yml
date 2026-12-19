@@ -1,0 +1,200 @@
+name: TTL Windows Agent MSIX
+
+on:
+  pull_request:
+    paths:
+      - "desktop/ttl-windows-agent/**"
+      - ".github/workflows/ttl-windows-agent-msix.yml"
+  workflow_dispatch:
+    inputs:
+      package_target:
+        description: "Build an internal validation package or a Store submission package"
+        required: true
+        type: choice
+        default: internal_validation
+        options:
+          - internal_validation
+          - store_submission
+
+permissions:
+  contents: read
+
+jobs:
+  build-msix:
+    name: Build and validate TTL Windows Agent MSIX
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop/ttl-windows-agent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: desktop/ttl-windows-agent/pyproject.toml
+
+      - name: Install Agent and build dependencies
+        run: python -m pip install -e ".[dev,build]"
+
+      - name: Run Agent regression suite
+        run: python -m pytest
+
+      - name: Build windowed Agent executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgent --paths src --distpath build\msix-agent-dist --workpath build\msix-agent-work --specpath build\msix-agent-spec --collect-all pystray --collect-all PIL --collect-all cryptography --collect-all websockets --collect-all MetaTrader5 --hidden-import MetaTrader5 agent_entry.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed to build TTLWindowsAgent.exe." }
+          if (-not (Test-Path "build\msix-agent-dist\TTLWindowsAgent.exe")) { throw "TTLWindowsAgent.exe was not produced." }
+          $agent = Start-Process -FilePath "build\msix-agent-dist\TTLWindowsAgent.exe" -ArgumentList "--version" -Wait -PassThru
+          if ($agent.ExitCode -ne 0) { throw "Packaged Agent version smoke test failed: $($agent.ExitCode)" }
+
+      - name: Build MSIX background startup launcher
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name TTLWindowsAgentStartup --distpath build\msix-startup-dist --workpath build\msix-startup-work --specpath build\msix-startup-spec msix\startup_launcher.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed to build TTLWindowsAgentStartup.exe." }
+          if (-not (Test-Path "build\msix-startup-dist\TTLWindowsAgentStartup.exe")) { throw "TTLWindowsAgentStartup.exe was not produced." }
+
+      - name: Resolve package identity and version
+        id: package-metadata
+        shell: pwsh
+        env:
+          MSIX_PACKAGE_TARGET: ${{ inputs.package_target }}
+          TTL_MSIX_PACKAGE_NAME: ${{ vars.TTL_MSIX_PACKAGE_NAME }}
+          TTL_MSIX_PUBLISHER: ${{ vars.TTL_MSIX_PUBLISHER }}
+          TTL_MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.TTL_MSIX_PUBLISHER_DISPLAY_NAME }}
+          TTL_MSIX_DISPLAY_NAME: ${{ vars.TTL_MSIX_DISPLAY_NAME }}
+        run: |
+          $target = $env:MSIX_PACKAGE_TARGET
+          if ([string]::IsNullOrWhiteSpace($target)) { $target = "internal_validation" }
+          if ($target -notin @("internal_validation", "store_submission")) {
+            throw "Unsupported MSIX package target: $target"
+          }
+
+          $project = Get-Content "pyproject.toml" -Raw
+          if ($project -notmatch '(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
+            throw "Agent version must be a stable three-part numeric version for Store packaging."
+          }
+          $version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
+
+          if ($target -eq "store_submission") {
+            $identityName = $env:TTL_MSIX_PACKAGE_NAME
+            $publisher = $env:TTL_MSIX_PUBLISHER
+            $publisherDisplayName = $env:TTL_MSIX_PUBLISHER_DISPLAY_NAME
+            $displayName = $env:TTL_MSIX_DISPLAY_NAME
+            foreach ($entry in @(
+              @{ Name = "TTL_MSIX_PACKAGE_NAME"; Value = $identityName },
+              @{ Name = "TTL_MSIX_PUBLISHER"; Value = $publisher },
+              @{ Name = "TTL_MSIX_PUBLISHER_DISPLAY_NAME"; Value = $publisherDisplayName },
+              @{ Name = "TTL_MSIX_DISPLAY_NAME"; Value = $displayName }
+            )) {
+              if ([string]::IsNullOrWhiteSpace($entry.Value)) {
+                throw "Store submission requires repository variable $($entry.Name), copied exactly from Partner Center."
+              }
+            }
+          }
+          else {
+            $identityName = "TTL.TradingTruthLayer.WindowsAgent.Internal"
+            $publisher = "CN=TTL Windows Agent Internal Validation"
+            $publisherDisplayName = "Trading Truth Layer (Internal Validation)"
+            $displayName = "TTL Windows Agent (Internal Validation)"
+          }
+
+          "target=$target" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "identity_name=$identityName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publisher=$publisher" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publisher_display_name=$publisherDisplayName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "display_name=$displayName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Assemble MSIX package layout
+        shell: pwsh
+        env:
+          PACKAGE_NAME: ${{ steps.package-metadata.outputs.identity_name }}
+          PACKAGE_PUBLISHER: ${{ steps.package-metadata.outputs.publisher }}
+          PUBLISHER_DISPLAY_NAME: ${{ steps.package-metadata.outputs.publisher_display_name }}
+          DISPLAY_NAME: ${{ steps.package-metadata.outputs.display_name }}
+          PACKAGE_VERSION: ${{ steps.package-metadata.outputs.version }}
+        run: |
+          $stage = Join-Path $PWD "build\msix-stage"
+          $assets = Join-Path $stage "Assets"
+          New-Item -ItemType Directory -Force -Path $assets | Out-Null
+
+          Copy-Item "build\msix-agent-dist\TTLWindowsAgent.exe" $stage
+          Copy-Item "build\msix-startup-dist\TTLWindowsAgentStartup.exe" $stage
+
+          $iconRoot = Join-Path $env:GITHUB_WORKSPACE "desktop\ttl-desktop\src-tauri\icons"
+          foreach ($icon in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png")) {
+            $source = Join-Path $iconRoot $icon
+            if (-not (Test-Path $source)) { throw "Required TTL package icon is missing: $source" }
+            Copy-Item $source $assets
+          }
+
+          $manifest = Get-Content "msix\Package.appxmanifest.template.xml" -Raw
+          $replacements = @{
+            "__PACKAGE_NAME__" = $env:PACKAGE_NAME
+            "__PUBLISHER__" = $env:PACKAGE_PUBLISHER
+            "__PUBLISHER_DISPLAY_NAME__" = $env:PUBLISHER_DISPLAY_NAME
+            "__DISPLAY_NAME__" = $env:DISPLAY_NAME
+            "__VERSION__" = $env:PACKAGE_VERSION
+          }
+          foreach ($token in $replacements.Keys) {
+            $escaped = [System.Security.SecurityElement]::Escape([string]$replacements[$token])
+            $manifest = $manifest.Replace($token, $escaped)
+          }
+          if ($manifest -match "__[A-Z_]+__") { throw "The MSIX manifest contains unresolved identity placeholders." }
+          [xml]$manifestCheck = $manifest
+          [System.IO.File]::WriteAllText(
+            (Join-Path $stage "AppxManifest.xml"),
+            $manifest,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          $makeAppxRoot = Join-Path $env:ProgramFiles(x86) "Windows Kits\10\bin"
+          $makeAppx = Get-ChildItem -Path $makeAppxRoot -Filter MakeAppx.exe -Recurse -ErrorAction Stop |
+            Where-Object { $_.FullName -match "\\x64\\MakeAppx\.exe$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $makeAppx) { throw "Windows SDK MakeAppx.exe was not found." }
+
+          $output = Join-Path $PWD "dist\msix"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          $package = Join-Path $output "TTLWindowsAgent-$env:PACKAGE_VERSION.msix"
+          & $makeAppx.FullName pack /d $stage /p $package /o
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed to create the MSIX package." }
+
+          $unpacked = Join-Path $PWD "build\msix-unpacked"
+          if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
+          & $makeAppx.FullName unpack /p $package /d $unpacked
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx could not unpack the generated MSIX." }
+
+          foreach ($required in @(
+            "AppxManifest.xml",
+            "TTLWindowsAgent.exe",
+            "TTLWindowsAgentStartup.exe",
+            "Assets\StoreLogo.png",
+            "Assets\Square150x150Logo.png",
+            "Assets\Square44x44Logo.png"
+          )) {
+            if (-not (Test-Path (Join-Path $unpacked $required))) {
+              throw "Generated MSIX is missing required package content: $required"
+            }
+          }
+
+          $target = "${{ steps.package-metadata.outputs.target }}"
+          $buildType = if ($target -eq "store_submission") { "store-submission-unsigned" } else { "internal-validation-unsigned" }
+          Set-Content -Path (Join-Path $output "BUILD-TYPE.txt") -Value $buildType -Encoding ascii
+          $hash = (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $package -Leaf)" | Set-Content -Path "$package.sha256" -Encoding ascii
+
+      - name: Upload MSIX package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TTLWindowsAgent-MSIX-${{ github.run_number }}
+          path: desktop/ttl-windows-agent/dist/msix/*
+          if-no-files-found: error
+          retention-days: 30
