@@ -894,10 +894,15 @@ class TemporalTrustService:
 
         base_metadata = dict(metadata or {})
         if normalized_idempotency_key:
-            existing_iec_event_id = str(base_metadata.get("iec_event_id") or "").strip()
-            if existing_iec_event_id and existing_iec_event_id != normalized_idempotency_key:
-                raise TemporalTrustError("idempotency key does not match IEC source event identity")
-            base_metadata["iec_event_id"] = normalized_idempotency_key
+            idempotency_metadata_key = (
+                "iec_event_id"
+                if idempotency_event_prefix == "tevt:iec:"
+                else "source_event_idempotency_key"
+            )
+            existing_source_event_id = str(base_metadata.get(idempotency_metadata_key) or "").strip()
+            if existing_source_event_id and existing_source_event_id != normalized_idempotency_key:
+                raise TemporalTrustError("idempotency key does not match the source event identity")
+            base_metadata[idempotency_metadata_key] = normalized_idempotency_key
         affected_bindings = self._find_affected_bindings(
             workspace_id=workspace_id,
             dependency_key=dependency_key,

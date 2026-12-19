@@ -70,6 +70,8 @@ def test_provider_source_event_projects_source_identity_and_idempotency(monkeypa
     assert temporal["materiality"] == "MATERIAL"
     assert temporal["idempotency_key"] == key
     assert temporal["idempotency_event_prefix"] == "tevt:src:"
+    assert temporal["metadata"]["source_event_idempotency_key"] == key
+    assert "iec_event_id" not in temporal["metadata"]
     assert temporal["before_state"]["snapshot_hash"] == "a" * 64
     assert temporal["after_state"]["snapshot_hash"] == "b" * 64
 
