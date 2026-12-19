@@ -50,7 +50,8 @@ SELECT
        AND c.relname IN (
          'ucs_ti_workspace_intelligence_projections',
          'ucs_ti_workspace_projection_heads',
-         'ucs_ti_workspace_projection_refresh_queue'
+         'ucs_ti_workspace_projection_refresh_queue',
+         'ucs_ti_workspace_projection_control'
        )
     ) AS projection_objects_already_present,
     CASE
