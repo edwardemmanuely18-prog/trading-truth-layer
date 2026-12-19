@@ -270,8 +270,9 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
-DECLARE v_generation bigint;
-DECLARE v_enabled boolean;
+DECLARE
+    v_generation bigint;
+    v_enabled boolean;
 BEGIN
     IF p_workspace_id IS NULL OR p_workspace_id <= 0 THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_WORKSPACE_ID_INVALID';
