@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   createEventIdentityAdjudication,
   listEventIdentityAdjudications,
+  listEventIdentityCandidates,
   listEventIntelligenceEvents,
   type CanonicalEventV2,
   type EventIdentityAdjudicationV2,
+  type EventIdentityCandidateV2,
   type IdentityAdjudicationCreatePayload,
 } from "@/lib/event-intelligence-v2";
 
@@ -36,11 +38,15 @@ function AdjudicationComposer({
   workspaceId,
   events,
   revisionDraft,
+  candidateDraft,
+  onCandidatePrepared,
   onCreated,
 }: {
   workspaceId: number;
   events: CanonicalEventV2[];
   revisionDraft: EventIdentityAdjudicationV2 | null;
+  candidateDraft: EventIdentityCandidateV2 | null;
+  onCandidatePrepared: () => void;
   onCreated: () => void;
 }) {
   const [leftEventId, setLeftEventId] = useState("");
@@ -68,6 +74,24 @@ function AdjudicationComposer({
     setError(null);
     setSuccess(null);
   }, [revisionDraft]);
+
+  useEffect(() => {
+    if (!candidateDraft) return;
+    setLeftEventId(candidateDraft.left_event_id);
+    setRightEventId(candidateDraft.right_event_id);
+    setDecision("UNRESOLVED");
+    setDecisionState("PROPOSED");
+    setCanonicalEventId("");
+    setBasis("HUMAN_REVIEW");
+    setRationale(
+      "Review-only candidate suggested by exact event type, normalized title and matching time fields. " +
+      "Validate the original source evidence before making an identity decision.",
+    );
+    setSupersedesId("");
+    setError(null);
+    setSuccess(null);
+    onCandidatePrepared();
+  }, [candidateDraft, onCandidatePrepared]);
 
   const canonicalOptions = useMemo(
     () => events.filter(event => event.event_id === leftEventId || event.event_id === rightEventId),
@@ -190,6 +214,8 @@ function AdjudicationComposer({
 export default function EventIdentityAdjudications({ workspaceId }: { workspaceId: number }) {
   const [events, setEvents] = useState<CanonicalEventV2[]>([]);
   const [items, setItems] = useState<EventIdentityAdjudicationV2[]>([]);
+  const [candidates, setCandidates] = useState<EventIdentityCandidateV2[]>([]);
+  const [candidateDraft, setCandidateDraft] = useState<EventIdentityCandidateV2 | null>(null);
   const [decisionState, setDecisionState] = useState("");
   const [revisionDraft, setRevisionDraft] = useState<EventIdentityAdjudicationV2 | null>(null);
   const [loading, setLoading] = useState(true);
@@ -199,12 +225,14 @@ export default function EventIdentityAdjudications({ workspaceId }: { workspaceI
     setLoading(true);
     setError(null);
     try {
-      const [eventResponse, adjudicationResponse] = await Promise.all([
+      const [eventResponse, adjudicationResponse, candidateResponse] = await Promise.all([
         listEventIntelligenceEvents(workspaceId, { limit: 200 }),
         listEventIdentityAdjudications(workspaceId, { decisionState: decisionState || undefined, limit: 200 }),
+        listEventIdentityCandidates(workspaceId, 100),
       ]);
       setEvents(eventResponse.items);
       setItems(adjudicationResponse.items);
+      setCandidates(candidateResponse.items);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Identity adjudications could not be loaded.");
     } finally {
@@ -232,8 +260,54 @@ export default function EventIdentityAdjudications({ workspaceId }: { workspaceI
         workspaceId={workspaceId}
         events={events}
         revisionDraft={revisionDraft}
-        onCreated={() => { setRevisionDraft(null); void refresh(); }}
+        candidateDraft={candidateDraft}
+        onCandidatePrepared={() => setCandidateDraft(null)}
+        onCreated={() => { setRevisionDraft(null); setCandidateDraft(null); void refresh(); }}
       />
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Read-only discovery</div>
+            <h2 className="text-base font-semibold text-slate-950">Candidate identity pairs</h2>
+            <p className="mt-1 text-xs text-slate-500">Exact source-independent matches awaiting human review. Suggestions never merge or resolve identities.</p>
+          </div>
+          <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700">{candidates.length} candidates</span>
+        </div>
+        {loading ? <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">Checking candidate pairs…</p> : null}
+        {!loading && !error && candidates.length === 0 ? <p className="mt-4 rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500">No exact candidate pairs currently require review.</p> : null}
+        {!loading && !error && candidates.length > 0 ? (
+          <div className="mt-4 space-y-2">
+            {candidates.map(candidate => {
+              const left = events.find(event => event.event_id === candidate.left_event_id);
+              const right = events.find(event => event.event_id === candidate.right_event_id);
+              return (
+                <article key={candidate.left_event_id + ":" + candidate.right_event_id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">{candidate.title}</div>
+                      <div className="mt-1 text-[10px] text-slate-500">{candidate.event_type.replace(/_/g, " ")} · Exact {candidate.time_precision.toLowerCase().replace(/_/g, " ")} match</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setCandidateDraft(candidate); const form = document.getElementById("adjudication-composer"); if (form) form.scrollIntoView({ behavior: "smooth", block: "center" }); }}
+                      className="min-h-8 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-800 hover:bg-slate-50"
+                    >Prepare proposal</button>
+                  </div>
+                  <div className="mt-3 grid gap-3 md:grid-cols-2">
+                    <div><div className="text-[9px] uppercase tracking-wider text-slate-400">Source A</div><div className="mt-1 text-xs font-medium text-slate-800">{candidate.left_source_owner_domain} / {candidate.left_source_object_type}</div><div className="mt-1 break-all font-mono text-[9px] text-slate-500">{candidate.left_source_canonical_id}</div><div className="text-[9px] text-slate-400">{left?.title || candidate.left_event_id}</div></div>
+                    <div><div className="text-[9px] uppercase tracking-wider text-slate-400">Source B</div><div className="mt-1 text-xs font-medium text-slate-800">{candidate.right_source_owner_domain} / {candidate.right_source_object_type}</div><div className="mt-1 break-all font-mono text-[9px] text-slate-500">{candidate.right_source_canonical_id}</div><div className="text-[9px] text-slate-400">{right?.title || candidate.right_event_id}</div></div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {candidate.match_signals.map(signal => <span key={signal} className="rounded-full border border-slate-200 bg-white px-2 py-1 text-[9px] text-slate-600">{signal.replace(/_/g, " ").toLowerCase()}</span>)}
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[9px] font-semibold text-amber-800">Human review required</span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : null}
+      </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-end justify-between gap-3">

@@ -1,3 +1,4 @@
+import pytest
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ def test_event_intelligence_routes_are_workspace_scoped():
     assert "/workspaces/{workspace_id}/event-intelligence/events/{event_id}" in paths
     assert "/workspaces/{workspace_id}/event-intelligence/events/{event_id}/relationships" in paths
     assert "/workspaces/{workspace_id}/event-intelligence/identity-adjudications" in paths
+    assert "/workspaces/{workspace_id}/event-intelligence/identity-candidates" in paths
     assert all("{workspace_id}" in route.path for route in router.routes)
 
 
@@ -36,6 +38,10 @@ def test_identity_adjudication_register_has_workspace_scoped_read_route():
     }
     assert (
         "/workspaces/{workspace_id}/event-intelligence/identity-adjudications",
+        ("GET",),
+    ) in paths
+    assert (
+        "/workspaces/{workspace_id}/event-intelligence/identity-candidates",
         ("GET",),
     ) in paths
 
@@ -83,6 +89,7 @@ def test_event_intelligence_authorization_inventories_are_complete():
         ("POST", "/api/workspaces/{workspace_id}/event-intelligence/events/{event_id}/relationships"),
         ("GET", "/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications"),
         ("POST", "/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications"),
+        ("GET", "/api/workspaces/{workspace_id}/event-intelligence/identity-candidates"),
     }
     rows = [row for row in route_inventory["routes"] if row["module"] == "app.api.routes.event_intelligence_v2"]
     assert expected_routes == {(row["method"], row["path"]) for row in rows}
@@ -92,3 +99,21 @@ def test_event_intelligence_authorization_inventories_are_complete():
     })
     assert all(row["required_entitlement_key"] == "feature.trust_intelligence.page.material_change.access" for row in rows)
     assert all("_MATERIAL_CHANGE_PAGE_ACCESS" in row["dependencies"] for row in rows)
+
+
+
+def test_final_adjudication_rejects_non_human_principal():
+    from fastapi import HTTPException
+
+    access = SimpleNamespace(
+        context=SimpleNamespace(
+            principal=SimpleNamespace(
+                kind=SimpleNamespace(value="API_CLIENT"),
+                principal_id="client-verified-3",
+            )
+        )
+    )
+    with pytest.raises(HTTPException) as raised:
+        _authenticated_adjudicator_reference(access)
+    assert raised.value.status_code == 403
+    assert raised.value.detail["code"] == "human_adjudicator_required"
