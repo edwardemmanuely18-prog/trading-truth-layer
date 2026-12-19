@@ -351,7 +351,7 @@ def test_registration_sandbox_defaults_flush_before_entitlement_materialization(
         workspace_provisioning,
         "settings",
         SimpleNamespace(
-            TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED=False,
+            TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED=True,
             TTL_ENTITLEMENTS_V2_ENABLED=True,
         ),
     )
