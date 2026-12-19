@@ -167,6 +167,7 @@ FROM PUBLIC, ttl_app_runtime, ttl_market_environment_worker,
 ALTER TABLE public.ucs_ti_workspace_intelligence_projections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ucs_ti_workspace_projection_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ucs_ti_workspace_projection_refresh_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ucs_ti_workspace_projection_control ENABLE ROW LEVEL SECURITY;
 
 -- API reads are restricted to the currently authorized workspace context.
 GRANT SELECT ON public.ucs_ti_workspace_intelligence_projections,
@@ -507,7 +508,10 @@ BEGIN
       SELECT 1
         FROM public.ucs_ti_workspace_intelligence_projections p
        WHERE p.workspace_id=p_workspace_id AND p.generation=p_generation
-         AND p.payload_sha256 <> p_payload_sha256
+         AND (
+           p.payload_sha256 <> p_payload_sha256
+           OR p.market_context_sha256 <> p_market_context_sha256
+         )
     ) THEN
       RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_GENERATION_HASH_CONFLICT';
     END IF;
