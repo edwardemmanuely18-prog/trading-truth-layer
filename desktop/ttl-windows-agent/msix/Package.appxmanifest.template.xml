@@ -7,7 +7,7 @@
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   IgnorableNamespaces="uap uap10 rescap desktop">
 
-  <!-- Values surrounded by __PLACEHOLDERS__ are supplied by the MSIX workflow. -->
+  <!-- Package identity values are supplied by the MSIX workflow. -->
   <Identity
     Name="__PACKAGE_NAME__"
     Publisher="__PUBLISHER__"
