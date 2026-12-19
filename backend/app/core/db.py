@@ -22,7 +22,7 @@ _SERVICE_ROLES = {
     # Database LOGIN provisioning is a separate, explicitly authorized gate.
     "notifications_source_projector": ("ttl_notifications_source_projector_worker", 1, 0),
     "billing_processor": ("ttl_billing_processor_worker", 1, 2),
-    "trust_intelligence_projection_worker": ("ttl_ti_workspace_projection_worker_login", 1, 0),
+    "trust_intelligence_projection_worker": ("ttl_ti_workspace_projection_worker_login", 2, 0),
 }
 
 
