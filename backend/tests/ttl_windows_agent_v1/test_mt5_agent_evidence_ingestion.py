@@ -302,6 +302,7 @@ def test_agent_mt5_account_payload_uses_real_desktop_translation_and_raw_adapter
         "account": {
             "login": account_ref,
             "broker_account_id": account_ref,
+            "account_name": "Account ••••0167",
             "currency": "USD",
         },
         "financial": {},
@@ -339,6 +340,7 @@ def test_agent_mt5_account_payload_uses_real_desktop_translation_and_raw_adapter
     assert item.custom_fields["source_engine"] == "DESKTOP_TRADING_ENGINE"
     assert item.custom_fields["provider_source_context_id"] == psc_id
     assert item.raw_payload["broker_account_id"] == account_ref
-    assert item.raw_payload["account_name"] is None
+    assert item.raw_payload["account_name"] == "Account ••••0167"
+    assert item.metadata.account.broker_account_name == "Account ••••0167"
     assert item.metadata.transport.payload_hash
     assert item.metadata.transport.evidence_hash == item.metadata.transport.payload_hash
