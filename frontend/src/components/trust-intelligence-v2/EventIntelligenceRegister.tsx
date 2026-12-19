@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import EventIntelligenceDetail from "./EventIntelligenceDetail";
 import {
   createEventIntelligenceEvent,
   listEventIntelligenceEvents,
@@ -243,10 +243,11 @@ function EventCreatePanel({
   );
 }
 
-function EventRow({ event, workspaceId }: { event: CanonicalEventV2; workspaceId: number }) {
+function EventRow({ event, selected, onSelect }: { event: CanonicalEventV2; selected: boolean; onSelect: (eventId: string) => void }) {
   const timeValue = event.occurred_at || event.occurrence_date || event.period_start;
   return (
-    <Link href={"/workspace/" + String(workspaceId) + "/trust-intelligence/event-intelligence/events/" + encodeURIComponent(event.event_id)} className="block rounded-xl border border-slate-200 bg-white p-4 transition hover:border-slate-400 hover:shadow-sm">
+    <button type="button" onClick={() => onSelect(event.event_id)} aria-pressed={selected}
+      className={`block w-full rounded-xl border p-4 text-left transition ${selected ? "border-cyan-500 bg-cyan-50/70 shadow-sm ring-1 ring-cyan-100" : "border-slate-200 bg-white hover:border-slate-400 hover:shadow-sm"}`}>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -263,10 +264,10 @@ function EventRow({ event, workspaceId }: { event: CanonicalEventV2; workspaceId
             <div className="mt-1 text-xs font-medium text-slate-700">{displayTime(timeValue)}</div>
             <div className="mt-1 text-[10px] text-slate-400">{event.time_precision.replace(/_/g, " ")}</div>
           </div>
-          <span aria-hidden="true" className="text-slate-400">→</span>
+          <span aria-hidden="true" className="text-slate-400">Inspect</span>
         </div>
       </div>
-    </Link>
+    </button>
   );
 }
 
@@ -277,6 +278,7 @@ export default function EventIntelligenceRegister({ workspaceId }: { workspaceId
   const [search, setSearch] = useState("");
   const [identityFilter, setIdentityFilter] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -316,13 +318,12 @@ export default function EventIntelligenceRegister({ workspaceId }: { workspaceId
     <div className="space-y-5">
       <header className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="max-w-4xl">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Trust Intelligence / Event Intelligence V2</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-[-0.035em] text-slate-950">Canonical Event Register</h1>
-          <p className="mt-2 text-sm leading-6 text-slate-600">Workspace-scoped, source-attributed event identities with immutable source observations, governed relationships and traceable identity decisions.</p>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Canonical source identity</div>
+          <h2 className="mt-1 text-lg font-semibold tracking-[-0.02em] text-slate-950">Source event register</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-600">Workspace-scoped source identities, immutable observations and governed event lineage. Select a record below to inspect its source evidence and relationships.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href={"/workspace/" + String(workspaceId) + "/trust-intelligence/event-intelligence/identity-adjudications"} className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Identity adjudications</Link>
-          <button type="button" onClick={() => setShowCreate(value => !value)} className="min-h-10 rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">{showCreate ? "Close form" : "Record source event"}</button>
+          <button type="button" onClick={() => setShowCreate(value => !value)} className="min-h-9 rounded-lg bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">{showCreate ? "Close form" : "Record source event"}</button>
         </div>
       </header>
 
@@ -358,8 +359,17 @@ export default function EventIntelligenceRegister({ workspaceId }: { workspaceId
         {loading ? <div className="mt-5 rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">Loading canonical events…</div> : null}
         {error ? <div role="alert" className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}<button type="button" onClick={() => void refresh()} className="ml-3 font-semibold underline">Retry</button></div> : null}
         {!loading && !error && filtered.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center"><div className="text-sm font-semibold text-slate-800">No matching event records</div><p className="mt-1 text-xs text-slate-500">{events.length === 0 ? "Record a source event to establish the first canonical event in this workspace." : "Change the search or identity-state filter."}</p></div> : null}
-        {!loading && !error && filtered.length > 0 ? <div className="mt-4 space-y-2">{filtered.map(event => <EventRow key={event.event_id} event={event} workspaceId={workspaceId} />)}</div> : null}
+        {!loading && !error && filtered.length > 0 ? <div className="mt-4 space-y-2">{filtered.map(event => <EventRow key={event.event_id} event={event} selected={selectedEventId === event.event_id} onSelect={setSelectedEventId} />)}</div> : null}
       </section>
+      {selectedEventId ? (
+        <section className="rounded-2xl border border-cyan-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-950">Canonical event detail and source lineage</h3>
+            <button type="button" onClick={() => setSelectedEventId(null)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Close detail</button>
+          </div>
+          <EventIntelligenceDetail workspaceId={workspaceId} eventId={selectedEventId} />
+        </section>
+      ) : null}
     </div>
   );
 }

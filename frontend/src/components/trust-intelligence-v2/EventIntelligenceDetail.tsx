@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   createEventIntelligenceRelationship,
@@ -236,7 +235,6 @@ export default function EventIntelligenceDetail({ workspaceId, eventId }: { work
   return (
     <div className="space-y-5">
       <header className="space-y-3">
-        <Link href={"/workspace/" + String(workspaceId) + "/trust-intelligence/event-intelligence"} className="text-xs font-semibold text-blue-800 hover:underline">← Back to Event Register</Link>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
           <div className="flex flex-wrap items-center gap-2"><Badge>{event.event_type}</Badge><Badge tone={event.identity_state === "RESOLVED" ? "good" : "warn"}>{event.identity_state}</Badge><Badge>{event.occurrence_status}</Badge></div>
           <h1 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">{event.title}</h1>

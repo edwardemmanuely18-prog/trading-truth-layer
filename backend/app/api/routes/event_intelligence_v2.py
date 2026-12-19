@@ -32,10 +32,10 @@ router = APIRouter(
 )
 _READ_DOMAIN = require_v2_domain_access("trust_intelligence", "read_only")
 _WRITE_DOMAIN = require_v2_domain_access("trust_intelligence", "operating")
-_ADVANCED_ACCESS = require_v2_optional_mapped_entitlement(
-    "feature.trust_intelligence.advanced",
-    "operation",
-    "feature.trust_intelligence.advanced",
+_MATERIAL_CHANGE_PAGE_ACCESS = require_v2_optional_mapped_entitlement(
+    "feature.trust_intelligence.page.material_change.access",
+    "subdomain",
+    "trust_intelligence:material_change",
 )
 
 
@@ -128,7 +128,7 @@ class IdentityAdjudicationCreate(BaseModel):
 def _authorized_read(
     access: V2WorkspaceAuthorization = Depends(_READ_DOMAIN),
     _intelligence: V2WorkspaceAuthorization = Depends(require_v2_intelligence_access),
-    _advanced: V2WorkspaceAuthorization = Depends(_ADVANCED_ACCESS),
+    _advanced: V2WorkspaceAuthorization = Depends(_MATERIAL_CHANGE_PAGE_ACCESS),
 ) -> V2WorkspaceAuthorization:
     return access
 
@@ -136,7 +136,7 @@ def _authorized_read(
 def _authorized_write(
     access: V2WorkspaceAuthorization = Depends(_WRITE_DOMAIN),
     _intelligence: V2WorkspaceAuthorization = Depends(require_v2_intelligence_access),
-    _advanced: V2WorkspaceAuthorization = Depends(_ADVANCED_ACCESS),
+    _advanced: V2WorkspaceAuthorization = Depends(_MATERIAL_CHANGE_PAGE_ACCESS),
 ) -> V2WorkspaceAuthorization:
     return access
 

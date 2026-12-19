@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import Link from "next/link";
 import {
   createEventIdentityAdjudication,
   listEventIdentityAdjudications,
@@ -223,13 +222,10 @@ export default function EventIdentityAdjudications({ workspaceId }: { workspaceI
 
   return (
     <div className="space-y-5">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Trust Intelligence / Event Intelligence V2</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-[-0.035em] text-slate-950">Identity Adjudications</h1>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">Governed decisions determine whether two source observations refer to the same occurrence, distinct occurrences or remain unresolved. Every decision and successor remains auditable.</p>
-        </div>
-        <Link href={"/workspace/" + String(workspaceId) + "/trust-intelligence/event-intelligence"} className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">← Event register</Link>
+      <header>
+        <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Governed identity review</div>
+        <h2 className="mt-1 text-base font-semibold text-slate-950">Identity adjudications</h2>
+        <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">Determine whether two source observations refer to the same occurrence, distinct occurrences or remain unresolved. Every decision and successor remains auditable.</p>
       </header>
 
       <AdjudicationComposer
