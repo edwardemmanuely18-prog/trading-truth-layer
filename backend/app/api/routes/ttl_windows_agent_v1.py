@@ -799,11 +799,14 @@ def enqueue_workspace_mt5_agent_command(
     if operation == "acquire":
         from app.api.acquisition_entitlement import ensure_acquisition_adapter_access
 
+        from app.api.acquisition_entitlement import MT5_WINDOWS_AGENT_ADAPTER_KEY
+
         ensure_acquisition_adapter_access(
             db,
             workspace_id=int(workspace_id),
             engine_key="desktop_trading",
             provider_code="mt5",
+            adapter_key=MT5_WINDOWS_AGENT_ADAPTER_KEY,
         )
 
         from app.services.provider_connections.service import provider_connections_service
