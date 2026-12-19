@@ -72,15 +72,9 @@ def test_event_intelligence_authorization_inventories_are_complete():
     route_inventory = json.loads(
         (backend_root / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
     )
-    expected_pages = {
-        "/workspace/{workspaceId}/trust-intelligence/event-intelligence",
-        "/workspace/{workspaceId}/trust-intelligence/event-intelligence/events/{eventId}",
-        "/workspace/{workspaceId}/trust-intelligence/event-intelligence/identity-adjudications",
-    }
     page_rows = {row["page_id"]: row for row in page_inventory["pages"]}
-    assert expected_pages.issubset(page_rows)
+    assert not any("/trust-intelligence/event-intelligence" in row["page_id"] for row in page_rows.values())
     assert page_inventory["page_count"] == len(page_inventory["pages"])
-    assert all(page_rows[path]["entitlement_key"] == "feature.trust_intelligence.advanced" for path in expected_pages)
 
     expected_routes = {
         ("GET", "/api/workspaces/{workspace_id}/event-intelligence/events"),
@@ -96,4 +90,5 @@ def test_event_intelligence_authorization_inventories_are_complete():
     assert route_inventory["unique_method_path_count"] == len({
         (row["method"], row["path"]) for row in route_inventory["routes"]
     })
-    assert all(row["required_entitlement_key"] == "feature.trust_intelligence.advanced" for row in rows)
+    assert all(row["required_entitlement_key"] == "feature.trust_intelligence.page.material_change.access" for row in rows)
+    assert all("_MATERIAL_CHANGE_PAGE_ACCESS" in row["dependencies"] for row in rows)

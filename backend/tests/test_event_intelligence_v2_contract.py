@@ -4,6 +4,8 @@ import pytest
 
 from app.services.event_intelligence_v2.service import (
     APPEND_ONLY_WRITE_STATEMENTS,
+    LIST_EVENTS,
+    LIST_IDENTITY_ADJUDICATIONS,
     normalize_source_identity,
     require_aware_datetime,
     validate_adjudication_revision,
@@ -190,3 +192,16 @@ def test_adjudication_revision_must_preserve_ordered_event_pair():
             left_event_id=left,
             right_event_id=__import__("uuid").UUID("00000000-0000-4000-8000-000000000003"),
         )
+
+
+
+def test_optional_event_list_filters_are_explicitly_typed_for_postgres():
+    event_sql = " ".join(LIST_EVENTS.text.split())
+    adjudication_sql = " ".join(LIST_IDENTITY_ADJUDICATIONS.text.split())
+
+    assert "CAST(:event_type AS TEXT) IS NULL" in event_sql
+    assert "event_type=CAST(:event_type AS TEXT)" in event_sql
+    assert "CAST(:identity_state AS TEXT) IS NULL" in event_sql
+    assert "identity_state=CAST(:identity_state AS TEXT)" in event_sql
+    assert "CAST(:decision_state AS TEXT) IS NULL" in adjudication_sql
+    assert "decision_state=CAST(:decision_state AS TEXT)" in adjudication_sql

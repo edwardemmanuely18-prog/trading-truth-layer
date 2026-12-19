@@ -16489,7 +16489,7 @@
       "source_file": "app/api/routes/event_intelligence_v2.py",
       "dependencies": [
         "_authorized_read",
-        "_ADVANCED_ACCESS",
+        "_MATERIAL_CHANGE_PAGE_ACCESS",
         "get_db"
       ],
       "policy_id": null,
@@ -16498,7 +16498,7 @@
       "security_class": "workspace_user",
       "coverage_status": "existing_v2_dependency_review",
       "route_id": "GET|/api/workspaces/{workspace_id}/event-intelligence/events|app.api.routes.event_intelligence_v2.read_events",
-      "required_entitlement_key": "feature.trust_intelligence.advanced",
+      "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
     },
     {
@@ -16510,7 +16510,7 @@
       "source_file": "app/api/routes/event_intelligence_v2.py",
       "dependencies": [
         "_authorized_write",
-        "_ADVANCED_ACCESS",
+        "_MATERIAL_CHANGE_PAGE_ACCESS",
         "get_db"
       ],
       "policy_id": null,
@@ -16519,7 +16519,7 @@
       "security_class": "workspace_user",
       "coverage_status": "existing_v2_dependency_review",
       "route_id": "POST|/api/workspaces/{workspace_id}/event-intelligence/events|app.api.routes.event_intelligence_v2.ingest_source_event",
-      "required_entitlement_key": "feature.trust_intelligence.advanced",
+      "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
     },
     {
@@ -16531,7 +16531,7 @@
       "source_file": "app/api/routes/event_intelligence_v2.py",
       "dependencies": [
         "_authorized_read",
-        "_ADVANCED_ACCESS",
+        "_MATERIAL_CHANGE_PAGE_ACCESS",
         "get_db"
       ],
       "policy_id": null,
@@ -16540,7 +16540,7 @@
       "security_class": "workspace_user",
       "coverage_status": "existing_v2_dependency_review",
       "route_id": "GET|/api/workspaces/{workspace_id}/event-intelligence/events/{event_id}|app.api.routes.event_intelligence_v2.read_event",
-      "required_entitlement_key": "feature.trust_intelligence.advanced",
+      "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
     },
     {
@@ -16552,7 +16552,7 @@
       "source_file": "app/api/routes/event_intelligence_v2.py",
       "dependencies": [
         "_authorized_write",
-        "_ADVANCED_ACCESS",
+        "_MATERIAL_CHANGE_PAGE_ACCESS",
         "get_db"
       ],
       "policy_id": null,
@@ -16561,7 +16561,7 @@
       "security_class": "workspace_user",
       "coverage_status": "existing_v2_dependency_review",
       "route_id": "POST|/api/workspaces/{workspace_id}/event-intelligence/events/{event_id}/relationships|app.api.routes.event_intelligence_v2.append_event_relationship",
-      "required_entitlement_key": "feature.trust_intelligence.advanced",
+      "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
     },
     {
@@ -16573,7 +16573,7 @@
       "source_file": "app/api/routes/event_intelligence_v2.py",
       "dependencies": [
         "_authorized_read",
-        "_ADVANCED_ACCESS",
+        "_MATERIAL_CHANGE_PAGE_ACCESS",
         "get_db"
       ],
       "policy_id": null,
@@ -16582,7 +16582,7 @@
       "security_class": "workspace_user",
       "coverage_status": "existing_v2_dependency_review",
       "route_id": "GET|/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications|app.api.routes.event_intelligence_v2.read_identity_adjudications",
-      "required_entitlement_key": "feature.trust_intelligence.advanced",
+      "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
     },
     {
@@ -16594,7 +16594,7 @@
       "source_file": "app/api/routes/event_intelligence_v2.py",
       "dependencies": [
         "_authorized_write",
-        "_ADVANCED_ACCESS",
+        "_MATERIAL_CHANGE_PAGE_ACCESS",
         "get_db"
       ],
       "policy_id": null,
@@ -16603,7 +16603,7 @@
       "security_class": "workspace_user",
       "coverage_status": "existing_v2_dependency_review",
       "route_id": "POST|/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications|app.api.routes.event_intelligence_v2.append_identity_adjudication",
-      "required_entitlement_key": "feature.trust_intelligence.advanced",
+      "required_entitlement_key": "feature.trust_intelligence.page.material_change.access",
       "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED"
     }
   ],

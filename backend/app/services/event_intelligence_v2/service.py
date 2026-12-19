@@ -206,8 +206,8 @@ WHERE workspace_id=:workspace_id AND observation_fingerprint=:observation_finger
 LIST_EVENTS = text("""
 SELECT * FROM public.ttl_canonical_events_v2
 WHERE workspace_id=:workspace_id
- AND (:event_type IS NULL OR event_type=:event_type)
- AND (:identity_state IS NULL OR identity_state=:identity_state)
+ AND (CAST(:event_type AS TEXT) IS NULL OR event_type=CAST(:event_type AS TEXT))
+ AND (CAST(:identity_state AS TEXT) IS NULL OR identity_state=CAST(:identity_state AS TEXT))
 ORDER BY occurred_at DESC NULLS LAST, created_at DESC, event_id DESC
 LIMIT :limit
 """)
@@ -276,7 +276,7 @@ LIST_IDENTITY_ADJUDICATIONS = text("""
 SELECT *
 FROM public.ttl_event_identity_adjudications_v2
 WHERE workspace_id=:workspace_id
-  AND (:decision_state IS NULL OR decision_state=:decision_state)
+  AND (CAST(:decision_state AS TEXT) IS NULL OR decision_state=CAST(:decision_state AS TEXT))
 ORDER BY decided_at DESC NULLS LAST, adjudication_id DESC
 LIMIT :limit
 """)

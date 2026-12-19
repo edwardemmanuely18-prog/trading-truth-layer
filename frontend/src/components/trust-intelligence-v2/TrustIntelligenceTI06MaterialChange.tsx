@@ -1,6 +1,8 @@
 "use client";
 
 import { useTIWorkspacePresentation } from "./TrustIntelligenceWorkspaceFormatting";
+import EventIntelligenceRegister from "./EventIntelligenceRegister";
+import EventIdentityAdjudications from "./EventIdentityAdjudications";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -655,6 +657,7 @@ export default function TrustIntelligenceTI06MaterialChange({
   const [materialityFilter, setMaterialityFilter] = useState("ALL");
   const [eventPillarFilter, setEventPillarFilter] = useState("ALL");
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [eventIdentityView, setEventIdentityView] = useState<"events" | "adjudications">("events");
 
   const [pillar, setPillar] = useState("RISK");
   const [catalog, setCatalog] = useState<Metric[]>([]);
@@ -1118,6 +1121,24 @@ export default function TrustIntelligenceTI06MaterialChange({
             <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5">Pillars explicitly referenced · {affectedPillarsCount}</span>
           </div>
         ) : null}
+      </SectionCard>
+
+      <SectionCard
+        title="Canonical event identity and source lineage"
+        description="Source-native event identity, immutable source observations, governed relationships and auditable identity decisions. This register complements the Temporal Trust change ledger above; the two records retain their separate ownership and semantics."
+        className="border-cyan-200"
+      >
+        <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3" role="tablist" aria-label="Canonical event identity views">
+          <button type="button" role="tab" aria-selected={eventIdentityView === "events"} onClick={() => setEventIdentityView("events")} className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${eventIdentityView === "events" ? "border-slate-900 bg-slate-950 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+            Source event register
+          </button>
+          <button type="button" role="tab" aria-selected={eventIdentityView === "adjudications"} onClick={() => setEventIdentityView("adjudications")} className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${eventIdentityView === "adjudications" ? "border-slate-900 bg-slate-950 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>
+            Identity adjudications
+          </button>
+        </div>
+        {eventIdentityView === "events"
+          ? <EventIntelligenceRegister workspaceId={workspaceId} />
+          : <EventIdentityAdjudications workspaceId={workspaceId} />}
       </SectionCard>
 
       <div id="ti06-metric-change-analysis" className="scroll-mt-24">
