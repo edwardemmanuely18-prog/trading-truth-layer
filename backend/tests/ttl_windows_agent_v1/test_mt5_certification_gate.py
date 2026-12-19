@@ -40,8 +40,8 @@ def test_mt5_acquire_is_blocked_before_enqueue_when_adapter_is_not_certified(mon
     gate_calls = []
     enqueue_calls = []
 
-    def _deny(db, *, workspace_id, engine_key, provider_code):
-        gate_calls.append((db, workspace_id, engine_key, provider_code))
+    def _deny(db, *, workspace_id, engine_key, provider_code, adapter_key=None):
+        gate_calls.append((db, workspace_id, engine_key, provider_code, adapter_key))
         raise HTTPException(
             status_code=503,
             detail={"code": "acquisition_adapter_not_certified"},
@@ -76,7 +76,7 @@ def test_mt5_acquire_is_blocked_before_enqueue_when_adapter_is_not_certified(mon
         )
 
     assert exc_info.value.status_code == 503
-    assert gate_calls == [(db, 41, "desktop_trading", "mt5")]
+    assert gate_calls == [(db, 41, "desktop_trading", "mt5", "mt5_windows_agent_native")]
     assert enqueue_calls == []
     assert db.commits == 0
 
@@ -123,8 +123,8 @@ def test_mt5_precreate_verify_does_not_require_adapter_certification(monkeypatch
 def test_generic_provider_synchronize_mt5_path_obeys_adapter_certification_gate(monkeypatch):
     gate_calls = []
 
-    def _deny(db, *, workspace_id, engine_key, provider_code):
-        gate_calls.append((db, workspace_id, engine_key, provider_code))
+    def _deny(db, *, workspace_id, engine_key, provider_code, adapter_key=None):
+        gate_calls.append((db, workspace_id, engine_key, provider_code, adapter_key))
         raise HTTPException(status_code=503, detail={"code": "acquisition_adapter_not_certified"})
 
     class _NoQueryDb(_FakeDb):
