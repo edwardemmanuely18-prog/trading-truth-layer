@@ -26,9 +26,21 @@ class FakeUcs:
         self.calls.append(("inventory", workspace_id))
         return self._claims
 
-    def load_workspace_trust_intelligence_claim_projections(self, *, workspace_id: int):
-        self.calls.append(("projections", workspace_id))
-        return self._projections
+    def load_workspace_trust_intelligence_claim_projections(
+        self,
+        *,
+        workspace_id: int,
+        claim_versions: tuple[tuple[int, int], ...] | None = None,
+    ):
+        self.calls.append(("projections", workspace_id, claim_versions))
+        if claim_versions is None:
+            return self._projections
+        selected = set(claim_versions)
+        return {
+            identity: value
+            for identity, value in self._projections.items()
+            if identity in selected
+        }
 
 
 def _profiles() -> dict[str, dict[str, Any]]:
@@ -135,7 +147,10 @@ def test_workspace_projection_reuses_canonical_builders_and_reconciles_populatio
 
     payload = projection.build_workspace_projection_payload(workspace_id=9, ucs=ucs)
 
-    assert ucs.calls == [("inventory", 9), ("projections", 9)]
+    assert ucs.calls == [
+        ("inventory", 9),
+        ("projections", 9, ((77, 1),)),
+    ]
     assert payload["workspace_id"] == 9
     assert payload["projection_population_complete"] is True
     assert payload["pillar_intelligence"]["IDENTITY"]["claim_count"] == 1
@@ -216,3 +231,42 @@ def test_disabled_projection_read_is_a_noop(monkeypatch):
         "payload": None,
         "metadata": {"workspace_id": 9},
     }
+
+
+
+def test_workspace_projection_excludes_trust_intelligence_claim_from_lower_pillar_history(monkeypatch):
+    claims = (
+        {
+            "specification": {
+                "claim_type": "TRUST_INTELLIGENCE",
+                "identity": {"claim_id": 900, "version_number": 4},
+            }
+        },
+        {
+            "specification": {
+                "claim_type": "IDENTITY",
+                "identity": {"claim_id": 77, "version_number": 1},
+            }
+        },
+    )
+    ucs = FakeUcs(claims, {(77, 1): {"analytics": {"available": True}}})
+    captured: list[tuple[tuple[int, int], ...]] = []
+
+    original = projection.build_workspace_pillar_claim_history
+
+    def capture(*, claims, projections):
+        captured.append(tuple(sorted(projections.keys())))
+        return _profiles(), {
+            **_monitoring(),
+            "total_workspace_claims": len(claims),
+        }
+
+    _install_builders(monkeypatch, claims=claims, projection_map=ucs._projections)
+    monkeypatch.setattr(projection, "build_workspace_pillar_claim_history", capture)
+
+    payload = projection.build_workspace_projection_payload(workspace_id=9, ucs=ucs)
+
+    assert captured == [((77, 1),)]
+    assert ucs.calls[1] == ("projections", 9, ((77, 1),))
+    assert payload["build_diagnostics"]["canonical_claim_inventory_count"] == 2
+    assert payload["build_diagnostics"]["unique_lower_pillar_claim_count"] == 1
