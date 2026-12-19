@@ -6,6 +6,9 @@ from app.services.event_intelligence_v2.service import (
     APPEND_ONLY_WRITE_STATEMENTS,
     LIST_EVENTS,
     LIST_IDENTITY_ADJUDICATIONS,
+    LIST_IDENTITY_CANDIDATES,
+    validate_adjudication_event_scope,
+    validate_adjudication_successor_slot,
     normalize_source_identity,
     require_aware_datetime,
     validate_adjudication_revision,
@@ -205,3 +208,33 @@ def test_optional_event_list_filters_are_explicitly_typed_for_postgres():
     assert "identity_state=CAST(:identity_state AS TEXT)" in event_sql
     assert "CAST(:decision_state AS TEXT) IS NULL" in adjudication_sql
     assert "decision_state=CAST(:decision_state AS TEXT)" in adjudication_sql
+
+
+
+def test_candidate_discovery_requires_exact_event_type_title_and_time_and_excludes_adjudicated_pairs():
+    sql = " ".join(LIST_IDENTITY_CANDIDATES.text.upper().split())
+    assert "A.EVENT_TYPE=B.EVENT_TYPE" in sql
+    assert "LOWER(TRIM(A.TITLE))=LOWER(TRIM(B.TITLE))" in sql
+    assert "A.OCCURRED_AT=B.OCCURRED_AT" in sql
+    assert "A.OCCURRENCE_DATE=B.OCCURRENCE_DATE" in sql
+    assert "A.PERIOD_START=B.PERIOD_START" in sql
+    assert "A.PERIOD_END=B.PERIOD_END" in sql
+    assert "NOT EXISTS" in sql
+    assert "TTL_EVENT_IDENTITY_ADJUDICATIONS_V2" in sql
+    assert "INSERT INTO" not in sql and "UPDATE " not in sql and "DELETE " not in sql
+
+
+def test_adjudication_event_scope_requires_both_events_in_same_workspace():
+    from uuid import UUID
+
+    left = UUID("00000000-0000-4000-8000-000000000001")
+    right = UUID("00000000-0000-4000-8000-000000000002")
+    validate_adjudication_event_scope([left, right], left_event_id=left, right_event_id=right)
+    with pytest.raises(ValueError, match="requested workspace"):
+        validate_adjudication_event_scope([left], left_event_id=left, right_event_id=right)
+
+
+def test_adjudication_successor_chain_cannot_branch():
+    with pytest.raises(ValueError, match="already has a successor"):
+        validate_adjudication_successor_slot({"adjudication_id": "existing-successor"})
+    validate_adjudication_successor_slot(None)

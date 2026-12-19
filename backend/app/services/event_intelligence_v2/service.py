@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, Iterable
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
@@ -281,6 +281,85 @@ ORDER BY decided_at DESC NULLS LAST, adjudication_id DESC
 LIMIT :limit
 """)
 
+
+LIST_IDENTITY_CANDIDATES = text("""
+SELECT
+ a.event_id AS left_event_id,
+ b.event_id AS right_event_id,
+ a.event_type AS event_type,
+ a.title AS title,
+ a.source_owner_domain AS left_source_owner_domain,
+ a.source_object_type AS left_source_object_type,
+ a.source_canonical_id AS left_source_canonical_id,
+ a.identity_state AS left_identity_state,
+ b.source_owner_domain AS right_source_owner_domain,
+ b.source_object_type AS right_source_object_type,
+ b.source_canonical_id AS right_source_canonical_id,
+ b.identity_state AS right_identity_state,
+ a.time_precision AS time_precision,
+ a.occurred_at AS occurred_at,
+ a.occurrence_date AS occurrence_date,
+ a.period_start AS period_start,
+ a.period_end AS period_end
+FROM public.ttl_canonical_events_v2 a
+JOIN public.ttl_canonical_events_v2 b
+ ON b.workspace_id=a.workspace_id
+ AND CAST(a.event_id AS TEXT) < CAST(b.event_id AS TEXT)
+WHERE a.workspace_id=:workspace_id
+ AND b.workspace_id=:workspace_id
+ AND a.identity_state <> 'SUPERSEDED'
+ AND b.identity_state <> 'SUPERSEDED'
+ AND a.event_type=b.event_type
+ AND lower(trim(a.title))=lower(trim(b.title))
+ AND (
+   a.source_owner_domain <> b.source_owner_domain
+   OR a.source_object_type <> b.source_object_type
+   OR a.source_canonical_id <> b.source_canonical_id
+ )
+ AND (
+   (a.time_precision='INSTANT' AND b.time_precision='INSTANT' AND a.occurred_at=b.occurred_at)
+   OR (a.time_precision='DATE_ONLY' AND b.time_precision='DATE_ONLY' AND a.occurrence_date=b.occurrence_date)
+   OR (
+     a.time_precision='INTERVAL' AND b.time_precision='INTERVAL'
+     AND a.period_start=b.period_start AND a.period_end=b.period_end
+   )
+ )
+ AND NOT EXISTS (
+   SELECT 1
+   FROM public.ttl_event_identity_adjudications_v2 decision
+   WHERE decision.workspace_id=a.workspace_id
+     AND decision.left_event_id=a.event_id
+     AND decision.right_event_id=b.event_id
+ )
+ORDER BY a.created_at DESC, a.event_id, b.event_id
+LIMIT :limit
+""")
+
+ADJUDICATION_EVENT_SCOPE_READ = text("""
+SELECT event_id
+FROM public.ttl_canonical_events_v2
+WHERE workspace_id=:workspace_id
+ AND event_id IN (:left_event_id, :right_event_id)
+""")
+ADJUDICATION_PAIR_TRANSACTION_LOCK = text("SELECT pg_advisory_xact_lock(:lock_key)")
+
+ADJUDICATION_PAIR_READ = text("""
+SELECT adjudication_id
+FROM public.ttl_event_identity_adjudications_v2
+WHERE workspace_id=:workspace_id
+ AND left_event_id=:left_event_id
+ AND right_event_id=:right_event_id
+LIMIT 1
+""")
+
+ADJUDICATION_SUCCESSOR_EXISTS = text("""
+SELECT adjudication_id
+FROM public.ttl_event_identity_adjudications_v2
+WHERE workspace_id=:workspace_id
+ AND supersedes_adjudication_id=:supersedes_adjudication_id
+LIMIT 1
+""")
+
 APPEND_ONLY_WRITE_STATEMENTS = (
     EVENT_INSERT.text, OBSERVATION_INSERT.text,
     RELATIONSHIP_INSERT.text, ADJUDICATION_INSERT.text,
@@ -460,6 +539,39 @@ def list_identity_adjudications(
     return [dict(row) for row in rows]
 
 
+
+def list_identity_candidates(
+    db: Session,
+    *,
+    workspace_id: int,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Return conservative, read-only cross-source identity candidates.
+
+    Suggestions require exact event-type, case-insensitive trimmed title and
+    exact time-contract agreement. They never mutate canonical event rows or
+    create an adjudication; a human reviewer must explicitly propose a decision.
+    """
+    if int(workspace_id) <= 0:
+        raise ValueError("workspace_id must be positive")
+    rows = db.execute(LIST_IDENTITY_CANDIDATES, {
+        "workspace_id": int(workspace_id),
+        "limit": max(1, min(int(limit), 200)),
+    }).mappings().all()
+    output: list[dict[str, Any]] = []
+    for row in rows:
+        candidate = dict(row)
+        candidate["match_signals"] = [
+            "EVENT_TYPE_EXACT",
+            "TITLE_EXACT_CASE_INSENSITIVE",
+            "OCCURRENCE_TIME_EXACT",
+            "SOURCE_IDENTITY_DISTINCT",
+        ]
+        candidate["review_state"] = "AWAITING_HUMAN_REVIEW"
+        output.append(candidate)
+    return output
+
+
 def validate_relationship_revision(
     predecessor: dict[str, Any] | None,
     *,
@@ -502,6 +614,26 @@ def validate_adjudication_revision(
         or str(predecessor["right_event_id"]) != str(right_event_id)
     ):
         raise ValueError("adjudication revision must preserve its ordered event pair")
+
+
+
+def validate_adjudication_event_scope(
+    found_event_ids: Iterable[Any],
+    *,
+    left_event_id: UUID,
+    right_event_id: UUID,
+) -> None:
+    """Require both canonical event IDs to belong to the requested workspace."""
+    found = {str(value) for value in found_event_ids}
+    expected = {str(left_event_id), str(right_event_id)}
+    if found != expected:
+        raise ValueError("both adjudicated events must exist in the requested workspace")
+
+
+def validate_adjudication_successor_slot(successor: dict[str, Any] | None) -> None:
+    """Prevent multiple immutable successor records branching from one predecessor."""
+    if successor is not None:
+        raise ValueError("adjudication predecessor already has a successor; revise the latest record")
 
 
 def create_relationship(
@@ -591,6 +723,30 @@ def create_identity_adjudication(
     if left == right:
         raise ValueError("An event cannot be adjudicated against itself")
     left, right = sorted((left, right), key=str)
+    # Serialize writes for this workspace/event pair. PostgreSQL releases the
+    # transaction-scoped advisory lock automatically on commit or rollback,
+    # preventing concurrent root decisions or branching successors.
+    get_bind = getattr(db, "get_bind", None)
+    if callable(get_bind):
+        dialect_name = getattr(getattr(get_bind(), "dialect", None), "name", None)
+        if dialect_name == "postgresql":
+            lock_material = f"{int(workspace_id)}:{left}:{right}".encode("utf-8")
+            lock_key = int.from_bytes(
+                hashlib.sha256(lock_material).digest()[:8],
+                "big",
+                signed=True,
+            )
+            db.execute(ADJUDICATION_PAIR_TRANSACTION_LOCK, {"lock_key": lock_key})
+    scoped_events = db.execute(ADJUDICATION_EVENT_SCOPE_READ, {
+        "workspace_id": int(workspace_id),
+        "left_event_id": left,
+        "right_event_id": right,
+    }).mappings().all()
+    validate_adjudication_event_scope(
+        (row["event_id"] for row in scoped_events),
+        left_event_id=left,
+        right_event_id=right,
+    )
     decision = str(payload.get("decision") or "").strip().upper()
     state = str(payload.get("decision_state") or "PROPOSED").strip().upper()
     basis = str(payload.get("basis") or "").strip().upper()
@@ -620,6 +776,8 @@ def create_identity_adjudication(
         actor_owner, actor_type = actor_owner.upper(), actor_type.upper()
         decided_at = utc_now()
     supersedes_adjudication_id = payload.get("supersedes_adjudication_id")
+    if state == "REVOKED" and supersedes_adjudication_id is None:
+        raise ValueError("REVOKED adjudication must identify the predecessor it revokes")
     if supersedes_adjudication_id is not None:
         predecessor = _first_dict(db.execute(ADJUDICATION_REVISION_READ, {
             "workspace_id": int(workspace_id),
@@ -631,6 +789,19 @@ def create_identity_adjudication(
             left_event_id=left,
             right_event_id=right,
         )
+        successor = _first_dict(db.execute(ADJUDICATION_SUCCESSOR_EXISTS, {
+            "workspace_id": int(workspace_id),
+            "supersedes_adjudication_id": supersedes_adjudication_id,
+        }))
+        validate_adjudication_successor_slot(successor)
+    else:
+        existing_pair = _first_dict(db.execute(ADJUDICATION_PAIR_READ, {
+            "workspace_id": int(workspace_id),
+            "left_event_id": left,
+            "right_event_id": right,
+        }))
+        if existing_pair is not None:
+            raise ValueError("an adjudication already exists for this event pair; append a successor instead")
     params = {
         "adjudication_id": uuid4(),
         "supersedes_adjudication_id": supersedes_adjudication_id,
