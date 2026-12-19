@@ -27,6 +27,7 @@ import {
 import {
   useTrustIntelligenceWorkspaceClaims,
   useTrustIntelligenceWorkspaceProjection,
+  useTrustIntelligenceWorkspaceMarketContext,
   type DomainPayload,
 } from "./TrustIntelligenceDataBoundary";
 const LOWER_PILLARS = [
@@ -390,6 +391,7 @@ export default function TrustIntelligenceOverview({
   const presentation = useTIWorkspacePresentation();
   const workspaceId = Number(data.workspace_id);
   const workspaceProjection = useTrustIntelligenceWorkspaceProjection(workspaceId);
+  const workspaceMarketContextQuery = useTrustIntelligenceWorkspaceMarketContext(workspaceId);
   const projectionResponse = asRecord(workspaceProjection.data);
   const projectionPayload = asRecord(projectionResponse.payload);
   const projectionMetadata = asRecord(projectionResponse.metadata);
@@ -415,6 +417,10 @@ export default function TrustIntelligenceOverview({
       ...data,
       ...projectionPayload,
       pillar_intelligence: mergedPillars,
+      graphs: {
+        ...asRecord(data.graphs),
+        ...asRecord(projectionPayload.graphs),
+      },
       workspace_projection: {
         projection_status: projectionStatus,
         metadata: projectionMetadata,
@@ -522,10 +528,21 @@ export default function TrustIntelligenceOverview({
   const workspaceProjectionFreshness = String(
     workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
   ).toUpperCase();
-  const marketContextSummary = asRecord(overviewData.market_context);
+  const marketContextResponse = asRecord(workspaceMarketContextQuery.data);
+  const marketContextSummary = asRecord(marketContextResponse.market_context);
   const marketContextStatuses = asRecord(marketContextSummary.status_counts);
   const marketContextStatus = String(
-    marketContextSummary.status ?? "NOT_MATERIALIZED",
+    marketContextSummary.status ??
+      (workspaceMarketContextQuery.loading
+        ? "CHECKING_ACCESS"
+        : workspaceMarketContextQuery.error?.kind === "authorization" ||
+            workspaceMarketContextQuery.error?.kind === "access"
+          ? "ACCESS_NOT_GRANTED"
+          : workspaceMarketContextQuery.error?.kind === "plan"
+            ? "FEATURE_NOT_AVAILABLE"
+            : workspaceMarketContextQuery.error?.kind === "service"
+              ? "TEMPORARILY_UNAVAILABLE"
+              : "NOT_MATERIALIZED"),
   ).toUpperCase();
   const state = asRecord(overviewData.state);
   const canonicalState = asRecord(overviewData.canonical_state);
@@ -705,20 +722,37 @@ export default function TrustIntelligenceOverview({
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">Market Context availability</div>
               <span className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">{titleCase(marketContextStatus)}</span>
             </div>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              <Field label="Claim versions with snapshots" value={marketContextSummary.claim_version_count_with_snapshot ?? 0} />
-              <Field label="Eligible/available snapshots" value={marketContextSummary.available_snapshot_count ?? 0} />
-              <Field label="Observation references" value={marketContextSummary.observation_reference_count ?? 0} />
-            </div>
+            {marketContextResponse.market_context && Object.keys(marketContextSummary).length ? (
+              <>
+                <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                  <Field label="Claim versions with snapshots" value={marketContextSummary.claim_version_count_with_snapshot ?? 0} />
+                  <Field label="Available/partial snapshots" value={marketContextSummary.available_snapshot_count ?? 0} />
+                  <Field label="Observation references" value={marketContextSummary.observation_reference_count ?? 0} />
+                </div>
+                {Object.keys(marketContextStatuses).length ? (
+                  <p className="mt-2 text-[10px] text-slate-500">
+                    Snapshot statuses: {Object.entries(marketContextStatuses).map(([status, count]) => `${titleCase(status)} ${Number(count).toLocaleString("en-US")}`).join(" · ")}
+                  </p>
+                ) : null}
+                <p className="mt-2 text-[10px] leading-4 text-slate-500">Owned by Market Environment. Context does not verify claims, establish causality, or alter canonical posture, confidence, trend or revalidation rules.</p>
+              </>
+            ) : (
+              <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                {workspaceMarketContextQuery.loading
+                  ? "Checking Market Environment and Claim Operations access…"
+                  : workspaceMarketContextQuery.error?.kind === "authorization" || workspaceMarketContextQuery.error?.kind === "access"
+                    ? "Market Context details are restricted by the current workspace access grants."
+                    : workspaceMarketContextQuery.error?.kind === "plan"
+                      ? "Market Context is not included in the active workspace feature grant."
+                      : workspaceMarketContextQuery.error?.kind === "service"
+                        ? "Market Context metadata is temporarily unavailable. The canonical Trust Intelligence projection is unaffected."
+                        : "No Market Context snapshot population has been materialized for this workspace."}
+              </p>
+            )}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[10px] leading-4 text-slate-500">Owned by Market Environment. Context does not verify claims, establish causality, or alter canonical posture, confidence, trend or revalidation rules.</p>
+              <p className="text-[10px] leading-4 text-slate-500">Observation details, publication vintages and point-in-time eligibility remain owned by Market Environment.</p>
               <a href={`/workspace/${workspaceId}/market-environment/claim-context`} className="shrink-0 text-[10px] font-semibold text-cyan-800 underline underline-offset-2">Open Claim Context</a>
             </div>
-            {Object.keys(marketContextStatuses).length ? (
-              <p className="mt-2 text-[10px] text-slate-500">
-                Snapshot statuses: {Object.entries(marketContextStatuses).map(([status, count]) => `${titleCase(status)} ${Number(count).toLocaleString("en-US")}`).join(" · ")}
-              </p>
-            ) : null}
           </div>
         </div>
         <details className="mt-4 rounded-xl border border-slate-200 bg-white">
@@ -777,7 +811,7 @@ export default function TrustIntelligenceOverview({
       <TrustIntelligenceGraphGallery
         graphs={graphs}
         workspaceClaimMonitoring={workspaceClaimMonitoringForGraphs}
-        analytical={workspaceHistory.loaded && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
+        analytical={workspaceHistoryLoaded && Object.keys(asRecord(analyticalIntelligence)).length > 0 ? analyticalIntelligence : undefined}
         data={overviewData}
         overviewMode
         title="Institutional monitoring"
