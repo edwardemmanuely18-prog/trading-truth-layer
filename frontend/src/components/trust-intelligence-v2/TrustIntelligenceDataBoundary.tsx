@@ -225,6 +225,15 @@ export function useTrustIntelligenceWorkspaceProjection(workspaceId: number) {
   return useTrustIntelligenceRequest(workspaceId, "workspace-projection", request);
 }
 
+export function useTrustIntelligenceWorkspaceMarketContext(workspaceId: number) {
+  const request = useCallback(async (): Promise<UnknownRecord> => {
+    const response = asRecord(await api.getTrustIntelligenceWorkspaceMarketContext(workspaceId));
+    requireWorkspaceMatch(response, workspaceId);
+    return response;
+  }, [workspaceId]);
+  return useTrustIntelligenceRequest(workspaceId, "workspace-market-context", request);
+}
+
 export function useTrustIntelligenceSubdomain(workspaceId: number, slug: TrustIntelligenceSubdomainSlug, pageIndex = 0) {
   const request = useCallback(async () => {
     const pageSize = 100;
