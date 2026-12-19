@@ -63,19 +63,16 @@ BEGIN
       END IF;
     END LOOP;
 
+    -- This batch owns fresh role provisioning. Never adopt an existing role
+    -- implicitly, even if its current attributes appear compatible.
     IF EXISTS (
       SELECT 1 FROM pg_catalog.pg_roles
-       WHERE rolname='ttl_ti_workspace_projection'
-         AND (rolcanlogin OR rolsuper OR rolbypassrls)
+       WHERE rolname IN (
+         'ttl_ti_workspace_projection',
+         'ttl_ti_workspace_projection_worker_login'
+       )
     ) THEN
-      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_CAPABILITY_ROLE_CONFLICT';
-    END IF;
-    IF EXISTS (
-      SELECT 1 FROM pg_catalog.pg_roles
-       WHERE rolname='ttl_ti_workspace_projection_worker_login'
-         AND (rolsuper OR rolbypassrls)
-    ) THEN
-      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_LOGIN_ROLE_CONFLICT';
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_ROLE_ALREADY_EXISTS_REQUIRES_REVIEW';
     END IF;
 END;
 $preflight$;
