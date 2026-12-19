@@ -509,7 +509,12 @@ def decode_workspace_projection(payload_zlib: bytes, expected_sha256: str) -> di
     return decoded
 
 
-def load_workspace_projection(db: Session, *, workspace_id: int) -> dict[str, Any]:
+def load_workspace_projection(
+    db: Session,
+    *,
+    workspace_id: int,
+    include_market_context: bool = False,
+) -> dict[str, Any]:
     """Return the last complete generation plus an explicit freshness state."""
     if int(workspace_id) < 1:
         raise ValueError("workspace_id must be positive.")
@@ -554,6 +559,11 @@ def load_workspace_projection(db: Session, *, workspace_id: int) -> dict[str, An
         }
 
     payload = decode_workspace_projection(row["payload_zlib"], row["payload_sha256"])
+    # Market Environment owns its own page, operation entitlement and data-access
+    # boundary. The TI overview projection read deliberately omits market metadata;
+    # a separate API route may opt in only after those guards succeed.
+    if not include_market_context:
+        payload.pop("market_context", None)
     requested = int(row["requested_generation"] or row["generation"])
     completed = int(row["completed_generation"] or row["generation"])
     queue_status = str(row["queue_status"] or "READY").upper()
@@ -627,3 +637,28 @@ def publish_workspace_projection(
             "projection_count": int(diagnostics.get("compact_snapshot_projection_count") or 0),
         },
     )
+
+
+def load_workspace_market_context_projection(
+    db: Session,
+    *,
+    workspace_id: int,
+) -> dict[str, Any]:
+    """Return only Market Context metadata after the API has enforced ME access."""
+    result = load_workspace_projection(
+        db,
+        workspace_id=workspace_id,
+        include_market_context=True,
+    )
+    payload = result.get("payload")
+    market_context = (
+        payload.get("market_context")
+        if isinstance(payload, Mapping)
+        else None
+    )
+    return {
+        "workspace_id": int(workspace_id),
+        "projection_status": result.get("projection_status", "NOT_BUILT"),
+        "market_context": market_context if isinstance(market_context, Mapping) else None,
+        "metadata": result.get("metadata", {}),
+    }
