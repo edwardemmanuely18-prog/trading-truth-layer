@@ -100,13 +100,13 @@ SELECT
   current_user AS current_role,
   session_user AS session_role,
   (current_user='neondb_owner' AND session_user='neondb_owner' AND current_setting('transaction_read_only')='on') AS read_only_owner_context,
-  to_jsonb(roles) AS role_checks,
-  to_jsonb(table_checks) AS table_checks,
-  to_jsonb(source_policies) AS source_policy_checks,
-  to_jsonb(api_policies) AS api_policy_checks,
-  to_jsonb(control_check) AS rollout_control_checks,
-  to_jsonb(worker_functions) AS worker_function_checks,
-  to_jsonb(triggers) AS trigger_checks,
+  (SELECT to_jsonb(x) FROM roles x) AS role_checks,
+  (SELECT to_jsonb(x) FROM table_checks x) AS table_checks,
+  (SELECT to_jsonb(x) FROM source_policies x) AS source_policy_checks,
+  (SELECT to_jsonb(x) FROM api_policies x) AS api_policy_checks,
+  (SELECT to_jsonb(x) FROM control_check x) AS rollout_control_checks,
+  (SELECT to_jsonb(x) FROM worker_functions x) AS worker_function_checks,
+  (SELECT to_jsonb(x) FROM triggers x) AS trigger_checks,
   CASE
     WHEN current_database()<>'neondb' THEN 'FAIL_DATABASE_NAME'
     WHEN current_user<>'neondb_owner' OR session_user<>'neondb_owner' THEN 'FAIL_OPERATOR_ROLE'
