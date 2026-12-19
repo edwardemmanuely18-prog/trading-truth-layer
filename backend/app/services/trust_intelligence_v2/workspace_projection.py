@@ -483,7 +483,16 @@ def encode_workspace_projection(payload: Mapping[str, Any]) -> tuple[bytes, str,
 
 
 def decode_workspace_projection(payload_zlib: bytes, expected_sha256: str) -> dict[str, Any]:
-    raw = zlib.decompress(bytes(payload_zlib))
+    # Match the compressed history reader's hard decompression ceiling. A
+    # malformed or tampered blob must not expand without bound in an API worker.
+    max_payload_bytes = 64 * 1024 * 1024
+    decompressor = zlib.decompressobj()
+    raw = decompressor.decompress(bytes(payload_zlib), max_payload_bytes + 1)
+    if len(raw) > max_payload_bytes or decompressor.unconsumed_tail or not decompressor.eof:
+        raise ValueError("TTL_TI_WORKSPACE_PROJECTION_PAYLOAD_SIZE_OR_STREAM_INVALID")
+    raw += decompressor.flush()
+    if len(raw) > max_payload_bytes:
+        raise ValueError("TTL_TI_WORKSPACE_PROJECTION_PAYLOAD_SIZE_INVALID")
     actual = hashlib.sha256(raw).hexdigest()
     if actual != str(expected_sha256).lower():
         raise ValueError("TTL_TI_WORKSPACE_PROJECTION_HASH_MISMATCH")
@@ -551,7 +560,7 @@ def load_workspace_projection(
     requested = int(row["requested_generation"] or row["generation"])
     completed = int(row["completed_generation"] or row["generation"])
     queue_status = str(row["queue_status"] or "READY").upper()
-    if requested > completed or queue_status == "PENDING":
+    if requested > completed or queue_status in {"PENDING", "RUNNING"}:
         freshness = "STALE"
         projection_status = "REFRESHING" if queue_status == "RUNNING" else "STALE"
     elif queue_status == "FAILED":
