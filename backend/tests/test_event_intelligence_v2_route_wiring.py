@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from app.api.routes.event_intelligence_v2 import (
@@ -60,3 +62,38 @@ def test_final_adjudicator_reference_is_derived_from_authenticated_principal():
         "adjudicator_object_type": "INTERNAL_USER",
         "adjudicator_canonical_id": "usr-verified-17",
     }
+
+
+def test_event_intelligence_authorization_inventories_are_complete():
+    backend_root = Path(__file__).resolve().parents[1]
+    page_inventory = json.loads(
+        (backend_root / "app/services/authorization_v2/page_access_inventory.json").read_text(encoding="utf-8")
+    )
+    route_inventory = json.loads(
+        (backend_root / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    expected_pages = {
+        "/workspace/{workspaceId}/trust-intelligence/event-intelligence",
+        "/workspace/{workspaceId}/trust-intelligence/event-intelligence/events/{eventId}",
+        "/workspace/{workspaceId}/trust-intelligence/event-intelligence/identity-adjudications",
+    }
+    page_rows = {row["page_id"]: row for row in page_inventory["pages"]}
+    assert expected_pages.issubset(page_rows)
+    assert page_inventory["page_count"] == len(page_inventory["pages"])
+    assert all(page_rows[path]["entitlement_key"] == "feature.trust_intelligence.advanced" for path in expected_pages)
+
+    expected_routes = {
+        ("GET", "/api/workspaces/{workspace_id}/event-intelligence/events"),
+        ("POST", "/api/workspaces/{workspace_id}/event-intelligence/events"),
+        ("GET", "/api/workspaces/{workspace_id}/event-intelligence/events/{event_id}"),
+        ("POST", "/api/workspaces/{workspace_id}/event-intelligence/events/{event_id}/relationships"),
+        ("GET", "/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications"),
+        ("POST", "/api/workspaces/{workspace_id}/event-intelligence/identity-adjudications"),
+    }
+    rows = [row for row in route_inventory["routes"] if row["module"] == "app.api.routes.event_intelligence_v2"]
+    assert expected_routes == {(row["method"], row["path"]) for row in rows}
+    assert route_inventory["route_registration_count"] == len(route_inventory["routes"])
+    assert route_inventory["unique_method_path_count"] == len({
+        (row["method"], row["path"]) for row in route_inventory["routes"]
+    })
+    assert all(row["required_entitlement_key"] == "feature.trust_intelligence.advanced" for row in rows)

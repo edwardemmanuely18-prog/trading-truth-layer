@@ -62,7 +62,9 @@ type TrustIntelligenceRoute = {
     | "stability-trend"
     | "material-change"
     | "revalidation"
-    | "decision-context";
+    | "decision-context"
+    | "event-intelligence"
+    | "identity-adjudications";
   label: string;
   path?: string;
 };
@@ -107,6 +109,16 @@ const TRUST_INTELLIGENCE_ROUTES: readonly TrustIntelligenceRoute[] = [
     slug: "decision-context",
     label: "Decision Context",
     path: "decision-context",
+  },
+  {
+    slug: "event-intelligence",
+    label: "Event Intelligence",
+    path: "event-intelligence",
+  },
+  {
+    slug: "identity-adjudications",
+    label: "Identity Adjudications",
+    path: "event-intelligence/identity-adjudications",
   },
 ];
 type IISCaseWorkspaceRoute = {

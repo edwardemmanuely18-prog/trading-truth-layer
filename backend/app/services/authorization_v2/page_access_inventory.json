@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source": "Source-controlled page inventory extended for PTL Batch 2.4.3.7; legacy public verification/profile surfaces remain separate.",
-  "page_count": 170,
+  "page_count": 173,
   "pages": [
     {
       "page_id": "/",
@@ -1880,6 +1880,42 @@
       "review_status": "d05_subdomain_page_gate_mapped_service_operations_separately_enforced",
       "legacy_page_id": null,
       "entitlement_key": "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access"
+    },
+    {
+      "page_id": "/workspace/{workspaceId}/trust-intelligence/event-intelligence",
+      "source_file": "frontend/src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/page.tsx",
+      "access_class": "workspace",
+      "domain": "trust_intelligence",
+      "minimum_level": "read_only",
+      "requires_workspace": true,
+      "resource_scope": "trust_intelligence_record",
+      "review_status": "mapped_workspace_page",
+      "legacy_page_id": null,
+      "entitlement_key": "feature.trust_intelligence.advanced"
+    },
+    {
+      "page_id": "/workspace/{workspaceId}/trust-intelligence/event-intelligence/events/{eventId}",
+      "source_file": "frontend/src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/events/[eventId]/page.tsx",
+      "access_class": "workspace",
+      "domain": "trust_intelligence",
+      "minimum_level": "read_only",
+      "requires_workspace": true,
+      "resource_scope": "trust_intelligence_record",
+      "review_status": "mapped_workspace_page",
+      "legacy_page_id": null,
+      "entitlement_key": "feature.trust_intelligence.advanced"
+    },
+    {
+      "page_id": "/workspace/{workspaceId}/trust-intelligence/event-intelligence/identity-adjudications",
+      "source_file": "frontend/src/app/workspace/[workspaceId]/trust-intelligence/event-intelligence/identity-adjudications/page.tsx",
+      "access_class": "workspace",
+      "domain": "trust_intelligence",
+      "minimum_level": "read_only",
+      "requires_workspace": true,
+      "resource_scope": "trust_intelligence_record",
+      "review_status": "mapped_workspace_page",
+      "legacy_page_id": null,
+      "entitlement_key": "feature.trust_intelligence.advanced"
     }
   ]
 }
