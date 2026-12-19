@@ -5,7 +5,7 @@ import os
 import re
 import signal
 import socket
-from threading import Event
+from threading import Event, Thread
 from typing import Any
 
 from sqlalchemy import text
@@ -63,6 +63,86 @@ def _claim_one(*, lease_seconds: int) -> dict[str, Any] | None:
         raise
     finally:
         _close_db(db)
+
+
+def _renew_lease(
+    *,
+    workspace_id: int,
+    lease_token: str,
+    lease_seconds: int,
+) -> bool:
+    """Renew the exact workspace lease on a separate, short-lived connection."""
+    db = SessionLocal()
+    try:
+        worker_id = _worker_id()
+        set_rls_context(
+            db,
+            workspace_id=int(workspace_id),
+            ti_workspace_projection_worker_id=worker_id,
+            ti_workspace_projection_lease_token=str(lease_token),
+        )
+        renewed = bool(
+            db.execute(
+                text(
+                    """
+                    SELECT public.ttl_ti_workspace_projection_renew_v1(
+                        :workspace_id,
+                        CAST(:lease_token AS uuid),
+                        :worker_id,
+                        :lease_seconds
+                    )
+                    """
+                ),
+                {
+                    "workspace_id": int(workspace_id),
+                    "lease_token": str(lease_token),
+                    "worker_id": worker_id,
+                    "lease_seconds": int(lease_seconds),
+                },
+            ).scalar_one()
+        )
+        db.commit()
+        return renewed
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        _close_db(db)
+
+
+def _lease_heartbeat(
+    *,
+    workspace_id: int,
+    lease_token: str,
+    lease_seconds: int,
+    stop: Event,
+    lease_lost: Event,
+) -> None:
+    interval = max(15.0, min(float(lease_seconds) / 3.0, 120.0))
+    while not stop.wait(interval):
+        try:
+            if not _renew_lease(
+                workspace_id=workspace_id,
+                lease_token=lease_token,
+                lease_seconds=lease_seconds,
+            ):
+                lease_lost.set()
+                logger.warning(
+                    "Trust Intelligence projection lease renewal rejected "
+                    "(workspace_id=%s worker_id=%s)",
+                    workspace_id,
+                    _worker_id(),
+                )
+                return
+        except Exception as exc:
+            lease_lost.set()
+            logger.error(
+                "Trust Intelligence projection lease renewal failed "
+                "(workspace_id=%s exception_type=%s)",
+                workspace_id,
+                type(exc).__name__,
+            )
+            return
 
 
 def _failure_code(exc: BaseException) -> str:
@@ -136,11 +216,26 @@ def _record_failure(
         _close_db(db)
 
 
-def _process_claim(claim: dict[str, Any]) -> None:
+def _process_claim(claim: dict[str, Any], *, lease_seconds: int) -> None:
     workspace_id = int(claim["workspace_id"])
     generation = int(claim["requested_generation"])
     lease_token = str(claim["lease_token"])
     db = SessionLocal()
+    heartbeat_stop = Event()
+    lease_lost = Event()
+    heartbeat = Thread(
+        target=_lease_heartbeat,
+        kwargs={
+            "workspace_id": workspace_id,
+            "lease_token": lease_token,
+            "lease_seconds": lease_seconds,
+            "stop": heartbeat_stop,
+            "lease_lost": lease_lost,
+        },
+        name=f"ttl-ti-projection-lease-{workspace_id}",
+        daemon=True,
+    )
+    heartbeat.start()
     try:
         set_rls_context(
             db,
@@ -150,6 +245,22 @@ def _process_claim(claim: dict[str, Any]) -> None:
         )
         ucs = get_ucs_service(db)
         payload = build_workspace_projection_payload(workspace_id=workspace_id, ucs=ucs)
+
+        # Stop the heartbeat before publication so it cannot race the publisher's
+        # row lock. Renew once synchronously and fail closed if the lease was lost.
+        if lease_lost.is_set():
+            raise RuntimeError("TTL_TI_WORKSPACE_PROJECTION_LEASE_LOST")
+        heartbeat_stop.set()
+        heartbeat.join(timeout=5)
+        if heartbeat.is_alive() or lease_lost.is_set():
+            raise RuntimeError("TTL_TI_WORKSPACE_PROJECTION_HEARTBEAT_DID_NOT_STOP")
+        if not _renew_lease(
+            workspace_id=workspace_id,
+            lease_token=lease_token,
+            lease_seconds=lease_seconds,
+        ):
+            raise RuntimeError("TTL_TI_WORKSPACE_PROJECTION_LEASE_LOST")
+
         publish_workspace_projection(
             db,
             workspace_id=workspace_id,
@@ -169,9 +280,10 @@ def _process_claim(claim: dict[str, Any]) -> None:
             diagnostics.get("build_seconds"),
         )
     except BaseException as exc:
-        db.rollback()
+        heartbeat_stop.set()
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
+        db.rollback()
         code = _failure_code(exc)
         logger.error(
             "Trust Intelligence workspace projection failed "
@@ -181,13 +293,23 @@ def _process_claim(claim: dict[str, Any]) -> None:
             code,
             type(exc).__name__,
         )
-        _record_failure(
-            workspace_id=workspace_id,
-            lease_token=lease_token,
-            error_code=code,
-            retry_delay_seconds=60,
-        )
+        try:
+            _record_failure(
+                workspace_id=workspace_id,
+                lease_token=lease_token,
+                error_code=code,
+                retry_delay_seconds=60,
+            )
+        except Exception as failure_exc:
+            logger.error(
+                "Trust Intelligence workspace projection failure state could not be recorded "
+                "(workspace_id=%s exception_type=%s)",
+                workspace_id,
+                type(failure_exc).__name__,
+            )
     finally:
+        heartbeat_stop.set()
+        heartbeat.join(timeout=5)
         _close_db(db)
 
 
@@ -199,7 +321,7 @@ def process_one() -> bool:
     claim = _claim_one(lease_seconds=lease_seconds)
     if claim is None:
         return False
-    _process_claim(claim)
+    _process_claim(claim, lease_seconds=lease_seconds)
     return True
 
 
