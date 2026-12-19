@@ -425,6 +425,11 @@ BEGIN
        OR p_compressed_bytes <= 0 OR p_uncompressed_bytes <= 0
        OR p_compressed_bytes > 16777216 OR p_uncompressed_bytes > 67108864
        OR p_payload_sha256 IS NULL OR p_payload_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_market_context_json IS NULL OR jsonb_typeof(p_market_context_json) IS DISTINCT FROM 'object'
+       OR p_market_context_sha256 IS NULL OR p_market_context_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_inventory_count IS NULL OR p_projection_count IS NULL
+       OR p_inventory_count < 0 OR p_projection_count < 0
+       OR p_lease_token IS NULL
        OR p_lease_token::text IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_lease_token', true), '')
        OR p_workspace_id::text IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id', true), '')
        OR NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '') IS NULL THEN
@@ -497,6 +502,43 @@ BEGIN
 END
 $function$;
 
+CREATE OR REPLACE FUNCTION public.ttl_ti_workspace_projection_renew_v1(
+    p_workspace_id integer,
+    p_lease_token uuid,
+    p_worker_id varchar,
+    p_lease_seconds integer
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $function$
+DECLARE v_updated integer;
+BEGIN
+    IF session_user <> 'ttl_ti_workspace_projection_worker_login'
+       OR p_workspace_id IS NULL OR p_workspace_id <= 0
+       OR p_lease_token IS NULL
+       OR p_worker_id IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds < 60 OR p_lease_seconds > 1800
+       OR p_workspace_id::text IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id', true), '')
+       OR p_worker_id IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_worker_id', true), '')
+       OR p_lease_token::text IS DISTINCT FROM NULLIF(current_setting('ttl.ti_workspace_projection_lease_token', true), '') THEN
+      RAISE EXCEPTION 'TTL_TI_WORKSPACE_PROJECTION_RENEW_NOT_AUTHORIZED';
+    END IF;
+
+    UPDATE public.ucs_ti_workspace_projection_refresh_queue q
+       SET lease_expires_at=now() + make_interval(secs => p_lease_seconds),
+           updated_at=now()
+     WHERE q.workspace_id=p_workspace_id
+       AND q.status='RUNNING'
+       AND q.lease_token=p_lease_token
+       AND q.lease_owner=p_worker_id
+       AND q.lease_expires_at > now();
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+    RETURN v_updated = 1;
+END
+$function$;
+
 -- Trigger changes refresh requests inside the same source transaction.
 CREATE TRIGGER trg_ttl_ti_workspace_projection_claims
 AFTER INSERT OR UPDATE OR DELETE ON public.ucs_claims
@@ -523,12 +565,15 @@ REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_enqueue_internal_v1(in
 REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_trigger_enqueue_v1() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_renew_v1(integer,uuid,varchar,integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.ttl_ti_workspace_projection_publish_v1(integer,bigint,uuid,bytea,varchar,integer,jsonb,varchar,integer,integer,integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_enqueue_v1(integer)
 TO ttl_app_runtime, ttl_market_environment_worker;
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_claim_v1(varchar,integer)
+TO ttl_ti_workspace_projection_worker_login;
+GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_renew_v1(integer,uuid,varchar,integer)
 TO ttl_ti_workspace_projection_worker_login;
 GRANT EXECUTE ON FUNCTION public.ttl_ti_workspace_projection_fail_v1(integer,uuid,varchar,varchar,integer)
 TO ttl_ti_workspace_projection_worker_login;
