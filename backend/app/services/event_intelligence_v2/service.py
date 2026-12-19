@@ -229,6 +229,12 @@ WHERE workspace_id=:workspace_id AND event_id=:event_id
 ORDER BY effective_from DESC, relationship_id DESC
 """)
 
+RELATIONSHIP_REVISION_READ = text("""
+SELECT *
+FROM public.ttl_event_relationships_v2
+WHERE workspace_id=:workspace_id AND relationship_id=:relationship_id
+""")
+
 RELATIONSHIP_INSERT = text("""
 INSERT INTO public.ttl_event_relationships_v2 (
  relationship_id, supersedes_relationship_id, workspace_id, event_id,
@@ -244,6 +250,12 @@ INSERT INTO public.ttl_event_relationships_v2 (
  :source_canonical_id, :source_version, :source_snapshot_id, :limitations
 )
 RETURNING *
+""")
+
+ADJUDICATION_REVISION_READ = text("""
+SELECT *
+FROM public.ttl_event_identity_adjudications_v2
+WHERE workspace_id=:workspace_id AND adjudication_id=:adjudication_id
 """)
 
 ADJUDICATION_INSERT = text("""
@@ -420,6 +432,50 @@ def get_event_detail(db: Session, *, workspace_id: int, event_id: UUID) -> dict[
     }
 
 
+def validate_relationship_revision(
+    predecessor: dict[str, Any] | None,
+    *,
+    workspace_id: int,
+    event_id: UUID,
+    relationship_type: str,
+    target_owner_domain: str,
+    target_object_type: str,
+    target_canonical_id: str,
+) -> None:
+    """Require a relationship successor to retain the same logical edge."""
+    if predecessor is None:
+        raise ValueError("superseded relationship was not found in this workspace")
+    if int(predecessor["workspace_id"]) != int(workspace_id):
+        raise ValueError("superseded relationship belongs to another workspace")
+    if (
+        str(predecessor["event_id"]) != str(event_id)
+        or str(predecessor["relationship_type"]).upper() != relationship_type
+        or str(predecessor["target_owner_domain"]).upper() != target_owner_domain
+        or str(predecessor["target_object_type"]).upper() != target_object_type
+        or str(predecessor["target_canonical_id"]) != target_canonical_id
+    ):
+        raise ValueError("relationship revision must preserve its source event and logical target")
+
+
+def validate_adjudication_revision(
+    predecessor: dict[str, Any] | None,
+    *,
+    workspace_id: int,
+    left_event_id: UUID,
+    right_event_id: UUID,
+) -> None:
+    """Require an adjudication successor to remain attached to the same pair."""
+    if predecessor is None:
+        raise ValueError("superseded adjudication was not found in this workspace")
+    if int(predecessor["workspace_id"]) != int(workspace_id):
+        raise ValueError("superseded adjudication belongs to another workspace")
+    if (
+        str(predecessor["left_event_id"]) != str(left_event_id)
+        or str(predecessor["right_event_id"]) != str(right_event_id)
+    ):
+        raise ValueError("adjudication revision must preserve its ordered event pair")
+
+
 def create_relationship(
     db: Session, *, workspace_id: int, event_id: UUID, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -454,9 +510,24 @@ def create_relationship(
         raise ValueError("source version/snapshot requires a complete source canonical reference")
     require_aware_datetime(payload.get("effective_from"), "effective_from")
     require_aware_datetime(payload.get("effective_to"), "effective_to")
+    supersedes_relationship_id = payload.get("supersedes_relationship_id")
+    if supersedes_relationship_id is not None:
+        predecessor = _first_dict(db.execute(RELATIONSHIP_REVISION_READ, {
+            "workspace_id": int(workspace_id),
+            "relationship_id": supersedes_relationship_id,
+        }))
+        validate_relationship_revision(
+            predecessor,
+            workspace_id=workspace_id,
+            event_id=event_id,
+            relationship_type=relation_type,
+            target_owner_domain=target_owner,
+            target_object_type=target_type,
+            target_canonical_id=target_id,
+        )
     params = {
         "relationship_id": uuid4(),
-        "supersedes_relationship_id": payload.get("supersedes_relationship_id"),
+        "supersedes_relationship_id": supersedes_relationship_id,
         "workspace_id": int(workspace_id), "event_id": event_id,
         "relationship_type": relation_type, "target_owner_domain": target_owner,
         "target_object_type": target_type, "target_canonical_id": target_id,
@@ -517,9 +588,21 @@ def create_identity_adjudication(
     else:
         actor_owner = actor_type = actor_id = None
         decided_at = None
+    supersedes_adjudication_id = payload.get("supersedes_adjudication_id")
+    if supersedes_adjudication_id is not None:
+        predecessor = _first_dict(db.execute(ADJUDICATION_REVISION_READ, {
+            "workspace_id": int(workspace_id),
+            "adjudication_id": supersedes_adjudication_id,
+        }))
+        validate_adjudication_revision(
+            predecessor,
+            workspace_id=workspace_id,
+            left_event_id=left,
+            right_event_id=right,
+        )
     params = {
         "adjudication_id": uuid4(),
-        "supersedes_adjudication_id": payload.get("supersedes_adjudication_id"),
+        "supersedes_adjudication_id": supersedes_adjudication_id,
         "workspace_id": int(workspace_id), "left_event_id": left, "right_event_id": right,
         "decision": decision, "decision_state": state, "canonical_event_id": canonical,
         "basis": basis, "rationale": rationale, "decided_at": decided_at,
