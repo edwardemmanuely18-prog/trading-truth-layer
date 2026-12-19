@@ -127,3 +127,67 @@ def test_restricted_mode_only_overrides_global_operational_attestation():
 
     missing_price = dict(options)
     assert checkout_activation_ready(rows[:-1], **missing_price) is False
+
+
+def test_checkout_readiness_diagnostics_identify_only_safe_blocker_codes():
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    result = checkout_activation_diagnostics(_readiness_rows(), **options)
+    assert result == {
+        "ready": False,
+        "blocking_reasons": ["public_pricing_operational_attestation_missing"],
+    }
+
+    options["public_pricing_operational_attested"] = True
+    result = checkout_activation_diagnostics(_readiness_rows(), **options)
+    assert result == {"ready": True, "blocking_reasons": []}
+
+
+@pytest.mark.parametrize(
+    "field,expected_reason",
+    [
+        ("billing_v2_enabled", "billing_v2_disabled"),
+        ("entitlements_v2_enabled", "entitlements_v2_disabled"),
+        ("usage_metering_v2_enabled", "usage_metering_v2_disabled"),
+        ("billing_processor_enabled", "billing_processor_disabled"),
+    ],
+)
+def test_checkout_readiness_diagnostics_identify_disabled_runtime_controls(field, expected_reason):
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    options["public_pricing_operational_attested"] = True
+    options[field] = False
+    result = checkout_activation_diagnostics(_readiness_rows(), **options)
+    assert result["ready"] is False
+    assert expected_reason in result["blocking_reasons"]
+
+
+def test_checkout_readiness_diagnostics_never_expose_credentials():
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    options["public_pricing_operational_attested"] = True
+    options["legacy_paddle_api_key"] = options["paddle_api_key"]
+    options["legacy_paddle_webhook_secret"] = options["paddle_webhook_secret"]
+    result = checkout_activation_diagnostics(_readiness_rows(), **options)
+    rendered = repr(result)
+    assert "dedicated_live_v2_key_not_real" not in rendered
+    assert "dedicated_live_v2_secret_not_real" not in rendered
+    assert "legacy_api_key_collision" in result["blocking_reasons"]
+    assert "legacy_webhook_secret_collision" in result["blocking_reasons"]
+
+
+def test_checkout_readiness_diagnostics_reject_invalid_catalogue_amount_and_host():
+    from app.services.billing_v2.readiness import checkout_activation_diagnostics
+
+    options = _live_readiness_options()
+    options["public_pricing_operational_attested"] = True
+    rows = _readiness_rows()
+    rows[0]["amount_minor"] = "not-an-integer"
+    options["paddle_api_base_url"] = "https://sandbox-api.paddle.com"
+    result = checkout_activation_diagnostics(rows, **options)
+    assert result["ready"] is False
+    assert "paid_catalogue_amount_invalid" in result["blocking_reasons"]
+    assert "paddle_v2_host_environment_mismatch" in result["blocking_reasons"]
