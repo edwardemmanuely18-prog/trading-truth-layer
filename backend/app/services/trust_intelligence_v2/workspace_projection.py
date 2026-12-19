@@ -228,11 +228,47 @@ def build_workspace_projection_payload(
 
     started = perf_counter()
     claims = tuple(ucs.list_claim_inventory(workspace_id=normalized_workspace_id))
-    projections = ucs.load_workspace_trust_intelligence_claim_projections(
-        workspace_id=normalized_workspace_id,
-    )
-    if not isinstance(projections, Mapping):
-        raise TypeError("Claim Operations workspace TI projections must be a mapping.")
+    # Mirror the live TI Overview query contract: exclude the TI claim itself
+    # and load compact snapshot projections in bounded batches of at most 100
+    # exact claim-version identities. This bounds row transfer and decompression
+    # for large workspaces while preserving the canonical history builder input.
+    claim_versions: list[tuple[int, int]] = []
+    seen_versions: set[tuple[int, int]] = set()
+    for claim in claims:
+        specification = claim.get("specification") if isinstance(claim, Mapping) else getattr(claim, "specification", None)
+        if isinstance(specification, Mapping):
+            claim_type = specification.get("claim_type")
+            identity = specification.get("identity")
+        else:
+            claim_type = getattr(specification, "claim_type", None)
+            identity = getattr(specification, "identity", None)
+        claim_type_value = getattr(claim_type, "value", claim_type)
+        if str(claim_type_value or "").strip().upper() == "TRUST_INTELLIGENCE":
+            continue
+        if isinstance(identity, Mapping):
+            claim_id = identity.get("claim_id")
+            version_number = identity.get("version_number")
+        else:
+            claim_id = getattr(identity, "claim_id", None)
+            version_number = getattr(identity, "version_number", None)
+        try:
+            pair = (int(claim_id), int(version_number))
+        except (TypeError, ValueError):
+            continue
+        if pair[0] > 0 and pair[1] > 0 and pair not in seen_versions:
+            seen_versions.add(pair)
+            claim_versions.append(pair)
+
+    projections: dict[tuple[int, int], Mapping[str, Any]] = {}
+    for batch_start in range(0, len(claim_versions), 100):
+        batch = tuple(claim_versions[batch_start:batch_start + 100])
+        batch_rows = ucs.load_workspace_trust_intelligence_claim_projections(
+            workspace_id=normalized_workspace_id,
+            claim_versions=batch,
+        )
+        if not isinstance(batch_rows, Mapping):
+            raise TypeError("Claim Operations workspace TI projections must be a mapping.")
+        projections.update(batch_rows)
 
     pillar_profiles_value, monitoring_value = build_workspace_pillar_claim_history(
         claims=claims,
