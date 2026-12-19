@@ -52,9 +52,19 @@ def test_mt5_agent_evidence_ingestion_uses_claimed_workspace_session(monkeypatch
         updated_at=None,
     )
 
+    import sys
     from app.services.provider_connections import service as provider_service_module
-    from app.services.provider_source_context import service as psc_service_module
+    from provider_source_context import service as psc_service_module
 
+    # The Agent contract workflow adds backend/app/services to PYTHONPATH, so
+    # PSC tests have already loaded this module under its top-level package.
+    # Alias the same module for the production import path to avoid registering
+    # the PSC declarative tables twice on the shared SQLAlchemy Base metadata.
+    monkeypatch.setitem(
+        sys.modules,
+        "app.services.provider_source_context.service",
+        psc_service_module,
+    )
     connection_persistence = provider_service_module.provider_connections_service.persistence
     psc_service = psc_service_module.provider_source_context_service
     monkeypatch.setattr(
@@ -203,9 +213,15 @@ def test_mt5_agent_evidence_ingestion_rejects_binding_context_mismatch(monkeypat
         configuration={"evidence_categories": ["account"]},
     )
 
+    import sys
     from app.services.provider_connections import service as provider_service_module
-    from app.services.provider_source_context import service as psc_service_module
+    from provider_source_context import service as psc_service_module
 
+    monkeypatch.setitem(
+        sys.modules,
+        "app.services.provider_source_context.service",
+        psc_service_module,
+    )
     persistence = provider_service_module.provider_connections_service.persistence
     psc_service = psc_service_module.provider_source_context_service
     monkeypatch.setattr(persistence, "get_for_workspace_readonly_in_session", Mock(return_value=connection))
