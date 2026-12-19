@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0.0",
+  "source_commit": "6f4e6853d8a2ca321abe322bd34ec55897296d3e",
+  "pull_request": 35,
+  "source_branch": "fix/mt5-agent-acquisition-certification-current-main-20261219",
+  "hash_algorithm": "SHA-256",
+  "manifest_sha256": "1eadc0916b2fb7d2f72143f0c052c9edf0e9e6681b44836a21e35ebd340676d2",
+  "manifest_hash_definition": "SHA-256 of the UTF-8 compact JSON serialization of the ordered array [{path, content_sha256}, ...], excluding git_blob_sha and the manifest_sha256 field itself.",
+  "git_blob_sha_algorithm": "Git blob object ID (SHA-1 for this repository object format); it is recorded for immutable source identification and is not substituted for the SHA-256 digest.",
+  "files": [
+    {"path":"desktop/ttl-windows-agent/src/ttl_windows_agent/mt5_acquisition.py","git_blob_sha":"dcadd4c8cbbf97b9c09dd4c9ee3db3388489a28f","content_sha256":"0cdc863e3c58516f998ac53f3f7971ac60cc5583db3b0c94f26f860f294e2677"},
+    {"path":"desktop/ttl-windows-agent/src/ttl_windows_agent/mt5_runtime/adapters/mt5_adapter.py","git_blob_sha":"802d68b2def7b67cb2f6baecbdb2bf6a155fd4a8","content_sha256":"f0f56185da55f4b4a163258cece78b22ca0699a44c6e3b02709a9ba8a6bfbf32"},
+    {"path":"desktop/ttl-windows-agent/src/ttl_windows_agent/mt5_runtime/normalizer.py","git_blob_sha":"98ca38ff5789aacdb4bb016e5bd61071360cdb27","content_sha256":"24f3470cb0ec9eda633d638cb87b4f0a9620d08011956d1c31f279942fe34477"},
+    {"path":"desktop/ttl-windows-agent/tests/test_mt5_acquisition.py","git_blob_sha":"fc79d7b79faa458bb94b0e77f8bd2c60a19183ca","content_sha256":"0e862067104141655bab68380b13ffe6c779edc5cfe96e20954c5c15f093d63a"},
+    {"path":"backend/app/mt5_evidence_scope.py","git_blob_sha":"e56889f29a1b0daf944b048bf5f1db4debe9d93d","content_sha256":"d5c644d38bddfa91a52391691f02817e266b142dc89f4b555b1e4c11e0517ce4"},
+    {"path":"backend/app/api/routes/ttl_windows_agent_v1.py","git_blob_sha":"cdaacd22265b3df52b1ab7ef58773b03957e24fa","content_sha256":"d337aa5f3ffc953006541e9bc5624f5463639a90e2024add1ff2ced2f67c2d76"},
+    {"path":"backend/app/api/acquisition_entitlement.py","git_blob_sha":"2081b5b7774a2fd7ec68bfec9e045840595e923e","content_sha256":"96effb95c2ef74f9fced4028a1294b1deeefa8fdeecc5b30431d38abf5f03c26"},
+    {"path":"backend/app/core/rls_context.py","git_blob_sha":"2a00704d91ce23dfb78d2c611df862b8297128bb","content_sha256":"23d10bb07c4d4311bc5430a66ee2a7fa9f0e96a3f31d1614654d847a772638bb"},
+    {"path":"backend/app/services/evidence_acquisition/desktop_trading_engine/translators.py","git_blob_sha":"bc8c5694162208f722112035e63823e89f4459e8","content_sha256":"cee651c56710f641963b6d6b11333fdba5aeac8fa9702555ab619e9cee8a782d"},
+    {"path":"backend/app/services/evidence_acquisition/desktop_trading_engine/validators.py","git_blob_sha":"f6bc6fa75fb8d1655c443158b2204beef840e1b7","content_sha256":"119bc098af34cc6979ff3002733275d46008ba90141b270d65b7578deecf5ba7"},
+    {"path":"backend/app/services/evidence_acquisition/desktop_trading_engine/raw_evidence_adapter.py","git_blob_sha":"442cc670be4673d0a97ed8123528b42af3f3a3e7","content_sha256":"f8f3f42e99cf144b419cb038e132c33060a88ae818ff3ef9bec83a217c194c3c"},
+    {"path":"backend/app/services/universal_evidence_adapter/synchronization/synchronizer.py","git_blob_sha":"c79f6c8e79a1a18fdb31602b94a8d50d8b3ad224","content_sha256":"b39a0c8a0eae0048af3c048efbdb7bec205027aaa0107bd9b78a39e534676ce1"},
+    {"path":"backend/tests/ttl_windows_agent_v1/test_mt5_agent_evidence_ingestion.py","git_blob_sha":"e22b0414a15d67ce2b23bdc8a478c4934c996039","content_sha256":"5906467a0cf6a9382f13b65e97fdc558c30a998ab842aa2f7ce6c0d1c236f7ae"},
+    {"path":"backend/tests/ttl_windows_agent_v1/test_mt5_certification_gate.py","git_blob_sha":"6af109e03d6820346e4ab3e02291711f5642ed37","content_sha256":"7da0df7b818e6cde0665aba8a4b37d16f9e26ce9ddeb618cfa4207f549a32734"},
+    {"path":"backend/tests/ttl_windows_agent_v1/test_mt5_evidence_scope.py","git_blob_sha":"2c2e3a498a6156458eb338d7e81dc2861f6bd634","content_sha256":"7fe6fbee31a6ecef3dd6cca25f444615cd5d46c52b0254b62875602c8435f10f"}
+  ]
+}
