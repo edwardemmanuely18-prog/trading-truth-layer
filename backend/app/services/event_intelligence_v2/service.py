@@ -297,10 +297,12 @@ def create_event_with_observation(
     if epistemic not in EPISTEMIC_STATES:
         raise ValueError("epistemic_status is unsupported")
     observation_precision = payload.get("observation_time_precision") or precision
-    source_time = payload.get("source_event_time", payload.get("occurred_at"))
-    source_date = payload.get("source_event_date", payload.get("occurrence_date"))
-    source_start = payload.get("source_period_start", payload.get("period_start"))
-    source_end = payload.get("source_period_end", payload.get("period_end"))
+    # Pydantic model_dump includes optional keys with None; use truthy fallback
+    # so observation precision inherits the canonical event's matching time field.
+    source_time = payload.get("source_event_time") or payload.get("occurred_at")
+    source_date = payload.get("source_event_date") or payload.get("occurrence_date")
+    source_start = payload.get("source_period_start") or payload.get("period_start")
+    source_end = payload.get("source_period_end") or payload.get("period_end")
     observation_precision = validate_time_contract(
         observation_precision, instant=source_time, date_only=source_date,
         period_start=source_start, period_end=source_end, label="source observation",
@@ -414,6 +416,10 @@ def create_relationship(
     if any(source_fields) and not all(source_fields):
         raise ValueError("source relationship reference requires all three canonical reference fields")
     source_owner, source_object, source_canonical = source_fields
+    source_version = _trim(payload.get("source_version"))
+    source_snapshot_id = _trim(payload.get("source_snapshot_id"))
+    if not source_owner and (source_version or source_snapshot_id):
+        raise ValueError("source version/snapshot requires a complete source canonical reference")
     require_aware_datetime(payload.get("effective_from"), "effective_from")
     require_aware_datetime(payload.get("effective_to"), "effective_to")
     params = {
@@ -431,8 +437,8 @@ def create_relationship(
         "source_owner_domain": source_owner.upper() if source_owner else None,
         "source_object_type": source_object.upper() if source_object else None,
         "source_canonical_id": source_canonical,
-        "source_version": _trim(payload.get("source_version")),
-        "source_snapshot_id": _trim(payload.get("source_snapshot_id")),
+        "source_version": source_version,
+        "source_snapshot_id": source_snapshot_id,
         "limitations": list(payload.get("limitations") or []),
     }
     if params["relationship_state"] not in RELATIONSHIP_STATES:
