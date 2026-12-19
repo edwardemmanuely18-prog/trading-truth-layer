@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _PROCESS_DATABASE_SERVICE = str(os.environ.get("TTL_DATABASE_SERVICE", "api") or "api").strip().lower()
-_PROCESS_SECRET_SERVICES = {"notifications_dispatcher", "notifications_source_projector"}
+_PROCESS_SECRET_SERVICES = {"notifications_dispatcher", "notifications_source_projector", "trust_intelligence_projection_worker"}
 _REPOSITORY_ENV_FILE = _BACKEND_ROOT.parent / ".env"
 _SETTINGS_ENV_OVERRIDE = str(os.environ.get("TTL_SETTINGS_ENV_FILE", "") or "").strip()
 
@@ -36,7 +36,7 @@ _SETTINGS_ENV_FILE = (
 class Settings(BaseSettings):
     DATABASE_URL: str
 
-    # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, or notifications_source_projector.
+    # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker.
     TTL_DATABASE_SERVICE: str = "api"
 
     # Dedicated Notifications V2 dispatcher. Disabled until the worker role and secret are provisioned.
@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     TTL_NOTIFICATIONS_SOURCE_PROJECTOR_POLL_SECONDS: float = 5.0
     TTL_NOTIFICATIONS_SOURCE_PROJECTOR_LEASE_SECONDS: int = 120
     TTL_NOTIFICATIONS_SOURCE_PROJECTOR_BATCH_SIZE: int = 25
+
+    # Dedicated Trust Intelligence workspace projection. Enable only after the
+    # additive database schema, RLS, worker role and acceptance checks are complete.
+    TTL_TI_WORKSPACE_PROJECTION_ENABLED: bool = False
+    TTL_TI_WORKSPACE_PROJECTION_WORKER_ENABLED: bool = False
+    TTL_TI_WORKSPACE_PROJECTION_POLL_SECONDS: float = 5.0
+    TTL_TI_WORKSPACE_PROJECTION_LEASE_SECONDS: int = 600
 
     APP_NAME: str = "Trading Truth Layer API"
     # Safe default for hosted deployments. Local development must explicitly set APP_ENV=development.
