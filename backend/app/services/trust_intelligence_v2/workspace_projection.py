@@ -60,60 +60,45 @@ def _latest_market_context_references(
     *,
     workspace_id: int,
 ) -> dict[str, Any]:
-    """Return compact exact snapshot references, never raw market observations."""
-    latest_versions = (
-        select(
-            MarketEnvironmentClaimContextSnapshot.workspace_id.label("workspace_id"),
-            MarketEnvironmentClaimContextSnapshot.claim_id.label("claim_id"),
-            MarketEnvironmentClaimContextSnapshot.version_number.label("version_number"),
-            # Per exact claim version, select only the newest immutable context
-            # snapshot rather than hydrating every historical snapshot.
-            func.max(MarketEnvironmentClaimContextSnapshot.snapshot_version).label("snapshot_version"),
-        )
-        .where(MarketEnvironmentClaimContextSnapshot.workspace_id == int(workspace_id))
-        .group_by(
-            MarketEnvironmentClaimContextSnapshot.workspace_id,
-            MarketEnvironmentClaimContextSnapshot.claim_id,
-            MarketEnvironmentClaimContextSnapshot.version_number,
-        )
-        .subquery()
-    )
+    """Read compact metadata for each claim version's latest context snapshot.
+
+    A single workspace-filtered window pass replaces the former self-join that
+    rescanned the market-context index once per candidate snapshot.
+    """
+    normalized_workspace_id = int(workspace_id)
     latest_rows = db.execute(
-        select(
-            MarketEnvironmentClaimContextSnapshot.id.label("id"),
-            MarketEnvironmentClaimContextSnapshot.workspace_id.label("workspace_id"),
-            MarketEnvironmentClaimContextSnapshot.claim_id.label("claim_id"),
-            MarketEnvironmentClaimContextSnapshot.version_number.label("version_number"),
-            MarketEnvironmentClaimContextSnapshot.snapshot_version.label("snapshot_version"),
-            MarketEnvironmentClaimContextSnapshot.scope_period_start.label("scope_period_start"),
-            MarketEnvironmentClaimContextSnapshot.scope_period_end.label("scope_period_end"),
-            MarketEnvironmentClaimContextSnapshot.market_scope_code.label("market_scope_code"),
-            MarketEnvironmentClaimContextSnapshot.context_status.label("context_status"),
-            MarketEnvironmentClaimContextSnapshot.dimension_codes.label("dimension_codes"),
-            MarketEnvironmentClaimContextSnapshot.snapshot_hash.label("snapshot_hash"),
-            MarketEnvironmentClaimContextSnapshot.created_at.label("created_at"),
-            func.coalesce(
-                func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.observation_references),
-                0,
-            ).label("observation_reference_count"),
-            func.coalesce(
-                func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.environment_state_references),
-                0,
-            ).label("environment_state_reference_count"),
-        )
-        .join(
-            latest_versions,
-            (MarketEnvironmentClaimContextSnapshot.workspace_id == latest_versions.c.workspace_id)
-            & (MarketEnvironmentClaimContextSnapshot.claim_id == latest_versions.c.claim_id)
-            & (MarketEnvironmentClaimContextSnapshot.version_number == latest_versions.c.version_number)
-            & (MarketEnvironmentClaimContextSnapshot.snapshot_version == latest_versions.c.snapshot_version),
-        )
-        .where(MarketEnvironmentClaimContextSnapshot.workspace_id == int(workspace_id))
-        .order_by(
-            MarketEnvironmentClaimContextSnapshot.created_at.desc(),
-            MarketEnvironmentClaimContextSnapshot.claim_id.asc(),
-            MarketEnvironmentClaimContextSnapshot.version_number.asc(),
-        )
+        text(
+            """
+            WITH ranked_context AS (
+                SELECT
+                    m.id,
+                    m.workspace_id,
+                    m.claim_id,
+                    m.version_number,
+                    m.snapshot_version,
+                    m.scope_period_start,
+                    m.scope_period_end,
+                    m.market_scope_code,
+                    m.context_status,
+                    m.dimension_codes,
+                    m.snapshot_hash,
+                    m.created_at,
+                    jsonb_array_length(m.observation_references) AS observation_reference_count,
+                    jsonb_array_length(m.environment_state_references) AS environment_state_reference_count,
+                    row_number() OVER (
+                        PARTITION BY m.workspace_id, m.claim_id, m.version_number
+                        ORDER BY m.snapshot_version DESC
+                    ) AS version_rank
+                FROM public.market_environment_claim_context_snapshots m
+                WHERE m.workspace_id = :workspace_id
+            )
+            SELECT *
+            FROM ranked_context
+            WHERE version_rank = 1
+            ORDER BY created_at DESC, claim_id ASC, version_number ASC
+            """
+        ),
+        {"workspace_id": normalized_workspace_id},
     ).mappings().all()
 
     status_counts: dict[str, int] = {}
@@ -175,7 +160,7 @@ def _latest_market_context_references(
                 }
             )
 
-    snapshot_count = sum(status_counts.values())
+    snapshot_count = len(latest_rows)
     return {
         "owner": "MARKET_ENVIRONMENT",
         "status": "AVAILABLE" if available_snapshot_count else (
@@ -208,7 +193,6 @@ def _latest_market_context_references(
             "Unknown publication timestamps and point-in-time eligibility limitations remain source-owned and must not be inferred from ingestion time.",
         ],
     }
-
 
 
 def build_workspace_projection_payload(
