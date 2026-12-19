@@ -12,6 +12,12 @@ on:
       - "backend/app/services/public_legal_documents/registration_terms.py"
       - "backend/tests/test_public_legal_registration_consent.py"
       - "backend/app/api/routes/billing_v2.py"
+      - "frontend/tests/billingV2AvailabilityState.regression.mjs"
+      - "frontend/tests/publicPricingProjection.regression.mjs"
+      - "frontend/tests/activeWorkspaceContext.regression.mjs"
+      - "frontend/src/app/workspaces/select/**"
+      - "frontend/src/components/billing/PricingCatalogue.tsx"
+      - "backend/app/services/billing_v2/readiness.py"
       - "backend/app/core/config.py"
       - "backend/app/services/billing_v2/live_acceptance.py"
       - "backend/tests/billing_v2/test_live_acceptance_workspace_gate.py"
@@ -118,6 +124,12 @@ jobs:
       - name: Type-check frontend
         run: npx tsc --noEmit --pretty false
 
+      - name: Run focused billing and workspace-routing regressions
+        run: |
+          node tests/activeWorkspaceContext.regression.mjs
+          node tests/publicPricingProjection.regression.mjs
+          node tests/billingV2AvailabilityState.regression.mjs
+
       - name: Lint changed billing and navigation surfaces
         run: |
           npx eslint \
@@ -126,6 +138,8 @@ jobs:
             src/lib/active-workspace-context.ts \
             src/lib/billing-v2-api.ts \
             src/lib/billing-v2-contracts.ts \
+            src/components/billing/PricingCatalogue.tsx \
+            src/app/workspaces/select/page.tsx \
             src/app/register/page.tsx \
             src/app/login/page.tsx \
             src/app/mfa/page.tsx \
