@@ -77,3 +77,53 @@ def test_workspace_checkout_guard_requires_exact_workspace_allowlist():
     assert 'TTL_BILLING_LIVE_ACCEPTANCE_MODE_ENABLED' in source
     assert 'TTL_BILLING_LIVE_ACCEPTANCE_WORKSPACE_ID' in source
     assert "_ensure_workspace_checkout_activation_ready(list_purchasable_prices(db), workspace_id)" in source
+
+def _readiness_rows():
+    return [
+        {"plan_key": plan, "billing_interval": interval, "currency": "USD", "amount_minor": 100}
+        for plan in ("professional", "firm", "institutional")
+        for interval in ("month", "year")
+    ]
+
+
+def _live_readiness_options():
+    return {
+        "billing_v2_enabled": True,
+        "entitlements_v2_enabled": True,
+        "usage_metering_v2_enabled": True,
+        "billing_processor_enabled": True,
+        "public_pricing_operational_attested": False,
+        "paddle_api_key": "dedicated_live_v2_key_not_real",
+        "paddle_webhook_secret": "dedicated_live_v2_secret_not_real",
+        "legacy_paddle_api_key": None,
+        "legacy_paddle_webhook_secret": None,
+        "paddle_environment": "production",
+        "paddle_api_base_url": "https://api.paddle.com",
+    }
+
+
+def test_restricted_mode_only_overrides_global_operational_attestation():
+    from app.services.billing_v2.readiness import checkout_activation_ready
+
+    rows = _readiness_rows()
+    options = _live_readiness_options()
+    assert checkout_activation_ready(rows, **options) is False
+
+    options["public_pricing_operational_attested"] = True
+    assert checkout_activation_ready(rows, **options) is True
+
+    for disabled_gate in (
+        "billing_v2_enabled",
+        "entitlements_v2_enabled",
+        "usage_metering_v2_enabled",
+        "billing_processor_enabled",
+    ):
+        blocked = dict(options)
+        blocked[disabled_gate] = False
+        assert checkout_activation_ready(rows, **blocked) is False
+
+    bad_host = dict(options, paddle_api_base_url="https://sandbox-api.paddle.com")
+    assert checkout_activation_ready(rows, **bad_host) is False
+
+    missing_price = dict(options)
+    assert checkout_activation_ready(rows[:-1], **missing_price) is False
