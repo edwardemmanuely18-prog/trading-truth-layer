@@ -31,6 +31,7 @@ BEGIN
       'ucs_claim_snapshots',
       'ucs_ti_history_projections',
       'market_environment_claim_context_snapshots'
+      'ucs_ti_workspace_projection_control'
     ] LOOP
       SELECT c.oid INTO v_oid
         FROM pg_catalog.pg_class c
@@ -91,7 +92,13 @@ CREATE TABLE public.ucs_ti_workspace_intelligence_projections (
     generation bigint NOT NULL CHECK (generation > 0),
     projection_schema_version smallint NOT NULL CHECK (projection_schema_version > 0),
     payload_zlib bytea NOT NULL,
-    payload_sha256 varchar(64) NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}    payload_compressed_bytes integer NOT NULL CHECK (payload_compressed_bytes > 0),
+    payload_sha256 varchar(64) NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}$'),
+    market_context_json jsonb NOT NULL DEFAULT '{}'::jsonb
+      CHECK (jsonb_typeof(market_context_json) = 'object'),
+    market_context_sha256 varchar(64) NOT NULL
+      CHECK (market_context_sha256 ~ '^[0-9a-f]{64}$'),
+    payload_uncompressed_bytes integer NOT NULL CHECK (payload_uncompressed_bytes > 0),
+    payload_compressed_bytes integer NOT NULL CHECK (payload_compressed_bytes > 0),
     source_claim_inventory_count integer NOT NULL DEFAULT 0 CHECK (source_claim_inventory_count >= 0),
     source_projection_count integer NOT NULL DEFAULT 0 CHECK (source_projection_count >= 0),
     built_at timestamptz NOT NULL DEFAULT now(),
