@@ -169,7 +169,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 406  # Includes the two added IEC lifecycle routes as review debt.
+    ) == 403  # Three public verification endpoints now have explicit guard contracts.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -383,7 +383,11 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 6
-    assert report.security_review_required_count == 406
+    assert report.security_review_required_count == 403
+    assert report.platform_owner_guard_route_count == 1
+    assert report.platform_owner_guard_bindings_missing == ()
+    assert report.public_verification_access_gate_route_count == 2
+    assert report.public_verification_access_gate_bindings_missing == ()
     assert report.authorization_ready is False
     with pytest.raises(RuntimeError):
         validate_route_coverage(app, require_authorization_ready=True)
@@ -620,7 +624,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 406
+    assert report.security_review_required_count == 403
     assert report.authorization_ready is False
 
 

@@ -1,0 +1,68 @@
+name: Batch D product-wide authorization and integrity acceptance
+
+on:
+  push:
+    branches:
+      - feature/batch-d-product-wide-acceptance
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/verify.py"
+      - "backend/app/services/authorization_v2/**"
+      - "backend/app/services/claim_governance_service.py"
+      - "backend/tests/test_batch_d_*.py"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "backend/tests/test_workspace_rls_session_context_visibility.py"
+      - "backend/tests/test_security_audit_provenance.py"
+      - "backend/tests/test_g0_p0_a_authorization_contract.py"
+      - ".github/workflows/batch-d-product-wide-acceptance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-product-wide-acceptance:
+    name: Batch D backend authorization, RLS and audit acceptance
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./batch-d-acceptance-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-batch-d-acceptance-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      TTL_WORKSPACE_ENTITLEMENT_MATERIALIZATION_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Compile authorization and verification surfaces
+        run: |
+          python -m compileall -q \
+            app/api/routes/verify.py \
+            app/services/authorization_v2
+
+      - name: Run Batch D public-verification and authorization regressions
+        run: |
+          python -m pytest -q \
+            tests/test_batch_d_public_verification_access.py \
+            tests/test_a0_3_route_policy_registry.py \
+            tests/test_workspace_rls_session_context_visibility.py \
+            tests/test_security_audit_provenance.py \
+            tests/test_g0_p0_a_authorization_contract.py

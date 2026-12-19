@@ -14727,14 +14727,16 @@
       "router_alias": "router",
       "source_file": "app/api/routes/verify.py",
       "dependencies": [
-        "get_db"
+        "get_db",
+        "require_platform_owner"
       ],
       "policy_id": null,
-      "required_domain": "public_trust_layer",
-      "minimum_level": "read_only",
-      "security_class": "public_candidate",
-      "coverage_status": "public_contract_review_required",
-      "route_id": "GET|/verify/debug/all|app.api.routes.verify.debug_all_claim_hashes"
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "platform_admin",
+      "coverage_status": "platform_owner_guard_verified",
+      "route_id": "GET|/verify/debug/all|app.api.routes.verify.debug_all_claim_hashes",
+      "authorization_scope": "platform_owner"
     },
     {
       "method": "GET",
@@ -14750,8 +14752,10 @@
       "required_domain": "public_trust_layer",
       "minimum_level": "read_only",
       "security_class": "public_candidate",
-      "coverage_status": "public_contract_review_required",
-      "route_id": "GET|/verify/{claim_hash}|app.api.routes.verify.verify_claim"
+      "coverage_status": "public_verification_access_gate_verified",
+      "route_id": "GET|/verify/{claim_hash}|app.api.routes.verify.verify_claim",
+      "authorization_scope": "public_claim_gate",
+      "source_guard": "_require_public_verification_access"
     },
     {
       "method": "GET",
@@ -14767,8 +14771,10 @@
       "required_domain": "public_trust_layer",
       "minimum_level": "read_only",
       "security_class": "public_candidate",
-      "coverage_status": "public_contract_review_required",
-      "route_id": "GET|/verify/by-id/{claim_id}|app.api.routes.verify.verify_claim_by_id"
+      "coverage_status": "public_verification_access_gate_verified",
+      "route_id": "GET|/verify/by-id/{claim_id}|app.api.routes.verify.verify_claim_by_id",
+      "authorization_scope": "public_claim_gate",
+      "source_guard": "_require_public_verification_access"
     },
     {
       "method": "GET",
