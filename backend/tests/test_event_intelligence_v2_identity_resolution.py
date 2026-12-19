@@ -153,7 +153,8 @@ def test_revocation_must_be_a_successor_record():
 def test_valid_proposal_is_appended_without_adjudicator_identity():
     db = _AdjudicationDB()
     result = service.create_identity_adjudication(db, workspace_id=7, payload=_payload())
-    assert result["adjudication_id"] == "new-adjudication"
+    assert isinstance(result["adjudication_id"], UUID)
+    assert result["workspace_id"] == 7
     assert result["decision_state"] == "PROPOSED"
     assert result["adjudicator_canonical_id"] is None
 
