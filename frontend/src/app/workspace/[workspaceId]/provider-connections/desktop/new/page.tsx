@@ -18,6 +18,7 @@ import { ProviderConnectionForm,
 } from "../../../../../../components/provider-connections/forms";
 import {
     apiFetch,
+    encodeProviderConnectionIdPathSegment,
     testDesktopConnection,
     testPairedDesktopConnection,
     createDesktopConnection,
@@ -1193,7 +1194,7 @@ export default function DesktopProviderConnectionPage() {
                     "error",
                     `Provider Connection "${response.connection_name}" was created, but Agent binding was not saved: ${agentBindingFailedMessage} You can retry the binding from this connection's details page.`,
                 );
-                router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
+                router.push(`/workspace/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(response.id)}`);
                 return;
             }
 
@@ -1235,7 +1236,7 @@ export default function DesktopProviderConnectionPage() {
                     const message = acquisitionError instanceof Error ? acquisitionError.message : "Initial MT5 evidence acquisition failed.";
                     showActionFeedback("error", `The MT5 Provider Connection and Agent binding were created, but the first evidence acquisition did not complete: ${message} Open the connection details to inspect and retry after resolving the issue.`);
                 }
-                router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
+                router.push(`/workspace/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(response.id)}`);
                 return;
             }
 
@@ -1248,7 +1249,7 @@ export default function DesktopProviderConnectionPage() {
                     ? `Provider Connection created, but Agent binding was not saved: ${agentBindingFailedMessage} Open the connection details page to retry.`
                     : `Provider connection "${response.connection_name}" created successfully.`,
             );
-            router.push(`/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`);
+            router.push(`/workspace/${workspaceId}/provider-connections/${encodeProviderConnectionIdPathSegment(response.id)}`);
         } catch (error) {
             console.error("Provider connection creation failed:", error);
             setWorkflowState("create_failed");
