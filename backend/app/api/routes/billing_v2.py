@@ -21,6 +21,7 @@ from app.services.billing_v2.checkout_service import create_checkout_intent, get
 from app.services.billing_v2.contracts import CancellationRequest, CheckoutIntentRequest
 from app.services.billing_v2.errors import BillingV2Error
 from app.services.billing_v2.invoice_service import list_invoices
+from app.services.billing_v2.live_acceptance import live_acceptance_workspace_allowed
 from app.services.billing_v2.readiness import checkout_activation_ready
 from app.services.billing_v2.paddle.webhooks import (
     PaddleWebhookError,
@@ -52,16 +53,22 @@ def _ensure_v2_enabled() -> None:
         )
 
 
-def _checkout_activation_ready(rows: list[dict]) -> bool:
+def _checkout_activation_ready(
+    rows: list[dict],
+    *,
+    public_pricing_operational_attested: bool | None = None,
+) -> bool:
+    if public_pricing_operational_attested is None:
+        public_pricing_operational_attested = bool(
+            getattr(settings, "TTL_BILLING_PUBLIC_PRICING_OPERATIONAL", False)
+        )
     return checkout_activation_ready(
         rows,
         billing_v2_enabled=bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)),
         entitlements_v2_enabled=bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)),
         usage_metering_v2_enabled=bool(getattr(settings, "TTL_USAGE_METERING_V2_ENABLED", False)),
         billing_processor_enabled=bool(getattr(settings, "TTL_BILLING_PROCESSOR_ENABLED", False)),
-        public_pricing_operational_attested=bool(
-            getattr(settings, "TTL_BILLING_PUBLIC_PRICING_OPERATIONAL", False)
-        ),
+        public_pricing_operational_attested=public_pricing_operational_attested,
         paddle_api_key=getattr(settings, "PADDLE_V2_API_KEY", None),
         paddle_webhook_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None),
         legacy_paddle_api_key=getattr(settings, "PADDLE_API_KEY", None),
@@ -73,13 +80,32 @@ def _checkout_activation_ready(rows: list[dict]) -> bool:
     )
 
 
-def _ensure_checkout_activation_ready(rows: list[dict]) -> None:
-    if not _checkout_activation_ready(rows):
+def _workspace_checkout_readiness(rows: list[dict], workspace_id: int) -> tuple[bool, str]:
+    """Return workspace checkout readiness without changing public catalogue readiness."""
+    if _checkout_activation_ready(rows):
+        return True, "product_wide"
+
+    acceptance_allowed = live_acceptance_workspace_allowed(
+        workspace_id,
+        enabled=bool(getattr(settings, "TTL_BILLING_LIVE_ACCEPTANCE_MODE_ENABLED", False)),
+        paddle_environment=str(getattr(settings, "TTL_PADDLE_V2_ENVIRONMENT", "sandbox")),
+        configured_workspace_id=getattr(settings, "TTL_BILLING_LIVE_ACCEPTANCE_WORKSPACE_ID", ""),
+    )
+    if acceptance_allowed and _checkout_activation_ready(
+        rows, public_pricing_operational_attested=True
+    ):
+        return True, "restricted_live_acceptance"
+    return False, "activation_pending"
+
+
+def _ensure_workspace_checkout_activation_ready(rows: list[dict], workspace_id: int) -> None:
+    enabled, _mode = _workspace_checkout_readiness(rows, workspace_id)
+    if not enabled:
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "billing_checkout_not_operational",
-                "message": "Checkout is unavailable until the approved commercial catalogue, entitlement and usage controls, Paddle processor configuration and controlled activation are complete.",
+                "message": "Checkout is unavailable for this workspace until the approved commercial catalogue, entitlement and usage controls, Paddle processor configuration and applicable release gate are ready.",
             },
         )
 
@@ -154,7 +180,24 @@ def get_billing_catalogue(
         plans = list_purchasable_prices(db)
     except BillingV2Error as exc:
         _raise_billing_error(exc)
-    return {"workspace_id": workspace_id, "currency_baseline": "USD", "plans": plans}
+    checkout_enabled, checkout_mode = _workspace_checkout_readiness(plans, workspace_id)
+    commercial_status = (
+        "operational" if checkout_mode == "product_wide"
+        else "restricted_live_acceptance" if checkout_mode == "restricted_live_acceptance"
+        else "activation_pending"
+    )
+    return {
+        "workspace_id": workspace_id,
+        "currency_baseline": "USD",
+        "plans": plans,
+        "checkout_enabled": checkout_enabled,
+        "checkout_mode": checkout_mode,
+        "commercial_status": commercial_status,
+        "processor_environment": (
+            str(getattr(settings, "TTL_PADDLE_V2_ENVIRONMENT", "sandbox"))
+            if checkout_enabled else None
+        ),
+    }
 
 
 @router.get("/workspaces/{workspace_id}/summary")
@@ -245,7 +288,7 @@ def create_checkout_request(
 ):
     _ensure_v2_enabled()
     _require_authorized_workspace_path(workspace_id, access)
-    _ensure_checkout_activation_ready(list_purchasable_prices(db))
+    _ensure_workspace_checkout_activation_ready(list_purchasable_prices(db), workspace_id)
     try:
         attempt = create_checkout_intent(
             db,
