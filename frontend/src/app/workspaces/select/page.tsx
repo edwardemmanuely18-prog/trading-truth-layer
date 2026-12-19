@@ -8,6 +8,8 @@ import { setStoredActiveWorkspaceId } from "../../../lib/api";
 import { getMyWorkspaceAuthorizationV2 } from "../../../lib/active-workspace-api";
 import {
   formatWorkspaceRelationship,
+  normalizeBillingInterval,
+  normalizeBillingPlanKey,
   PENDING_INVITE_SESSION_KEY,
 } from "../../../lib/active-workspace-context";
 
@@ -36,7 +38,13 @@ export default function WorkspaceSelectionPage() {
     try {
       await getMyWorkspaceAuthorizationV2(workspaceId);
       setStoredActiveWorkspaceId(workspaceId);
-      router.replace(`/workspace/${workspaceId}/dashboard`);
+      const params = new URLSearchParams(window.location.search);
+      const billingPlan = normalizeBillingPlanKey(params.get("billing_plan"));
+      const billingInterval = normalizeBillingInterval(params.get("billing_interval"));
+      const destination = billingPlan && billingInterval
+        ? `/workspace/${workspaceId}/billing?plan=${billingPlan}&interval=${billingInterval}`
+        : `/workspace/${workspaceId}/dashboard`;
+      router.replace(destination);
     } catch {
       setError("We could not confirm your access to this workspace, so it was not opened. Confirm that your membership is active and ask the workspace administrator to review your access.");
     } finally {
