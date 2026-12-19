@@ -63,7 +63,7 @@ check(selector.includes('params.get("billing_plan")'), "workspace selector resto
 check(selector.includes('params.get("billing_interval")'), "workspace selector restores the intended billing interval");
 const pricing = read("src/components/billing/PricingCatalogue.tsx");
 check(pricing.includes("resolveBillingWorkspace"), "public pricing resolves the active workspace rather than selecting the first membership");
-check(!/workspaces\\[0\\]/.test(pricing), "public pricing never defaults to the first workspace");
+check(!pricing.includes("workspaces[0]"), "public pricing never defaults to the first workspace");
 check(pricing.includes('router.push(`/workspaces/select?${query.toString()}`)'), "plan selection is preserved when explicit workspace choice is needed");
 for (const route of [login, mfa, register]) {
   check(route.includes("preferredWorkspaceId: getStoredActiveWorkspaceId()"), "authentication and registration preserve the selected workspace preference");
