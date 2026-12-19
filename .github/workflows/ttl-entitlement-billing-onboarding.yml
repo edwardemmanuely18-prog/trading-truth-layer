@@ -31,6 +31,7 @@ on:
       - "frontend/src/app/workspace/**/dashboard/investigation-action-oversight/**"
       - "frontend/src/app/workspace/**/dashboard/operational-health-control-posture/**"
       - "frontend/src/app/workspace/**/diagnostics/**"
+      - "frontend/src/app/workspace/**/public-trust-layer/**"
       - ".github/workflows/ttl-entitlement-billing-onboarding.yml"
 
 permissions:
@@ -112,4 +113,4 @@ jobs:
             src/app/verify-email/page.tsx \
             src/app/workspace/\\[workspaceId\\]/dashboard/investigation-action-oversight/page.tsx \
             src/app/workspace/\\[workspaceId\\]/dashboard/operational-health-control-posture/page.tsx \
-            src/app/workspace/\\[workspaceId\\]/diagnostics/layout.tsx
+            src/app/workspace/\\[workspaceId\\]/diagnostics/layout.tsx \\\n            src/app/workspace/\\[workspaceId\\]/public-trust-layer/page.tsx
