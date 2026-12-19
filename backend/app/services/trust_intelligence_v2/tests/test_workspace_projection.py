@@ -272,3 +272,186 @@ def test_workspace_projection_excludes_trust_intelligence_claim_from_lower_pilla
     assert ucs.calls[1] == ("projections", 9, ((77, 1),))
     assert payload["build_diagnostics"]["canonical_claim_inventory_count"] == 2
     assert payload["build_diagnostics"]["unique_lower_pillar_claim_count"] == 1
+
+def test_workspace_projection_storage_compaction_round_trips_exact_public_shape():
+    first_claim = {
+        "claim_id": 77,
+        "version_number": 1,
+        "name": "Original canonical claim",
+        "lifecycle": "SUPERSEDED",
+        "verification": {"state": "VERIFIED", "components": [{"component": "INTEGRITY"}]},
+        "analytics": {
+            "analytical_profile": {"observations": [{"key": "metric", "value": 12}]},
+            "source_metric_inventory": {
+                "items": [{"evidence_id": f"evidence-{index}", "label": "source metric"} for index in range(100)],
+            },
+        },
+    }
+    current_claim = {
+        "claim_id": 78,
+        "version_number": 2,
+        "name": "Current canonical claim",
+        "lifecycle": "ACTIVE",
+        "verification": {"state": "VERIFIED", "components": [{"component": "INTEGRITY"}]},
+        "analytics": {
+            "analytical_profile": {"observations": [{"key": "metric", "value": 13}]},
+            "source_metric_inventory": {
+                "items": [{"evidence_id": f"current-evidence-{index}", "label": "current source metric"} for index in range(100)],
+            },
+        },
+    }
+    series = {
+        "series_id": 77,
+        "claim_type": "IDENTITY",
+        "claim_count": 2,
+        "version_count": 2,
+        "current_claim_id": 78,
+        "current_version_number": 2,
+        "linked_version_lineage": True,
+        "lineage_class": "VERSION_LINEAGE",
+        "versions": (dict(first_claim), dict(current_claim)),
+        "current": dict(current_claim),
+    }
+    timeline = {
+        "graph_id": "institutional_analytical_monitoring_timeline",
+        "observation_count": 2,
+        "pillars": ({"pillar": "IDENTITY", "points": ({"timestamp": "2026-12-19T12:00:00Z", "value": 12},)},),
+        "iec_source_metrics": {
+            "status": "AVAILABLE",
+            "items": ({"evidence_id": "evidence-77", "source_reported_not_independently_verified": True},),
+        },
+    }
+    iec_source_metrics = {
+        "status": "AVAILABLE",
+        "items": ({"evidence_id": "evidence-77", "source_reported_not_independently_verified": True},),
+    }
+    payload = {
+        "workspace_id": 9,
+        "pillar_intelligence": {
+            "IDENTITY": {
+                "claim_count": 2,
+                "version_count": 2,
+                "claims": (dict(first_claim), dict(current_claim)),
+                "claim_series": (series,),
+            }
+        },
+        "analytical_intelligence": {
+            "status": "AVAILABLE",
+            "iec_source_metrics": iec_source_metrics,
+            "monitoring_timeline": timeline,
+        },
+        "analytical_monitoring_timeline": timeline,
+        "graphs": {
+            "institutional_analytical_monitoring_timeline": timeline,
+            "other_graph": {"status": "AVAILABLE"},
+        },
+    }
+
+    normalized_expected = json.loads(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+    )
+    compact = projection._compact_workspace_projection_for_storage(payload)
+
+    assert compact["__ttl_workspace_projection_storage__"]["format"] == (
+        "TTL_TI_WORKSPACE_PROJECTION_COMPACT_V1"
+    )
+    assert compact["pillar_intelligence"]["IDENTITY"]["claim_series"][0]["__ttl_version_refs"] == [0, 1]
+    assert compact["pillar_intelligence"]["IDENTITY"]["claim_series"][0]["__ttl_current_ref"] == 1
+    assert "versions" not in compact["pillar_intelligence"]["IDENTITY"]["claim_series"][0]
+    assert "current" not in compact["pillar_intelligence"]["IDENTITY"]["claim_series"][0]
+    assert "monitoring_timeline" not in compact["analytical_intelligence"]
+    assert "institutional_analytical_monitoring_timeline" not in compact["graphs"]
+    assert "iec_source_metrics" not in compact["analytical_monitoring_timeline"]
+
+    raw_original = json.dumps(
+        normalized_expected,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    raw_compact = json.dumps(
+        compact,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assert len(raw_compact) < len(raw_original)
+
+    compressed, digest, raw_bytes = projection.encode_workspace_projection(payload)
+    decoded = projection.decode_workspace_projection(compressed, digest)
+
+    assert raw_bytes == len(raw_compact)
+    assert decoded == normalized_expected
+    assert decoded["pillar_intelligence"]["IDENTITY"]["claim_series"][0]["versions"] == [
+        decoded["pillar_intelligence"]["IDENTITY"]["claims"][0],
+        decoded["pillar_intelligence"]["IDENTITY"]["claims"][1],
+    ]
+    assert decoded["pillar_intelligence"]["IDENTITY"]["claim_series"][0]["current"] == (
+        decoded["pillar_intelligence"]["IDENTITY"]["claims"][1]
+    )
+    assert decoded["analytical_intelligence"]["monitoring_timeline"] == (
+        decoded["analytical_monitoring_timeline"]
+    )
+    assert decoded["graphs"]["institutional_analytical_monitoring_timeline"] == (
+        decoded["analytical_monitoring_timeline"]
+    )
+    assert decoded["analytical_monitoring_timeline"]["iec_source_metrics"] == iec_source_metrics
+
+
+def test_workspace_projection_decode_remains_backward_compatible_with_legacy_storage():
+    legacy_payload = {
+        "workspace_id": 9,
+        "pillar_intelligence": {
+            "IDENTITY": {
+                "claims": [{"claim_id": 77, "version_number": 1}],
+                "claim_series": [{
+                    "series_id": 77,
+                    "versions": [{"claim_id": 77, "version_number": 1}],
+                    "current": {"claim_id": 77, "version_number": 1},
+                }],
+            }
+        },
+    }
+    raw = json.dumps(
+        legacy_payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    compressed = projection.zlib.compress(raw, level=6)
+    digest = projection.hashlib.sha256(raw).hexdigest()
+
+    assert projection.decode_workspace_projection(compressed, digest) == legacy_payload
+
+
+def test_workspace_projection_compaction_rejects_invalid_series_reference():
+    stored_payload = {
+        "__ttl_workspace_projection_storage__": {
+            "format": "TTL_TI_WORKSPACE_PROJECTION_COMPACT_V1",
+            "compacted_pillars": ["IDENTITY"],
+            "analytical_timeline_alias": False,
+            "graph_timeline_alias": False,
+            "timeline_iec_source_metrics_alias": False,
+        },
+        "pillar_intelligence": {
+            "IDENTITY": {
+                "claims": [{"claim_id": 77, "version_number": 1}],
+                "claim_series": [{
+                    "series_id": 77,
+                    "__ttl_version_refs": [3],
+                    "__ttl_current_ref": 0,
+                }],
+            }
+        },
+    }
+
+    with pytest.raises(ValueError, match="VERSION_REF_INVALID"):
+        projection._expand_workspace_projection_from_storage(stored_payload)
+
