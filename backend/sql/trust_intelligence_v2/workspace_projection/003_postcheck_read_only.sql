@@ -1,5 +1,6 @@
 -- TTL Trust Intelligence Workspace Projection v1
 -- READ-ONLY POSTCHECK. Run after 002_apply.sql and before activating the worker.
+BEGIN READ ONLY;
 
 WITH roles AS (
   SELECT
@@ -124,3 +125,4 @@ SELECT
     WHEN (SELECT trigger_count FROM triggers)<>5 THEN 'FAIL_SOURCE_TRIGGERS'
     ELSE 'SCHEMA_POSTCHECK_PASS_CONTROL_CLOSED_AWAITING_BACKFILL_AND_RUNTIME_ACCEPTANCE'
   END AS postcheck_status;
+COMMIT;
