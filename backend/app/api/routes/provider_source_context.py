@@ -222,6 +222,51 @@ def discover_psc(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/{psc_id}/events/{source_event_id}/retry-projection")
+@with_workspace_rls_context
+def retry_psc_event_projection(
+    workspace_id: int,
+    psc_id: str,
+    source_event_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Retry exactly one PSC source event after a downstream projection failure."""
+    _operator(workspace_id, db, current_user)
+    try:
+        from app.services.event_intelligence_v2.source_ingestion import (
+            retry_provider_source_context_event_projection,
+        )
+
+        result = retry_provider_source_context_event_projection(
+            db,
+            workspace_id=workspace_id,
+            psc_id=psc_id,
+            source_event_id=source_event_id,
+        )
+        db.commit()
+        return {
+            "workspace_id": workspace_id,
+            "psc_id": psc_id,
+            "source_event_id": source_event_id,
+            "projection": "REPLAYED",
+            "result": result,
+        }
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        db.rollback()
+        _LOGGER.exception(
+            "Provider Source Context event projection retry failed: workspace_id=%s psc_id=%s event_id=%s",
+            workspace_id, psc_id, source_event_id,
+        )
+        raise HTTPException(status_code=503, detail="Source event projection retry failed.") from exc
+
+
 @router.get("/{psc_id}/capabilities")
 @with_workspace_rls_context
 def list_capabilities(

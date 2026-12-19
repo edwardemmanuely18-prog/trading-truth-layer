@@ -175,3 +175,15 @@ def test_projection_failure_preserves_committed_source_event(monkeypatch):
     )
     assert db.commit_count == 1 and db.rollback_count == 1 and db.close_count == 1
     assert len(db.rows) == 1
+
+
+
+def test_provider_source_context_route_exposes_one_operator_scoped_projection_retry():
+    from app.api.routes.provider_source_context import router
+
+    route = next(
+        item for item in router.routes
+        if item.path.endswith("/{psc_id}/events/{source_event_id}/retry-projection")
+    )
+    assert route.methods == {"POST"}
+    assert "workspace_id" in route.path
