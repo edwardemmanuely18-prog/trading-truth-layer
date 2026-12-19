@@ -21,8 +21,32 @@ from app.api.routes.ttl_windows_agent_v1 import (
     _validate_inventory_projection,
     AgentRevokePayload,
     _require_agent_bearer,
+    _INTERNAL_VALIDATION_ARTIFACT_NAME,
+    _INTERNAL_VALIDATION_SOURCE_SHA,
+    _INTERNAL_VALIDATION_ARTIFACT_DIGEST,
+    _internal_validation_settings,
 )
 
+
+
+def test_internal_validation_artifact_pin_targets_agent_14():
+    assert _INTERNAL_VALIDATION_ARTIFACT_NAME == "TTLWindowsAgent-14"
+    assert _INTERNAL_VALIDATION_SOURCE_SHA == "614a093314aa5354bf1f887af56df92fc42527d7"
+    assert _INTERNAL_VALIDATION_ARTIFACT_DIGEST == (
+        "sha256:92a6a4d5aa20a5598ad3c3ad0049222f562bc53177954a75cf14a77e1eb96810"
+    )
+
+
+def test_internal_validation_artifact_configuration_is_workspace_scoped(monkeypatch):
+    monkeypatch.setenv("TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_WORKSPACE_IDS", "731, 902")
+    monkeypatch.setenv("TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_ARTIFACT_ID", "17300203876")
+    monkeypatch.setenv("TTL_GITHUB_ACTIONS_READ_TOKEN", "test-token")
+
+    assert _internal_validation_settings(902) == ("17300203876", "test-token")
+    assert _internal_validation_settings(903) is None
+
+    monkeypatch.setenv("TTL_WINDOWS_AGENT_INTERNAL_VALIDATION_ARTIFACT_ID", "not-an-id")
+    assert _internal_validation_settings(902) is None
 
 def valid_heartbeat_payload() -> dict:
     return {
