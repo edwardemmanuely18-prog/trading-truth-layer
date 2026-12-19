@@ -351,6 +351,45 @@ def attach_verified_public_verification_rls_context(
 
 
 @contextmanager
+def verified_agent_command_workspace_rls_scope(
+    source_session: Session,
+    *,
+    workspace_id: Any,
+) -> Iterator[dict[str, str]]:
+    """Propagate only the workspace returned by a verified Agent command claim.
+
+    Call only after the Agent bearer token and claimed command have been
+    validated by the Windows Agent command-claim database function. Agent
+    results do not impersonate an internal user or API client: the inherited
+    scope contains only ttl.workspace_id for existing workspace RLS policies.
+    """
+    if _ACTIVE_WORKSPACE_RLS_SCOPE.get() is not None:
+        raise RuntimeError("AGENT_COMMAND_RLS_SCOPE_CANNOT_OVERLAP_ANOTHER_WORKSPACE_SCOPE")
+
+    expected_workspace_id = _positive_id(workspace_id, "workspace_id")
+    source = context_values(source_session)
+    if any(value for key, value in source.items() if key != "workspace_id"):
+        raise RuntimeError("AGENT_COMMAND_RLS_SCOPE_REQUIRES_NO_USER_OR_ELEVATED_CONTEXT")
+    if source.get("workspace_id") not in {"", expected_workspace_id}:
+        raise RuntimeError("AGENT_COMMAND_RLS_CONTEXT_WORKSPACE_MISMATCH")
+
+    # This workspace value comes from the database-verified claimed command,
+    # never from the Agent result body or a client-supplied workspace value.
+    set_rls_context(source_session, user_id=None, workspace_id=int(expected_workspace_id))
+    scope = _ActiveWorkspaceRlsScope(
+        user_id="",
+        workspace_id=expected_workspace_id,
+        api_client_id="",
+    )
+    token = _ACTIVE_WORKSPACE_RLS_SCOPE.set(scope)
+    try:
+        yield {"workspace_id": scope.workspace_id, "principal_kind": "agent_command"}
+    finally:
+        scope.active = False
+        _ACTIVE_WORKSPACE_RLS_SCOPE.reset(token)
+
+
+@contextmanager
 def verified_workspace_rls_scope(
     source_session: Session,
     *,
