@@ -10843,6 +10843,17 @@ export const api = {
       },
     );
   },
+  getTrustIntelligenceWorkspaceProjection: async (
+    workspaceId: number,
+  ): Promise<Record<string, unknown>> => {
+    return apiFetch<Record<string, unknown>>(
+      `/workspaces/${workspaceId}/trust-intelligence/workspace-projection`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
   getTrustIntelligenceWorkspaceMarketContext: async (
     workspaceId: number,
   ): Promise<Record<string, unknown>> => {

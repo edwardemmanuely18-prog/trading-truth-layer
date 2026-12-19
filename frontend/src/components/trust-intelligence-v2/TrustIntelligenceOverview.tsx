@@ -404,7 +404,7 @@ export default function TrustIntelligenceOverview({
     if (!projectionAvailable) return data;
     const canonicalPillars = asRecord(data.pillar_intelligence);
     const projectedPillars = asRecord(projectionPayload.pillar_intelligence);
-    const mergedPillars: UnknownRecord = { ...projectedPillars };
+    const mergedPillars: Record<string, unknown> = { ...projectedPillars };
     for (const [pillar, canonicalProfile] of Object.entries(canonicalPillars)) {
       if (!isRecord(canonicalProfile)) continue;
       const projectedProfile = asRecord(mergedPillars[pillar]);
