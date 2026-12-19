@@ -17,9 +17,14 @@ export type PublicBillingCatalogueV2 = {
   processor_environment?: "sandbox" | "production" | null;
 };
 
-export type WorkspaceBillingCatalogueV2 = PublicBillingCatalogueV2 & {
+export type WorkspaceBillingCatalogueV2 = {
   workspace_id: number;
+  currency_baseline: string;
+  plans: PublishedBillingPriceV2[];
+  checkout_enabled: boolean;
   checkout_mode: "product_wide" | "restricted_live_acceptance" | "activation_pending";
+  commercial_status: "publication_pending" | "activation_pending" | "operational" | "restricted_live_acceptance";
+  processor_environment?: "sandbox" | "production" | null;
 };
 
 export type EffectiveEntitlementV2 = {
