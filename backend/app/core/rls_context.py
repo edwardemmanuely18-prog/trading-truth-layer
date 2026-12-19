@@ -387,6 +387,7 @@ def verified_agent_command_workspace_rls_scope(
     finally:
         scope.active = False
         _ACTIVE_WORKSPACE_RLS_SCOPE.reset(token)
+        clear_rls_context(source_session)
 
 
 @contextmanager
