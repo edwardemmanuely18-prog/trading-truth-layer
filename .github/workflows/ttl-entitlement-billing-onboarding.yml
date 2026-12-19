@@ -111,6 +111,7 @@ jobs:
             src/app/login/page.tsx \
             src/app/mfa/page.tsx \
             src/app/verify-email/page.tsx \
-            src/app/workspace/\\[workspaceId\\]/dashboard/investigation-action-oversight/page.tsx \
-            src/app/workspace/\\[workspaceId\\]/dashboard/operational-health-control-posture/page.tsx \
-            src/app/workspace/\\[workspaceId\\]/diagnostics/layout.tsx \\\n            src/app/workspace/\\[workspaceId\\]/public-trust-layer/page.tsx
+            'src/app/workspace/[workspaceId]/dashboard/investigation-action-oversight/page.tsx' \
+            'src/app/workspace/[workspaceId]/dashboard/operational-health-control-posture/page.tsx' \
+            'src/app/workspace/[workspaceId]/diagnostics/layout.tsx' \
+            'src/app/workspace/[workspaceId]/public-trust-layer/page.tsx'
