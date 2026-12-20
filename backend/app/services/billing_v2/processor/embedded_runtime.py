@@ -117,9 +117,9 @@ def start_embedded_billing_processor(app) -> bool:
     app.state.ttl_billing_v2_processor_stop_event = stop_event
     app.state.ttl_billing_v2_processor_thread = supervisor
     app.state.ttl_billing_v2_processor_status = "starting"
-    supervisor.start()
     _RUNTIME_READY = False
     app.state.ttl_billing_v2_processor_status = "starting"
+    supervisor.start()
     logger.info("Billing V2 embedded processor supervisor started with dedicated DB role.")
     return True
 
