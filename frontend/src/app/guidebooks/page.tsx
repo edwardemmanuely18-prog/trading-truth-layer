@@ -95,15 +95,6 @@ const ROLE_GROUPS = [
   },
 ] as const;
 
-const FAMILY_DESCRIPTIONS: Record<GuidebookFamily, string> = {
-  domains:
-    "Understand the responsibility, architecture, pages, systems, records, procedures, outputs and controls of each institutional domain.",
-  workflows:
-    "Understand the institutional problem, participating domains, operational handoffs, decision gates, evidence requirements and resulting records.",
-  roles:
-    "Understand what a professional is authorized to do, how responsibilities map to actual TTL access profiles, and how work is handed off.",
-};
-
 function FamilyTab({
   active,
   onClick,
