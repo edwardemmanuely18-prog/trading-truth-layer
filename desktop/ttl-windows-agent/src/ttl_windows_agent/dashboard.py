@@ -42,12 +42,27 @@ def consume_open_window_request(paths: AgentPaths) -> bool:
 
 
 def persist_mt5_consent(state_store: AgentStateStore, enabled: bool) -> dict[str, Any]:
-    """Persist explicit per-user MT5 read-only consent and apply it immediately."""
+    """Persist explicit per-user MT5 read-only consent and invalidate old scans."""
     if not isinstance(enabled, bool):
         raise TypeError("MT5 consent must be an explicit boolean value.")
-    changes: dict[str, Any] = {"mt5_read_only_session_discovery_enabled": enabled}
+
+    current = state_store.read() or {}
+    previous_enabled = current.get("mt5_read_only_session_discovery_enabled") is True
+    try:
+        consent_epoch = max(0, int(current.get("mt5_consent_epoch") or 0))
+    except (TypeError, ValueError):
+        consent_epoch = 0
+
+    # Flip the in-process gate first. A running native probe will observe the
+    # generation change and discard its result even before the state write.
+    from .provider_plugins import configure_mt5_local_session_discovery
+    configure_mt5_local_session_discovery(enabled)
+
+    changes: dict[str, Any] = {
+        "mt5_read_only_session_discovery_enabled": enabled,
+        "mt5_consent_epoch": consent_epoch + (1 if previous_enabled != enabled else 0),
+    }
     if not enabled:
-        current = state_store.read() or {}
         projection = current.get("last_inventory_projection")
         if isinstance(projection, dict):
             projection = dict(projection)
@@ -66,11 +81,13 @@ def persist_mt5_consent(state_store: AgentStateStore, enabled: bool) -> dict[str
                     cleaned.append(provider)
                 projection["providers"] = cleaned
             changes["last_inventory_projection"] = projection
-    state = state_store.update(**changes)
-    from .provider_plugins import configure_mt5_local_session_discovery
 
-    configure_mt5_local_session_discovery(enabled)
-    return state
+    try:
+        return state_store.update(**changes)
+    except Exception:
+        # Do not leave the process-wide gate in a state the UI failed to save.
+        configure_mt5_local_session_discovery(previous_enabled)
+        raise
 
 
 def format_heartbeat_utc(value: Any) -> str:
