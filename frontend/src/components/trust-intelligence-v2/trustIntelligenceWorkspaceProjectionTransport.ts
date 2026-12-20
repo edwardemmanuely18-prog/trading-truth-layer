@@ -207,7 +207,9 @@ export async function decodeWorkspaceProjectionTransport(
     throw new Error("TTL_TI_WORKSPACE_PROJECTION_TRANSPORT_UNCOMPRESSED_SIZE_MISMATCH");
   }
 
-  const digest = await crypto.subtle.digest("SHA-256", raw);
+  const digestBuffer = new ArrayBuffer(raw.byteLength);
+  new Uint8Array(digestBuffer).set(raw);
+  const digest = await crypto.subtle.digest("SHA-256", digestBuffer);
   const actualHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   if (actualHash !== expectedHash) {
     throw new Error("TTL_TI_WORKSPACE_PROJECTION_HASH_MISMATCH");
