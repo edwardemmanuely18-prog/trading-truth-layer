@@ -191,6 +191,14 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()
           "$hash  $(Split-Path $package -Leaf)" | Set-Content -Path "$package.sha256" -Encoding ascii
 
+      - name: Run Windows MSIX lifecycle acceptance
+        if: steps.package-metadata.outputs.target == 'internal_validation'
+        shell: pwsh
+        run: |
+          $package = Join-Path $PWD "dist\msix\TTLWindowsAgent-\${{ steps.package-metadata.outputs.version }}.msix"
+          if (-not (Test-Path $package)) { throw "Generated internal MSIX is missing: $package" }
+          & .\tests\msix_lifecycle_acceptance.ps1 -PackagePath $package -PackageName $env:PACKAGE_NAME
+          if ($LASTEXITCODE -ne 0) { throw "Windows MSIX lifecycle acceptance failed." }
       - name: Upload MSIX package artifact
         uses: actions/upload-artifact@v4
         with:
