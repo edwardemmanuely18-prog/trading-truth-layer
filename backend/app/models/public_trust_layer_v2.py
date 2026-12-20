@@ -23,6 +23,9 @@ from sqlalchemy import Uuid
 from uuid import uuid4
 
 from app.core.db import Base
+# Register the canonical workspace-account table in shared SQLAlchemy metadata
+# before PTLSubjectV2 declares its composite workspace/account foreign key.
+from app.services.institutional_source_topology.persistence import WorkspaceAccountModel as _WorkspaceAccountModel
 
 
 _PTL_JSON = JSON().with_variant(JSONB, "postgresql")
