@@ -185,11 +185,34 @@ def run_first_launch_activation(
         ),
     )
 
+    details_frame = ttk.Frame(disclosure)
+    details_frame.pack(fill="both", expand=True)
+    disclosure_text = tk.Text(
+        details_frame,
+        wrap="word",
+        height=14,
+        borderwidth=0,
+        highlightthickness=0,
+        padx=8,
+        pady=8,
+        font=("Segoe UI", 9),
+        background="#ffffff",
+        foreground="#1f2937",
+    )
+    disclosure_scroll = ttk.Scrollbar(
+        details_frame,
+        orient="vertical",
+        command=disclosure_text.yview,
+    )
+    disclosure_text.configure(yscrollcommand=disclosure_scroll.set)
+    disclosure_text.pack(side="left", fill="both", expand=True)
+    disclosure_scroll.pack(side="right", fill="y")
+    disclosure_text.tag_configure("heading", font=("Segoe UI", 9, "bold"), spacing1=5)
+    disclosure_text.tag_configure("body", font=("Segoe UI", 9), spacing3=5)
     for heading, body in items:
-        block = ttk.Frame(disclosure)
-        block.pack(fill="x", anchor="w", pady=(0, 9))
-        ttk.Label(block, text=heading, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        ttk.Label(block, text=body, wraplength=570, justify="left").pack(anchor="w", pady=(2, 0))
+        disclosure_text.insert("end", heading + "\\n", "heading")
+        disclosure_text.insert("end", body + "\\n\\n", "body")
+    disclosure_text.configure(state="disabled")
 
     ttk.Label(
         outer,
