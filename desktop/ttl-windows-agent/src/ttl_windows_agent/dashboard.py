@@ -18,11 +18,7 @@ _WINDOW_TITLE = "TTL Windows Agent"
 
 
 def request_existing_agent_window(paths: AgentPaths) -> bool:
-    """Ask an already-running Agent process to reveal its dashboard.
-
-    The marker is local to the current Windows user's Local AppData directory.
-    It contains no token or provider data and is consumed by the live Tk event loop.
-    """
+    """Ask an already-running Agent process to reveal its dashboard."""
     try:
         paths.ensure_directories()
         marker = paths.open_request_file
@@ -88,11 +84,10 @@ def format_heartbeat_utc(value: Any) -> str:
         parsed = datetime.fromisoformat(raw)
     except (TypeError, ValueError, OverflowError):
         return "unavailable"
-    # Agent heartbeat values are produced in UTC. Treat legacy naive values as
-    # UTC rather than silently interpreting them in the workstation timezone.
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).strftime("%d %b %Y, %H:%M:%S UTC")
+
 
 def mt5_readiness_message(state: dict[str, Any] | None) -> str:
     current = state or {}
@@ -155,8 +150,8 @@ class AgentDashboard:
         self.start_hidden = start_hidden
         self.root = tk.Tk()
         self.root.title(_WINDOW_TITLE)
-        self.root.geometry("720x640")
-        self.root.minsize(620, 560)
+        self.root.geometry("760x760")
+        self.root.minsize(660, 680)
         self.root.configure(background="#f8fafc")
         self._closing = False
         self._rendered_accounts: tuple[tuple[str, ...], ...] = ()
@@ -187,19 +182,44 @@ class AgentDashboard:
         ttk.Label(
             outer,
             text="Your local desktop connection to TTL. Manage discovery permission, inspect terminal readiness and keep your Agent connected.",
-            wraplength=660,
+            wraplength=690,
             justify="left",
-        ).pack(anchor="w", pady=(0, 16))
+        ).pack(anchor="w", pady=(0, 14))
 
         status_box = ttk.LabelFrame(outer, text="Agent status", padding=12)
-        status_box.pack(fill="x", pady=(0, 12))
+        status_box.pack(fill="x", pady=(0, 10))
         self.agent_status_var = tk.StringVar(value="Starting…")
         self.cloud_status_var = tk.StringVar(value="TTL connection: checking…")
         ttk.Label(status_box, textvariable=self.agent_status_var, font=("Segoe UI", 10, "bold")).pack(anchor="w")
         ttk.Label(status_box, textvariable=self.cloud_status_var).pack(anchor="w", pady=(4, 0))
 
+        security_box = ttk.LabelFrame(outer, text="Security and privacy", padding=12)
+        security_box.pack(fill="x", pady=(0, 10))
+        ttk.Label(
+            security_box,
+            text=(
+                "The Agent runs as your signed-in Windows user; it does not install a Windows service "
+                "or request administrator elevation. After pairing, it sends a limited provider inventory "
+                "and Agent health information to the TTL workspace that approved this device over outbound "
+                "encrypted connections. It does not read process command lines, process memory, browser profiles "
+                "or password stores. MT5 account access remains separately disabled until you enable the "
+                "read-only permission below. Device identity material is protected with Windows DPAPI for this user."
+            ),
+            wraplength=690,
+            justify="left",
+        ).pack(anchor="w")
+        ttk.Label(
+            security_box,
+            text=(
+                "Exit Agent stops local discovery and the cloud connection. Disabling MT5 permission below "
+                "stops MT5 session discovery and clears the local masked account preview."
+            ),
+            wraplength=690,
+            justify="left",
+        ).pack(anchor="w", pady=(7, 0))
+
         consent_box = ttk.LabelFrame(outer, text="MetaTrader 5 · Read-only session access", padding=12)
-        consent_box.pack(fill="x", pady=(0, 12))
+        consent_box.pack(fill="x", pady=(0, 10))
         self.consent_var = tk.BooleanVar(value=(self.state_store.read() or {}).get("mt5_read_only_session_discovery_enabled") is True)
         self.consent_check = ttk.Checkbutton(
             consent_box,
@@ -212,23 +232,24 @@ class AgentDashboard:
             consent_box,
             text=(
                 "When enabled, the Agent attaches to an already-running MT5 terminal to read its connected account metadata. "
-                "TTL receives only a masked account preview and an opaque reference. Broker passwords and raw account numbers "
-                "are not sent to the website. The Agent does not place orders or trades. You can revoke this permission at any time."
+                "A masked account preview and opaque reference may be synchronized to your approved TTL workspace. "
+                "Broker passwords and raw account numbers are not sent to the website. The Agent does not place orders or trades. "
+                "You can revoke this permission at any time."
             ),
-            wraplength=650,
+            wraplength=690,
             justify="left",
         ).pack(anchor="w", pady=(7, 8))
         self.mt5_status_var = tk.StringVar(value="")
-        ttk.Label(consent_box, textvariable=self.mt5_status_var, wraplength=650, justify="left").pack(anchor="w")
+        ttk.Label(consent_box, textvariable=self.mt5_status_var, wraplength=690, justify="left").pack(anchor="w")
 
         inventory_box = ttk.LabelFrame(outer, text="Discovered MT5 accounts", padding=10)
-        inventory_box.pack(fill="both", expand=True, pady=(0, 12))
+        inventory_box.pack(fill="both", expand=True, pady=(0, 10))
         ttk.Label(
             inventory_box,
             text="Only masked account labels and non-secret provider metadata are shown here.",
         ).pack(anchor="w", pady=(0, 7))
         columns = ("account", "broker", "server", "environment", "session")
-        self.account_tree = ttk.Treeview(inventory_box, columns=columns, show="headings", height=6)
+        self.account_tree = ttk.Treeview(inventory_box, columns=columns, show="headings", height=5)
         headings = {"account": "Account", "broker": "Broker", "server": "Server", "environment": "Environment", "session": "Session"}
         widths = {"account": 125, "broker": 130, "server": 145, "environment": 85, "session": 90}
         for column in columns:
@@ -236,7 +257,7 @@ class AgentDashboard:
             self.account_tree.column(column, width=widths[column], minwidth=70, stretch=True)
         self.account_tree.pack(fill="both", expand=True)
         self.no_accounts_var = tk.StringVar(value="No MT5 account preview yet. Open MT5, enable permission above and run discovery.")
-        ttk.Label(inventory_box, textvariable=self.no_accounts_var, wraplength=650).pack(anchor="w", pady=(7, 0))
+        ttk.Label(inventory_box, textvariable=self.no_accounts_var, wraplength=690).pack(anchor="w", pady=(7, 0))
 
         actions = ttk.Frame(outer)
         actions.pack(fill="x")
@@ -247,9 +268,9 @@ class AgentDashboard:
         ttk.Label(
             outer,
             text="Closing this window keeps the Agent running in the system tray. Use Exit Agent to stop local discovery and synchronization.",
-            wraplength=660,
+            wraplength=690,
             justify="left",
-        ).pack(anchor="w", pady=(12, 0))
+        ).pack(anchor="w", pady=(10, 0))
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
 
     def _change_mt5_consent(self) -> None:
@@ -277,7 +298,7 @@ class AgentDashboard:
         try:
             persist_mt5_consent(self.state_store, requested)
             self.runtime.request_scan()
-        except Exception as exc:
+        except Exception:
             self.logger.exception("Could not update local MT5 consent")
             self.consent_var.set(current)
             self.messagebox.showerror("MT5 permission not changed", "The Agent could not save this permission. No setting was changed.", parent=self.root)
@@ -392,8 +413,8 @@ class AgentDashboard:
     def run(self) -> None:
         try:
             self.tray.start(open_window=self.show_window)
-        except TrayUnavailableError as exc:
-            self.logger.warning("System tray is unavailable; the Agent dashboard remains active: %s", type(exc).__name__)
+        except TrayUnavailableError:
+            self.logger.warning("System tray is unavailable; the Agent dashboard remains active")
         if self.start_hidden:
             self.root.withdraw()
         self._refresh()
