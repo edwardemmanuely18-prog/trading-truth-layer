@@ -493,3 +493,18 @@ async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)
         raise HTTPException(status_code=503, detail={"code": "webhook_inbox_unavailable"}) from exc
 
     return {"accepted": True, "duplicate": not inserted, "event_id": event.event_id}
+
+
+# Paddle dashboard still has the pre-V2 callback URL configured in production.
+# Keep that URL operational by forwarding it to the same V2 signature-verifying
+# inbox handler. This is not the V1 workspace mutation handler: all signatures,
+# raw-body checks, event deduplication and RLS authorization remain V2-owned.
+paddle_webhook_compat_router = APIRouter(prefix="/billing", tags=["billing-v2"])
+
+
+@paddle_webhook_compat_router.post("/webhook/paddle", status_code=status.HTTP_200_OK)
+async def receive_legacy_path_paddle_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    return await receive_paddle_webhook(request, db)
