@@ -1,14 +1,15 @@
-"""First-run Windows activation window for self-service TTL enrollment."""
+"""First-run activation with explicit, informed customer consent."""
 
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import sys
 import threading
 import webbrowser
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -24,6 +25,7 @@ _USER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _TTL_SITE = "https://www.tradingtruthlayer.com"
 _AUTH_PATH = "/api/ttl-windows-agent/v1/device-authorizations"
 _POLL_PATH = "/api/ttl-windows-agent/v1/device-authorizations/poll"
+_PUBLIC_KEY_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 class ActivationError(RuntimeError):
@@ -42,17 +44,65 @@ def _set_no_store_headers() -> dict[str, str]:
     return {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
+def build_device_authorization_payload(
+    *,
+    device_code: str,
+    user_code: str,
+    access_token: str,
+    public_key_hex: str,
+    agent_label: str,
+) -> dict[str, str]:
+    """Build the minimal activation request; raw secrets never leave this function."""
+    label = str(agent_label or "").strip()
+    if not label or len(label) > 80:
+        raise ActivationError("The workstation label must contain 1 to 80 characters.")
+    if not _PUBLIC_KEY_HEX.fullmatch(str(public_key_hex or "")):
+        raise ActivationError("The generated device public key is invalid.")
+    if not device_code or not user_code or not access_token:
+        raise ActivationError("The one-time activation material is incomplete.")
+
+    return {
+        "device_code_hash": _sha256(device_code),
+        "user_code_hash": _sha256(user_code),
+        "agent_token_prefix": access_token[:16],
+        "agent_token_hash": _sha256(access_token),
+        "device_public_key_hex": public_key_hex.lower(),
+        "agent_label": label,
+        "agent_version": __version__,
+        "platform": "windows",
+    }
+
+
+def _parse_authorization_expiry(value: Any) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ActivationError("TTL returned an invalid activation expiry.") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ActivationError("TTL returned an activation expiry without a timezone.")
+    normalized = parsed.astimezone(timezone.utc)
+    if normalized <= datetime.now(timezone.utc):
+        raise ActivationError("TTL returned an activation request that has already expired.")
+    return normalized
+
+
+def _remaining_seconds(expires_at: datetime) -> int:
+    return max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+
+
 def run_first_launch_activation(
     *,
     api_base_url: str,
     identity_store: DeviceIdentityStore,
     agent_label: str = "TTL Windows Agent — Workstation",
     http_client: Any | None = None,
+    client_factory: Callable[..., Any] | None = None,
 ) -> bool:
-    """Show a simple pairing window and store the DPAPI identity after approval.
+    """Show the security disclosure before sending any activation request.
 
-    The browser receives only the ten-character user code. The high-entropy
-    device code, generated bearer token and private key stay on this computer.
+    The customer must affirmatively select the disclosure checkbox and continue.
+    Only then does the Agent create and submit the minimal device-authorization
+    request. The user code is shown after TTL acknowledges that request.
     """
     if sys.platform != "win32":
         raise ActivationError("First-run activation is supported only on Windows.")
@@ -66,177 +116,417 @@ def run_first_launch_activation(
         raise ActivationError("Windows activation UI is unavailable in this package.") from exc
 
     base_url = normalize_api_base_url(api_base_url)
-    private_key, public_key_hex = generate_device_keypair()
-    device_code = secrets.token_urlsafe(48)
-    user_code = _new_user_code()
-    access_token = "ttlwa_dev_" + secrets.token_urlsafe(48)
-    client = http_client or httpx.Client(
-        verify=True,
-        timeout=httpx.Timeout(10.0, connect=5.0),
-        follow_redirects=False,
-    )
-    owns_client = http_client is None
-
-    try:
-        response = client.post(
-            base_url + _AUTH_PATH,
-            json={
-                "device_code_hash": _sha256(device_code),
-                "user_code_hash": _sha256(user_code),
-                "agent_token_prefix": access_token[:16],
-                "agent_token_hash": _sha256(access_token),
-                "device_public_key_hex": public_key_hex,
-                "agent_label": agent_label,
-                "agent_version": __version__,
-                "platform": "windows",
-            },
-            headers=_set_no_store_headers(),
-        )
-        if response.status_code == 429:
-            raise ActivationError("Too many activation attempts. Please retry later.")
-        if response.status_code != 201:
-            raise ActivationError("TTL could not start device activation. Check your connection and retry.")
-        response_payload = response.json()
-        str(response_payload["authorization_id"])
-        expires_at = datetime.fromisoformat(
-            str(response_payload["expires_at"]).replace("Z", "+00:00")
-        )
-        if expires_at.tzinfo is None or expires_at.utcoffset() is None:
-            raise ActivationError("TTL returned an invalid activation expiry.")
-        expires_at = expires_at.astimezone(timezone.utc)
-    except ActivationError:
-        if owns_client:
-            client.close()
-        raise
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        if owns_client:
-            client.close()
-        raise ActivationError("TTL device activation could not be started.") from exc
-
     root = tk.Tk()
     root.title("Connect TTL Windows Agent")
-    root.geometry("510x390")
-    root.minsize(480, 360)
+    root.geometry("660x650")
+    root.minsize(600, 600)
     root.configure(background="#f8fafc")
-    root.protocol("WM_DELETE_WINDOW", root.destroy)
 
-    frame = ttk.Frame(root, padding=24)
-    frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="TRADING TRUTH LAYER", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-    ttk.Label(frame, text="Connect this computer to TTL", font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(12, 5))
+    outer = ttk.Frame(root, padding=24)
+    outer.pack(fill="both", expand=True)
+    brand = ttk.Label(outer, text="TRADING TRUTH LAYER", font=("Segoe UI", 9, "bold"))
+    brand.pack(anchor="w")
     ttk.Label(
-        frame,
-        text="Keep this window open. Sign in to TTL in your browser, open a Desktop provider connection, and enter this one-time code.",
-        wraplength=450,
+        outer,
+        text="Before you connect this computer",
+        font=("Segoe UI", 19, "bold"),
+    ).pack(anchor="w", pady=(10, 6))
+    ttk.Label(
+        outer,
+        text=(
+            "Review what the TTL Windows Agent can access and what is sent to your "
+            "approved TTL workspace. Device pairing does not grant MT5 account access."
+        ),
+        wraplength=600,
         justify="left",
-    ).pack(anchor="w", pady=(0, 18))
+    ).pack(anchor="w", pady=(0, 14))
 
-    code_var = tk.StringVar(value=f"{user_code[:5]} – {user_code[5:]}")
-    code = ttk.Label(frame, textvariable=code_var, font=("Consolas", 27, "bold"), anchor="center")
-    code.pack(fill="x", pady=7)
+    disclosure = ttk.LabelFrame(outer, text="Security and data access", padding=12)
+    disclosure.pack(fill="both", expand=True, pady=(0, 12))
 
-    expiry_label = ttk.Label(frame, text="This code expires in 10 minutes.")
-    expiry_label.pack(anchor="center", pady=(0, 15))
+    items = (
+        (
+            "Local discovery",
+            "The Agent checks Windows for supported trading applications using installed-app "
+            "metadata and running-process metadata. It does not read process command lines, "
+            "process memory, browser profiles, cookies or password stores.",
+        ),
+        (
+            "MT5 access is separate and off by default",
+            "The Agent does not inspect MT5 account details until you separately enable "
+            "read-only MT5 session discovery inside the Agent. That permission is controlled "
+            "independently from this device-pairing step.",
+        ),
+        (
+            "What TTL receives",
+            "After pairing, the Agent sends a limited provider inventory and Agent health "
+            "information to the TTL workspace that approves this device. If you later enable "
+            "MT5 access, the selected account is represented by a masked label and an opaque "
+            "reference; raw account numbers are not included in the inventory preview.",
+        ),
+        (
+            "Credentials and trading",
+            "The Agent does not ask for broker passwords, log in to a broker, switch MT5 "
+            "accounts, place orders, modify trades, transfer funds or withdraw money.",
+        ),
+        (
+            "Connection and local protection",
+            "Activation and Agent traffic use HTTPS/WSS with TLS certificate validation. "
+            "The device private key and issued Agent identity are stored locally using "
+            "Windows DPAPI for this Windows user.",
+        ),
+        (
+            "Your control",
+            "You can cancel before pairing. MT5 access requires a separate affirmative "
+            "permission. Exit Agent stops its local runtime and cloud connection.",
+        ),
+    )
 
-    status_var = tk.StringVar(value="Waiting for you to approve this computer in TTL…")
-    status = ttk.Label(frame, textvariable=status_var, wraplength=450, justify="left")
-    status.pack(fill="x", pady=(12, 10))
+    for heading, body in items:
+        block = ttk.Frame(disclosure)
+        block.pack(fill="x", anchor="w", pady=(0, 9))
+        ttk.Label(block, text=heading, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        ttk.Label(block, text=body, wraplength=570, justify="left").pack(anchor="w", pady=(2, 0))
 
-    controls = ttk.Frame(frame)
-    controls.pack(fill="x", pady=(12, 0))
+    ttk.Label(
+        outer,
+        text=(
+            "Publisher check: install TTL Windows Agent only from its official Microsoft "
+            "Store listing. Confirm the publisher shown by Microsoft Store before installing. "
+            "TTL will never ask you to bypass a Windows security warning."
+        ),
+        wraplength=600,
+        justify="left",
+    ).pack(anchor="w", pady=(0, 10))
 
-    def copy_code() -> None:
-        root.clipboard_clear()
-        root.clipboard_append(user_code)
-        status_var.set("Code copied. Paste it into the Desktop provider connection page in TTL.")
-
-    ttk.Button(controls, text="Copy activation code", command=copy_code).pack(side="left")
-    ttk.Button(controls, text="Open TTL website", command=lambda: webbrowser.open(_TTL_SITE)).pack(side="left", padx=8)
-    ttk.Button(controls, text="Cancel", command=root.destroy).pack(side="right")
-
-    poll_interval_ms = 2500
+    consent_var = tk.BooleanVar(value=False)
+    status_var = tk.StringVar(value="No activation request has been sent.")
     closed = False
-    poll_in_progress = False
     stop_polling = threading.Event()
+    poll_interval_ms = 2500
+    poll_in_progress = False
+    client: Any | None = http_client
+    owns_client = http_client is None
+    activation_started = False
+    activation_context: dict[str, Any] = {}
 
-    def apply_poll_result(kind: str, data: dict[str, Any] | None = None) -> None:
-        nonlocal poll_in_progress
-        poll_in_progress = False
+    def close_window() -> None:
+        nonlocal closed
+        closed = True
+        stop_polling.set()
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+    def schedule_ui(callback: Callable[[], None]) -> None:
         if closed:
             return
-        if kind == "rate_limited":
-            status_var.set("Activation is temporarily rate-limited. The Agent will keep waiting.")
-        elif kind == "unavailable":
-            status_var.set("Temporarily unable to reach TTL. Retrying automatically…")
-        elif kind == "waiting":
-            status_var.set("Waiting for approval in TTL. This window will update automatically.")
-        elif kind == "ended":
-            stop_polling.set()
-            status_var.set("This activation request has expired or is no longer valid. Close the window and start the Agent again.")
-            expiry_label.configure(text="Activation ended")
-        elif kind == "approved" and data is not None:
-            try:
-                identity = DeviceIdentity(
-                    agent_id=str(data["agent_id"]),
-                    access_token=access_token,
-                    private_key=private_key,
-                    api_base_url=base_url,
-                )
-                identity_store.save(identity)
-            except Exception:
-                status_var.set("Approval succeeded, but the protected local identity could not be saved. Contact TTL support before retrying.")
-                expiry_label.configure(text="Local setup failed")
-                return
-            status_var.set("Computer connected successfully. Starting the TTL Windows Agent…")
-            expiry_label.configure(text="Activation approved")
-            root.after(900, root.destroy)
-
-    def poll_worker() -> None:
         try:
-            if stop_polling.is_set():
-                return
-            poll_response = client.post(
-                base_url + _POLL_PATH,
-                json={"device_code": device_code},
-                headers=_set_no_store_headers(),
-            )
-            if poll_response.status_code == 429:
-                result = ("rate_limited", None)
-            elif poll_response.status_code == 200:
-                response_data = poll_response.json()
-                state = str(response_data.get("status") or "invalid")
-                if state == "consumed" and response_data.get("agent_id"):
-                    result = ("approved", response_data)
-                elif state in {"expired", "invalid", "denied"}:
-                    result = ("ended", None)
-                else:
-                    result = ("waiting", None)
-            else:
-                result = ("unavailable", None)
-        except (httpx.HTTPError, ValueError, TypeError):
-            result = ("unavailable", None)
-        if stop_polling.is_set():
-            return
-        try:
-            root.after(0, lambda: apply_poll_result(*result))
+            root.after(0, callback)
         except Exception:
             return
 
-    def poll() -> None:
-        nonlocal poll_in_progress
-        if closed or not root.winfo_exists():
-            return
-        if not poll_in_progress:
-            poll_in_progress = True
-            threading.Thread(target=poll_worker, name="TTLWindowsAgentActivationPoll", daemon=True).start()
-        root.after(poll_interval_ms, poll)
+    controls = ttk.Frame(outer)
+    controls.pack(fill="x", pady=(4, 0))
 
-    root.after(350, poll)
+    consent_check: Any
+    continue_button: Any
+
+    def set_consent_state() -> None:
+        continue_button.configure(
+            state="normal" if consent_var.get() is True and not activation_started else "disabled"
+        )
+
+    consent_check = ttk.Checkbutton(
+        outer,
+        text="I have reviewed this disclosure and want to continue with device pairing.",
+        variable=consent_var,
+        command=set_consent_state,
+    )
+    consent_check.pack(anchor="w", pady=(0, 8))
+
+    ttk.Label(
+        outer,
+        textvariable=status_var,
+        wraplength=600,
+        justify="left",
+    ).pack(anchor="w", pady=(0, 8))
+
+    def show_retry(message: str) -> None:
+        nonlocal activation_started
+        if closed:
+            return
+        activation_started = False
+        consent_check.configure(state="normal")
+        continue_button.configure(
+            state="normal" if consent_var.get() is True else "disabled",
+            text="Retry secure pairing" if activation_context else "Continue to secure pairing",
+        )
+        status_var.set(message)
+
+    def render_pairing_page(expires_at: datetime) -> None:
+        nonlocal poll_in_progress
+        if closed:
+            return
+        for widget in outer.winfo_children():
+            if widget is not brand:
+                try:
+                    widget.destroy()
+                except Exception:
+                    pass
+
+        ttk.Label(
+            outer,
+            text="Connect this computer to TTL",
+            font=("Segoe UI", 19, "bold"),
+        ).pack(anchor="w", pady=(12, 6))
+        ttk.Label(
+            outer,
+            text=(
+                "Sign in to TTL in your browser, open the intended workspace and MetaTrader 5 "
+                "provider connection, then enter this one-time code. Do not share the code "
+                "with anyone else."
+            ),
+            wraplength=600,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 18))
+
+        code_value = str(activation_context["user_code"])
+        code_var = tk.StringVar(value=f"{code_value[:5]} – {code_value[5:]}")
+        ttk.Label(
+            outer,
+            textvariable=code_var,
+            font=("Consolas", 29, "bold"),
+            anchor="center",
+        ).pack(fill="x", pady=8)
+
+        expiry_var = tk.StringVar(value="")
+        ttk.Label(outer, textvariable=expiry_var).pack(anchor="center", pady=(0, 12))
+        status_var.set("Waiting for you to approve this computer in TTL…")
+        ttk.Label(
+            outer,
+            textvariable=status_var,
+            wraplength=600,
+            justify="left",
+        ).pack(fill="x", pady=(8, 14))
+
+        pairing_controls = ttk.Frame(outer)
+        pairing_controls.pack(fill="x", pady=(8, 0))
+
+        def copy_code() -> None:
+            try:
+                root.clipboard_clear()
+                root.clipboard_append(code_value)
+                status_var.set("Code copied. Paste it into the MT5 provider connection page in TTL.")
+            except Exception:
+                status_var.set("Unable to copy the code. You can select and copy it manually.")
+
+        ttk.Button(pairing_controls, text="Copy activation code", command=copy_code).pack(side="left")
+        ttk.Button(
+            pairing_controls,
+            text="Open TTL website",
+            command=lambda: webbrowser.open(_TTL_SITE),
+        ).pack(side="left", padx=8)
+        ttk.Button(pairing_controls, text="Cancel", command=close_window).pack(side="right")
+
+        def update_expiry() -> None:
+            if closed:
+                return
+            remaining = _remaining_seconds(expires_at)
+            if remaining <= 0:
+                expiry_var.set("Activation code expired.")
+            else:
+                minutes, seconds = divmod(remaining, 60)
+                expiry_var.set(f"Code expires in {minutes}:{seconds:02d}.")
+            try:
+                root.after(1000, update_expiry)
+            except Exception:
+                return
+
+        def apply_poll_result(kind: str, data: dict[str, Any] | None = None) -> None:
+            nonlocal poll_in_progress
+            poll_in_progress = False
+            if closed:
+                return
+            if kind == "rate_limited":
+                status_var.set("Activation is temporarily rate-limited. The Agent will keep waiting.")
+            elif kind == "unavailable":
+                status_var.set("Temporarily unable to reach TTL. Retrying automatically…")
+            elif kind == "waiting":
+                status_var.set("Waiting for approval in TTL. This window will update automatically.")
+            elif kind == "ended":
+                stop_polling.set()
+                status_var.set(
+                    "This activation request expired or was denied. Close the window and start pairing again."
+                )
+                expiry_var.set("Activation ended")
+            elif kind == "approved" and data is not None:
+                agent_id = str(data.get("agent_id") or "").strip()
+                if not agent_id:
+                    stop_polling.set()
+                    status_var.set("TTL returned an incomplete approval. Contact TTL support before retrying.")
+                    expiry_var.set("Local setup not completed")
+                    return
+                try:
+                    identity = DeviceIdentity(
+                        agent_id=agent_id,
+                        access_token=str(activation_context["access_token"]),
+                        private_key=activation_context["private_key"],
+                        api_base_url=base_url,
+                    )
+                    identity_store.save(identity)
+                except Exception:
+                    stop_polling.set()
+                    status_var.set(
+                        "Approval succeeded, but the protected local identity could not be saved. "
+                        "Contact TTL support before retrying."
+                    )
+                    expiry_var.set("Local setup not completed")
+                    return
+                stop_polling.set()
+                status_var.set("Computer connected successfully. Starting the TTL Windows Agent…")
+                expiry_var.set("Activation approved")
+                try:
+                    root.after(900, close_window)
+                except Exception:
+                    close_window()
+
+        def poll_worker() -> None:
+            try:
+                if client is None:
+                    result = ("unavailable", None)
+                else:
+                    poll_response = client.post(
+                        base_url + _POLL_PATH,
+                        json={"device_code": activation_context["device_code"]},
+                        headers=_set_no_store_headers(),
+                    )
+                    if poll_response.status_code == 429:
+                        result = ("rate_limited", None)
+                    elif poll_response.status_code == 200:
+                        response_data = poll_response.json()
+                        state = str(response_data.get("status") or "invalid")
+                        if state == "consumed" and response_data.get("agent_id"):
+                            result = ("approved", response_data)
+                        elif state in {"expired", "invalid", "denied"}:
+                            result = ("ended", None)
+                        else:
+                            result = ("waiting", None)
+                    else:
+                        result = ("unavailable", None)
+            except (httpx.HTTPError, ValueError, TypeError):
+                result = ("unavailable", None)
+            if stop_polling.is_set():
+                return
+            schedule_ui(lambda: apply_poll_result(*result))
+
+        def poll() -> None:
+            nonlocal poll_in_progress
+            if closed or stop_polling.is_set():
+                return
+            if _remaining_seconds(expires_at) <= 0:
+                stop_polling.set()
+                status_var.set("This activation request has expired. Close the window and start again.")
+                expiry_var.set("Activation expired")
+                return
+            if not poll_in_progress:
+                poll_in_progress = True
+                threading.Thread(
+                    target=poll_worker,
+                    name="TTLWindowsAgentActivationPoll",
+                    daemon=True,
+                ).start()
+            try:
+                root.after(poll_interval_ms, poll)
+            except Exception:
+                return
+
+        update_expiry()
+        root.after(500, poll)
+
+    def begin_activation() -> None:
+        nonlocal activation_started, client
+        if activation_started or consent_var.get() is not True or closed:
+            return
+        activation_started = True
+        consent_check.configure(state="disabled")
+        continue_button.configure(state="disabled", text="Preparing secure pairing…")
+        status_var.set("Preparing a one-time device authorization request…")
+
+        private_key, public_key_hex = generate_device_keypair()
+        device_code = secrets.token_urlsafe(48)
+        user_code = _new_user_code()
+        access_token = "ttlwa_dev_" + secrets.token_urlsafe(48)
+        try:
+            request_payload = build_device_authorization_payload(
+                device_code=device_code,
+                user_code=user_code,
+                access_token=access_token,
+                public_key_hex=public_key_hex,
+                agent_label=agent_label,
+            )
+            if client is None:
+                factory = client_factory or httpx.Client
+                client = factory(
+                    verify=True,
+                    timeout=httpx.Timeout(10.0, connect=5.0),
+                    follow_redirects=False,
+                )
+            activation_context.update(
+                private_key=private_key,
+                device_code=device_code,
+                user_code=user_code,
+                access_token=access_token,
+            )
+        except Exception as exc:
+            show_retry(str(exc) if isinstance(exc, ActivationError) else "Could not prepare secure device pairing.")
+            return
+
+        def request_worker() -> None:
+            try:
+                response = client.post(
+                    base_url + _AUTH_PATH,
+                    json=request_payload,
+                    headers=_set_no_store_headers(),
+                )
+                if response.status_code == 429:
+                    raise ActivationError("Too many activation attempts. Please retry later.")
+                if response.status_code != 201:
+                    raise ActivationError("TTL could not start device activation. Check your connection and retry.")
+                response_payload = response.json()
+                authorization_id = str(response_payload.get("authorization_id") or "").strip()
+                if not authorization_id:
+                    raise ActivationError("TTL returned an incomplete activation response.")
+                expires_at = _parse_authorization_expiry(response_payload.get("expires_at"))
+                schedule_ui(lambda: render_pairing_page(expires_at))
+            except ActivationError as exc:
+                schedule_ui(lambda message=str(exc): show_retry(message))
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                schedule_ui(lambda: show_retry("TTL device activation could not be started. Check your connection and retry."))
+
+        threading.Thread(
+            target=request_worker,
+            name="TTLWindowsAgentActivationStart",
+            daemon=True,
+        ).start()
+
+    continue_button = ttk.Button(
+        controls,
+        text="Continue to secure pairing",
+        command=begin_activation,
+        state="disabled",
+    )
+    continue_button.pack(side="left")
+    ttk.Button(controls, text="Cancel", command=close_window).pack(side="right")
+    root.protocol("WM_DELETE_WINDOW", close_window)
+
     try:
         root.mainloop()
     finally:
         closed = True
         stop_polling.set()
-        if owns_client:
+        if owns_client and client is not None:
             client.close()
+
     return identity_store.exists()
