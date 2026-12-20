@@ -5,6 +5,7 @@ from app.services.public_trust_layer_v2.commercial_entitlements import (
     ptl_operation_entitlement_pending,
 )
 
+import hashlib
 import json
 from datetime import date, datetime, timezone
 from typing import Any
@@ -447,8 +448,16 @@ def list_subjects(
         .limit(page_size)
         .all()
     )
+    items = []
+    for row in rows:
+        item = _serialize_subject(row)
+        if row.subject_type == "ACCOUNT":
+            item["account_identity"] = _get_account_identity_projection(
+                db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
+            )
+        items.append(item)
     return {
-        "items": [_serialize_subject(row) for row in rows],
+        "items": items,
         "page": page,
         "page_size": page_size,
         "total": total,
