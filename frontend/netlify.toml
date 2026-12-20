@@ -1,0 +1,5 @@
+[build]
+  # This file is discovered for Netlify sites whose package directory or base
+  # directory is frontend. From the repository root, enter frontend; when
+  # Netlify already runs from frontend, stay in the current directory.
+  command = "if [ -d frontend ]; then cd frontend; fi && npm run build"
