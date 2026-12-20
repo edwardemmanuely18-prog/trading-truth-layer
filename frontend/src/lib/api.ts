@@ -8073,7 +8073,7 @@ export async function getEvidenceGraph(
   if (claimId) {
 
       return apiFetch<EvidenceGraphResponse>(
-          `/evidence-graph/claim/${claimId}`
+          `/evidence-graph/claim/${claimId}?workspace_id=${workspaceId}`
       );
 
   }
@@ -8329,45 +8329,30 @@ export async function getInstitutionalInvestigation(
 }
 
 export async function getCriticalPath(
-
-    claimId:number,
-
-){
-
+    workspaceId: number,
+    claimId: number,
+) {
     return apiFetch(
-
-        `/evidence-graph/claim/${claimId}/critical-path`
-
+        `/evidence-graph/claim/${claimId}/critical-path?workspace_id=${workspaceId}`
     );
-
 }
 
 export async function getRiskGraph(
-
-    claimId:number,
-
-){
-
+    workspaceId: number,
+    claimId: number,
+) {
     return apiFetch(
-
-        `/evidence-graph/claim/${claimId}/risk`
-
+        `/evidence-graph/claim/${claimId}/risk?workspace_id=${workspaceId}`
     );
-
 }
 
 export async function getFullGraph(
-
-    claimId:number,
-
-){
-
+    workspaceId: number,
+    claimId: number,
+) {
     return apiFetch(
-
-        `/evidence-graph/claim/${claimId}/full`
-
+        `/evidence-graph/claim/${claimId}/full?workspace_id=${workspaceId}`
     );
-
 }
 
 export async function

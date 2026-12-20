@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.api.deps import require_platform_owner
 from app.models.claim_schema import ClaimSchema
+from app.services.claim_governance_service import can_access_verify_route
 from app.api.routes.claim_schemas import (
     resolve_schema_trade_scope,
     resolve_claim_integrity_status,
@@ -37,6 +39,17 @@ VERIFY_NETWORK = "trading-truth-layer"
 VERIFY_ENDPOINT_KIND = "canonical_verification_route"
 
 
+def _require_public_verification_access(claim: ClaimSchema) -> ClaimSchema:
+    """Expose only finalized public or unlisted claims through public verification.
+
+    Return the same 404 for absent and non-public claims to avoid exposing
+    whether a draft/private claim exists through the public verification API.
+    """
+    if not can_access_verify_route(claim):
+        raise HTTPException(status_code=404, detail="Claim not found")
+    return claim
+
+
 def resolve_verification_exposure(claim: ClaimSchema) -> str:
     visibility = str(getattr(claim, "visibility", "") or "").strip().lower()
     status = str(getattr(claim, "status", "") or "").strip().lower()
@@ -56,7 +69,10 @@ def resolve_locked_verification_trades(claim: ClaimSchema, db: Session):
     if locked_trade_ids:
         trades = (
             db.query(Trade)
-            .filter(Trade.id.in_(locked_trade_ids))
+            .filter(
+                Trade.id.in_(locked_trade_ids),
+                Trade.workspace_id == claim.workspace_id,
+            )
             .all()
         )
         trades = sorted(
@@ -322,7 +338,10 @@ def build_verify_payload(claim: ClaimSchema, db: Session):
 
 
 @router.get("/debug/all")
-def debug_all_claim_hashes(db: Session = Depends(get_db)):
+def debug_all_claim_hashes(
+    owner=Depends(require_platform_owner),
+    db: Session = Depends(get_db),
+):
     claims = db.query(ClaimSchema).order_by(ClaimSchema.id.desc()).all()
 
     items = []
@@ -356,6 +375,7 @@ def verify_claim_by_id(claim_id: int, db: Session = Depends(get_db)):
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
 
+    _require_public_verification_access(claim)
     return build_verify_payload(claim, db)
 
 
@@ -374,4 +394,5 @@ def verify_claim(claim_hash: str, db: Session = Depends(get_db)):
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
 
+    _require_public_verification_access(claim)
     return build_verify_payload(claim, db)

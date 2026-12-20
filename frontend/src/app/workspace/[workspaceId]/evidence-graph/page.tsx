@@ -839,6 +839,7 @@ export default function EvidenceGraphPage() {
 
                               const g =
                                   await getCriticalPath(
+                                      workspaceId,
                                       selectedClaim.claim_id
                                   );
 
@@ -878,6 +879,7 @@ export default function EvidenceGraphPage() {
 
                               const g =
                                   await getRiskGraph(
+                                      workspaceId,
                                       selectedClaim.claim_id
                                   );
 
@@ -960,6 +962,7 @@ export default function EvidenceGraphPage() {
 
                               const g =
                                   await getFullGraph(
+                                      workspaceId,
                                       selectedClaim.claim_id
                                   );
 

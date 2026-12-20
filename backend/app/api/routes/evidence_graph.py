@@ -3,11 +3,16 @@ from collections import defaultdict
 from fastapi import (
     APIRouter,
     Depends,
+    HTTPException,
 )
+
 
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.api.authorization_v2_deps import require_v2_domain_access
+from app.api.workspace_rls_scope import with_workspace_rls_context
+
 
 from app.models.claim_schema import ClaimSchema
 from app.models.review_statement import ReviewStatement
@@ -23,6 +28,9 @@ from app.models.broker_connection import BrokerConnection
 
 import json
 from sqlalchemy import or_
+
+
+_EVIDENCE_GRAPH_READ = require_v2_domain_access("evidence_registry", "read_only")
 
 
 MAX_GRAPH_NODES = 3000
@@ -1897,501 +1905,186 @@ class GraphBuilder:
 
 @router.get(
     "/workspace/{workspace_id}",
+    dependencies=[Depends(_EVIDENCE_GRAPH_READ)],
 )
+@with_workspace_rls_context
 def get_evidence_graph(
-
     workspace_id: int,
-
-    db: Session = Depends(
-        get_db,
-    ),
-
+    db: Session = Depends(get_db),
 ):
-
+    """Return only the requested workspace's evidence graph."""
     builder = GraphBuilder()
-
-    #
-    # -----------------------------------------------------
-    # Load datasets
-    # -----------------------------------------------------
-    #
 
     claims = (
-
-        db.query(
-            ClaimSchema
-        )
-
-        .filter(
-            ClaimSchema.workspace_id
-            == workspace_id
-        )
-
+        db.query(ClaimSchema)
+        .filter(ClaimSchema.workspace_id == workspace_id)
         .all()
-
     )
-
     trades = (
-
-        db.query(
-            Trade
-        )
-
-        .filter(
-            Trade.workspace_id
-            == workspace_id
-        )
-
+        db.query(Trade)
+        .filter(Trade.workspace_id == workspace_id)
         .all()
-
     )
-
     broker_connections = (
-
-        db.query(
-            BrokerConnection
-        )
-
-        .filter(
-            BrokerConnection.workspace_id
-            == workspace_id
-        )
-
+        db.query(BrokerConnection)
+        .filter(BrokerConnection.workspace_id == workspace_id)
         .all()
-
     )
-
     broker_accounts = (
-
-        db.query(
-            BrokerAccount
-        )
-
+        db.query(BrokerAccount)
+        .filter(BrokerAccount.workspace_id == workspace_id)
         .all()
-
     )
-
     account_snapshots = (
-
-        db.query(
-            AccountSnapshot
-        )
-
-        .filter(
-            AccountSnapshot.workspace_id
-            == workspace_id
-        )
-
+        db.query(AccountSnapshot)
+        .filter(AccountSnapshot.workspace_id == workspace_id)
         .all()
-
     )
-
     import_batches = (
-
-        db.query(
-            ImportBatch
-        )
-
-        .filter(
-            ImportBatch.workspace_id
-            == workspace_id
-        )
-
+        db.query(ImportBatch)
+        .filter(ImportBatch.workspace_id == workspace_id)
         .all()
-
     )
-
     reviews = (
-
-        db.query(
-            ReviewStatement
-        )
-
+        db.query(ReviewStatement)
+        .filter(ReviewStatement.workspace_id == workspace_id)
         .all()
-
     )
-
     disputes = (
-
-        db.query(
-            ClaimDispute
-        )
-
+        db.query(ClaimDispute)
+        .filter(ClaimDispute.workspace_id == workspace_id)
         .all()
-
     )
-
     audits = (
-
-        db.query(
-            AuditEvent
-        )
-
-        .filter(
-            AuditEvent.workspace_id
-            == str(workspace_id)
-        )
-
+        db.query(AuditEvent)
+        .filter(AuditEvent.workspace_id == str(workspace_id))
         .all()
-
     )
-
     alerts = (
-
-        db.query(
-            IntegrityAlert
-        )
-
-        .filter(
-            IntegrityAlert.workspace_id
-            == workspace_id
-        )
-
+        db.query(IntegrityAlert)
+        .filter(IntegrityAlert.workspace_id == workspace_id)
         .all()
-
     )
-
     scans = (
-
-        db.query(
-            IntegrityScan
-        )
-
-        .filter(
-            IntegrityScan.workspace_id
-            == workspace_id
-        )
-
+        db.query(IntegrityScan)
+        .filter(IntegrityScan.workspace_id == workspace_id)
         .all()
-
     )
 
-    #
-    # -----------------------------------------------------
-    # Claims
-    # -----------------------------------------------------
-    #
-
     for claim in claims:
-
-        builder.add_claim(
-            claim
-        )
-
-    #
-    # -----------------------------------------------------
-    # Trades
-    # -----------------------------------------------------
-    #
-
+        builder.add_claim(claim)
     for trade in trades:
-
-        builder.add_trade(
-            trade
-        )
-
-    #
-    # -----------------------------------------------------
-    # Claim relationships
-    # -----------------------------------------------------
-    #
-
+        builder.add_trade(trade)
     for claim in claims:
-
-        builder.connect_claim_trades(
-
-            claim,
-
-            trades,
-
-        )
-
-    #
-    # -----------------------------------------------------
-    # Infrastructure
-    # -----------------------------------------------------
-    #
-
+        builder.connect_claim_trades(claim, trades)
     for trade in trades:
-
         builder.connect_trade_infrastructure(
-
             trade,
-
             broker_connections,
-
             broker_accounts,
-
             account_snapshots,
-
             import_batches,
-
         )
-
-    #
-    # -----------------------------------------------------
-    # Governance
-    # -----------------------------------------------------
-    #
-
     for claim in claims:
-
         builder.connect_claim_governance(
-
             claim,
-
             reviews,
-
             disputes,
-
             audits,
-
             alerts,
-
             scans,
-
         )
-
-    #
-    # -----------------------------------------------------
-    # Risk
-    # -----------------------------------------------------
-    #
 
     summaries = {}
-
     for claim in claims:
-
-        summaries[
-            claim.id
-        ] = builder.build_investigation_summary(
-
+        summaries[claim.id] = builder.build_investigation_summary(
             claim,
-
             trades,
-
             alerts,
-
             audits,
-
         )
+        builder.build_risk_layer(claim, trades)
 
-        builder.build_risk_layer(
-
-            claim,
-
-            trades,
-
-        )
-
-    graph = builder.export()
-
-    graph[
-        "investigation_summary"
-    ] = summaries
-
-    return graph
+    result = builder.export()
+    result["investigation_summary"] = summaries
+    return result
 
 
-@router.get(
-    "/claim/{claim_id}",
-)
-def get_claim_graph(
-
+def _build_claim_evidence_graph(
     claim_id: int,
-
-    db: Session = Depends(
-        get_db,
-    ),
-
+    workspace_id: int,
+    db: Session,
 ):
-
+    """Build a claim graph only after binding the claim to the authorized workspace."""
     claim = (
-
-        db.query(
-            ClaimSchema
-        )
-
+        db.query(ClaimSchema)
         .filter(
-            ClaimSchema.id
-            == claim_id
+            ClaimSchema.id == claim_id,
+            ClaimSchema.workspace_id == workspace_id,
         )
-
         .first()
-
     )
-
-    if not claim:
-
-        return {
-
-            "error":
-                "Claim not found"
-
-        }
-
-    workspace_id = claim.workspace_id
+    if claim is None:
+        # Do not disclose whether a claim exists in another workspace.
+        raise HTTPException(status_code=404, detail="Claim not found")
 
     trades = (
-
-        db.query(
-            Trade
-        )
-
-        .filter(
-            Trade.workspace_id
-            == workspace_id
-        )
-
+        db.query(Trade)
+        .filter(Trade.workspace_id == workspace_id)
         .all()
-
     )
-
     broker_connections = (
-
-        db.query(
-            BrokerConnection
-        )
-
-        .filter(
-            BrokerConnection.workspace_id
-            == workspace_id
-        )
-
+        db.query(BrokerConnection)
+        .filter(BrokerConnection.workspace_id == workspace_id)
         .all()
-
     )
-
     broker_accounts = (
-
-        db.query(
-            BrokerAccount
-        )
-
+        db.query(BrokerAccount)
+        .filter(BrokerAccount.workspace_id == workspace_id)
         .all()
-
     )
-
     account_snapshots = (
-
-        db.query(
-            AccountSnapshot
-        )
-
-        .filter(
-            AccountSnapshot.workspace_id
-            == workspace_id
-        )
-
+        db.query(AccountSnapshot)
+        .filter(AccountSnapshot.workspace_id == workspace_id)
         .all()
-
     )
-
     import_batches = (
-
-        db.query(
-            ImportBatch
-        )
-
-        .filter(
-            ImportBatch.workspace_id
-            == workspace_id
-        )
-
+        db.query(ImportBatch)
+        .filter(ImportBatch.workspace_id == workspace_id)
         .all()
-
     )
-
     reviews = (
-
-        db.query(
-            ReviewStatement
-        )
-
+        db.query(ReviewStatement)
+        .filter(ReviewStatement.workspace_id == workspace_id)
         .all()
-
     )
-
     disputes = (
-
-        db.query(
-            ClaimDispute
-        )
-
+        db.query(ClaimDispute)
+        .filter(ClaimDispute.workspace_id == workspace_id)
         .all()
-
     )
-
     audits = (
-
-        db.query(
-            AuditEvent
-        )
-
-        .filter(
-            AuditEvent.workspace_id
-            == str(workspace_id)
-        )
-
+        db.query(AuditEvent)
+        .filter(AuditEvent.workspace_id == str(workspace_id))
         .all()
-
     )
-
     alerts = (
-
-        db.query(
-            IntegrityAlert
-        )
-
-        .filter(
-            IntegrityAlert.workspace_id
-            == workspace_id
-        )
-
+        db.query(IntegrityAlert)
+        .filter(IntegrityAlert.workspace_id == workspace_id)
         .all()
-
     )
-
     scans = (
-
-        db.query(
-            IntegrityScan
-        )
-
-        .filter(
-            IntegrityScan.workspace_id
-            == workspace_id
-        )
-
+        db.query(IntegrityScan)
+        .filter(IntegrityScan.workspace_id == workspace_id)
         .all()
-
     )
-
-    #
-    # Delegate to the existing
-    # workspace graph for now.
-    #
-    # Later this will become a
-    # dedicated optimized builder.
-    #
 
     builder = GraphBuilder()
-
     builder.add_claim(claim)
-
-    claim_trades = builder.resolve_claim_trade_set(
-        claim,
-        trades,
-    )
-
+    claim_trades = builder.resolve_claim_trade_set(claim, trades)
     for trade in claim_trades:
         builder.add_trade(trade)
-
-    builder.connect_claim_trades(
-        claim,
-        claim_trades,
-    )
-
+    builder.connect_claim_trades(claim, claim_trades)
     for trade in claim_trades:
         builder.connect_trade_infrastructure(
             trade,
@@ -2400,7 +2093,6 @@ def get_claim_graph(
             account_snapshots,
             import_batches,
         )
-
     builder.connect_claim_governance(
         claim,
         reviews,
@@ -2409,92 +2101,74 @@ def get_claim_graph(
         alerts,
         scans,
     )
-
-    builder.build_risk_layer(
-        claim,
-        claim_trades,
-    )
-
-    mode = "full"
-
-    graph = builder.export_mode(mode)
-
-    graph["investigation_summary"] = {
-
-        claim.id:
-
-            builder.build_investigation_summary(
-
-                claim,
-
-                claim_trades,
-
-                alerts,
-
-                audits,
-
-            )
-
+    builder.build_risk_layer(claim, claim_trades)
+    result = builder.export_mode("full")
+    result["investigation_summary"] = {
+        claim.id: builder.build_investigation_summary(
+            claim,
+            claim_trades,
+            alerts,
+            audits,
+        )
     }
+    return result
 
-    return graph
+
+@router.get(
+    "/claim/{claim_id}",
+    dependencies=[Depends(_EVIDENCE_GRAPH_READ)],
+)
+@with_workspace_rls_context
+def get_claim_graph(
+    claim_id: int,
+    workspace_id: int,
+    db: Session = Depends(get_db),
+):
+    return _build_claim_evidence_graph(claim_id, workspace_id, db)
 
 
 @router.get(
     "/claim/{claim_id}/critical-path",
+    dependencies=[Depends(_EVIDENCE_GRAPH_READ)],
 )
+@with_workspace_rls_context
 def get_claim_critical_path(
-    claim_id:int,
-    db:Session=Depends(get_db),
+    claim_id: int,
+    workspace_id: int,
+    db: Session = Depends(get_db),
 ):
-
-    graph = get_claim_graph(
-        claim_id,
-        db,
-    )
-
+    graph = _build_claim_evidence_graph(claim_id, workspace_id, db)
     builder = GraphBuilder()
-
     builder.nodes = graph["nodes"]
     builder.edges = graph["edges"]
-
-    return builder.export_mode(
-        "critical"
-    )
+    return builder.export_mode("critical")
 
 
 @router.get(
     "/claim/{claim_id}/risk",
+    dependencies=[Depends(_EVIDENCE_GRAPH_READ)],
 )
+@with_workspace_rls_context
 def get_claim_risk_graph(
-    claim_id:int,
-    db:Session=Depends(get_db),
+    claim_id: int,
+    workspace_id: int,
+    db: Session = Depends(get_db),
 ):
-
-    graph = get_claim_graph(
-        claim_id,
-        db,
-    )
-
+    graph = _build_claim_evidence_graph(claim_id, workspace_id, db)
     builder = GraphBuilder()
-
     builder.nodes = graph["nodes"]
     builder.edges = graph["edges"]
-
-    return builder.export_mode(
-        "risk"
-    )
+    return builder.export_mode("risk")
 
 
 @router.get(
     "/claim/{claim_id}/full",
+    dependencies=[Depends(_EVIDENCE_GRAPH_READ)],
 )
+@with_workspace_rls_context
 def get_claim_full_graph(
-    claim_id:int,
-    db:Session=Depends(get_db),
+    claim_id: int,
+    workspace_id: int,
+    db: Session = Depends(get_db),
 ):
-
-    return get_claim_graph(
-        claim_id,
-        db,
-    )
+    return _build_claim_evidence_graph(claim_id, workspace_id, db)
