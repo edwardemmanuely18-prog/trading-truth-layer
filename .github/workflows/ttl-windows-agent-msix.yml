@@ -193,7 +193,7 @@ jobs:
 
       - name: Run Windows MSIX lifecycle acceptance
         if: steps.package-metadata.outputs.target == 'internal_validation'
-        shell: pwsh
+        shell: powershell
         run: |
           $package = Join-Path $PWD "dist\msix\TTLWindowsAgent-${{ steps.package-metadata.outputs.version }}.msix"
           if (-not (Test-Path $package)) { throw "Generated internal MSIX is missing: $package" }
