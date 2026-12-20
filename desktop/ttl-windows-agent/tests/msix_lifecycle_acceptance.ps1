@@ -115,6 +115,7 @@ $legacyRunBefore = $null
 $certificate = $null
 $certificateThumbprint = $null
 $installedPackageFullName = $null
+$packageInstallAttempted = $false
 $testRoot = Join-Path $env:RUNNER_TEMP "ttl-msix-lifecycle-acceptance"
 $testSignedPackage = Join-Path $testRoot "TTLWindowsAgent-current-signed.msix"
 $upgradeSource = Join-Path $testRoot "upgrade-source"
@@ -181,6 +182,7 @@ try {
 
     Write-Host "LIFECYCLE 1/5: clean per-user installation"
     Assert-Condition ($null -eq (Get-InstalledTtlPackage)) "Clean install acceptance requires the internal package to be absent before installation."
+    $packageInstallAttempted = $true
     Add-AppxPackage -Path $testSignedPackage -ErrorAction Stop
     $installed = Get-InstalledTtlPackage
     Assert-Condition ($null -ne $installed) "The internal MSIX package was not registered after installation."
@@ -249,6 +251,7 @@ try {
     $installedPackageFullName = $reinstalled.PackageFullName
     Remove-AppxPackage -Package $installedPackageFullName -ErrorAction Stop
     $installedPackageFullName = $null
+    $packageInstallAttempted = $false
     Assert-Condition ($null -eq (Get-InstalledTtlPackage)) "The package remained registered after final uninstall."
     Invoke-IdentityProbe -Mode "verify"
 
@@ -259,13 +262,15 @@ try {
 }
 finally {
     try {
-        $remaining = Get-InstalledTtlPackage
-        if ($null -ne $remaining) {
-            Remove-AppxPackage -Package $remaining.PackageFullName -ErrorAction SilentlyContinue
+        if ($packageInstallAttempted) {
+            $remaining = Get-InstalledTtlPackage
+            if ($null -ne $remaining) {
+                Remove-AppxPackage -Package $remaining.PackageFullName -ErrorAction SilentlyContinue
+            }
         }
     }
     catch {
-        Write-Warning "Could not remove the temporary MSIX package during cleanup: $($_.Exception.Message)"
+        Write-Warning "Could not remove the MSIX package created by this lifecycle test during cleanup: $($_.Exception.Message)"
     }
 
     if ($certificateThumbprint) {
