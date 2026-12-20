@@ -3,44 +3,198 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  ArrowDownToLine,
   ArrowRight,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
-  FileCheck2,
+  FileSearch,
   Layers3,
   LockKeyhole,
-  SearchCheck,
+  Network,
+  Search,
   ShieldCheck,
+  Users,
   Workflow,
 } from "lucide-react";
+import Navbar from "@/components/Navbar";
 import { useAuth } from "@/components/AuthProvider";
 import {
-  GUIDEBOOKS,
-  GUIDEBOOK_RELEASE_WORKFLOW,
+  GUIDEBOOK_DELIVERY_WORKFLOW,
+  GUIDEBOOK_FAMILIES,
   V2_DOMAIN_GUIDEBOOKS,
 } from "@/lib/guidebooks";
 
-const workflowIcons = [SearchCheck, ClipboardCheck, Workflow, FileCheck2];
+type GuidebookFamily = (typeof GUIDEBOOK_FAMILIES)[number]["id"];
 
-function StateLabel({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "review" | "available" }) {
-  const styles = {
-    neutral: "border-slate-200 bg-slate-50 text-slate-600",
-    review: "border-amber-200 bg-amber-50 text-amber-800",
-    available: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  };
-  return <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${styles[tone]}`}>{children}</span>;
+const FAMILY_ICONS = {
+  domains: Layers3,
+  workflows: Workflow,
+  roles: Users,
+} as const;
+
+const WORKFLOW_GROUPS = [
+  {
+    number: "01",
+    title: "Evidence-to-claim governance",
+    description:
+      "Map how source information becomes canonical evidence, how claims are established, and where review and verification controls apply.",
+    scope: "Cross-domain workflow",
+  },
+  {
+    number: "02",
+    title: "Institutional assessment and monitoring",
+    description:
+      "Map how claim-specific results, market context, Trust Intelligence states and monitoring information are consumed without conflating their ownership.",
+    scope: "Cross-domain workflow",
+  },
+  {
+    number: "03",
+    title: "Investigation and resolution",
+    description:
+      "Map intake, triage, authorization, case execution, findings, recommendations, action tracking and closure.",
+    scope: "IIS workflow",
+  },
+  {
+    number: "04",
+    title: "External verification and disclosure",
+    description:
+      "Map the authorization, evidence rights, audience, publication and withdrawal controls governing external information.",
+    scope: "PTL workflow",
+  },
+] as const;
+
+const ROLE_GROUPS = [
+  {
+    number: "01",
+    title: "Workspace and access governance",
+    description:
+      "Document membership, access profiles, scoped assignments, permission areas and elevated actions.",
+  },
+  {
+    number: "02",
+    title: "Evidence operations",
+    description:
+      "Document the actual permissions and procedures for connectivity, acquisition, evidence custody and record maintenance.",
+  },
+  {
+    number: "03",
+    title: "Claim, review and decision responsibilities",
+    description:
+      "Map claim authoring, evidence review, verification and approval duties to the actual system authorization model.",
+  },
+  {
+    number: "04",
+    title: "Intelligence and investigation responsibilities",
+    description:
+      "Map access and operating duties for Trust Intelligence analysis, IIS intake, investigation, findings and action oversight.",
+  },
+  {
+    number: "05",
+    title: "External participation and verification",
+    description:
+      "Document external participant access and public verification boundaries separately from internal workspace membership.",
+  },
+] as const;
+
+const FAMILY_DESCRIPTIONS: Record<GuidebookFamily, string> = {
+  domains:
+    "Understand the responsibility, architecture, pages, systems, records, procedures, outputs and controls of each institutional domain.",
+  workflows:
+    "Understand the institutional problem, participating domains, operational handoffs, decision gates, evidence requirements and resulting records.",
+  roles:
+    "Understand what a professional is authorized to do, how responsibilities map to actual TTL access profiles, and how work is handed off.",
+};
+
+function FamilyTab({
+  active,
+  onClick,
+  icon: Icon,
+  title,
+  subtitle,
+  count,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: typeof Layers3;
+  title: string;
+  subtitle: string;
+  count: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`flex min-w-0 items-start gap-3 rounded-xl border p-4 text-left transition sm:p-5 ${
+        active
+          ? "border-slate-900 bg-slate-950 text-white shadow-sm"
+          : "border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50"
+      }`}
+    >
+      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border ${
+        active ? "border-white/15 bg-white/10 text-white" : "border-slate-200 bg-slate-50 text-slate-600"
+      }`}>
+        <Icon className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-semibold">{title}</span>
+          <span className={`rounded-md px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.12em] ${
+            active ? "bg-white/10 text-slate-200" : "bg-slate-100 text-slate-500"
+          }`}>{count}</span>
+        </span>
+        <span className={`mt-1 block text-[10px] leading-4 ${
+          active ? "text-slate-300" : "text-slate-500"
+        }`}>{subtitle}</span>
+      </span>
+    </button>
+  );
+}
+
+function SectionTitle({
+  eyebrow,
+  title,
+  description,
+  trailing,
+}: {
+  eyebrow: string;
+  title: string;
+  description: string;
+  trailing?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">{eyebrow}</p>
+        <h2 className="mt-1 text-lg font-semibold tracking-tight text-slate-950 sm:text-xl">{title}</h2>
+        <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">{description}</p>
+      </div>
+      {trailing}
+    </div>
+  );
 }
 
 export default function GuidebooksPage() {
   const { isAuthenticated, loading, workspaces } = useAuth();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
+  const [activeFamily, setActiveFamily] = useState<GuidebookFamily>("domains");
+  const [search, setSearch] = useState("");
+
   const activeWorkspaceId = selectedWorkspaceId || String(workspaces[0]?.workspace_id ?? "");
   const selectedWorkspace = useMemo(
     () => workspaces.find((workspace) => String(workspace.workspace_id) === activeWorkspaceId) ?? null,
     [activeWorkspaceId, workspaces],
   );
+
+  const filteredDomains = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return V2_DOMAIN_GUIDEBOOKS;
+    return V2_DOMAIN_GUIDEBOOKS.filter((domain) =>
+      [domain.title, domain.descriptor, domain.description].some((value) =>
+        value.toLowerCase().includes(query),
+      ),
+    );
+  }, [search]);
 
   const domainHref = (route: string) =>
     isAuthenticated && activeWorkspaceId
@@ -48,220 +202,268 @@ export default function GuidebooksPage() {
       : "/login";
 
   return (
-    <main className="min-h-screen bg-[#f5f7fb] text-slate-950">
-      <div className="mx-auto w-full max-w-[1440px] px-4 pb-16 pt-8 sm:px-6 lg:px-8 lg:pt-12">
-        <section className="relative overflow-hidden rounded-[30px] border border-slate-800 bg-[#07111f] px-6 py-8 text-white shadow-[0_28px_80px_-45px_rgba(2,6,23,0.65)] sm:px-9 sm:py-10 lg:px-12 lg:py-12">
-          <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-28 h-80 w-80 rounded-full border border-blue-300/10 bg-blue-400/10 blur-3xl" />
-          <div aria-hidden="true" className="pointer-events-none absolute bottom-0 right-1/4 h-px w-2/3 bg-gradient-to-r from-transparent via-cyan-300/30 to-transparent" />
-          <div className="relative grid gap-8 xl:grid-cols-[minmax(0,1.4fr)_minmax(250px,0.6fr)] xl:items-end">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-blue-200/75">
-                <BookOpen className="h-4 w-4" />
-                Trading Truth Layer · Knowledge & operating standards
+    <div className="min-h-screen bg-[#f5f7fa] text-slate-950">
+      <Navbar workspaceId={selectedWorkspace?.workspace_id} />
+
+      <main className="mx-auto w-full max-w-[1480px] px-4 pb-16 sm:px-6 lg:px-8">
+        <header className="relative overflow-hidden border-b border-slate-200 py-7 sm:py-9">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-slate-300 to-transparent"
+          />
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">
+                <span className="text-slate-400">TTL Control Plane</span>
+                <span className="text-slate-300">/</span>
+                <span>Knowledge & Operating Standards</span>
+                <span className="text-slate-300">/</span>
+                <span className="text-slate-700">{selectedWorkspace ? `Workspace #${selectedWorkspace.workspace_id}` : "Guidebook Centre"}</span>
               </div>
-              <h1 className="mt-4 max-w-4xl text-3xl font-semibold tracking-[-0.045em] sm:text-4xl lg:text-[48px] lg:leading-[1.08]">
-                Institutional Guidebooks
-              </h1>
-              <p className="mt-5 max-w-3xl text-sm leading-7 text-slate-300 sm:text-base">
-                The official publication library and the controlled V2 documentation programme.
-                Public volumes explain the institutional thesis. Operational guidebooks explain
-                what TTL actually does, how each domain works, and how its controls are governed.
-              </p>
-              <div className="mt-7 flex flex-wrap gap-2">
-                <a href="#publications" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-blue-50">
-                  <BookOpen className="h-4 w-4" /> Public volumes
-                </a>
-                <a href="#v2-domains" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-white/10">
-                  V2 domain programme <ArrowRight className="h-4 w-4" />
-                </a>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:gap-3">
-              {[
-                ["04", "Public volumes"],
-                ["08", "V2 domains"],
-                ["09", "Access areas"],
-                ["01", "Release workflow"],
-              ].map(([value, label]) => (
-                <div key={label} className="rounded-2xl border border-white/10 bg-white/[0.055] p-4 backdrop-blur">
-                  <div className="text-2xl font-semibold tabular-nums text-white sm:text-3xl">{value}</div>
-                  <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">{label}</div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-700 shadow-sm">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                  Institutional knowledge surface
                 </div>
+                <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+                  V2 documentation programme
+                </div>
+              </div>
+
+              <h1 className="mt-4 max-w-5xl text-3xl font-semibold tracking-[-0.025em] text-slate-950 sm:text-4xl">
+                Guidebook Centre
+              </h1>
+              <p className="mt-3 max-w-5xl text-sm leading-7 text-slate-600 sm:text-[15px]">
+                A governed knowledge layer for understanding TTL domains, institutional workflows and professional responsibilities.
+                Each guidebook is prepared against the implemented product and validated operating procedures.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+              <ContextFact label="Guidebook families" value="3" />
+              <ContextFact label="Institutional domains" value="8" />
+              <ContextFact label="Domain status" value="Audit-led" />
+              <ContextFact label="Publication rule" value="Validated only" />
+            </div>
+          </div>
+        </header>
+
+        <section className="mt-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.8fr)]">
+          <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 sm:p-5">
+            <div className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-[0.16em] text-blue-800">
+              <ShieldCheck className="h-4 w-4" />
+              Documentation control
+            </div>
+            <p className="mt-2 text-xs leading-5 text-blue-950">
+              Guidebooks describe verified product behaviour. A page, engine, agent or system is documented under its actual owner; it is not automatically classified as an institutional domain.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+            <div className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">
+              <LockKeyhole className="h-4 w-4" />
+              Workspace context
+            </div>
+            <label htmlFor="guidebook-workspace" className="mt-2 block text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              Audit workspace
+            </label>
+            <select
+              id="guidebook-workspace"
+              value={activeWorkspaceId}
+              onChange={(event) => setSelectedWorkspaceId(event.target.value)}
+              disabled={loading || !isAuthenticated || workspaces.length === 0}
+              className="mt-1.5 min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none transition focus:border-slate-400 focus:ring-2 focus:ring-slate-100 disabled:bg-slate-50 disabled:text-slate-400"
+            >
+              {!isAuthenticated ? <option value="">Sign in to select a workspace</option> : null}
+              {workspaces.map((workspace) => (
+                <option key={workspace.workspace_id} value={String(workspace.workspace_id)}>
+                  {workspace.workspace_name || `Workspace #${workspace.workspace_id}`}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[10px] leading-4 text-slate-400">
+              {selectedWorkspace
+                ? `Audit context: ${selectedWorkspace.workspace_name || `Workspace #${selectedWorkspace.workspace_id}`}`
+                : isAuthenticated
+                  ? "No accessible workspace was returned for this account."
+                  : "Sign in to open internal domain pages for audit."}
+            </p>
+          </div>
+        </section>
+
+        <section className="mt-7">
+          <SectionTitle
+            eyebrow="Knowledge architecture"
+            title="Browse guidebook families"
+            description="Select the type of guidance required. Each family has its own scope and acceptance requirements."
+          />
+          <div className="mt-3 grid gap-2 md:grid-cols-3">
+            {GUIDEBOOK_FAMILIES.map((family) => {
+              const Icon = FAMILY_ICONS[family.id];
+              const count = family.id === "domains" ? "08 domains" : family.id === "workflows" ? "Workflow library" : "Role library";
+              return (
+                <FamilyTab
+                  key={family.id}
+                  active={activeFamily === family.id}
+                  onClick={() => {
+                    setActiveFamily(family.id);
+                    setSearch("");
+                  }}
+                  icon={Icon}
+                  title={family.label}
+                  subtitle={family.title}
+                  count={count}
+                />
+              );
+            })}
+          </div>
+        </section>
+
+        {activeFamily === "domains" ? (
+          <section className="mt-8">
+            <SectionTitle
+              eyebrow="Type 01 · Domain guidebooks"
+              title="Institutional domain library"
+              description="Eight institutional domains. Dashboard remains the cross-domain workspace overview; systems, engines and agents remain under their owning domain."
+              trailing={
+                <label className="relative block w-full sm:w-[280px]">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search domains..."
+                    className="min-h-10 w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-400 focus:ring-2 focus:ring-slate-100"
+                  />
+                </label>
+              }
+            />
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {filteredDomains.map((domain) => (
+                <article key={domain.number} className="flex min-h-[245px] min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">DOMAIN {domain.number}</span>
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-amber-800">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                      Audit pending
+                    </span>
+                  </div>
+                  <h3 className="mt-4 text-base font-semibold tracking-tight text-slate-950">{domain.title}</h3>
+                  <p className="mt-1 text-[9px] font-bold uppercase tracking-[0.13em] text-blue-700">{domain.descriptor}</p>
+                  <p className="mt-3 flex-1 text-xs leading-5 text-slate-600">{domain.description}</p>
+                  <Link
+                    href={domainHref(domain.route)}
+                    className="mt-5 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                  >
+                    {isAuthenticated && activeWorkspaceId ? "Open domain for audit" : "Sign in to inspect"}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </article>
               ))}
             </div>
-          </div>
-        </section>
 
-        <section className="mt-5 grid gap-3 lg:grid-cols-[1.15fr_0.85fr]">
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 sm:p-5">
-            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-blue-800">
-              <ShieldCheck className="h-4 w-4" /> Architecture baseline
-            </div>
-            <p className="mt-2 text-sm leading-6 text-blue-950">
-              Eight institutional domains are the canonical operating structure. Dashboard is the
-              cross-domain workspace overview. It is not a ninth institutional domain.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
-              <LockKeyhole className="h-4 w-4" /> Access model
-            </div>
-            <p className="mt-2 text-sm leading-6 text-slate-700">
-              Nine access areas comprise Dashboard plus the eight domains. Membership, access level,
-              resource scope, elevated permissions and workflow approval remain separate controls.
-            </p>
-          </div>
-        </section>
+            {filteredDomains.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
+                No domain matches the current search.
+              </div>
+            ) : null}
+          </section>
+        ) : null}
 
-        <section id="publications" className="scroll-mt-6 pt-12">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-700">Publication library</div>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Public guidebook volumes</h2>
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">The published series is kept distinct from operational V2 documentation and internal audit records.</p>
-            </div>
-            <StateLabel tone="available">Publication series</StateLabel>
-          </div>
-          <div className="mt-5 grid gap-4 lg:grid-cols-2">
-            {GUIDEBOOKS.map((guidebook, index) => {
-              const available = guidebook.status === "AVAILABLE";
-              return (
-                <article key={guidebook.volume} className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-6">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-extrabold tracking-wide text-slate-700">{String(index + 1).padStart(2, "0")}</div>
-                      <div>
-                        <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">{guidebook.volume}</div>
-                        <div className="mt-1 text-sm font-semibold text-slate-950">{guidebook.title}</div>
-                      </div>
-                    </div>
-                    <StateLabel tone={available ? "available" : "review"}>
-                      {available ? <CheckCircle2 className="h-3 w-3" /> : null}
-                      {guidebook.statusLabel}
-                    </StateLabel>
+        {activeFamily === "workflows" ? (
+          <section className="mt-8">
+            <SectionTitle
+              eyebrow="Type 02 · Institutional workflow guidebooks"
+              title="Institutional workflow library"
+              description="Workflow guidebooks will be authored from end-to-end traces across the relevant domains, including evidence handoffs, decision gates and institutional outputs."
+            />
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              {WORKFLOW_GROUPS.map((item) => (
+                <article key={item.number} className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">WORKFLOW {item.number}</span>
+                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-slate-500">Mapping pending</span>
                   </div>
-                  <p className="mt-5 flex-1 text-sm leading-6 text-slate-600">{guidebook.description}</p>
-                  {available ? (
-                    <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-                      <a href={guidebook.readUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50">
-                        <BookOpen className="h-3.5 w-3.5" /> Read online
-                      </a>
-                      <a href={guidebook.downloadUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800">
-                        <ArrowDownToLine className="h-3.5 w-3.5" /> Download PDF
-                      </a>
-                    </div>
-                  ) : (
-                    <div className="mt-5 rounded-xl border border-amber-100 bg-amber-50/70 px-3.5 py-3 text-xs leading-5 text-amber-900">
-                      Public release is paused until the domain map, system ownership and V2 workflow descriptions have been reconciled and validated.
-                    </div>
-                  )}
+                  <h3 className="mt-3 text-sm font-semibold text-slate-950">{item.title}</h3>
+                  <p className="mt-2 text-xs leading-5 text-slate-600">{item.description}</p>
+                  <div className="mt-4 border-t border-slate-100 pt-3 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-400">{item.scope}</div>
                 </article>
-              );
-            })}
-          </div>
-        </section>
-
-        <section id="v2-domains" className="scroll-mt-6 pt-14">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-800">V2 operational documentation</div>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Eight domain guidebooks</h2>
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Each guidebook follows the actual product: page → system/module → workflow → data ownership → authorization → evidence → acceptance.</p>
+              ))}
             </div>
-            <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-3">
-              <label htmlFor="guidebook-workspace" className="block text-[9px] font-bold uppercase tracking-[0.15em] text-slate-500">Workspace for audit access</label>
-              <select
-                id="guidebook-workspace"
-                value={activeWorkspaceId}
-                onChange={(event) => setSelectedWorkspaceId(event.target.value)}
-                disabled={loading || !isAuthenticated || workspaces.length === 0}
-                className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:bg-slate-50 disabled:text-slate-400"
-              >
-                {!isAuthenticated ? <option value="">Sign in to choose a workspace</option> : null}
-                {workspaces.map((workspace) => (
-                  <option key={workspace.workspace_id} value={String(workspace.workspace_id)}>
-                    {workspace.workspace_name || `Workspace #${workspace.workspace_id}`}
-                  </option>
-                ))}
-              </select>
-              <div className="mt-2 text-[10px] leading-4 text-slate-500">
-                {selectedWorkspace ? `Current audit target: ${selectedWorkspace.workspace_name || `Workspace #${selectedWorkspace.workspace_id}`}` : isAuthenticated ? "No accessible workspace was returned for this account." : "Sign in to open a selected workspace domain."}
-              </div>
-            </div>
-          </div>
+          </section>
+        ) : null}
 
+        {activeFamily === "roles" ? (
+          <section className="mt-8">
+            <SectionTitle
+              eyebrow="Type 03 · Role-based guidebooks"
+              title="Professional responsibility library"
+              description="Role guidance will be mapped from the implemented access profiles, scoped assignments, page permissions and elevated actions. Professional titles will not be treated as system permissions."
+            />
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              {ROLE_GROUPS.map((item) => (
+                <article key={item.number} className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">RESPONSIBILITY AREA {item.number}</span>
+                    <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-amber-800">Access audit pending</span>
+                  </div>
+                  <h3 className="mt-3 text-sm font-semibold text-slate-950">{item.title}</h3>
+                  <p className="mt-2 text-xs leading-5 text-slate-600">{item.description}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        <section className="mt-9 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6">
+          <SectionTitle
+            eyebrow="Controlled delivery"
+            title="Audit, reconcile, implement, validate"
+            description="The same release cycle is repeated for each domain and its related cross-domain workflows."
+          />
           <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {V2_DOMAIN_GUIDEBOOKS.map((domain) => (
-              <article key={domain.number} className="flex min-h-[245px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-slate-300 hover:shadow-md">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="text-[10px] font-extrabold tracking-[0.16em] text-slate-400">DOMAIN {domain.number}</div>
-                  <StateLabel>Audit pending</StateLabel>
-                </div>
-                <h3 className="mt-4 text-lg font-semibold tracking-tight text-slate-950">{domain.title}</h3>
-                <div className="mt-1 text-[9px] font-bold uppercase tracking-[0.12em] text-blue-700">{domain.descriptor}</div>
-                <p className="mt-3 flex-1 text-xs leading-5 text-slate-600">{domain.description}</p>
-                <Link href={domainHref(domain.route)} className="mt-5 inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50">
-                  {isAuthenticated && activeWorkspaceId ? "Open domain for audit" : "Sign in to audit"} <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </article>
-            ))}
-          </div>
-          <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white p-5">
-            <div className="flex items-start gap-3">
-              <Layers3 className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" />
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">Cross-domain overview and system ownership</h3>
-                <p className="mt-1 text-xs leading-5 text-slate-600">
-                  Dashboard provides workspace-wide oversight across the eight domains. Systems, engines and agents are documented under their owning domain—for example, TVS is a verification system within Claim Operations, not an institutional domain. Trust Intelligence is a separate domain with eleven lower pillars and the Institutional Trust synthesis node.
-                </p>
-                <Link href={domainHref("dashboard")} className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-blue-800 hover:text-blue-950">
-                  Open workspace dashboard <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="pt-14">
-          <div className="flex items-end justify-between gap-3">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-700">Controlled release cycle</div>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Audit, implement, validate, publish</h2>
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Work is completed domain-by-domain. A guidebook does not become authoritative merely because a draft has been written.</p>
-            </div>
-          </div>
-          <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {GUIDEBOOK_RELEASE_WORKFLOW.map((step, index) => {
-              const Icon = workflowIcons[index];
+            {GUIDEBOOK_DELIVERY_WORKFLOW.map((step, index) => {
+              const icons = [FileSearch, ClipboardCheck, Network, CheckCircle2];
+              const Icon = icons[index];
               return (
-                <article key={step.number} className="relative rounded-2xl border border-slate-200 bg-white p-5">
+                <article key={step.number} className="rounded-lg border border-slate-100 bg-slate-50/70 p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-extrabold tracking-[0.16em] text-slate-400">STEP {step.number}</span>
+                    <span className="font-mono text-[9px] font-semibold tracking-[0.15em] text-slate-400">STEP {step.number}</span>
                     <Icon className="h-4 w-4 text-slate-500" />
                   </div>
-                  <h3 className="mt-4 text-base font-semibold text-slate-950">{step.title}</h3>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">{step.description}</p>
+                  <h3 className="mt-3 text-sm font-semibold text-slate-950">{step.title}</h3>
+                  <p className="mt-1.5 text-[10px] leading-5 text-slate-600">{step.description}</p>
                 </article>
               );
             })}
           </div>
-          <div className="mt-4 rounded-2xl border border-slate-800 bg-[#0b1728] p-5 text-white sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-cyan-200">First release gate</div>
-                <h3 className="mt-1 text-lg font-semibold">No V2 domain guidebook is marked accepted yet</h3>
-                <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-300">Each domain must have a live audit record, ownership map, workflow walkthrough, authorization review, implementation outcomes and focused acceptance evidence.</p>
-              </div>
-              <StateLabel tone="review">Audit phase</StateLabel>
+          <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-900">Documentation is accepted after product validation</p>
+              <p className="mt-1 text-[10px] leading-4 text-slate-500">Draft text does not become an authoritative guidebook until the corresponding workflow and access boundaries are verified.</p>
             </div>
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.1em] text-amber-800">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+              Audit programme
+            </span>
           </div>
         </section>
 
-        <div className="mt-12 flex flex-col gap-3 border-t border-slate-200 pt-5 text-[10px] leading-5 text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-          <span>Trading Truth Layer · V2 Guidebook Programme</span>
-          <span>Architecture reference: eight institutional domains · nine access areas</span>
-        </div>
-      </div>
-    </main>
+        <footer className="mt-7 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[9px] font-medium text-slate-400">
+          <span>Trading Truth Layer · Guidebook Centre</span>
+          <span>Eight institutional domains · Three guidebook families</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+function ContextFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <div className="text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">{label}</div>
+      <div className="mt-1 truncate text-xs font-semibold text-slate-800">{value}</div>
+    </div>
   );
 }
