@@ -85,3 +85,58 @@ def test_activation_expiry_requires_timezone_and_future_time():
     expired = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     with pytest.raises(ActivationError, match="already expired"):
         _parse_authorization_expiry(expired)
+
+
+def test_first_run_disclosure_uses_real_line_breaks():
+    from ttl_windows_agent.activation import _insert_disclosure_items
+
+    class FakeText:
+        def __init__(self):
+            self.insertions = []
+
+        def insert(self, index, value, tag):
+            self.insertions.append((index, value, tag))
+
+    widget = FakeText()
+    _insert_disclosure_items(widget, (("Local discovery", "The Agent scans supported applications."),))
+
+    assert widget.insertions == [
+        ("end", "Local discovery\n", "heading"),
+        ("end", "The Agent scans supported applications.\n\n", "body"),
+    ]
+    assert "\\\\n" not in widget.insertions[0][1]
+
+
+def test_activation_code_clipboard_cleanup_only_clears_its_own_code():
+    from ttl_windows_agent.activation import _clear_activation_code_from_clipboard
+
+    class FakeClipboard:
+        def __init__(self, value):
+            self.value = value
+
+        def clipboard_get(self):
+            return self.value
+
+        def clipboard_clear(self):
+            self.value = ""
+
+    code = "ABCD2-EFGH3"
+    clipboard = FakeClipboard(code)
+    assert _clear_activation_code_from_clipboard(clipboard, code) is True
+    assert clipboard.value == ""
+
+    clipboard = FakeClipboard("a newer user clipboard value")
+    assert _clear_activation_code_from_clipboard(clipboard, code) is False
+    assert clipboard.value == "a newer user clipboard value"
+
+
+def test_activation_poll_response_fails_closed_for_malformed_payloads():
+    from ttl_windows_agent.activation import _classify_activation_poll_response
+
+    assert _classify_activation_poll_response([]) == ("unavailable", None)
+    assert _classify_activation_poll_response(None) == ("unavailable", None)
+    assert _classify_activation_poll_response({"status": "expired"}) == ("ended", None)
+    assert _classify_activation_poll_response({"status": "denied"}) == ("ended", None)
+    assert _classify_activation_poll_response({"status": "pending"}) == ("waiting", None)
+    payload = {"status": "consumed", "agent_id": "agent-123"}
+    assert _classify_activation_poll_response(payload) == ("approved", payload)
