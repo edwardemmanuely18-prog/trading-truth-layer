@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import ast
 import inspect
 from typing import Any
 
@@ -41,6 +42,10 @@ class RouteCoverageReport:
     policy_bindings_missing: tuple[str, ...]
     public_bearer_contract_verified_route_count: int
     public_bearer_contract_bindings_missing: tuple[str, ...]
+    platform_owner_guard_route_count: int
+    platform_owner_guard_bindings_missing: tuple[str, ...]
+    public_verification_access_gate_route_count: int
+    public_verification_access_gate_bindings_missing: tuple[str, ...]
 
     @property
     def coverage_complete(self) -> bool:
@@ -55,6 +60,8 @@ class RouteCoverageReport:
             and not self.dependency_alias_bindings_missing
             and not self.authenticated_user_bootstrap_bindings_missing
             and not self.public_bearer_contract_bindings_missing
+            and not self.platform_owner_guard_bindings_missing
+            and not self.public_verification_access_gate_bindings_missing
             and self.security_review_required_count == 0
         )
 
@@ -95,6 +102,10 @@ class RouteCoverageReport:
             "policy_bindings_missing": list(self.policy_bindings_missing),
             "public_bearer_contract_verified_route_count": self.public_bearer_contract_verified_route_count,
             "public_bearer_contract_bindings_missing": list(self.public_bearer_contract_bindings_missing),
+            "platform_owner_guard_route_count": self.platform_owner_guard_route_count,
+            "platform_owner_guard_bindings_missing": list(self.platform_owner_guard_bindings_missing),
+            "public_verification_access_gate_route_count": self.public_verification_access_gate_route_count,
+            "public_verification_access_gate_bindings_missing": list(self.public_verification_access_gate_bindings_missing),
             "coverage_complete": self.coverage_complete,
             "authorization_ready": self.authorization_ready,
         }
@@ -118,6 +129,28 @@ def _dependency_call_names(dependant: Any) -> tuple[str, ...]:
             walk(child)
 
     walk(dependant)
+    return tuple(sorted(names))
+
+
+def _source_call_names(endpoint: Any) -> tuple[str, ...]:
+    """Return function names called directly by an endpoint body.
+
+    FastAPI's dependency graph does not include explicit in-handler disclosure
+    gates, so those contracts are inspected separately from dependencies.
+    """
+    try:
+        source = inspect.getsource(endpoint)
+        tree = ast.parse(source)
+    except (OSError, TypeError, ValueError, SyntaxError):
+        return ()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name):
+            names.add(node.func.id)
+        elif isinstance(node.func, ast.Attribute):
+            names.add(node.func.attr)
     return tuple(sorted(names))
 
 
@@ -170,6 +203,7 @@ def collect_fastapi_route_records(app: Any) -> tuple[dict[str, Any], ...]:
                 "dependency_names": _dependency_call_names(getattr(route, "dependant", None)),
                 "header_aliases": _parameter_aliases(endpoint, Header),
                 "query_aliases": _parameter_aliases(endpoint, Query),
+                "source_call_names": _source_call_names(endpoint),
             })
     return tuple(records)
 
@@ -302,26 +336,14 @@ def validate_route_coverage(
         + dependency_alias_guarded
         + deferred_administration_integration
     )
-    # The authenticated-user bootstrap is a distinct identity-bound surface:
-    # there is no existing workspace scope against which a workspace route
-    # policy could be evaluated. Its dependency graph is checked below. Any
-    # commercial quota/account lifecycle gates remain separately reported.
-    reviewed_or_not = (
-        len(expected_records)
-        - inventory_policy_count
-        - existing_v2_legacy_review
-        - account_session_guarded
-        - authenticated_user_bootstrap
-        - legacy_compatibility
-        - sum(1 for row in expected_records if row.get("coverage_status") == "public_bearer_contract_verified")
-    )
-
     actual_by_id = {row["route_id"]: row for row in actual_records}
     policy_bindings_missing: list[str] = []
     dependency_alias_bindings_missing: list[str] = []
     authenticated_user_bootstrap_bindings_missing: list[str] = []
     public_bearer_contract_bindings_missing: list[str] = []
     public_bearer_contract_verified = 0
+    platform_owner_guard_bindings_missing: list[str] = []
+    public_verification_access_gate_bindings_missing: list[str] = []
     policy_enforced = 0
     for row in expected_records:
         if row.get("coverage_status") != "authenticated_user_bootstrap_identity_verified":
@@ -380,6 +402,42 @@ def validate_route_coverage(
             public_bearer_contract_bindings_missing.append(row["route_id"])
 
     for row in expected_records:
+        if row.get("coverage_status") == "platform_owner_guard_verified":
+            route = actual_by_id.get(row["route_id"])
+            dependency_names = set(route.get("dependency_names", ())) if route else set()
+            valid_contract = (
+                row.get("method") == "GET"
+                and row.get("path") == "/verify/debug/all"
+                and row.get("endpoint") == "debug_all_claim_hashes"
+                and row.get("security_class") == "platform_admin"
+                and row.get("authorization_scope") == "platform_owner"
+                and row.get("policy_id") is None
+                and row.get("required_domain") is None
+                and row.get("minimum_level") is None
+                and {"get_db", "require_platform_owner"}.issubset(dependency_names)
+            )
+            if not valid_contract:
+                platform_owner_guard_bindings_missing.append(row["route_id"])
+        elif row.get("coverage_status") == "public_verification_access_gate_verified":
+            route = actual_by_id.get(row["route_id"])
+            dependency_names = set(route.get("dependency_names", ())) if route else set()
+            source_calls = set(route.get("source_call_names", ())) if route else set()
+            valid_contract = (
+                row.get("method") == "GET"
+                and row.get("module") == "app.api.routes.verify"
+                and row.get("endpoint") in {"verify_claim", "verify_claim_by_id"}
+                and row.get("security_class") == "public_candidate"
+                and row.get("authorization_scope") == "public_claim_gate"
+                and row.get("policy_id") is None
+                and row.get("required_domain") is None
+                and row.get("minimum_level") is None
+                and "get_db" in dependency_names
+                and "_require_public_verification_access" in source_calls
+            )
+            if not valid_contract:
+                public_verification_access_gate_bindings_missing.append(row["route_id"])
+
+    for row in expected_records:
         if row.get("coverage_status") == "v2_dependency_alias_resolved_review_required":
             route = actual_by_id.get(row["route_id"])
             expected_names = set(row.get("resolved_dependency_names") or ())
@@ -395,6 +453,30 @@ def validate_route_coverage(
             policy_bindings_missing.append(row["route_id"])
         else:
             policy_enforced += 1
+
+    # The authenticated-user bootstrap is a distinct identity-bound surface:
+    # there is no existing workspace scope against which a workspace route
+    # policy could be evaluated. Its dependency graph is checked below. Any
+    # commercial quota/account lifecycle gates remain separately reported.
+    platform_owner_guarded = (
+        sum(1 for row in expected_records if row.get("coverage_status") == "platform_owner_guard_verified")
+        - len(platform_owner_guard_bindings_missing)
+    )
+    public_verification_access_gated = (
+        sum(1 for row in expected_records if row.get("coverage_status") == "public_verification_access_gate_verified")
+        - len(public_verification_access_gate_bindings_missing)
+    )
+    reviewed_or_not = (
+        len(expected_records)
+        - inventory_policy_count
+        - existing_v2_legacy_review
+        - account_session_guarded
+        - authenticated_user_bootstrap
+        - legacy_compatibility
+        - platform_owner_guarded
+        - public_verification_access_gated
+        - sum(1 for row in expected_records if row.get("coverage_status") == "public_bearer_contract_verified")
+    )
 
     report = RouteCoverageReport(
         inventory_route_count=len(expected_records),
@@ -418,6 +500,10 @@ def validate_route_coverage(
         policy_bindings_missing=tuple(sorted(policy_bindings_missing)),
         public_bearer_contract_verified_route_count=public_bearer_contract_verified,
         public_bearer_contract_bindings_missing=tuple(sorted(public_bearer_contract_bindings_missing)),
+        platform_owner_guard_route_count=platform_owner_guarded,
+        platform_owner_guard_bindings_missing=tuple(sorted(platform_owner_guard_bindings_missing)),
+        public_verification_access_gate_route_count=public_verification_access_gated,
+        public_verification_access_gate_bindings_missing=tuple(sorted(public_verification_access_gate_bindings_missing)),
     )
     if require_authorization_ready and not report.authorization_ready:
         raise RuntimeError(
@@ -428,6 +514,8 @@ def validate_route_coverage(
             f"dependency_alias_bindings_missing={len(dependency_alias_bindings_missing)}, "
             f"authenticated_user_bootstrap_bindings_missing={len(authenticated_user_bootstrap_bindings_missing)}, "
             f"public_bearer_contract_bindings_missing={len(public_bearer_contract_bindings_missing)}, "
+            f"platform_owner_guard_bindings_missing={len(platform_owner_guard_bindings_missing)}, "
+            f"public_verification_access_gate_bindings_missing={len(public_verification_access_gate_bindings_missing)}, "
             f"security_review_required={reviewed_or_not}."
         )
     return report
