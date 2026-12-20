@@ -365,3 +365,15 @@ __all__ += ["UCSClaimTIHistoryProjection"]
 # TI materialized-claim compressed Overview/Subdomain read-model sidecar.
 from app.models.ucs_ti_materialized_state_projection import UCSClaimTIMaterializedStateProjection
 __all__ += ["UCSClaimTIMaterializedStateProjection"]
+
+# TTL Trust Intelligence workspace-level compressed projection and refresh queue.
+from app.models.ucs_ti_workspace_projection import (
+    UCSWorkspaceIntelligenceProjection,
+    UCSWorkspaceIntelligenceProjectionHead,
+    UCSWorkspaceIntelligenceProjectionRefreshQueue,
+)
+__all__ += [
+    "UCSWorkspaceIntelligenceProjection",
+    "UCSWorkspaceIntelligenceProjectionHead",
+    "UCSWorkspaceIntelligenceProjectionRefreshQueue",
+]

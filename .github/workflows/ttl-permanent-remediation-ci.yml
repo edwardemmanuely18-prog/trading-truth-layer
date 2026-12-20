@@ -70,7 +70,8 @@ jobs:
             tests/test_ti_materialized_state_projection_read_contract.py \
             tests/test_ti_materialized_state_writer_contract.py \
             tests/test_ti_materialized_state_writer_transaction.py \
-            tests/test_ti_performance_batch_d21.py
+            tests/test_ti_performance_batch_d21.py \
+            app/services/trust_intelligence_v2/tests/test_workspace_projection.py
 
   frontend-api-and-ptl-regressions:
     name: Frontend API resilience and PTL regressions
