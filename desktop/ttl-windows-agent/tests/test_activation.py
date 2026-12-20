@@ -104,7 +104,8 @@ def test_first_run_disclosure_uses_real_line_breaks():
         ("end", "Local discovery\n", "heading"),
         ("end", "The Agent scans supported applications.\n\n", "body"),
     ]
-    assert "\\\\n" not in widget.insertions[0][1]
+    assert "\n" in widget.insertions[0][1]
+    assert "\\n" not in widget.insertions[0][1]
 
 
 def test_activation_code_clipboard_cleanup_only_clears_its_own_code():
