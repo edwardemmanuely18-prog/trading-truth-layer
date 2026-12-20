@@ -75,6 +75,11 @@ class WorkspaceAccountModel(Base):
             "account_key",
             name="uq_workspace_account_key",
         ),
+        UniqueConstraint(
+            "workspace_id",
+            "workspace_account_id",
+            name="uq_workspace_account_workspace_id",
+        ),
     )
 
 
