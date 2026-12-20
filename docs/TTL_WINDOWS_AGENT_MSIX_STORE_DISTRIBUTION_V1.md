@@ -63,6 +63,26 @@ The manifest declares the restricted runFullTrust capability because this is a p
 
 Do not add broadFileSystemAccess, administrator privileges, or additional capabilities without a documented requirement and separate review.
 
+## Automated MSIX lifecycle acceptance
+
+The internal-validation CI workflow runs an isolated Windows lifecycle acceptance after producing the unsigned MSIX. The test creates a short-lived self-signed test certificate on the ephemeral runner, signs a temporary copy only, and installs that copy for the CI user. The uploaded MSIX remains the original unsigned artifact and the certificate is removed during cleanup.
+
+The automated sequence verifies:
+
+1. Clean per-user installation and package registration.
+2. Installed package identity, publisher, family name, x64 executable and startup launcher.
+3. Installed manifest startup task is present and disabled by default.
+4. The packaged Agent executable starts and returns its version.
+5. The packaged startup launcher takes the quiet background-exit path for an unpaired user.
+6. A synthetic identity encrypted with the current user's DPAPI survives an in-place package upgrade.
+7. The package can be uninstalled while the user's per-user identity and consent state remain intact.
+8. Reinstall preserves the same DPAPI identity, state and package family identity.
+9. MSIX install/uninstall does not create or remove the legacy Inno Setup HKCU Run entry.
+
+The lifecycle probe redirects LOCALAPPDATA to an isolated temporary directory under the ephemeral GitHub runner. It uses a synthetic invalid-for-TTL token, never accesses production credentials, never contacts TTL, and removes the fixture data and temporary certificate in its cleanup path. The temporary test certificate is not an Authenticode customer signing solution and is never included in the uploaded artifact.
+
+This automated workflow validates per-user package install, upgrade, uninstall and reinstall behaviour on the GitHub-hosted Windows runner. It does not replace a separate clean-device test of first-run interaction, actual Windows Startup Apps toggling and sign-in, Smart App Control/SmartScreen, live MT5 read-only discovery, Store signing, or Microsoft Store certification.
+
 ## Data and upgrade acceptance
 
 The Agent currently stores its operational state and DPAPI-protected device identity beneath the user's Local AppData path:
