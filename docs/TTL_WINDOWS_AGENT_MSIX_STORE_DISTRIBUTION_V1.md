@@ -6,6 +6,19 @@ Use a packaged Win32 desktop application (MSIX) and publish it through the Micro
 
 Microsoft signs MSIX packages after Store certification. A Store submission therefore does not require TTL to hold a CA-trusted Authenticode certificate, PFX file, USB token or HSM. An unsigned MSIX built for Store submission must not be distributed directly or sideloaded; it becomes a customer install only after the Store has certified and published it.
 
+## Current implementation boundary
+
+The MSIX workflow:
+
+- Builds the existing Agent entry point as a windowed x64 executable.
+- Builds a small startup-task launcher that invokes the main Agent using `run --tray --background`.
+- Packages the existing Agent binaries and the current TTL Desktop icon assets in an MSIX.
+- Validates the package by building and unpacking it with the Windows SDK `MakeAppx.exe`.
+- Produces an unsigned Store-submission package when explicitly requested.
+- Labels pull-request packages as internal validation only.
+
+The packaging layer reuses the existing Python Agent, MT5 native adapter, consent controls, DPAPI identity store, outbound transport and backend contracts. The current first-run improvement adds an informed disclosure before device activation and keeps MT5 access as a separate permission.
+
 ## First-run customer experience
 
 The first-run activation window must display the security/data-access disclosure before any activation request is submitted. The customer must affirmatively check the disclosure and select Continue to secure pairing. Cancelling at that screen sends no activation request.
