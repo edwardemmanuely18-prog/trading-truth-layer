@@ -63,6 +63,53 @@ class AgentStateStore:
             status="running",
         )
 
+    def set_mt5_read_only_consent(self, enabled: bool) -> dict[str, Any]:
+        """Atomically persist consent epoch and invalidate any old account preview."""
+        if not isinstance(enabled, bool):
+            raise TypeError("MT5 consent must be an explicit boolean value.")
+
+        with self._lock:
+            current = self.read() or {}
+            previous_enabled = current.get("mt5_read_only_session_discovery_enabled") is True
+            try:
+                epoch = max(0, int(current.get("mt5_consent_epoch") or 0))
+            except (TypeError, ValueError):
+                epoch = 0
+
+            if previous_enabled != enabled:
+                epoch += 1
+                projection = current.get("last_inventory_projection")
+                if isinstance(projection, dict):
+                    projection = copy.deepcopy(projection)
+                    providers = projection.get("providers")
+                    if isinstance(providers, list):
+                        for provider in providers:
+                            if not isinstance(provider, dict) or provider.get("provider_key") != "mt5":
+                                continue
+                            provider["accounts"] = []
+                            provider["readiness"] = {
+                                "status": (
+                                    "native_session_refresh_required"
+                                    if enabled
+                                    else "native_session_consent_required"
+                                ),
+                                "reason_code": (
+                                    "mt5_consent_changed_refresh_required"
+                                    if enabled
+                                    else "mt5_local_session_discovery_not_enabled"
+                                ),
+                                "checked_at": utc_iso_now(),
+                            }
+                    current["last_inventory_projection"] = projection
+
+            current["mt5_read_only_session_discovery_enabled"] = enabled
+            current["mt5_consent_epoch"] = epoch
+            current["schema_version"] = 1
+            current["agent_version"] = __version__
+            current["updated_at"] = utc_iso_now()
+            self._write_atomic(current)
+            return current
+
     def commit_inventory_projection(
         self,
         projection: Mapping[str, Any],
