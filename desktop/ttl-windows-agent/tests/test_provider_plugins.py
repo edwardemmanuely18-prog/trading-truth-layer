@@ -342,3 +342,27 @@ def test_sierra_dtc_auth_failure_never_reports_connected(monkeypatch):
     result = plugins._probe_sierra_chart()
     assert result.status == "local_bridge_auth_required"
     assert result.accounts == ()
+
+
+def test_mt5_discards_native_probe_result_after_revoke_and_reconsent(monkeypatch):
+    plugins.configure_mt5_local_session_discovery(False)
+    plugins.configure_mt5_local_session_discovery(True)
+    expected = plugins.ProviderProbeResult(
+        "native_session_attached",
+        "mt5_terminal_attached_read_only",
+    )
+
+    def stale_probe(_running):
+        plugins.configure_mt5_local_session_discovery(False)
+        plugins.configure_mt5_local_session_discovery(True)
+        return expected
+
+    monkeypatch.setattr(plugins, "_probe_mt5", stale_probe)
+    running = (RunningProcess(1234, "terminal64.exe", r"C:\MetaTrader 5\terminal64.exe"),)
+    try:
+        result = plugins.DESKTOP_PROVIDER_PLUGINS["mt5"].probe(installed=True, running=running)
+        assert result.status == "native_session_consent_required"
+        assert result.reason_code == "mt5_consent_changed_during_native_probe"
+        assert result.accounts == ()
+    finally:
+        plugins.configure_mt5_local_session_discovery(False)

@@ -209,6 +209,10 @@ class AgentTransportClient:
                     canonical_inventory = json.dumps(inventory, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                     inventory_sha256 = hashlib.sha256(canonical_inventory.encode("utf-8")).hexdigest()
                     if inventory_sha256 != current.get("last_inventory_sha256"):
+                        try:
+                            consent_epoch = max(0, int(current.get("mt5_consent_epoch") or 0))
+                        except (TypeError, ValueError):
+                            consent_epoch = 0
                         inventory_sequence = self.state_store.next_transport_sequence()
                         inventory_message = {
                             "schema_version": 1,
@@ -218,18 +222,54 @@ class AgentTransportClient:
                             "sent_at": datetime.now(timezone.utc).isoformat(),
                             "payload": inventory,
                         }
-                        await websocket.send(json.dumps(inventory_message, separators=(",", ":"), ensure_ascii=False))
-                        raw_inventory_ack = await asyncio.wait_for(
-                            websocket.recv(), timeout=self.heartbeat_interval_seconds + 10
+                        serialized_inventory = json.dumps(
+                            inventory_message,
+                            separators=(",", ":"),
+                            ensure_ascii=False,
                         )
-                        inventory_ack = json.loads(raw_inventory_ack)
-                        if (
-                            inventory_ack.get("schema_version") != 1
-                            or inventory_ack.get("type") != "inventory.ack"
-                            or inventory_ack.get("sequence") != inventory_sequence
-                        ):
-                            raise AgentTransportError("Inventory acknowledgement did not match the request.")
-                        self.state_store.update(last_inventory_sha256=inventory_sha256)
+                        send_guard_factory = getattr(
+                            self.state_store,
+                            "inventory_projection_send_guard",
+                            None,
+                        )
+                        if callable(send_guard_factory):
+                            # Serialize only the WebSocket send against consent changes.
+                            with send_guard_factory(
+                                expected_mt5_consent_epoch=consent_epoch,
+                                expected_sha256=inventory_sha256,
+                            ) as current_projection:
+                                if current_projection is not None:
+                                    await asyncio.wait_for(websocket.send(serialized_inventory), timeout=10)
+                                else:
+                                    serialized_inventory = None
+                        else:
+                            # Compatibility path for test doubles. Production uses
+                            # AgentStateStore's guarded synchronization contract.
+                            await asyncio.wait_for(websocket.send(serialized_inventory), timeout=10)
+
+                        if serialized_inventory is not None:
+                            raw_inventory_ack = await asyncio.wait_for(
+                                websocket.recv(), timeout=self.heartbeat_interval_seconds + 10
+                            )
+                            inventory_ack = json.loads(raw_inventory_ack)
+                            if (
+                                inventory_ack.get("schema_version") != 1
+                                or inventory_ack.get("type") != "inventory.ack"
+                                or inventory_ack.get("sequence") != inventory_sequence
+                            ):
+                                raise AgentTransportError("Inventory acknowledgement did not match the request.")
+                            acknowledge = getattr(
+                                self.state_store,
+                                "mark_inventory_projection_acknowledged",
+                                None,
+                            )
+                            if callable(acknowledge):
+                                acknowledge(
+                                    expected_mt5_consent_epoch=consent_epoch,
+                                    expected_sha256=inventory_sha256,
+                                )
+                            else:
+                                self.state_store.update(last_inventory_sha256=inventory_sha256)
 
                 # Commands are fetched over authenticated HTTPS. The WebSocket
                 # remains the heartbeat/inventory channel; provider operations

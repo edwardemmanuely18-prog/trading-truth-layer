@@ -29,7 +29,7 @@ from .startup import StartupRegistrationError, install_startup, remove_startup
 from .state import AgentStateStore
 from .support import create_support_bundle
 from .provider_plugins import configure_mt5_local_session_discovery
-from .dashboard import AgentDashboard, request_existing_agent_window
+from .dashboard import AgentDashboard, persist_mt5_consent, request_existing_agent_window
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -156,6 +156,10 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
             print(message, file=sys.stderr)
         return 0
 
+    initial_state = state_store.read() or {}
+    configure_mt5_local_session_discovery(
+        initial_state.get("mt5_read_only_session_discovery_enabled") is True
+    )
     runtime = AgentRuntime(state_store=state_store, logger=logger)
     transport_stop = threading.Event()
     transport_worker: threading.Thread | None = None
@@ -189,7 +193,7 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
             activated = run_first_launch_activation(
                 api_base_url=api_base_url,
                 identity_store=identity_store,
-                agent_label="TTL Windows Agent — " + os.environ.get("COMPUTERNAME", "Workstation")[:48],
+                agent_label="TTL Windows Agent — Workstation",
             )
         except ActivationError as exc:
             logger.error("First-run activation failed; error_code=%s", type(exc).__name__)
@@ -332,15 +336,14 @@ def main(argv: list[str] | None = None) -> int:
         if sys.platform != "win32":
             print("MT5 native session discovery is supported only on Windows.", file=sys.stderr)
             return 2
-        state_store.update(mt5_read_only_session_discovery_enabled=True)
+        persist_mt5_consent(state_store, True)
         print("MT5 read-only session discovery is enabled for this Windows user.")
         print("The Agent may attach to an already-running MT5 terminal and read its current account metadata.")
         print("MetaQuotes initialize() may start the specified terminal if it exits during attachment. No login, password or server is supplied, and the Agent does not switch accounts or trade.")
         return 0
 
     if args.command == "disable-mt5-session-discovery":
-        state_store.update(mt5_read_only_session_discovery_enabled=False)
-        configure_mt5_local_session_discovery(False)
+        persist_mt5_consent(state_store, False)
         print("MT5 read-only session discovery is disabled for this Windows user.")
         return 0
 

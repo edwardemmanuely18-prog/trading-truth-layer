@@ -11,7 +11,6 @@ from typing import Callable
 from .discovery import discover_local_providers
 from .inventory import collect_host_inventory
 from .models import AgentDiscoveryReport
-from .provider_plugins import configure_mt5_local_session_discovery
 from .inventory_projection import build_inventory_projection
 from .state import AgentStateStore
 
@@ -101,6 +100,12 @@ class AgentRuntime:
 
     def _perform_scan(self) -> None:
         try:
+            scan_state = self.state_store.read() or {}
+            try:
+                consent_epoch = max(0, int(scan_state.get("mt5_consent_epoch") or 0))
+            except (TypeError, ValueError):
+                consent_epoch = 0
+
             inventory = self.inventory_collector()
             if not getattr(inventory, "platform_supported", False):
                 self.state_store.heartbeat(
@@ -109,10 +114,6 @@ class AgentRuntime:
                 )
                 return
 
-            current_state = self.state_store.read() or {}
-            configure_mt5_local_session_discovery(
-                current_state.get("mt5_read_only_session_discovery_enabled") is True
-            )
             report = self.discovery_function(inventory)
             status_counts = Counter(item.status.value for item in report.providers)
             summary = {
@@ -127,7 +128,10 @@ class AgentRuntime:
             }
             self.state_store.record_scan(summary=summary)
             projection = build_inventory_projection(report, self.state_store)
-            self.state_store.update(last_inventory_projection=projection)
+            self.state_store.commit_inventory_projection(
+                projection,
+                expected_mt5_consent_epoch=consent_epoch,
+            )
             self.logger.info(
                 "Local discovery completed: providers=%s installed=%s running=%s",
                 summary["provider_count"],

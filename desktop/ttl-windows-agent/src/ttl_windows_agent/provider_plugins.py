@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import json
 import socket
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,12 +27,31 @@ from .catalogue import DESKTOP_PROVIDER_SPECS
 from .models import RunningProcess
 
 _MT5_LOCAL_SESSION_DISCOVERY_ENABLED = False
+_MT5_LOCAL_SESSION_DISCOVERY_EPOCH = 0
+_MT5_CONSENT_LOCK = threading.RLock()
 
 
 def configure_mt5_local_session_discovery(enabled: bool) -> None:
-    """Apply explicit per-user consent before attaching to an MT5 terminal."""
-    global _MT5_LOCAL_SESSION_DISCOVERY_ENABLED
-    _MT5_LOCAL_SESSION_DISCOVERY_ENABLED = enabled is True
+    """Apply explicit per-user consent and invalidate any in-flight MT5 probe."""
+    global _MT5_LOCAL_SESSION_DISCOVERY_ENABLED, _MT5_LOCAL_SESSION_DISCOVERY_EPOCH
+    requested = enabled is True
+    with _MT5_CONSENT_LOCK:
+        if requested != _MT5_LOCAL_SESSION_DISCOVERY_ENABLED:
+            _MT5_LOCAL_SESSION_DISCOVERY_EPOCH += 1
+        _MT5_LOCAL_SESSION_DISCOVERY_ENABLED = requested
+
+
+def _mt5_consent_snapshot() -> tuple[bool, int]:
+    with _MT5_CONSENT_LOCK:
+        return _MT5_LOCAL_SESSION_DISCOVERY_ENABLED, _MT5_LOCAL_SESSION_DISCOVERY_EPOCH
+
+
+def _mt5_consent_is_current(expected_epoch: int) -> bool:
+    with _MT5_CONSENT_LOCK:
+        return (
+            _MT5_LOCAL_SESSION_DISCOVERY_ENABLED
+            and _MT5_LOCAL_SESSION_DISCOVERY_EPOCH == expected_epoch
+        )
 
 
 
@@ -625,9 +645,19 @@ class MetaTrader5Plugin(DesktopProviderPlugin):
     provider_key = "mt5"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        if not _MT5_LOCAL_SESSION_DISCOVERY_ENABLED:
+        enabled, consent_epoch = _mt5_consent_snapshot()
+        if not enabled:
             return ProviderProbeResult("native_session_consent_required", "mt5_local_session_discovery_not_enabled")
-        return _probe_mt5(running)
+
+        result = _probe_mt5(running)
+        if not _mt5_consent_is_current(consent_epoch):
+            # A native SDK call already in progress cannot always be interrupted
+            # safely, but its result must never survive a consent change.
+            return ProviderProbeResult(
+                "native_session_consent_required",
+                "mt5_consent_changed_during_native_probe",
+            )
+        return result
 
 
 class CTraderPlugin(DesktopProviderPlugin):
