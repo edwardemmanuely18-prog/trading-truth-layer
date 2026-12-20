@@ -44,7 +44,7 @@ assert.match(page, /GUIDEBOOK_DELIVERY_WORKFLOW\.map/,
   "The audit-to-validation workflow must be visible.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
   "Domain audit links must respect authenticated workspace context.");
-assert.match(page, /TVS is a system owned by Claim Operations/,
+assert.match(page, /TVS is a verification system within Claim Operations/,
   "The page must explain TVS ownership accurately.");
 assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,
   "The Guidebooks V2 page must not display legacy publication volumes or links.");
