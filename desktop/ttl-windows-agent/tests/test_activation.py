@@ -28,6 +28,7 @@ def test_activation_payload_contains_only_hashes_of_one_time_codes_and_token():
         access_token=access_token,
         public_key_hex="a" * 64,
         agent_label="TTL Windows Agent — Workstation",
+        consent_confirmed=True,
     )
 
     assert payload["device_code_hash"] == hashlib.sha256(device_code.encode()).hexdigest()
@@ -53,6 +54,8 @@ def test_activation_payload_contains_only_hashes_of_one_time_codes_and_token():
         {"device_code": ""},
         {"user_code": ""},
         {"access_token": ""},
+        {"consent_confirmed": False},
+        {"consent_confirmed": "yes"},
     ],
 )
 def test_activation_payload_rejects_invalid_activation_material(overrides):
@@ -62,6 +65,7 @@ def test_activation_payload_rejects_invalid_activation_material(overrides):
         "access_token": "ttlwa_private_access_token_value",
         "public_key_hex": "b" * 64,
         "agent_label": "TTL Windows Agent — Workstation",
+        "consent_confirmed": True,
     }
     arguments.update(overrides)
     with pytest.raises(ActivationError):
