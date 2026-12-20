@@ -38,8 +38,10 @@ assert.match(page, /Guidebook Centre/,
   "The page must be presented as the V2 Guidebook Centre.");
 assert.match(page, /GUIDEBOOK_FAMILIES\.map/,
   "The three guidebook families must be selectable.");
-assert.match(page, /V2_DOMAIN_GUIDEBOOKS\.map/,
-  "The eight domain guidebook cards must be rendered from the canonical registry.");
+assert.match(page, /V2_DOMAIN_GUIDEBOOKS\.filter/,
+  "The searchable domain list must be derived from the canonical registry.");
+assert.match(page, /filteredDomains\.map/,
+  "The eight domain guidebook cards must render the filtered canonical registry.");
 assert.match(page, /GUIDEBOOK_DELIVERY_WORKFLOW\.map/,
   "The audit-to-validation workflow must be visible.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
