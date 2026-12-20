@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -920,6 +921,123 @@ def publish_workspace_projection(
             "projection_count": int(diagnostics.get("compact_snapshot_projection_count") or 0),
         },
     )
+
+
+
+def load_workspace_projection_transport(
+    db: Session,
+    *,
+    workspace_id: int,
+) -> dict[str, Any]:
+    """Return the stored compact zlib payload without expanding it in the API.
+
+    The browser verifies the SHA-256 digest, inflates the compact JSON and
+    restores the established public shape. This keeps large JSON object graphs
+    out of the memory-constrained API process.
+    """
+    normalized_workspace_id = int(workspace_id)
+    if normalized_workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+    if not workspace_projection_enabled():
+        return {
+            "projection_status": "NOT_CONFIGURED",
+            "payload": None,
+            "payload_transport": None,
+            "metadata": {"workspace_id": normalized_workspace_id},
+        }
+
+    row = db.execute(
+        text(
+            """
+            SELECT
+                h.generation,
+                h.projection_schema_version,
+                h.payload_sha256 AS head_payload_sha256,
+                h.built_at,
+                h.source_claim_inventory_count,
+                h.source_projection_count,
+                p.payload_zlib,
+                p.payload_sha256,
+                p.payload_uncompressed_bytes,
+                p.payload_compressed_bytes,
+                q.requested_generation,
+                q.completed_generation,
+                q.status AS queue_status,
+                q.last_error_code
+            FROM public.ucs_ti_workspace_projection_heads h
+            JOIN public.ucs_ti_workspace_intelligence_projections p
+              ON p.workspace_id = h.workspace_id
+             AND p.generation = h.generation
+            LEFT JOIN public.ucs_ti_workspace_projection_refresh_queue q
+              ON q.workspace_id = h.workspace_id
+            WHERE h.workspace_id = :workspace_id
+            """
+        ),
+        {"workspace_id": normalized_workspace_id},
+    ).mappings().first()
+    if row is None:
+        return {
+            "projection_status": "NOT_BUILT",
+            "payload": None,
+            "payload_transport": None,
+            "metadata": {"workspace_id": normalized_workspace_id},
+        }
+
+    compressed = bytes(row["payload_zlib"] or b"")
+    compressed_bytes = int(row["payload_compressed_bytes"] or 0)
+    uncompressed_bytes = int(row["payload_uncompressed_bytes"] or 0)
+    payload_sha256 = str(row["payload_sha256"] or "").lower()
+    if (
+        not compressed
+        or len(compressed) != compressed_bytes
+        or compressed_bytes > 16 * 1024 * 1024
+        or uncompressed_bytes < 1
+        or uncompressed_bytes > 64 * 1024 * 1024
+        or len(payload_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in payload_sha256)
+        or str(row["head_payload_sha256"] or "").lower() != payload_sha256
+    ):
+        raise RuntimeError("TTL_TI_WORKSPACE_PROJECTION_TRANSPORT_METADATA_INVALID")
+
+    requested = int(row["requested_generation"] or row["generation"])
+    completed = int(row["completed_generation"] or row["generation"])
+    queue_status = str(row["queue_status"] or "READY").upper()
+    if requested > completed or queue_status in {"PENDING", "RUNNING"}:
+        freshness = "STALE"
+        projection_status = "REFRESHING" if queue_status == "RUNNING" else "STALE"
+    elif queue_status == "FAILED":
+        freshness = "STALE"
+        projection_status = "STALE"
+    else:
+        freshness = "CURRENT"
+        projection_status = "CURRENT"
+
+    return {
+        "projection_status": projection_status,
+        "payload": None,
+        "payload_transport": {
+            "encoding": "ZLIB_BASE64",
+            "storage_format": _STORAGE_FORMAT,
+            "data_base64": base64.b64encode(compressed).decode("ascii"),
+            "payload_sha256": payload_sha256,
+            "uncompressed_bytes": uncompressed_bytes,
+            "compressed_bytes": compressed_bytes,
+        },
+        "metadata": {
+            "workspace_id": normalized_workspace_id,
+            "generation": int(row["generation"]),
+            "requested_generation": requested,
+            "completed_generation": completed,
+            "projection_schema_version": int(row["projection_schema_version"]),
+            "payload_sha256": payload_sha256,
+            "built_at": row["built_at"].isoformat() if row["built_at"] else None,
+            "source_claim_inventory_count": int(row["source_claim_inventory_count"] or 0),
+            "source_projection_count": int(row["source_projection_count"] or 0),
+            "freshness": freshness,
+            "queue_status": queue_status,
+            "last_error_code": row["last_error_code"],
+        },
+    }
 
 
 def load_workspace_market_context_projection(

@@ -52,6 +52,21 @@ const checks = [
       !hierarchy.includes("onLoadMoreHistory") &&
       !hierarchy.includes("onLoadHistory"),
   ],
+
+  [
+    "A failed projection request must not start canonical history fallback",
+    /projectionFallbackAllowed[\s\S]*?!projectionRequestFailed[\s\S]*?\["NOT_BUILT", "NOT_CONFIGURED"\]/.test(overview) &&
+      /if \(projectionFallbackAllowed && !inlineHistoryComplete\)/.test(overview),
+  ],
+  [
+    "Projection transport is decoded by the browser boundary",
+    boundary.includes("decodeWorkspaceProjectionTransport") &&
+      /payload_transport/.test(boundary),
+  ],
+  [
+    "Projection errors are shown instead of silently falling back",
+    overview.includes("Automatic history fallback is paused"),
+  ],
   [
     "Background requests use the maximum supported bounded page size",
     /getTrustIntelligenceWorkspaceClaimPage\(workspaceId,\s*\{\s*limit:\s*10,/.test(boundary),

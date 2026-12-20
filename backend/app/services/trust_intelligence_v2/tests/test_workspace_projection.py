@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timezone
 
 from types import SimpleNamespace
 from typing import Any
@@ -462,3 +463,109 @@ def test_workspace_projection_compaction_rejects_invalid_series_reference():
     with pytest.raises(ValueError, match="VERSION_REF_INVALID"):
         projection._expand_workspace_projection_from_storage(stored_payload)
 
+
+
+
+def test_workspace_projection_transport_returns_compact_blob_without_expanding(monkeypatch):
+    payload = {
+        "workspace_id": 1,
+        "projection_population_complete": True,
+        "pillar_intelligence": {
+            "IDENTITY": {
+                "claim_count": 1,
+                "claims": [{"claim_id": 77, "version_number": 1}],
+                "claim_series": [{
+                    "series_id": 77,
+                    "versions": [{"claim_id": 77, "version_number": 1}],
+                    "current": {"claim_id": 77, "version_number": 1},
+                }],
+            }
+        },
+    }
+    compressed, digest, uncompressed_bytes = projection.encode_workspace_projection(payload)
+    built_at = projection.datetime.now(timezone.utc)
+    row = {
+        "generation": 1,
+        "projection_schema_version": 1,
+        "head_payload_sha256": digest,
+        "built_at": built_at,
+        "source_claim_inventory_count": 61,
+        "source_projection_count": 52,
+        "payload_zlib": compressed,
+        "payload_sha256": digest,
+        "payload_uncompressed_bytes": uncompressed_bytes,
+        "payload_compressed_bytes": len(compressed),
+        "requested_generation": 1,
+        "completed_generation": 1,
+        "queue_status": "READY",
+        "last_error_code": None,
+    }
+
+    class FakeMappings:
+        def first(self):
+            return row
+
+    class FakeResult:
+        def mappings(self):
+            return FakeMappings()
+
+    class FakeDb:
+        def execute(self, statement, params):
+            assert params == {"workspace_id": 1}
+            return FakeResult()
+
+    monkeypatch.setattr(projection, "workspace_projection_enabled", lambda: True)
+    monkeypatch.setattr(
+        projection,
+        "decode_workspace_projection",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy decoder must not run")),
+    )
+
+    transport = projection.load_workspace_projection_transport(FakeDb(), workspace_id=1)
+
+    assert transport["projection_status"] == "CURRENT"
+    assert transport["payload"] is None
+    assert transport["payload_transport"]["encoding"] == "ZLIB_BASE64"
+    assert transport["payload_transport"]["storage_format"] == "TTL_TI_WORKSPACE_PROJECTION_COMPACT_V1"
+    assert projection.base64.b64decode(transport["payload_transport"]["data_base64"]) == compressed
+    assert transport["payload_transport"]["payload_sha256"] == digest
+    assert transport["metadata"]["generation"] == 1
+    assert transport["metadata"]["source_claim_inventory_count"] == 61
+    assert transport["metadata"]["source_projection_count"] == 52
+
+
+def test_workspace_projection_transport_rejects_head_payload_hash_mismatch(monkeypatch):
+    compressed, digest, uncompressed_bytes = projection.encode_workspace_projection({"workspace_id": 1})
+    row = {
+        "generation": 1,
+        "projection_schema_version": 1,
+        "head_payload_sha256": "0" * 64,
+        "built_at": None,
+        "source_claim_inventory_count": 1,
+        "source_projection_count": 1,
+        "payload_zlib": compressed,
+        "payload_sha256": digest,
+        "payload_uncompressed_bytes": uncompressed_bytes,
+        "payload_compressed_bytes": len(compressed),
+        "requested_generation": 1,
+        "completed_generation": 1,
+        "queue_status": "READY",
+        "last_error_code": None,
+    }
+
+    class FakeMappings:
+        def first(self):
+            return row
+
+    class FakeResult:
+        def mappings(self):
+            return FakeMappings()
+
+    class FakeDb:
+        def execute(self, statement, params):
+            return FakeResult()
+
+    monkeypatch.setattr(projection, "workspace_projection_enabled", lambda: True)
+
+    with pytest.raises(RuntimeError, match="TRANSPORT_METADATA_INVALID"):
+        projection.load_workspace_projection_transport(FakeDb(), workspace_id=1)

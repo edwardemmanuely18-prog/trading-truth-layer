@@ -69,7 +69,7 @@ from app.services.trust_intelligence_v2.domain_contract import (
 from app.services.trust_intelligence_v2.commercial_projection import build_core_ti_overview_projection
 from app.services.trust_intelligence_v2.workspace_projection import (
     load_workspace_market_context_projection,
-    load_workspace_projection,
+    load_workspace_projection_transport,
 )
 from app.services.market_environment.api.dependencies import require_market_environment_page_access
 
@@ -1993,7 +1993,7 @@ def get_trust_intelligence_workspace_projection(
     bounded keyset-pagination fallback without changing canonical data.
     """
     try:
-        return load_workspace_projection(db, workspace_id=workspace_id)
+        return load_workspace_projection_transport(db, workspace_id=workspace_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:

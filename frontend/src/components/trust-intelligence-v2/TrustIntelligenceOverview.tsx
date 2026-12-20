@@ -400,6 +400,14 @@ export default function TrustIntelligenceOverview({
     ["CURRENT", "STALE", "REFRESHING"].includes(projectionStatus) &&
     Number(projectionPayload.workspace_id) === workspaceId &&
     projectionPayload.projection_population_complete === true;
+  const projectionRequestFailed = Boolean(workspaceProjection.error);
+  // The canonical history fallback is a deliberate compatibility mode only
+  // when the projection API successfully reports that no generation exists.
+  // Do not fan out page reads after a 5xx, network, access or integrity failure.
+  const projectionFallbackAllowed =
+    !workspaceProjection.loading &&
+    !projectionRequestFailed &&
+    ["NOT_BUILT", "NOT_CONFIGURED"].includes(projectionStatus);
   const overviewSource = useMemo<DomainPayload>(() => {
     if (!projectionAvailable) return data;
     const canonicalPillars = asRecord(data.pillar_intelligence);
@@ -427,7 +435,6 @@ export default function TrustIntelligenceOverview({
       },
     };
   }, [data, projectionAvailable, projectionPayload, projectionStatus, projectionMetadata]);
-  const projectionResolved = !workspaceProjection.loading;
   const workspaceHistory = useTrustIntelligenceWorkspaceClaims(workspaceId);
   const loadFirstWorkspaceHistoryPage = workspaceHistory.loadFirstPage;
   const inlineMonitoring = asRecord(overviewSource.workspace_claim_monitoring);
@@ -436,14 +443,14 @@ export default function TrustIntelligenceOverview({
     inlineMonitoring.projection_population_complete === true ||
     String(inlineMonitoring.projection_population_status ?? "").toUpperCase() === "COMPLETE";
   useEffect(() => {
-    if (projectionResolved && !inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
-  }, [projectionResolved, inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
+    if (projectionFallbackAllowed && !inlineHistoryComplete) void loadFirstWorkspaceHistoryPage();
+  }, [projectionFallbackAllowed, inlineHistoryComplete, loadFirstWorkspaceHistoryPage]);
 
   // Fallback only: until a complete durable projection is available, retain
   // the existing bounded keyset history path without changing its semantics.
   useEffect(() => {
     if (
-      projectionResolved &&
+      projectionFallbackAllowed &&
       !inlineHistoryComplete &&
       workspaceHistory.loaded &&
       workspaceHistory.hasMore &&
@@ -453,7 +460,7 @@ export default function TrustIntelligenceOverview({
       void workspaceHistory.loadMore();
     }
   }, [
-    projectionResolved,
+    projectionFallbackAllowed,
     inlineHistoryComplete,
     workspaceHistory.loaded,
     workspaceHistory.hasMore,
@@ -525,9 +532,11 @@ export default function TrustIntelligenceOverview({
   ]);
   const workspaceProjectionState = asRecord(overviewData.workspace_projection);
   const workspaceProjectionMeta = asRecord(workspaceProjectionState.metadata);
-  const workspaceProjectionFreshness = String(
-    workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
-  ).toUpperCase();
+  const workspaceProjectionFreshness = projectionRequestFailed
+    ? "UNAVAILABLE"
+    : String(
+        workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
+      ).toUpperCase();
   const marketContextResponse = asRecord(workspaceMarketContextQuery.data);
   const marketContextSummary = asRecord(marketContextResponse.market_context);
   const marketContextStatuses = asRecord(marketContextSummary.status_counts);
@@ -716,6 +725,11 @@ export default function TrustIntelligenceOverview({
             <p className="mt-2 text-[10px] leading-4 text-slate-500">
               The Overview uses the last complete workspace generation. A stale or refreshing generation remains readable while a newer one is prepared; canonical claim records are not changed.
             </p>
+            {projectionRequestFailed ? (
+              <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] leading-4 text-amber-900" role="status">
+                The prepared projection could not be read. Canonical history fallback is paused to avoid overloading the API.
+              </p>
+            ) : null}
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -800,9 +814,11 @@ export default function TrustIntelligenceOverview({
           >
             <div className="flex items-center gap-2 text-xs leading-5 text-slate-600" role="status" aria-live="polite">
               <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-cyan-600" />
-              {workspaceHistory.error
-                ? stringValue(workspaceHistory.error, "Workspace analytical history is temporarily unavailable. Refresh the page to retry.")
-                : `Preparing workspace analytical coverage · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`}
+              {projectionRequestFailed
+                ? "The prepared workspace projection could not be read. Automatic history fallback is paused to protect the API while the service recovers."
+                : workspaceHistory.error
+                  ? stringValue(workspaceHistory.error, "Workspace analytical history is temporarily unavailable. Refresh the page to retry.")
+                  : `Preparing workspace analytical coverage · ${loadedSeriesCount.toLocaleString("en-US")} of ${Number(workspaceClaimMonitoring.claim_series_count ?? 0).toLocaleString("en-US")} claim series loaded.`}
             </div>
           </SectionCard>
         )}
