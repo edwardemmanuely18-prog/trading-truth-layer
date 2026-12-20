@@ -130,3 +130,30 @@ def test_mt5_reconsent_advances_epoch_and_applies_process_gate(monkeypatch):
     assert state["mt5_read_only_session_discovery_enabled"] is True
     assert state["mt5_consent_epoch"] == 10
     assert applied == [True]
+
+
+def test_mt5_consent_persists_before_process_gate_is_enabled(monkeypatch):
+    from ttl_windows_agent import provider_plugins
+
+    events = []
+
+    class RecordingStateStore(FakeStateStore):
+        def set_mt5_read_only_consent(self, enabled):
+            events.append(("persist", enabled))
+            return self.update(
+                mt5_read_only_session_discovery_enabled=enabled,
+                mt5_consent_epoch=self.state.get("mt5_consent_epoch", 0) + (
+                    1 if self.state.get("mt5_read_only_session_discovery_enabled") is not enabled else 0
+                ),
+            )
+
+    monkeypatch.setattr(
+        provider_plugins,
+        "configure_mt5_local_session_discovery",
+        lambda enabled: events.append(("configure", enabled)),
+    )
+    store = RecordingStateStore({"mt5_read_only_session_discovery_enabled": False})
+    state = persist_mt5_consent(store, True)
+
+    assert state["mt5_read_only_session_discovery_enabled"] is True
+    assert events == [("persist", True), ("configure", True)]
