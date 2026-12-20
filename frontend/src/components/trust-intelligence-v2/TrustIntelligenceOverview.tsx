@@ -435,7 +435,6 @@ export default function TrustIntelligenceOverview({
       },
     };
   }, [data, projectionAvailable, projectionPayload, projectionStatus, projectionMetadata]);
-  const projectionResolved = !workspaceProjection.loading;
   const workspaceHistory = useTrustIntelligenceWorkspaceClaims(workspaceId);
   const loadFirstWorkspaceHistoryPage = workspaceHistory.loadFirstPage;
   const inlineMonitoring = asRecord(overviewSource.workspace_claim_monitoring);
