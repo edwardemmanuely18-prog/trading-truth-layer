@@ -276,9 +276,8 @@ finally {
     if (Test-Path $testRoot) {
         Remove-Item -Path $testRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
-    $fixtureRoot = Split-Path $script:AgentDataRoot -Parent
-    if (Test-Path $fixtureRoot) {
-        Remove-Item -Path $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $localAppDataBase) {
+        Remove-Item -Path $localAppDataBase -Recurse -Force -ErrorAction SilentlyContinue
     }
     $env:LOCALAPPDATA = $originalLocalAppData
 }
