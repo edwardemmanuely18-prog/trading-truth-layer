@@ -168,6 +168,10 @@ class Settings(BaseSettings):
     TTL_BILLING_PROCESSOR_POLL_SECONDS: float = 5.0
     TTL_BILLING_PROCESSOR_LEASE_SECONDS: int = 180
     TTL_BILLING_PROCESSOR_MAX_ATTEMPTS: int = 12
+    # Optional no-extra-service-cost processor mode for the existing API host.
+    TTL_BILLING_FREE_PLAN_EMBEDDED_PROCESSOR_ENABLED: bool = False
+    TTL_BILLING_PROCESSOR_DATABASE_URL: SecretStr | None = None
+    TTL_BILLING_FREE_PLAN_PROCESSOR_POLL_SECONDS: float = 30.0
 
     LEMON_BILLING_ENABLED: bool = False
     LEMON_API_KEY: str | None = None

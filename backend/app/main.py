@@ -600,10 +600,22 @@ def on_startup():
     finally:
         db.close()
 
+    # The optional free-plan processor uses its own verified Neon login and pool.
+    # API DATABASE_URL and API SessionLocal remain unchanged.
+    from app.services.billing_v2.processor.embedded_runtime import (
+        start_embedded_billing_processor,
+    )
+    start_embedded_billing_processor(app)
+
 
 # BEGIN TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER SHUTDOWN V1
 @app.on_event("shutdown")
 def shutdown_ttl_artifact_integrity_b2_cloudflare_provider():
+    from app.services.billing_v2.processor.embedded_runtime import (
+        stop_embedded_billing_processor,
+    )
+    stop_embedded_billing_processor(app)
+
     factory = getattr(app.state, "ttl_artifact_integrity_provider_factory_v2", None)
     close = getattr(factory, "close", None)
     from app.services.artifact_integrity_v2.database import dispose_artifact_integrity_database

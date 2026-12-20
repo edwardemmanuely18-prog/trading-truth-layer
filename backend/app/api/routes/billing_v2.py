@@ -66,7 +66,7 @@ def _checkout_activation_diagnostics(
         public_pricing_operational_attested = bool(
             getattr(settings, "TTL_BILLING_PUBLIC_PRICING_OPERATIONAL", False)
         )
-    return checkout_activation_diagnostics(
+    diagnostics = checkout_activation_diagnostics(
         rows,
         billing_v2_enabled=bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)),
         entitlements_v2_enabled=bool(getattr(settings, "TTL_ENTITLEMENTS_V2_ENABLED", False)),
@@ -82,6 +82,17 @@ def _checkout_activation_diagnostics(
             settings, "PADDLE_V2_API_BASE_URL", "https://sandbox-api.paddle.com"
         ),
     )
+    if bool(getattr(settings, "TTL_BILLING_FREE_PLAN_EMBEDDED_PROCESSOR_ENABLED", False)):
+        from app.services.billing_v2.processor.embedded_runtime import (
+            is_embedded_processor_ready,
+        )
+        if not is_embedded_processor_ready():
+            diagnostics["ready"] = False
+            blockers = list(diagnostics.get("blocking_reasons") or [])
+            if "embedded_billing_processor_not_ready" not in blockers:
+                blockers.append("embedded_billing_processor_not_ready")
+            diagnostics["blocking_reasons"] = blockers
+    return diagnostics
 
 
 def _checkout_activation_ready(
