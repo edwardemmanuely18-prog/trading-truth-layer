@@ -287,9 +287,11 @@ class AgentDashboard:
         if requested:
             accepted = self.messagebox.askyesno(
                 "Allow read-only MT5 discovery?",
-                "TTL Windows Agent will attach to an MT5 terminal that is already running and read its current account metadata. "
-                "A masked account preview and opaque reference may be synchronized to your approved TTL workspace. "
-                "No broker password is collected, and no orders or trades are sent.\n\nEnable this permission?",
+                "TTL Windows Agent attaches only to an MT5 terminal that is already running. "
+                "The approved TTL workspace may receive a masked account label, broker, server, demo/live environment, "
+                "currency, connection status, and opaque account and installation references. "
+                "Raw account numbers and broker passwords are not sent. The Agent cannot place orders or trades.\n\n"
+                "Enable read-only MT5 discovery?",
                 parent=self.root,
             )
         else:
