@@ -10,6 +10,15 @@ from app.services.public_trust_layer_v2.domain.subject_rules import validate_web
 
 
 SubjectType = Literal["INSTITUTION", "FUND", "STRATEGY"]
+
+
+class PTLAccountSubjectCreate(BaseModel):
+    """Create an internal PTL account subject from a canonical workspace account."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    workspace_account_id: str = Field(min_length=1, max_length=255)
+
 RelationshipType = Literal[
     "INSTITUTION_MANAGES_FUND",
     "INSTITUTION_MANAGES_STRATEGY",
