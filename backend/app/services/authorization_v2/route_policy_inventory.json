@@ -14750,8 +14750,8 @@
         "get_db"
       ],
       "policy_id": null,
-      "required_domain": "public_trust_layer",
-      "minimum_level": "read_only",
+      "required_domain": null,
+      "minimum_level": null,
       "security_class": "public_candidate",
       "coverage_status": "public_verification_access_gate_verified",
       "route_id": "GET|/verify/{claim_hash}|app.api.routes.verify.verify_claim",
@@ -14769,8 +14769,8 @@
         "get_db"
       ],
       "policy_id": null,
-      "required_domain": "public_trust_layer",
-      "minimum_level": "read_only",
+      "required_domain": null,
+      "minimum_level": null,
       "security_class": "public_candidate",
       "coverage_status": "public_verification_access_gate_verified",
       "route_id": "GET|/verify/by-id/{claim_id}|app.api.routes.verify.verify_claim_by_id",

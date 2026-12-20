@@ -169,5 +169,8 @@ def test_all_evidence_graph_routes_require_workspace_evidence_registry_access():
             for dependency in route.dependant.dependencies
         }
         assert "require_v2_domain_evidence_registry_read_only" in dependency_names, path
-        assert "workspace_id" in route.dependant.query_params or "{workspace_id}" in path
+        assert any(
+            parameter.name == "workspace_id"
+            for parameter in route.dependant.query_params
+        ) or "{workspace_id}" in path
         assert hasattr(route.endpoint, "__wrapped__")
