@@ -11,6 +11,7 @@ import {
   resolveWorkspaceAccessError,
   type WorkspaceAccessError,
 } from "@/lib/workspace-access-messaging";
+import { decodeWorkspaceProjectionTransport } from "./trustIntelligenceWorkspaceProjectionTransport";
 
 export type DomainPayload = UnknownRecord & {
   domain?: unknown; contract_version?: unknown; workspace_id?: unknown; claim_id?: unknown; version_number?: unknown;
@@ -216,10 +217,25 @@ export function useTrustIntelligenceDomain(workspaceId: number) {
 export function useTrustIntelligenceWorkspaceProjection(workspaceId: number) {
   const request = useCallback(async (): Promise<UnknownRecord> => {
     const response = asRecord(await api.getTrustIntelligenceWorkspaceProjection(workspaceId));
-    const payload = asRecord(response.payload);
     const metadata = asRecord(response.metadata);
-    const responseWorkspaceId = payload.workspace_id ?? metadata.workspace_id;
+    const responseWorkspaceId = metadata.workspace_id ?? asRecord(response.payload).workspace_id;
     requireWorkspaceMatch({ workspace_id: responseWorkspaceId }, workspaceId);
+
+    // New production format returns the compact zlib blob so the memory-
+    // constrained API never expands the duplicated legacy response graph.
+    const transport = asRecord(response.payload_transport);
+    if (Object.keys(transport).length) {
+      const payload = await decodeWorkspaceProjectionTransport(transport);
+      requireWorkspaceMatch({ workspace_id: payload.workspace_id }, workspaceId);
+      return { ...response, payload };
+    }
+
+    // Backward compatibility for older deployments and explicit NOT_BUILT /
+    // NOT_CONFIGURED responses.
+    const payload = asRecord(response.payload);
+    if (Object.keys(payload).length) {
+      requireWorkspaceMatch({ workspace_id: payload.workspace_id }, workspaceId);
+    }
     return response;
   }, [workspaceId]);
   return useTrustIntelligenceRequest(workspaceId, "workspace-projection", request);
