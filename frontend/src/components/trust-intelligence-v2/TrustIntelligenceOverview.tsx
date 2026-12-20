@@ -532,9 +532,11 @@ export default function TrustIntelligenceOverview({
   ]);
   const workspaceProjectionState = asRecord(overviewData.workspace_projection);
   const workspaceProjectionMeta = asRecord(workspaceProjectionState.metadata);
-  const workspaceProjectionFreshness = String(
-    workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
-  ).toUpperCase();
+  const workspaceProjectionFreshness = projectionRequestFailed
+    ? "UNAVAILABLE"
+    : String(
+        workspaceProjectionState.projection_status ?? "NOT_CONFIGURED",
+      ).toUpperCase();
   const marketContextResponse = asRecord(workspaceMarketContextQuery.data);
   const marketContextSummary = asRecord(marketContextResponse.market_context);
   const marketContextStatuses = asRecord(marketContextSummary.status_counts);
@@ -723,6 +725,11 @@ export default function TrustIntelligenceOverview({
             <p className="mt-2 text-[10px] leading-4 text-slate-500">
               The Overview uses the last complete workspace generation. A stale or refreshing generation remains readable while a newer one is prepared; canonical claim records are not changed.
             </p>
+            {projectionRequestFailed ? (
+              <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] leading-4 text-amber-900" role="status">
+                The prepared projection could not be read. Canonical history fallback is paused to avoid overloading the API.
+              </p>
+            ) : null}
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
