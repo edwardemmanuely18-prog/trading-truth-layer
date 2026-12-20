@@ -51,8 +51,11 @@ def build_device_authorization_payload(
     access_token: str,
     public_key_hex: str,
     agent_label: str,
+    consent_confirmed: bool,
 ) -> dict[str, str]:
     """Build the minimal activation request; raw secrets never leave this function."""
+    if consent_confirmed is not True:
+        raise ActivationError("Explicit customer consent is required before device pairing.")
     label = str(agent_label or "").strip()
     if not label or len(label) > 80:
         raise ActivationError("The workstation label must contain 1 to 80 characters.")
@@ -465,6 +468,7 @@ def run_first_launch_activation(
                 access_token=access_token,
                 public_key_hex=public_key_hex,
                 agent_label=agent_label,
+                consent_confirmed=consent_var.get() is True,
             )
             if client is None:
                 factory = client_factory or httpx.Client
