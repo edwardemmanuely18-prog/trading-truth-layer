@@ -102,6 +102,9 @@ jobs:
       - name: Test restored Trust Intelligence automatic overview
         run: npm run test:ti-overview-automatic-history
 
+      - name: Test compact Trust Intelligence workspace projection transport
+        run: npm run test:ti-projection-transport
+
       - name: Run PTL presentation regressions
         run: |
           node tests/publicTrustLayerInstitutionalCEIDossier.regression.cjs
@@ -117,4 +120,5 @@ jobs:
             src/lib/api-response-diagnostics.ts \
             src/components/trust-intelligence-v2/TrustIntelligenceDataBoundary.tsx \
             src/components/trust-intelligence-v2/TrustIntelligenceOverview.tsx \
+            src/components/trust-intelligence-v2/trustIntelligenceWorkspaceProjectionTransport.ts \
             src/components/trust-intelligence-v2/TrustIntelligenceWorkspaceClaimMonitoring.tsx
