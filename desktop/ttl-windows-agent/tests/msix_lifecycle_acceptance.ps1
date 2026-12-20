@@ -180,6 +180,7 @@ try {
     New-TestSignedPackage -SourcePackage $PackagePath -DestinationPackage $testSignedPackage -CertificatePath $certificatePfx -CertificatePassword $certificatePassword -SignToolPath $signTool.FullName
 
     Write-Host "LIFECYCLE 1/5: clean per-user installation"
+    Assert-Condition ($null -eq (Get-InstalledTtlPackage)) "Clean install acceptance requires the internal package to be absent before installation."
     Add-AppxPackage -Path $testSignedPackage -ErrorAction Stop
     $installed = Get-InstalledTtlPackage
     Assert-Condition ($null -ne $installed) "The internal MSIX package was not registered after installation."
