@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   ArrowRight,
-  BookOpen,
   CheckCircle2,
   ClipboardCheck,
   FileSearch,
