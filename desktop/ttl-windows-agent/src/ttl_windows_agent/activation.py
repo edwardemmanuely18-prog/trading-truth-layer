@@ -162,10 +162,14 @@ def run_first_launch_activation(
         ),
         (
             "What TTL receives",
-            "After pairing, the Agent sends a limited provider inventory and Agent health "
-            "information to the TTL workspace that approves this device. If you later enable "
-            "MT5 access, the selected account is represented by a masked label and an opaque "
-            "reference; raw account numbers are not included in the inventory preview.",
+            "After pairing, TTL receives the supported provider names, bounded installation "
+            "application names/publishers/versions, provider and running-instance counts, "
+            "readiness states, platform/architecture and Agent health timestamps/status. Local "
+            "executable paths and process IDs are used for local verification but are not included "
+            "in the inventory projection. If you separately enable MT5 access, the preview may "
+            "also include a masked account label, opaque account/installation references, broker "
+            "and server names, demo/live environment, currency and connection status. Raw account "
+            "numbers, executable paths and process IDs are not included in that projection.",
         ),
         (
             "Credentials and trading",
