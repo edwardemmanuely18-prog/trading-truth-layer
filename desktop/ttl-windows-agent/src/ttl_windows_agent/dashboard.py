@@ -199,16 +199,17 @@ class AgentDashboard:
             security_box,
             text=(
                 "The Agent runs as your signed-in Windows user; it does not install a Windows service "
-                "or request administrator elevation. After pairing, it sends supported provider/application "
-                "names, publishers, versions, installed and running counts, plus Agent health and connection "
-                "status, to the TTL workspace that approved this device over encrypted outbound connections. "
-                "Local executable paths and process IDs may be used on this computer to verify discovered "
-                "applications, but they are not included in the inventory projection sent to TTL. MT5 account "
-                "metadata is separate and is sent only after you enable the read-only permission below: masked "
-                "account label, broker, server, trading environment, currency and connection status. Broker "
-                "passwords and raw account numbers are not sent. The Agent does not read process command lines, "
-                "process memory, browser profiles or password stores. Device identity material is protected "
-                "with Windows DPAPI for this user."
+                "or request administrator elevation. After pairing, it sends the supported provider names, "
+                "integration types, statuses/readiness, bounded installed-application names/publishers/versions, "
+                "installation and running-instance counts, platform/architecture, discovery timestamps and Agent "
+                "health/connection status to the TTL workspace that approved this device over encrypted outbound "
+                "connections. Local executable paths and process IDs may be used on this computer to verify "
+                "discovered applications, but they are not included in the inventory projection sent to TTL. "
+                "MT5 account metadata is separate and is sent only after you enable the read-only permission below: "
+                "masked account label, opaque account/installation references, broker, server, trading environment, "
+                "currency and connection status. Broker passwords and raw account numbers are not sent. The Agent "
+                "does not read process command lines, process memory, browser profiles or password stores. Device "
+                "identity material is protected with Windows DPAPI for this user."
             ),
             wraplength=690,
             justify="left",
