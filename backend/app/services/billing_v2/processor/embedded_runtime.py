@@ -36,7 +36,7 @@ def _supervise_worker(stop_event: threading.Event) -> None:
 
 def start_embedded_billing_processor(app) -> bool:
     """Start Billing V2 processing without adding a paid Render service."""
-    if not _enabled(os.getenv("TTL_BILLING_FREE_PLAN_EMBEDDED_PROCESSOR_ENABLED")):
+    if not bool(getattr(settings, "TTL_BILLING_FREE_PLAN_EMBEDDED_PROCESSOR_ENABLED", False)):
         logger.info("Billing V2 embedded processor is disabled.")
         return False
     if not bool(getattr(settings, "TTL_BILLING_V2_ENABLED", False)):
