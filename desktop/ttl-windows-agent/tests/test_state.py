@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 from ttl_windows_agent.state import AgentStateStore
 
 
@@ -87,3 +89,75 @@ def test_inventory_commit_removes_mt5_accounts_when_consent_is_disabled(tmp_path
     mt5 = state["last_inventory_projection"]["providers"][0]
     assert mt5["accounts"] == []
     assert mt5["readiness"]["status"] == "native_session_consent_required"
+
+
+def test_mt5_consent_state_change_increments_epoch_and_clears_preview(tmp_path):
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    store.update(
+        mt5_read_only_session_discovery_enabled=True,
+        mt5_consent_epoch=12,
+        last_inventory_projection={
+            "providers": [
+                {
+                    "provider_key": "mt5",
+                    "accounts": [{"account_label": "Account ••••1234"}],
+                    "readiness": {"status": "native_session_attached"},
+                },
+                {
+                    "provider_key": "ctrader",
+                    "accounts": [{"account_label": "Account ••••5678"}],
+                    "readiness": {"status": "local_bridge_healthy"},
+                },
+            ],
+        },
+    )
+
+    state = store.set_mt5_read_only_consent(False)
+    providers = state["last_inventory_projection"]["providers"]
+    mt5 = next(item for item in providers if item["provider_key"] == "mt5")
+    ctrader = next(item for item in providers if item["provider_key"] == "ctrader")
+
+    assert state["mt5_read_only_session_discovery_enabled"] is False
+    assert state["mt5_consent_epoch"] == 13
+    assert mt5["accounts"] == []
+    assert mt5["readiness"]["status"] == "native_session_consent_required"
+    assert ctrader["accounts"] == [{"account_label": "Account ••••5678"}]
+
+
+def test_mt5_reconsent_requires_a_fresh_scan_and_advances_epoch(tmp_path):
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    store.update(
+        mt5_read_only_session_discovery_enabled=False,
+        mt5_consent_epoch=3,
+        last_inventory_projection={
+            "providers": [{
+                "provider_key": "mt5",
+                "accounts": [],
+                "readiness": {"status": "native_session_consent_required"},
+            }],
+        },
+    )
+
+    state = store.set_mt5_read_only_consent(True)
+    mt5 = state["last_inventory_projection"]["providers"][0]
+
+    assert state["mt5_read_only_session_discovery_enabled"] is True
+    assert state["mt5_consent_epoch"] == 4
+    assert mt5["accounts"] == []
+    assert mt5["readiness"]["status"] == "native_session_refresh_required"
+
+
+def test_mt5_consent_state_setter_is_idempotent_when_value_is_unchanged(tmp_path):
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    store.update(mt5_read_only_session_discovery_enabled=False, mt5_consent_epoch=7)
+
+    state = store.set_mt5_read_only_consent(False)
+
+    assert state["mt5_consent_epoch"] == 7
+
+
+def test_mt5_consent_state_setter_rejects_non_boolean_values(tmp_path):
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    with pytest.raises(TypeError, match="explicit boolean"):
+        store.set_mt5_read_only_consent("yes")
+    assert store.read() is None
