@@ -66,6 +66,12 @@ The Agent does not expose an inbound listener. It does not execute commands, scr
 - Local logs use rotating files and avoid writing raw account data or credential values.
 - Support bundles use an explicit health/state allowlist and include local logs; customers should review the bundle before sharing it.
 
+## Update verification contract
+
+The current update verifier uses Ed25519 signatures and fails closed when no pinned public-key map is provided. Verification covers the manifest signature, schema, semantic version, release channel, timestamp validity, artifact SHA-256 syntax and the HTTPS hostname allowlist.
+
+The verifier does not download, execute or install artifacts. No production Agent update channel is enabled until the public trust anchor, artifact origin, code-signing certificate and release pipeline are provisioned. Store distribution is the intended first customer update channel; Store-managed updates must not be conflated with the dormant custom update verifier.
+
 ## Startup and lifecycle
 
 The MSIX manifest registers a Windows startup task that is disabled by default. Windows controls whether the customer enables it. When enabled, the startup launcher invokes the Agent using run --tray --background. A background sign-in launch on an unpaired device exits without opening first-run activation.
