@@ -46,6 +46,7 @@ CREATE TABLE public.ttl_ptl_subjects_v2 (
     subject_id uuid NOT NULL DEFAULT gen_random_uuid(),
     workspace_id integer NOT NULL,
     subject_type varchar(24) NOT NULL,
+    workspace_account_id varchar(255) NULL,
     subject_code varchar(96) NOT NULL,
     display_name varchar(200) NOT NULL,
     legal_name varchar(200) NULL,
@@ -63,11 +64,18 @@ CREATE TABLE public.ttl_ptl_subjects_v2 (
     CONSTRAINT uq_ttl_ptl_subject_workspace_code_v2 UNIQUE (workspace_id, subject_code),
     CONSTRAINT fk_ttl_ptl_subject_workspace_v2 FOREIGN KEY (workspace_id)
         REFERENCES public.workspaces(id) ON DELETE CASCADE,
+    CONSTRAINT fk_ttl_ptl_subject_workspace_account_v2
+        FOREIGN KEY (workspace_id, workspace_account_id)
+        REFERENCES public.workspace_accounts(workspace_id, workspace_account_id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_ptl_subject_created_by_v2 FOREIGN KEY (created_by_user_id)
         REFERENCES public.users(id) ON DELETE RESTRICT,
     CONSTRAINT fk_ttl_ptl_subject_updated_by_v2 FOREIGN KEY (updated_by_user_id)
         REFERENCES public.users(id) ON DELETE RESTRICT,
-    CONSTRAINT ck_ttl_ptl_subject_type_v2 CHECK (subject_type IN ('INSTITUTION','FUND','STRATEGY')),
+    CONSTRAINT ck_ttl_ptl_subject_type_v2 CHECK (subject_type IN ('INSTITUTION','FUND','STRATEGY','ACCOUNT')),
+    CONSTRAINT ck_ttl_ptl_subject_account_identity_v2 CHECK (
+        (subject_type = 'ACCOUNT' AND workspace_account_id IS NOT NULL AND iec_institutional_profile_id IS NULL)
+        OR (subject_type <> 'ACCOUNT' AND workspace_account_id IS NULL)
+    ),
     CONSTRAINT ck_ttl_ptl_subject_profile_status_v2 CHECK (profile_status IN ('DRAFT','ACTIVE','ARCHIVED')),
     CONSTRAINT ck_ttl_ptl_subject_version_v2 CHECK (version >= 1),
     CONSTRAINT ck_ttl_ptl_subject_code_v2 CHECK (length(btrim(subject_code)) BETWEEN 1 AND 96),
@@ -81,6 +89,9 @@ CREATE TABLE public.ttl_ptl_subjects_v2 (
 );
 CREATE INDEX ix_ttl_ptl_subjects_workspace_type_status_v2
     ON public.ttl_ptl_subjects_v2(workspace_id, subject_type, profile_status);
+CREATE UNIQUE INDEX uq_ttl_ptl_subject_workspace_account_v2
+    ON public.ttl_ptl_subjects_v2(workspace_id, workspace_account_id)
+    WHERE workspace_account_id IS NOT NULL;
 
 CREATE TABLE public.ttl_ptl_subject_relationships_v2 (
     relationship_id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -282,7 +293,7 @@ GRANT SELECT ON TABLE
 TO ttl_app_runtime;
 
 GRANT INSERT (
-    subject_id, workspace_id, subject_type, subject_code, display_name,
+    subject_id, workspace_id, subject_type, workspace_account_id, subject_code, display_name,
     legal_name, jurisdiction, website_url, description,
     created_by_user_id, updated_by_user_id
 ) ON public.ttl_ptl_subjects_v2 TO ttl_app_runtime;
