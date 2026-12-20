@@ -37,6 +37,8 @@ The Agent does not read process command lines or environment blocks, process mem
 
 MT5 local read-only session discovery is disabled by default. The customer must separately enable it in the Agent dashboard. Revoking this permission applies immediately and clears the Agent's local masked MT5 account previews.
 
+Consent changes are persisted with a monotonically increasing local consent epoch. Discovery scans capture the epoch before collection; the inventory projection is committed under the same state-store lock only if the epoch is unchanged and consent remains enabled. A scan that overlaps revocation or revocation followed by re-consent has its MT5 account preview discarded and requires a fresh scan. The MT5 provider also invalidates results from native probes that were already in progress when consent changed.
+
 Before acquisition, the Agent revalidates:
 - The exact selected MT5 installation identity.
 - The currently running process and executable path.
