@@ -477,12 +477,29 @@ def _load_customer_mapping(billing_account_id: str) -> str | None:
         _close_session(db)
 
 
-def _persist_customer_mapping(billing_account_id: str, customer_data: dict[str, Any]) -> str:
+def _persist_customer_mapping(
+    billing_account_id: str,
+    customer_data: dict[str, Any],
+    *,
+    link_method: str = "exact_ttl_billing_account_ref",
+) -> str:
     customer_id = str(customer_data.get("id") or "")
     if not _PADDLE_CUSTOMER_RE.fullmatch(customer_id):
         raise ManualReviewRequired("provider_customer_id_invalid")
     db = _session()
     try:
+        # A Paddle customer may belong to only one TTL billing account. Check
+        # this before insert so a legacy email match cannot cross-link tenants.
+        provider_owner = db.execute(
+            text(
+                "SELECT billing_account_id FROM public.ttl_paddle_customers_v2 "
+                "WHERE paddle_customer_id = :customer_id FOR UPDATE"
+            ),
+            {"customer_id": customer_id},
+        ).scalar_one_or_none()
+        if provider_owner and str(provider_owner) != str(billing_account_id):
+            raise ManualReviewRequired("provider_customer_already_bound_to_other_billing_account")
+
         existing = db.execute(
             text(
                 "SELECT paddle_customer_id FROM public.ttl_paddle_customers_v2 "
@@ -506,7 +523,10 @@ def _persist_customer_mapping(billing_account_id: str, customer_data: dict[str, 
                 {
                     "billing_account_id": billing_account_id,
                     "customer_id": customer_id,
-                    "metadata": json.dumps({"source": "billing_v2_processor"}),
+                    "metadata": json.dumps({
+                        "source": "billing_v2_processor",
+                        "link_method": link_method,
+                    }),
                 },
             )
         db.commit()
@@ -518,8 +538,13 @@ def _persist_customer_mapping(billing_account_id: str, customer_data: dict[str, 
         _close_session(db)
 
 
-def _provider_matches_customer(client: PaddleV2Client, email: str, billing_account_id: str) -> list[dict[str, Any]]:
-    response = client.list_customers_by_email(email)
+def _provider_customers_by_email(
+    client: PaddleV2Client,
+    email: str,
+) -> list[dict[str, Any]]:
+    """Return all exact-email Paddle customer candidates, with no fuzzy adoption."""
+    normalized_email = str(email or "").strip().lower()
+    response = client.list_customers_by_email(normalized_email)
     data = response.get("data", []) if isinstance(response, dict) else []
     if not isinstance(data, list):
         raise RetryableProcessorError("provider_customer_lookup_invalid")
@@ -527,14 +552,27 @@ def _provider_matches_customer(client: PaddleV2Client, email: str, billing_accou
     pagination = meta.get("pagination", {}) if isinstance(meta, dict) else {}
     if isinstance(pagination, dict) and pagination.get("has_more") is True:
         raise ManualReviewRequired("provider_customer_lookup_truncated")
-    matches = []
+    candidates = []
     for item in data:
         if not isinstance(item, dict):
             continue
-        custom = _custom_data(item)
-        if str(custom.get("ttl_billing_account_ref") or "") == str(billing_account_id):
-            matches.append(item)
-    return matches
+        provider_email = str(item.get("email") or "").strip().lower()
+        if provider_email == normalized_email:
+            candidates.append(item)
+    return candidates
+
+
+def _provider_matches_customer(
+    client: PaddleV2Client,
+    email: str,
+    billing_account_id: str,
+) -> list[dict[str, Any]]:
+    """Return provider customers carrying the exact TTL account reference."""
+    return [
+        item
+        for item in _provider_customers_by_email(client, email)
+        if str(_custom_data(item).get("ttl_billing_account_ref") or "") == str(billing_account_id)
+    ]
 
 
 _CUSTOMER_CREATE_RECONCILIATION_SECONDS = 120
@@ -612,14 +650,38 @@ def _ensure_paddle_customer(
     finally:
         _close_session(db)
 
-    # Search before POST. Only the process that atomically claimed the account
-    # marker may create. Other/restarted workers may only adopt one exact match;
-    # if none exists, manual review is safer than a duplicate Paddle customer.
-    matches = _provider_matches_customer(client, email, billing_account_id)
+    # Reconcile before POST. Exact TTL custom_data wins. Older V1-era Paddle
+    # customers may predate this marker; adopt only when there is exactly one
+    # exact-email customer and it is not already associated with another TTL
+    # billing account. Never guess across duplicate or conflicting candidates.
+    candidates = _provider_customers_by_email(client, email)
+    matches = [
+        item for item in candidates
+        if str(_custom_data(item).get("ttl_billing_account_ref") or "") == billing_account_id
+    ]
     if len(matches) == 1:
-        return _persist_customer_mapping(billing_account_id, matches[0])
+        return _persist_customer_mapping(
+            billing_account_id,
+            matches[0],
+            link_method="exact_ttl_billing_account_ref",
+        )
     if len(matches) > 1:
         raise ManualReviewRequired("multiple_provider_customers_match_billing_account")
+
+    if len(candidates) == 1:
+        candidate_ref = str(
+            _custom_data(candidates[0]).get("ttl_billing_account_ref") or ""
+        ).strip()
+        if candidate_ref:
+            raise ManualReviewRequired("provider_customer_bound_to_other_billing_account")
+        return _persist_customer_mapping(
+            billing_account_id,
+            candidates[0],
+            link_method="unique_exact_email_legacy_customer",
+        )
+    if len(candidates) > 1:
+        raise ManualReviewRequired("provider_customer_email_not_unique_for_billing_account")
+
     if not claimed_creation:
         _raise_customer_create_collision(prior_request)
 
