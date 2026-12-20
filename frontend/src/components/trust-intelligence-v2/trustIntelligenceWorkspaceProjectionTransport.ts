@@ -50,7 +50,7 @@ async function inflateBounded(compressed: Uint8Array, maximumBytes: number): Pro
   if (typeof DecompressionStream === "undefined") {
     throw new Error("TTL_TI_WORKSPACE_PROJECTION_DECOMPRESSION_UNSUPPORTED");
   }
-  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate"));
+  const buffer = new ArrayBuffer(compressed.byteLength);\n  new Uint8Array(buffer).set(compressed);\n  const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream("deflate"));
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
